@@ -437,6 +437,12 @@ run_guest_tests() {
 	APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE=
 	trap stop_test_image_prefetch EXIT
 	prefetch_test_images
+	# Pods use imagePullPolicy=Never; Docker's image store is not the CRI store.
+	# Fail preparation rather than silently skipping the Python memory API case.
+	export PYTHON_MEMORY_CONTAINER_IMAGE=docker.io/library/python:3.12-slim
+	vm_log "preloading Python memory API image: ${PYTHON_MEMORY_CONTAINER_IMAGE}"
+	timeout 5m crictl pull "${PYTHON_MEMORY_CONTAINER_IMAGE}"
+	crictl inspecti "${PYTHON_MEMORY_CONTAINER_IMAGE}" > /dev/null
 	make install-tools
 	local -a make_args=(test)
 	if [[ ${1:-} == --integration-e2e ]]; then
