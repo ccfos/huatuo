@@ -77,6 +77,35 @@ CPU profiling for `c`, `c++`, and `go` supports `oncpu` and `offcpu`; `java` and
 | `c`, `c++`, `go` | `physical_usage` | Live bytes of physical pages tracked in this collection |
 | `java` | `object_alloc` | JVM object allocations |
 | `java` | `object_usage` | JVM live objects |
+| `python` | `object_usage` | Allocations made after Memray attaches and still live at collection end; bytes, not RSS |
+
+Python memory jobs use the installed Memray runtime, require `gdb` and ptrace
+permission on the node, and upload one final retained profile. The API uses
+Python-only stacks. To collect one, use the Java memory request below with
+`"language": "python"`, keeping `"mode": "object_usage"` and
+`"scope": "container"`. A job fails before attachment if its selected Python
+processes exceed the node's positive `Profiling.MaxConcurrentProcesses` limit.
+Concurrent memory jobs against the same Python process are rejected without
+interrupting the active capture.
+
+Python memory results use `profile_type=memory:inuse_space:bytes:space:bytes`
+and the pprof sample type `inuse_space`, in bytes. Use this result type when
+querying retained-memory profiles, not `alloc_space` (cumulative allocations).
+Only allocations observed after attachment are included. The request still uses
+`"type": "memory"`; existing Java/native result types are unchanged.
+
+A successful Python memory job stores one snapshot timestamped at collection
+completion, with zero duration. If no samples were delivered, it still stores
+an empty profile representing zero bytes, not a missing result. A capture
+without a valid Memray trailer fails and does not publish a completed result.
+
+For Python memory jobs, `Profiling.ToolDir` on the node is the shared tools
+root: install the bundle at `<ToolDir>/memray`. When unset, the profiler uses
+`../tools/memray` relative to its actual executable. The node validates GDB and
+the selected bundle's runtime artifacts before launching the job; the child
+then selects the target's Python version. A configured but missing bundle
+fails validation instead of falling back to the default. The CLI's `--tool-path`
+differs: it takes the Memray bundle root itself, not the shared tools root.
 
 ## Create a Task
 
@@ -260,9 +289,10 @@ curl -sS \
 
 Windows are in `data.items`; `data.limit`, `data.offset`, and `data.has_more` describe pagination. Each record includes `uploaded_timestamp`, `started_timestamp`, `profile_type`, and pprof-compatible `profile` data.
 
-Memory profiles use `memory:<mode>:bytes:space:bytes`, where `<mode>` is
+Native and Java memory profiles use `memory:<mode>:bytes:space:bytes`, where `<mode>` is
 `virtual_alloc`, `physical_alloc`, `physical_usage`, `object_alloc`, or `object_usage`.
-The mode is also the pprof sample name.
+The mode is also the pprof sample name. Python retained memory uses
+`memory:inuse_space:bytes:space:bytes` with the `inuse_space` sample name.
 
 Optional `dropped_samples` records losses by reason; zero values may be omitted.
 A nonzero `collection` count indicates incomplete results due to rate limiting
@@ -311,6 +341,11 @@ Repeating a label with the same value is accepted, while contradictory duplicate
 values, because one query cannot select two hosts. A document matcher that uses any operator other
 than `=` is rejected as well, including `hostname!="*"`.
 
+Physical usage and Python retained-memory (`inuse_space`) queries require one
+task `id`. They select the latest snapshot by observation time, including zero,
+before applying sample filters. They do not sum snapshots or fall back to older
+results. Raw per-task result listing is unchanged.
+
 Sample labels `pid`, `comm`, `cpu`, and extension labels support `=` and `=~`, combined with AND.
 For example, `{scope="host",id="job-1",pid="1234",cpu="0"}` filters by host PID and CPU 0.
 Native on-CPU `cpu` identifies the CPU at sampling time. Native off-CPU `cpu` identifies the
@@ -342,7 +377,7 @@ Label queries use `LabelNames` and `LabelValues`:
 
 | Field | Constraints |
 | --- | --- |
-| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` sample labels, both methods require the type and one task `id`. |
+| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` and `inuse_space` sample labels, both methods require the type and one task `id`. |
 | `name` | Required label name for `LabelValues`, such as `pid`. |
 | `start`, `end` | Unix milliseconds, with `end >= start`. Omitted fields become `0`, not an unbounded range. |
 
