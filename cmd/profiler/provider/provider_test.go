@@ -88,6 +88,13 @@ func TestNewSelectsAggregationPolicy(t *testing.T) {
 			typ:            profiling.TypeCPU,
 			aggregation:    pipeline.AggregationModeOneShot,
 		},
+		{
+			name:           "python retained memory",
+			implementation: profiling.ImplementationPython,
+			typ:            profiling.TypeMemory,
+			mode:           profiling.ModeObjectUsage,
+			aggregation:    pipeline.AggregationModeOneShot,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := Config{
@@ -105,6 +112,10 @@ func TestNewSelectsAggregationPolicy(t *testing.T) {
 
 			if task.AggregationMode != tc.aggregation {
 				t.Fatalf("mode = %v, want %v", task.AggregationMode, tc.aggregation)
+			}
+			if tc.implementation == profiling.ImplementationPython && tc.typ == profiling.TypeMemory &&
+				task.AggregationConfig.ProfileType != profiling.ProfileTypeInUseSpace {
+				t.Fatalf("Python retained profile type = %q", task.AggregationConfig.ProfileType)
 			}
 
 			if !reflect.DeepEqual(cfg, before) {
@@ -188,7 +199,7 @@ func TestNewRejectsUnsupportedProvider(t *testing.T) {
 		{
 			name: "unsupported type",
 			impl: profiling.ImplementationPython,
-			typ:  profiling.TypeMemory,
+			typ:  profiling.TypeLock,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,17 +212,20 @@ func TestNewRejectsUnsupportedProvider(t *testing.T) {
 
 func TestMemorySampleType(t *testing.T) {
 	for _, tc := range []struct {
+		impl profiling.Implementation
 		mode profiling.Mode
 		want string
 	}{
-		{mode: profiling.ModeVirtualAlloc, want: "memory:virtual_alloc:bytes:space:bytes"},
-		{mode: profiling.ModePhysicalAlloc, want: "memory:physical_alloc:bytes:space:bytes"},
-		{mode: profiling.ModePhysicalUsage, want: "memory:physical_usage:bytes:space:bytes"},
-		{mode: profiling.ModeObjectAlloc, want: "memory:object_alloc:bytes:space:bytes"},
-		{mode: profiling.ModeObjectUsage, want: "memory:object_usage:bytes:space:bytes"},
+		{profiling.ImplementationNative, profiling.ModeVirtualAlloc, "memory:virtual_alloc:bytes:space:bytes"},
+		{profiling.ImplementationNative, profiling.ModePhysicalAlloc, "memory:physical_alloc:bytes:space:bytes"},
+		{profiling.ImplementationNative, profiling.ModePhysicalUsage, "memory:physical_usage:bytes:space:bytes"},
+		{profiling.ImplementationJava, profiling.ModeObjectAlloc, "memory:object_alloc:bytes:space:bytes"},
+		{profiling.ImplementationJava, profiling.ModeObjectUsage, "memory:object_usage:bytes:space:bytes"},
+		{profiling.ImplementationPython, profiling.ModeObjectUsage, profiling.ProfileTypeInUseSpace},
+		{profiling.ImplementationPython, "", profiling.ProfileTypeInUseSpace},
 	} {
-		t.Run(string(tc.mode), func(t *testing.T) {
-			got, err := sampleType(&Config{Type: profiling.TypeMemory, Mode: tc.mode})
+		t.Run(string(tc.impl)+"/"+string(tc.mode), func(t *testing.T) {
+			got, err := sampleType(tc.impl, &Config{Type: profiling.TypeMemory, Mode: tc.mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +236,7 @@ func TestMemorySampleType(t *testing.T) {
 	}
 
 	for _, mode := range []profiling.Mode{profiling.ModeUnknown, "unsupported"} {
-		if _, err := sampleType(&Config{Type: profiling.TypeMemory, Mode: mode}); err == nil {
+		if _, err := sampleType(profiling.ImplementationNative, &Config{Type: profiling.TypeMemory, Mode: mode}); err == nil {
 			t.Errorf("expected an error for memory mode %q", mode)
 		}
 	}
