@@ -34,6 +34,8 @@ const (
 	ProfileTypeLockTimeSample   = "process_lock:lock:nanoseconds:lock:nanoseconds"
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
+	// ProfileTypeInUseSpace reports retained allocation bytes, not allocation traffic.
+	ProfileTypeInUseSpace = "memory:inuse_space:bytes:space:bytes"
 )
 
 // SampleLabels selects producer-defined labels for a stored profile type.
@@ -48,6 +50,8 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelJavaEntry}
 	case ProfileTypePhysicalUsage:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm}
+	case ProfileTypeInUseSpace:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelPythonEntry}
 	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
 	case ProfileTypeIRQTracingSample:
@@ -82,7 +86,7 @@ func DescribeType(id string) (Type, Mode, string, string, error) {
 		kind, mode = TypeMemory, ModePhysicalAlloc
 	case ProfileTypeObjectAlloc:
 		kind, mode = TypeMemory, ModeObjectAlloc
-	case ProfileTypeObjectUsage:
+	case ProfileTypeObjectUsage, ProfileTypeInUseSpace:
 		kind, mode = TypeMemory, ModeObjectUsage
 	case ProfileTypePhysicalUsage:
 		kind, mode = TypeMemory, ModePhysicalUsage

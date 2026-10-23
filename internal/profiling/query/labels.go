@@ -174,9 +174,9 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 		}
 	}
 
-	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
+	latestOnly := isSnapshotProfileType(filter.ProfileType)
 	if latestOnly && filter.ID == "" {
-		return fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
+		return fmt.Errorf("%w: %s requires a single task id", ErrInvalidQuery, filter.ProfileType)
 	}
 
 	filter.Limit = maxProfileQueryRecords + 1
@@ -201,8 +201,8 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 				return fmt.Errorf("stored profile type %q does not match query type %q", document.ProfileData.ProfileType, filter.ProfileType)
 			}
 
-			if filter.ProfileType == "" && document.ProfileData.ProfileType == profiling.ProfileTypePhysicalUsage {
-				return fmt.Errorf("%w: physical usage label queries require a profile type and single task id", ErrInvalidQuery)
+			if filter.ProfileType == "" && isSnapshotProfileType(document.ProfileData.ProfileType) {
+				return fmt.Errorf("%w: snapshot queries require a profile type and single task id", ErrInvalidQuery)
 			}
 
 			profile := document.ProfileData.Profile
