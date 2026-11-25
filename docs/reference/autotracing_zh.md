@@ -148,6 +148,11 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
         "load_avg": 7.23,
         "dload_avg": 6.81,
         "known_issue": "",
+        "profile_type": "dload:tasks:count:tasks:count",
+        "profile_status": "ready",
+        "profile_id": "dload-task-id",
+        "profile_from_ms": 1795500000000,
+        "profile_to_ms": 1795500005000,
         "stack": "task:java            state:D stack:    0 pid: 12345 tgid: 12345 ...\n  io_schedule+0x18/0x40\n  ext4_file_write_iter+0x..."
     }
 }
@@ -165,6 +170,20 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `dload_avg` | 触发时容器 D 状态负载 EMA 值 |
 | `known_issue` | 命中的已知问题描述（为空表示未命中） |
 | `stack` | D 状态进程的内核调用栈（多进程多行文本） |
+
+火焰图与文本来自同一批任务栈，独立存入 profiling 存储，通过事件的 `tracer_id` 关联。目标分支以 `container_hostname`（通常为 Pod 名）显示，缺失时回退到 `container_name`、容器 ID；宿主机分支显示为 `host`。目标名称恰好为 `host` 时显示为 `host (container)`，保持两个范围独立聚合。每份非空栈权重为 1，宽度表示栈记录数，不表示阻塞时长。原始地址、偏移、长度、模块和空白均保留，只反转调用方向；现有编码会给内核帧追加 `_[k]` 标记。
+
+| 火焰图字段 | 说明 |
+| --- | --- |
+| `profile_type` | 固定为 `dload:tasks:count:tasks:count` |
+| `profile_status` | `ready`：已确认发布；`empty`：无非空栈；`failed`：发布未成功确认 |
+| `profile_id` | 仅 `ready` 时提供，与本事件 `tracer_id` 相同 |
+| `profile_error` | 失败阶段及排查方向，不包含存储凭证 |
+| `profile_from_ms` / `profile_to_ms` | 展示链接使用的 Unix 毫秒时间边界，仅成功时提供 |
+
+Grafana 的 dload 详情表在原有列基础上只新增 `profile_id` 和 `profile_status`，通过 `profile_id` 链接进入现有 `continuous-profiling` 看板。展示需要 Elasticsearch profiling 存储、huatuo-apiserver 和 Pyroscope 数据源；仅 LocalFile 或关闭存储时保留文本行为，profile 发布失败不会停止后续 dload 采样。未取得成功 ACK 不代表远端一定没有留下 profile。
+
+在火焰图的 **Labels** 控件中选择 `dload_scope="container"` 可只看目标容器，选择 `dload_scope="host"` 可只看宿主机采集范围；移除此筛选则合并展示两个分支。存在此标签且未添加对应筛选时，Labels 区域显式显示 `dload_scope = All (container, host)`。两类样本保存在同一份容器 profile 中，因此页面顶部的 **Scope** 仍选 `container`。宿主机采集可能包含目标容器中的进程，合并权重是两组栈记录数之和，不表示去重后的进程数。历史 profile 未包含此标签时仍可合并展示，但不能按此标签筛选。
 
 ### 磁盘 I/O
 
