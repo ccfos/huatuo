@@ -150,6 +150,8 @@ sudo bash e2e/run.sh test_autotracing_dload.sh
 
 CPU 指标支持 cgroup v1/v2；runqlat 和 cpuidle 需要相应内核采样能力。dload 功能检查需要 Legacy cgroup、taskstats、dm-delay、`dmsetup`、`losetup`、`mkfs.ext4`、`modprobe`、`nsenter`、挂载权限和可用 loop 设备。其他 cgroup 模式报告不支持及跳过原因。
 
+dload 用例还需要 Python 3，并自行启动独立 apiserver。Grafana 部分只检查链接配置，不验证浏览器渲染。
+
 ### Apiserver
 
 ```bash
