@@ -39,7 +39,7 @@ func TestValidateNumericProfileLabels(t *testing.T) {
 	}
 }
 
-func TestValidateIRQLabels(t *testing.T) {
+func TestValidateEnumProfileLabels(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		values []string
@@ -52,6 +52,10 @@ func TestValidateIRQLabels(t *testing.T) {
 			name:   "irq_type",
 			values: []string{"hardirq", "softirq"},
 		},
+		{
+			name:   "dload_scope",
+			values: []string{"container", "host"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.values {
@@ -60,7 +64,7 @@ func TestValidateIRQLabels(t *testing.T) {
 				}
 			}
 
-			for _, value := range []string{"", "unknown", "SOURCE", "softirq ", "0"} {
+			for _, value := range []string{"", "unknown", "all", "SOURCE", "softirq ", "0"} {
 				if err := ValidateLabels([]ProfileLabel{ProfileStringLabel(tc.name, value)}); err == nil {
 					t.Errorf("accepted invalid %s=%q", tc.name, value)
 				}
@@ -158,7 +162,7 @@ func TestProfileSampleLabelDefinitionsAreOwnedAndUsable(t *testing.T) {
 		}
 		seen[definition.Name] = true
 	}
-	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
+	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelDloadScope, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
 		if !seen[name] {
 			t.Fatalf("producer label missing from declarations: %q", name)
 		}
