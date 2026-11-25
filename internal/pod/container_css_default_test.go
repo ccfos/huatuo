@@ -365,6 +365,15 @@ func TestContainerCSSCachePairsHierarchyAndRejectsStaleRemoval(t *testing.T) {
 	if !exists || value.(*containerCssMetaData).CgroupID != 33 {
 		t.Fatalf("stale deletion removed replacement CSS: %v, %v", value, exists)
 	}
+	candidates := map[uint64]string{0x100: containerID}
+	stale := CgroupCSSRef{CSSAddr: 0x100, CgroupID: 11}
+	if id, err := ContainerIDByCSSRef(stale, candidates, "cpu"); err != nil || id != "" {
+		t.Fatalf("stale CSS resolved to %q, error %v", id, err)
+	}
+	live := CgroupCSSRef{CSSAddr: 0x100, CgroupID: 33}
+	if id, err := ContainerIDByCSSRef(live, candidates, "cpu"); err != nil || id != containerID {
+		t.Fatalf("live CSS resolved to %q, error %v; want %q", id, err, containerID)
+	}
 	if _, err := containerCSSRef(&containerCssMetaData{CSS: 0x100, SubSys: "cpu"}, containerID); err == nil {
 		t.Fatal("zero cgroup ID accepted")
 	}

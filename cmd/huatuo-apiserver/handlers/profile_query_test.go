@@ -51,6 +51,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
 	"google.golang.org/protobuf/proto"
@@ -58,6 +59,7 @@ import (
 
 type stubProfileQueryService struct {
 	selectRequest *querierv1.SelectMergeStacktracesRequest
+	mergedRequest *querierv1.SelectMergeProfileRequest
 	err           error
 }
 
@@ -67,6 +69,13 @@ func (s *stubProfileQueryService) SelectMergeStacktraces(
 ) (*querierv1.SelectMergeStacktracesResponse, error) {
 	s.selectRequest = request
 	return &querierv1.SelectMergeStacktracesResponse{}, s.err
+}
+
+func (s *stubProfileQueryService) SelectMergeProfile(_ context.Context, request *querierv1.SelectMergeProfileRequest) (*profilev1.Profile, error) {
+	s.mergedRequest = request
+	return &profilev1.Profile{
+		Sample: []*profilev1.Sample{{Value: []int64{9007199254740993, 2, 3}}},
+	}, s.err
 }
 
 func (*stubProfileQueryService) ProfileTypes(
@@ -198,6 +207,39 @@ func TestSelectMergeStacktracesUsesStrictProtobufContract(t *testing.T) {
 	}
 	if service.selectRequest == nil || service.selectRequest.LabelSelector != `{scope="host",hostname="node-1"}` {
 		t.Fatalf("profile query request = %+v", service.selectRequest)
+	}
+}
+
+func TestSelectMergeProfileKeepsInt64ValuesAndRequiresAdmin(t *testing.T) {
+	service := &stubProfileQueryService{}
+	handler := &APIHandler{profileQuery: service}
+	const payload = `{"profileTypeID":"filesystem_io:bytes:bytes:operations:count","labelSelector":"{scope=\"host\",tracer_id=\"io-1\"}","start":"1200","end":"2400"}`
+	body := serverapi.SelectMergeProfileJSONRequestBody(payload)
+	request := serverapi.SelectMergeProfileRequestObject{Body: &body}
+	if _, err := handler.SelectMergeProfile(profileQueryContext(t, false), request); err == nil || service.mergedRequest != nil {
+		t.Fatalf("non-admin profile query reached the service: %v", err)
+	}
+	result, err := handler.SelectMergeProfile(profileQueryContext(t, true), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if service.mergedRequest.Start != 1200 || service.mergedRequest.End != 2400 || service.mergedRequest.ProfileTypeID != profiling.ProfileTypeFilesystemIO {
+		t.Fatalf("unexpected pprof query: %v", service.mergedRequest)
+	}
+	out := httptest.NewRecorder()
+	if err := result.VisitSelectMergeProfileResponse(out); err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Sample []struct {
+			Value []string `json:"value"`
+		} `json:"sample"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Sample) != 1 || strings.Join(decoded.Sample[0].Value, ",") != "9007199254740993,2,3" {
+		t.Fatalf("expected exact 64-bit values, got %s", out.Body.String())
 	}
 }
 

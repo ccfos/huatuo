@@ -15,6 +15,7 @@
 package autotracing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,8 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/document"
+	"github.com/ccfos/huatuo/internal/iotracing/ioprofile"
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -71,20 +74,58 @@ func (b *blockingIOTracingBackend) Save(
 func (*blockingIOTracingBackend) Close(context.Context) error { return nil }
 
 func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
+	const overflow = "IO profile aggregation overflow: 4 operations counted in host totals without process, container, or stack attribution"
+
 	exitErr := errors.New("child failed")
 	saveErr := errors.New("save failed")
 	for _, test := range []struct {
-		name    string
-		exitErr error
-		saveErr error
+		name             string
+		exitErr          error
+		saveErr          error
+		profileMode      string
+		profileError     string
+		wantProfileError string
+		publishErr       error
 	}{
 		{name: "success"},
+		{
+			name:        "profile published",
+			profileMode: "valid",
+		},
+		{
+			name:             "overflow warning published with event and profile",
+			profileMode:      "valid",
+			profileError:     overflow,
+			wantProfileError: overflow,
+		},
+		{
+			name:             "invalid supplement preserves original",
+			profileMode:      "invalid",
+			wantProfileError: "IO event requires one complete capture with a valid time range",
+		},
+		{
+			name:             "decode failure preserves collection warning",
+			profileMode:      "invalid",
+			profileError:     "IO profile stack map rejected 1 sample",
+			wantProfileError: "IO profile stack map rejected 1 sample. IO event requires one complete capture with a valid time range",
+		},
+		{
+			name:             "publication failure preserves original",
+			profileMode:      "valid",
+			publishErr:       errors.New("storage unavailable"),
+			wantProfileError: "publish IO profile: storage unavailable",
+		},
 		{name: "failed child keeps partial report", exitErr: exitErr},
 		{name: "save failure", saveErr: saveErr},
 		{name: "child and save failure", exitErr: exitErr, saveErr: saveErr},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			taskID := t.Name()
+			var profileLogs bytes.Buffer
+			if test.wantProfileError != "" {
+				log.SetOutput(&profileLogs)
+				t.Cleanup(func() { log.SetOutput(os.Stdout) })
+			}
 			backend := &blockingIOTracingBackend{
 				started: make(chan driver.Record, 1),
 				release: make(chan struct{}),
@@ -130,12 +171,49 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				received:         make(chan struct{}),
 				result:           make(chan error, 1),
 			}
+			var supplement *types.ProfilingWindow
+			if test.profileMode != "" {
+				window := &types.ProfilingWindow{ProfileType: "invalid"}
+				if test.profileMode == "valid" {
+					builder := ioprofile.NewBuilder(time.Now().Add(-2*time.Second).UnixNano(), int64(time.Second))
+					if err := builder.Add([]types.ProfileFrame{{Name: "writer"}}, []types.ProfileLabel{
+						types.ProfilePIDLabel(42),
+						types.ProfileStringLabel("direction", "write"),
+						types.ProfileStringLabel("attribution", "other"),
+						types.ProfileStringLabel("cgroup_css", "0"),
+						types.ProfileStringLabel("cgroup_id", "0"),
+						types.ProfileStringLabel("result", "success"),
+					}, ioprofile.Stats{
+						Bytes:      4096,
+						Count:      1,
+						DurationNS: 1000,
+					}); err != nil {
+						t.Fatal(err)
+					}
+					profile, err := builder.Profile(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					window = &types.ProfilingWindow{
+						ProfileType: ioprofile.ProfileType,
+						Profile:     profile,
+					}
+				}
+				supplement = window
+			}
 			pendingIOConditions.Store(taskID, pending)
 			report := &types.IOTracingSnapshot{
-				Processes: []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
+				IOProfile:      supplement,
+				IOProfileError: test.profileError,
+				Processes: []types.ProcessFileIOStats{{
+					PID:               42,
+					Comm:              "writer",
+					ContainerHostname: "original-process-host",
+					TotalDiskWriteBps: 4096,
+				}},
 				StallStacks: []types.IOScheduleEvent{{
 					PID: 42, TID: 43, CPU: 2, Comm: "writer", ScheduleLatencyUS: 2500,
-					ContainerHostname: "container", Stack: []string{"io_schedule"},
+					ContainerHostname: "original-stall-host", Stack: []string{"io_schedule"},
 				}},
 			}
 			if test.exitErr != nil {
@@ -155,10 +233,19 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			}
 			handlerDone := make(chan error, 1)
 			handlerStopped := make(chan struct{})
+			type publication struct {
+				id     string
+				window *types.ProfilingWindow
+			}
+			published := make(chan publication, 1)
 			go func() {
 				defer close(handlerStopped)
-				handlerDone <- handleIotracingEvent(t.Context(),
-					&toolstream.Request[types.IOTracingSnapshot]{TaskID: taskID, Data: report})
+				handlerDone <- saveIotracingEvent(t.Context(),
+					&toolstream.Request[types.IOTracingSnapshot]{TaskID: taskID, Data: report},
+					func(_ context.Context, id string, window *types.ProfilingWindow) error {
+						published <- publication{id: id, window: window}
+						return test.publishErr
+					})
 			}()
 			t.Cleanup(func() {
 				select {
@@ -180,24 +267,61 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatal("save did not start")
 			}
 			var document struct {
+				TracerID         string             `json:"tracer_id"`
 				TracerName       string             `json:"tracer_name"`
 				TracerRunType    string             `json:"tracer_type"`
 				StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
-				TracerData       types.IOPayload    `json:"tracer_data"`
+				TracerData       ioStatusData       `json:"tracer_data"`
 			}
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
 			}
-			if document.TracerName != iotracingToolName ||
+			if document.TracerID != taskID || document.TracerName != types.TracerNameIOTracing ||
 				document.TracerRunType != types.TracerRunTypeAutotracing ||
 				!document.StartedTimestamp.Equal(pending.startedTimestamp.Time) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
-			wantData := types.IOPayload{
-				Condition:     pending.conditionSnapshot,
-				FailureReason: report.FailureReason,
-				Processes:     report.Processes,
-				StallStacks:   report.StallStacks,
+			wantData := ioStatusData{
+				IOPayload: types.IOPayload{
+					Condition:     pending.conditionSnapshot,
+					FailureReason: report.FailureReason,
+					Processes:     report.Processes,
+					StallStacks:   report.StallStacks,
+				},
+			}
+			wantData.IOProfileError = test.wantProfileError
+			if test.profileMode == "valid" {
+				require.Len(t, published, 1)
+				result := <-published
+				assert.Equal(t, taskID, result.id)
+				assert.Equal(t, ioprofile.ProfileType, result.window.ProfileType)
+				require.Len(t, result.window.Profile.Sample, 1)
+				assert.Equal(t, []int64{4096, 1, 1000}, result.window.Profile.Sample[0].Value)
+				assert.Contains(t, result.window.Profile.StringTable, "original-process-host")
+				assert.NotContains(t, result.window.Profile.StringTable, "cgroup_css")
+				assert.NotContains(t, result.window.Profile.StringTable, "cgroup_id")
+				if test.profileError != "" {
+					require.Len(t, result.window.Profile.Comment, 1)
+					assert.Equal(t, test.profileError, result.window.Profile.StringTable[result.window.Profile.Comment[0]])
+					assert.Empty(t, result.window.DroppedSamples)
+				} else {
+					assert.Empty(t, result.window.Profile.Comment)
+				}
+				if test.publishErr == nil {
+					attached := document.TracerData.IOProfile
+					require.NotNil(t, attached)
+					assert.EqualValues(t, time.Second, attached.DurationNS)
+					assert.Equal(t, "ready", document.TracerData.ProfileStatus)
+					wantData.ProfileStatus = "ready"
+					assert.NotContains(t, string(record.Data), "frame_table")
+					wantData.IOProfile = attached
+				}
+			} else {
+				select {
+				case unexpected := <-published:
+					t.Fatalf("unexpected publication for %q: %v", test.profileMode, unexpected.id)
+				default:
+				}
 			}
 			if !reflect.DeepEqual(document.TracerData, wantData) {
 				t.Fatalf("saved snapshot = %+v, want %+v", document.TracerData, wantData)
@@ -223,6 +347,12 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("handler did not finish after save returned")
+			}
+			if test.wantProfileError != "" {
+				reported := profileLogs.String()
+				assert.Equal(t, 1, strings.Count(reported, "iotracing IO profile is incomplete"))
+				assert.Contains(t, reported, taskID)
+				assert.Contains(t, reported, wantData.IOProfileError)
 			}
 			select {
 			case err := <-waitDone:
@@ -376,6 +506,7 @@ func TestNewIOTracer(t *testing.T) {
 				if tracer == nil {
 					t.Fatal("newIOTracer() returned nil tracer")
 				}
+
 				return
 			}
 			if err == nil {

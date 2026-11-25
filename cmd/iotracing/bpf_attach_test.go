@@ -111,3 +111,35 @@ func TestAttachAndEventPipeReaderOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestIOProfilePairsFilesystemProbes(t *testing.T) {
+	targets := []bpf.AttachOption{
+		{ProgramName: "bpf_anyfs_file_read_iter", Symbol: "ext4_file_read_iter"},
+		{ProgramName: "bpf_anyfs_file_write_iter", Symbol: "ext4_file_write_iter"},
+		{ProgramName: "bpf_anyfs_filemap_page_mkwrite", Symbol: "ext4_page_mkwrite"},
+		{ProgramName: "bpf_anyfs_file_read_iter", Symbol: "xfs_file_read_iter"},
+		{ProgramName: "bpf_anyfs_file_write_iter", Symbol: "xfs_file_write_iter"},
+		{ProgramName: "bpf_anyfs_filemap_page_mkwrite", Symbol: "xfs_filemap_page_mkwrite"},
+	}
+	programs := []bpf.ProgramInfo{
+		{Name: "io_profile_return", SectionName: "kretprobe/anyfs_file_read_write_iter"},
+		{Name: "bpf_anyfs_file_read_iter", SectionName: "kprobe/anyfs_file_read_iter"},
+		{Name: "bpf_anyfs_file_write_iter", SectionName: "kprobe/anyfs_file_write_iter"},
+		{Name: "bpf_anyfs_filemap_page_mkwrite", SectionName: "kprobe/anyfs_filemap_page_mkwrite"},
+	}
+	options, err := buildAttachOptions(programs, targets)
+	require.NoError(t, err)
+	returns := []bpf.AttachOption{
+		{ProgramName: "io_profile_return", Symbol: "ext4_file_read_iter"},
+		{ProgramName: "io_profile_return", Symbol: "ext4_file_write_iter"},
+		{ProgramName: "io_profile_return", Symbol: "xfs_file_read_iter"},
+		{ProgramName: "io_profile_return", Symbol: "xfs_file_write_iter"},
+	}
+	require.Equal(t, append(returns, targets...), options)
+
+	options, err = buildAttachOptions(append(programs, bpf.ProgramInfo{
+		Name: "bpf_io_schedule", SectionName: "kprobe/io_schedule",
+	}), nil)
+	require.NoError(t, err)
+	require.Equal(t, []bpf.AttachOption{{ProgramName: "bpf_io_schedule", Symbol: "io_schedule"}}, options)
+}
