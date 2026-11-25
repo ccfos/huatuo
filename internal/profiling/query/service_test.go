@@ -36,6 +36,7 @@ import (
 	"github.com/grafana/pyroscope/pkg/pprof"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -91,6 +92,12 @@ func TestProfileStringRejectsInvalidIndex(t *testing.T) {
 // The fake exercises the production mapper, batched storage, and aggregation together.
 func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.RawMessage) *profilingstore.Store {
 	t.Helper()
+	return newProfileQueryStoreWithHandler(t, total, fail, nil, documents...)
+}
+
+func newProfileQueryStoreWithHandler(t testing.TB, total int, fail bool, extra func(http.ResponseWriter, *http.Request) bool, documents ...json.RawMessage) *profilingstore.Store {
+	t.Helper()
+	var searched atomic.Bool
 	var cleared atomic.Bool
 	position, size := 0, 0
 	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
@@ -103,12 +110,16 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 			_, _ = w.Write([]byte(`{"version":{"number":"8.15.5"}}`))
 			return
 		}
+		if extra != nil && extra(w, r) {
+			return
+		}
 		if r.Method == http.MethodDelete {
 			cleared.Store(true)
 			_, _ = w.Write([]byte(`{"succeeded":true,"num_freed":1}`))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/_search") {
+			searched.Store(true)
 			var request struct {
 				Size int `json:"size"`
 			}
@@ -154,7 +165,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 		if err := store.Close(context.Background()); err != nil {
 			t.Error(err)
 		}
-		if !cleared.Load() {
+		if (extra == nil || searched.Load()) && !cleared.Load() {
 			t.Error("query did not release its scroll")
 		}
 	})
@@ -2326,6 +2337,383 @@ func TestProfileQueryFiltersNumericLabelsBeforeMerge(t *testing.T) {
 	}
 }
 
+func profilePublicationHandler(rejectCommit bool) func(http.ResponseWriter, *http.Request) bool {
+	var marker atomic.Pointer[json.RawMessage]
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/_doc/profiling-publication:job-1") {
+			return false
+		}
+		if r.Method == http.MethodPut {
+			if rejectCommit {
+				http.Error(w, `{"error":{"type":"validation_exception","reason":"commit rejected"}}`, http.StatusBadRequest)
+				return true
+			}
+			var body json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return true
+			}
+			marker.Store(&body)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"result":"created","_shards":{"total":1,"successful":1,"failed":0}}`)
+			return true
+		}
+		published := marker.Load()
+		if published == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return true
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"found": true, "_source": *published})
+		return true
+	}
+}
+
+func TestSelectMergeProfileRequiresPublishedTask(t *testing.T) {
+	for _, state := range []string{"pending", "commit failed", "committed"} {
+		t.Run(state, func(t *testing.T) {
+			var searched atomic.Bool
+			publication := profilePublicationHandler(state == "commit failed")
+			store := newProfileQueryStoreWithHandler(t, 1, false, func(w http.ResponseWriter, r *http.Request) bool {
+				if strings.HasSuffix(r.URL.Path, "/_search") {
+					searched.Store(true)
+				}
+				return publication(w, r)
+			})
+			if state != "pending" {
+				if err := store.Commit(t.Context(), "job-1"); (err != nil) != (state == "commit failed") {
+					t.Fatalf("commit with state %q returned %v", state, err)
+				}
+			}
+			service, err := NewProfileQueryService(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := &querierv1.SelectMergeProfileRequest{
+				ProfileTypeID: profiling.ProfileTypeCpuSample,
+				Start:         1,
+				End:           2,
+			}
+			for _, selector := range []string{
+				`{scope="host",hostname="node-1"}`,
+				`{scope="host",hostname="node-1",tracer_id="*"}`,
+				`{scope="container",container_id="container-1"}`,
+			} {
+				request.LabelSelector = selector
+				result, err := service.SelectMergeProfile(t.Context(), request)
+				if result != nil || !errors.Is(err, ErrInvalidQuery) || searched.Load() {
+					t.Fatalf("selector without task ID got profile=%v error=%v searched=%v", result, err, searched.Load())
+				}
+			}
+			request.LabelSelector = `{scope="host",tracer_id="job-1"}`
+			result, err := service.SelectMergeProfile(t.Context(), request)
+			if state != "committed" {
+				if result != nil || !errors.Is(err, ErrProfilesAbsent) || searched.Load() {
+					t.Fatalf("unpublished task got profile=%v error=%v searched=%v", result, err, searched.Load())
+				}
+				return
+			}
+			if err != nil || len(result.GetSample()) != 1 || result.Sample[0].Value[0] != 1 {
+				t.Fatalf("published task got profile=%v error=%v", result, err)
+			}
+		})
+	}
+}
+
+func TestSelectMergeProfileReturnsSingleWindow(t *testing.T) {
+	var document profilingstore.Document
+	raw := labelQueryDocument(t, profiling.ProfileTypeCpuSample, 100)
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	profile := document.ProfileData.Profile
+	profile.DurationNanos = 60
+	profile.DefaultSampleType = profile.SampleType[0].Type
+	profile.Comment = []int64{int64(len(profile.StringTable))}
+	profile.StringTable = append(profile.StringTable, "Window contains a collection warning.")
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := newProfileQueryStoreWithHandler(t, 1, false, profilePublicationHandler(false), raw)
+	if err := store.Commit(t.Context(), "job-1"); err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		matcher string
+		samples []*googlev1.Sample
+	}{
+		{name: "unfiltered", samples: profile.Sample},
+		{name: "filtered", matcher: `,pid="123"`, samples: profile.Sample[:1]},
+		{name: "empty", matcher: `,pid="12345"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := service.SelectMergeProfile(t.Context(), &querierv1.SelectMergeProfileRequest{
+				ProfileTypeID: profiling.ProfileTypeCpuSample,
+				LabelSelector: `{scope="host",id="job-1"` + tc.matcher + `}`,
+				Start:         1,
+				End:           2,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := proto.CloneOf(profile)
+			want.Sample = tc.samples
+			if !proto.Equal(got, want) {
+				t.Fatalf("pprof window changed: got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestSelectMergeProfileValidatesUnfilteredWindow(t *testing.T) {
+	for _, field := range []string{"sample type", "label"} {
+		t.Run(field, func(t *testing.T) {
+			var document profilingstore.Document
+			if err := json.Unmarshal(labelQueryDocument(t, profiling.ProfileTypeCpuSample, 1), &document); err != nil {
+				t.Fatal(err)
+			}
+			p := document.ProfileData.Profile
+			if field == "sample type" {
+				p.SampleType[0].Type = 17 // bytes in a CPU document
+			} else {
+				p.Sample[0].Label[0].Str = int64(len(p.StringTable))
+			}
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := newProfileQueryStoreWithHandler(t, 1, false, profilePublicationHandler(false), raw)
+			if err := store.Commit(t.Context(), "job-1"); err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewProfileQueryService(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := service.SelectMergeProfile(t.Context(), &querierv1.SelectMergeProfileRequest{
+				ProfileTypeID: profiling.ProfileTypeCpuSample,
+				LabelSelector: `{scope="host",id="job-1"}`,
+				Start:         1, End: 2,
+			})
+			if got != nil || !errors.Is(err, ErrBackendUnavailable) {
+				t.Fatalf("invalid %s returned profile=%v, error=%v", field, got, err)
+			}
+		})
+	}
+}
+
+func TestIOContainerSampleLabels(t *testing.T) {
+	const profileType = profiling.ProfileTypeFilesystemIO
+	var document profilingstore.Document
+	if err := json.Unmarshal(labelQueryDocument(t, profileType, 1), &document); err != nil {
+		t.Fatal(err)
+	}
+	p := document.ProfileData.Profile
+	p.SampleType = []*googlev1.ValueType{{Type: 17, Unit: 17}}
+	// Two container writers and a third sample without container metadata.
+	fields := []struct{ name, first, second string }{
+		{"sample_container_id", "id-a", "id-b"},
+		{"container_hostname", "worker-a", "worker-b"},
+		{"container_namespace", "batch", "online"},
+		{"container_type", "normal", "sidecar"},
+		{"container_qos", "burstable", "guaranteed"},
+	}
+	for _, field := range fields {
+		key := int64(len(p.StringTable))
+		p.StringTable = append(p.StringTable, field.name, field.first, field.second)
+		for i := range 2 {
+			p.Sample[i].Label = append(p.Sample[i].Label, &googlev1.Label{Key: key, Str: key + 1 + int64(i)})
+		}
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := QueryLabels(profileType, observation.ScopeTypeHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const suffix = `scope="host",id="job-1",__profile_type__="` + profileType + `"}`
+	discover := func(pid string) []string {
+		t.Helper()
+		names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{
+			Matchers: []string{`{pid="` + pid + `",` + suffix},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names.Names
+	}
+	present, absent := discover("123"), discover("789")
+	for _, field := range fields {
+		t.Run(field.name, func(t *testing.T) {
+			if !slices.ContainsFunc(catalog, func(label QueryLabel) bool {
+				return label.Name == field.name && label.Level == LabelQueryLevelSample
+			}) || !slices.Contains(present, field.name) || slices.Contains(absent, field.name) {
+				t.Fatalf("wrong container label metadata: catalog=%v present=%v absent=%v", catalog, present, absent)
+			}
+			values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+				Name:     field.name,
+				Matchers: []string{`{container_namespace=~"batch|online",` + suffix},
+			})
+			if err != nil || !slices.Equal(values.GetNames(), []string{field.first, field.second}) {
+				t.Fatalf("values=%v, err=%v", values, err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: fmt.Sprintf(`{scope="host",id="job-1",%s=%q}`, field.name, field.second),
+				Start:         1,
+				End:           2,
+			})
+			if err != nil || response.GetFlamegraph().GetTotal() != 11 {
+				t.Fatalf("filtered flame graph=%v, err=%v", response, err)
+			}
+		})
+	}
+}
+
+func TestSelectStacksIncludesIOWithoutFramesInTotals(t *testing.T) {
+	var document profilingstore.Document
+	if err := json.Unmarshal(labelQueryDocument(t, profiling.ProfileTypeFilesystemIO, 1), &document); err != nil {
+		t.Fatal(err)
+	}
+	p := document.ProfileData.Profile
+	p.StringTable = append(p.StringTable, "operations", "count", "duration", "nanoseconds")
+	p.SampleType = []*googlev1.ValueType{{Type: 17, Unit: 17}, {Type: 22, Unit: 23}, {Type: 24, Unit: 25}}
+	p.Function[0].Filename = int64(len(p.StringTable))
+	p.StringTable = append(p.StringTable, "worker.c")
+
+	selectIO := func(samples ...*googlev1.Sample) StackResult {
+		t.Helper()
+		p.Sample = samples
+		raw, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := newProfileQueryStoreWithHandler(t, 1, false, profilePublicationHandler(false), raw)
+		if err := store.Commit(t.Context(), "job-1"); err != nil {
+			t.Fatal(err)
+		}
+		service, err := NewProfileQueryService(store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selector := &Selector{DocumentFilter: profilingstore.Filter{
+			ProfileType: profiling.ProfileTypeFilesystemIO,
+			Window: &observation.TimeRange{
+				Start: time.Unix(1, 0),
+				End:   time.Unix(2, 0),
+			},
+		}}
+		stacks, err := service.SelectStacks(t.Context(), selector)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		const selection = `{scope="host",id="job-1"}`
+		stored, err := service.SelectMergeProfile(t.Context(), &querierv1.SelectMergeProfileRequest{
+			ProfileTypeID: profiling.ProfileTypeFilesystemIO,
+			LabelSelector: selection,
+			Start:         1000,
+			End:           2000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+			ProfileTypeID: profiling.ProfileTypeFilesystemIO,
+			LabelSelector: selection,
+			Start:         1000,
+			End:           2000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var total, unknown int64
+		for _, sample := range stored.Sample {
+			total += sample.Value[0]
+			if len(sample.LocationId) == 0 {
+				unknown += sample.Value[0]
+			}
+		}
+		graph := response.GetFlamegraph()
+		if graph.GetTotal() != total || stacks.TotalWeight != float64(total) {
+			t.Fatalf("bytes from pprof=%d, stacks=%g, flamegraph=%d", total, stacks.TotalWeight, graph.GetTotal())
+		}
+		var unknownBytes int64
+		for _, level := range graph.GetLevels() {
+			for row := level.Values; len(row) >= 4; row = row[4:] {
+				if graph.Names[row[3]] == "[unknown user stack]" {
+					unknownBytes += row[1]
+				}
+			}
+		}
+		if unknownBytes != unknown || (unknown == 0 && slices.Contains(graph.Names, "[unknown user stack]")) {
+			t.Fatalf("unknown bytes from pprof=%d, flamegraph=%d, names=%v", unknown, unknownBytes, graph.Names)
+		}
+		return stacks
+	}
+
+	known := &googlev1.Sample{
+		LocationId: []uint64{1},
+		Value:      []int64{19, 1, 200},
+	}
+	eof := &googlev1.Sample{Value: []int64{0, 1, 30}}
+	got := selectIO(known, eof, &googlev1.Sample{Value: []int64{5, 1, 80}})
+	hotspots := AggregateHotspots(&got, "self")
+	if got.SampleCount != 3 || got.TotalWeight != 24 || len(hotspots) != 1 ||
+		hotspots[0].Frame.Function != "work" || hotspots[0].SelfWeight != 19 {
+		t.Fatalf("stackless IO changed totals or hotspots: %+v, %+v", got, hotspots)
+	}
+
+	baseline := selectIO(&googlev1.Sample{Value: []int64{4096, 1, 80}})
+	target := selectIO(&googlev1.Sample{Value: []int64{8192, 1, 90}})
+	if _, err := CompareStacks(&baseline, &target, "none"); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("comparison of stackless IO returned %v", err)
+	}
+
+	complete := selectIO(known, eof)
+	if _, err := CompareStacks(&complete, &got, "none"); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("comparison with partially attributed IO returned %v", err)
+	}
+	differences, err := CompareStacks(&complete, &complete, "total")
+	if err != nil || len(differences) != 1 || differences[0].BaselineWeight != 1 || differences[0].Delta != 0 {
+		t.Fatalf("zero-byte IO changed stack comparison: %+v, %v", differences, err)
+	}
+}
+
+func TestSelectMergeProfileRejectsMultipleWindows(t *testing.T) {
+	const profileType = profiling.ProfileTypePhysicalUsage
+	store := newProfileQueryStoreWithHandler(t, 2, false, profilePublicationHandler(false),
+		labelQueryDocument(t, profileType, 1), labelQueryDocument(t, profileType, 2))
+	if err := store.Commit(t.Context(), "job-1"); err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.SelectMergeProfile(t.Context(), &querierv1.SelectMergeProfileRequest{
+		ProfileTypeID: profileType,
+		LabelSelector: `{scope="host",id="job-1",pid="12345"}`,
+		Start:         1,
+		End:           2,
+	})
+	if got != nil || !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("pprof query spanning two windows returned %v, %v", got, err)
+	}
+}
+
 func TestProfileQueryLabelValueLimit(t *testing.T) {
 	const profileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
 	var document profilingstore.Document
@@ -2740,6 +3128,17 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 			data:   `{"profile_status":"failed"}`,
 		},
 		{
+			name:   "published IO",
+			tracer: types.TracerNameIOTracing,
+			data:   `{"profile_status":"ready","io_profile":{"started_timestamp":"2025-01-01T00:00:00Z","duration_ns":1000000000}}`,
+			panel:  ViewPanelIO,
+		},
+		{
+			name:   "unpublished IO",
+			tracer: types.TracerNameIOTracing,
+			data:   `{"io_profile":{"started_timestamp":"2025-01-01T00:00:00Z","duration_ns":1000000000}}`,
+		},
+		{
 			name:        "cpuidle profiler",
 			tracer:      types.TracerNameCPUIdle,
 			data:        `{"profile_tool":"profiler"}`,
@@ -2822,12 +3221,44 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 			if view.Path != "/d/"+string(tc.panel) || params.Get("from") != "1770000000000" || params.Get("to") != "1770000000001" {
 				t.Fatalf("unexpected view: %s", view)
 			}
-			if tc.panel == ViewPanelPerf {
+			if tc.panel == ViewPanelPerf || tc.panel == ViewPanelIO {
 				if params.Get("var-id") != "task" {
 					t.Fatalf("missing perf document ID: %s", view)
 				}
 			} else if params.Get("var-task_id") != "task" || params.Get("var-type") != tc.profileType {
 				t.Fatalf("missing profile selection: %s", view)
+			}
+		})
+	}
+}
+
+func TestIOTraceViewRejectsInvalidEventTimes(t *testing.T) {
+	started := timeutil.Timestamp{Time: time.Unix(1_770_000_000, 0)}
+	uploaded := timeutil.Timestamp{Time: started.Add(time.Second)}
+	for _, tc := range []struct {
+		name  string
+		start *timeutil.Timestamp
+		end   timeutil.Timestamp
+	}{
+		{name: "missing start", end: uploaded},
+		{name: "missing upload", start: &started},
+		{name: "inverted", start: &uploaded, end: started},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := &tracingstore.Document{
+				Document: types.Document{
+					TracerName:        types.TracerNameIOTracing,
+					TracerID:          "io",
+					TracerRunType:     types.TracerRunTypeAutotracing,
+					StartedTimestamp:  tc.start,
+					UploadedTimestamp: tc.end,
+				},
+				TracerData: json.RawMessage(`{"profile_status":"ready","io_profile":{"started_timestamp":"2025-01-01T00:00:00Z","duration_ns":1000000000}}`),
+			}
+			for _, base := range []*url.URL{{Path: "/d"}, {Scheme: "https", Host: "grafana.example", Path: "/d"}} {
+				if view, err := BuildTraceViewURL(base, trace); view != "" || !errors.Is(err, ErrInvalidQuery) {
+					t.Fatalf("invalid event timestamps returned view %q, error %v", view, err)
+				}
 			}
 		})
 	}
