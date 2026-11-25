@@ -150,6 +150,8 @@ These cases need local Kubernetes/kubelet access. The reference environment is a
 
 CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. Dload functional checks require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. Other cgroup modes report unsupported behavior and a skip reason.
 
+The dload case also requires Python 3 and starts an isolated apiserver. Grafana checks validate link configuration, without testing browser rendering.
+
 ### Apiserver
 
 ```bash
