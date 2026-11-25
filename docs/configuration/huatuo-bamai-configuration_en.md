@@ -515,6 +515,8 @@ All three host conditions share the CPUSys capture cooldown.
 
 This tracer requires the cgroup v1 load statistics interface and is skipped on cgroup v2.
 
+Each capture also produces a separate `dload:tasks:count:tasks:count` profile using the profiler storage and visualization path. Flame graphs require Elasticsearch storage. Publication failures retain the text event and report `profile_status` and `profile_error`. No additional sampling configuration is required.
+
 ```toml
 # dload
 #

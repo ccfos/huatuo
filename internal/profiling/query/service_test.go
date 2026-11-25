@@ -1362,6 +1362,150 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 	}
 }
 
+func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
+	const profileType = profiling.ProfileTypeDloadSample
+	const selector = `{scope="container",container_id="container-1",id="job-1"`
+	for _, tc := range []struct {
+		name      string
+		filter    string
+		legacy    bool
+		wantRoots map[string]int64
+	}{
+		{
+			name:      "both scopes",
+			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
+		},
+		{
+			name:      "container",
+			filter:    `,dload_scope="container"`,
+			wantRoots: map[string]int64{"redis-cache-0": 3},
+		},
+		{
+			name:      "host within container profile",
+			filter:    `,dload_scope="host"`,
+			wantRoots: map[string]int64{"host": 5},
+		},
+		{
+			name:      "both scopes by regexp",
+			filter:    `,dload_scope=~"container|host"`,
+			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
+		},
+		{
+			name:   "unknown scope",
+			filter: `,dload_scope="other"`,
+		},
+		{
+			name:      "historical profile without labels",
+			legacy:    true,
+			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
+		},
+		{
+			name:   "historical profile cannot match scope filter",
+			filter: `,dload_scope="host"`,
+			legacy: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
+				ProfileType: profileType,
+				Aggregated: types.AggregatedProfile{
+					TimeNanos: 1,
+					Frames:    []types.ProfileFrame{{Name: "redis-cache-0"}, {Name: "host"}, {Name: "work"}},
+					Stacks:    [][]uint32{{0}, {1}, {2}},
+					LabelSets: [][]types.ProfileLabel{
+						{types.ProfileStringLabel(types.ProfileLabelDloadScope, "container")},
+						{types.ProfileStringLabel(types.ProfileLabelDloadScope, "host")},
+					},
+					Samples: []types.AggregatedSample{
+						{
+							UserStack:   1,
+							KernelStack: 3,
+							LabelSet:    1,
+							Value:       3,
+						},
+						{
+							UserStack:   2,
+							KernelStack: 3,
+							LabelSet:    2,
+							Value:       5,
+						},
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.legacy {
+				for _, sample := range profile.Sample {
+					sample.Label = nil
+				}
+			}
+			document, err := json.Marshal(map[string]any{
+				"hostname":           "node-1",
+				"region":             "test",
+				"tracer_id":          "job-1",
+				"container_id":       "container-1",
+				"uploaded_timestamp": "2026-10-08T00:00:00Z",
+				"started_timestamp":  "2026-10-08T00:00:00Z",
+				"tracer_type":        "profiling",
+				"profile_data": profilingstore.ProfileData{
+					ProfileType: profileType,
+					Profile:     profile,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, document))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: selector + tc.filter + `}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			graph := response.Flamegraph
+			roots := make(map[string]int64)
+			if len(graph.Levels) > 1 {
+				values := graph.Levels[1].Values
+				for i := 0; i < len(values); i += 4 {
+					roots[graph.Names[values[i+3]]] += values[i+1]
+				}
+			}
+			if len(roots) != len(tc.wantRoots) {
+				t.Fatalf("roots=%v, want %v", roots, tc.wantRoots)
+			}
+			var total int64
+			for root, weight := range tc.wantRoots {
+				if roots[root] != weight {
+					t.Errorf("root %q weight=%d, want %d", root, roots[root], weight)
+				}
+				total += weight
+			}
+			if graph.Total != total {
+				t.Errorf("total=%d, want %d", graph.Total, total)
+			}
+			if tc.filter == "" && !tc.legacy {
+				matchers := []string{selector + `,__profile_type__="` + profileType + `"}`}
+				names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: matchers})
+				if err != nil || !slices.Contains(names.GetNames(), types.ProfileLabelDloadScope) {
+					t.Fatalf("scope label discovery: names=%v error=%v", names, err)
+				}
+				values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+					Name:     types.ProfileLabelDloadScope,
+					Matchers: matchers,
+				})
+				if err != nil || !slices.Equal(values.GetNames(), []string{"container", "host"}) {
+					t.Fatalf("scope value discovery: values=%v error=%v", values, err)
+				}
+			}
+		})
+	}
+}
+
 func labelQueryDocument(t testing.TB, profileType string, observed int64) json.RawMessage {
 	t.Helper()
 	profile := &googlev1.Profile{
@@ -2165,6 +2309,20 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	}
 	if !javaEntry {
 		t.Fatal("allocation labels omitted the Java producer entry label")
+	}
+	dloadLabels, err := QueryLabels(profiling.ProfileTypeDloadSample, observation.ScopeTypeContainer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dloadScope := false
+	for i := range dloadLabels {
+		label := &dloadLabels[i]
+		if label.Name == types.ProfileLabelDloadScope {
+			dloadScope = label.Level == LabelQueryLevelSample && slices.Equal(label.Operators, []string{"eq", "regex"})
+		}
+	}
+	if !dloadScope {
+		t.Fatal("dload sample scope missing from query declarations")
 	}
 	declarations[0].Operators[0] = "modified"
 	again, err := QueryLabels("process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", observation.ScopeTypeHost)
