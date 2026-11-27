@@ -120,6 +120,17 @@ sudo ./_output/bin/irqtracing \
 
 IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`、`tracer_type=profiling`，可通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询。历史 tracing 文档继续通过原 tracing 查询读取，不改写历史数据。旧 `flamedata`/`nmissed` 传输格式已移除，协议版本 3 要求 CLI 与守护进程同时升级。
 
+### Grafana
+
+在自动追踪仪表盘的 **CPU → irqtracing** 区域，可查看所选 Region、节点和时间范围内的
+采集数量、趋势与明细。这里统计的是已存储的 profiling 窗口，不是中断次数或触发尝试次数；
+通过 API 或命令行上传到同一存储的 IRQ profile 也会显示。
+
+点击明细中的 **profile_id**，打开该任务的宿主机火焰图。链接固定当前记录的 Region、
+节点、任务 ID、profile 类型和上传时刻附近的时间范围，并清除上次使用的样本过滤条件。
+火焰图权重为栈样本数，不表示中断耗时。**dropped_samples** 非零时表示采集存在丢样；
+可在 **_source** 中检查原始记录。
+
 ### 完成条件
 
 只有 profile 已可查询、发布成功且工具收到守护进程的确认，采集任务才成功。仅结束数据传输、采集失败或断连均不发布任务完成标记。确认响应丢失时结果可能已发布，应按任务 ID 查询确认。实现细节见[Profiling 窗口提交](/docs/development/storage_zh.md#profiling-窗口提交)。

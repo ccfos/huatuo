@@ -121,6 +121,20 @@ This path requires Elasticsearch configuration. Tracing local-file storage alone
 
 IRQ results are written to `profile_data` in profiling storage with `tracer_name=irqtracing` and `tracer_type=profiling`. Query them through the profiling API using `irqtracing:irq:count:irq:count`. Historical tracing documents remain accessible through the original tracing queries and are not rewritten. The old `flamedata`/`nmissed` transport format has been removed; protocol version 3 requires the CLI and daemon to be upgraded together.
 
+### Grafana
+
+The **CPU → irqtracing** section of the autotracing dashboard shows the count,
+trend, and details of stored profiles for the selected Region, node, and time
+range. Counts represent profiling windows, not individual interrupts or trigger
+attempts. IRQ profiles uploaded to the same storage through the API or CLI also
+appear here.
+
+Click **profile_id** to open that task's host flame graph. The link selects the
+record's Region, node, task ID, profile type, and a time range around its upload
+timestamp, and clears any previous sample filters. Flame graph weights are stack
+sample counts, not interrupt duration. Nonzero **dropped_samples** indicates
+collection losses; inspect **_source** for the original record.
+
 ### Completion
 
 A task succeeds only after the profile is queryable, publication succeeds, and the tool receives the daemon's acknowledgment. Ending data transmission alone, collection failure, or disconnection does not publish a task completion marker. If the acknowledgment is lost, results may already be published; query by task ID to confirm. See [Profiling Window Commit](/docs/development/storage_en.md#profiling-window-commit) for implementation details.
