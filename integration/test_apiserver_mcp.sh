@@ -20,6 +20,7 @@ set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_storage.sh"
+source "${ROOT_DIR}/integration/lib_apiserver_query.sh"
 source "${ROOT_DIR}/integration/config.sh"
 
 CURL_TIMEOUT=(--connect-timeout 2 --max-time 65)
@@ -41,11 +42,16 @@ readonly APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
 
 mcp_prometheus_container="" mcp_import_container="" mcp_prometheus_volume=""
 mcp_prometheus_address=""
+mcp_fault_backend_pid=""
 mcp_output_limit=1048576
 cleanup() {
 	local status=$?
 	trap - EXIT
 	huatuo_apiserver_stop || status=1
+	if [[ -n ${mcp_fault_backend_pid} ]]; then
+		kill "${mcp_fault_backend_pid}" || status=1
+		wait "${mcp_fault_backend_pid}" || true
+	fi
 	if [[ ${status} -ne 0 ]]; then
 		storage_dump_logs || true
 		if [[ -n ${mcp_prometheus_container} ]]; then docker logs "${mcp_prometheus_container}" >&2 || true; fi
@@ -365,4 +371,103 @@ storage_curl --fail -X POST "${STORAGE_ADDR}/${MCP_INDEX}/_bulk?refresh=true" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/seed-oversized.json"
 jq -e '.errors == false' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-oversized.json" > /dev/null || fatal "MCP oversized fixture writes failed"
 assert_mcp_tool_error query_events "$(jq -c 'del(.page.cursor)' <<< "${mcp_large_request}")" output_limit_exceeded "${MCP_RESPONSE}" || fatal "MCP accepted a payload above the output limit"
+# Exercise tool errors and partial results through the running apiserver.
+# The fixture controls backend failures; Shell owns the public-contract assertions.
+huatuo_apiserver_stop
+printf '%s\n' timeout > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+python3 "${ROOT_DIR}/integration/testdata/test_mcp_query_backend.py" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-port" \
+	> "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend.log" 2>&1 &
+mcp_fault_backend_pid=$!
+wait_until 10 1 test -s "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-port" || fatal "MCP fault backend did not bind a port"
+mcp_prometheus_address="http://127.0.0.1:$(< "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-port")"
+wait_until 10 1 curl -fsS "${CURL_TIMEOUT[@]}" "${mcp_prometheus_address}/ready" > /dev/null || fatal "MCP fault backend did not become ready"
+integration_huatuo_apiserver_start write_config_apiserver_mcp
+mcp_fault_request=$(jq -nc --argjson window "${mcp_window}" '{regions:["test"],names:["mcp_value"],window:$window,mode:"time_series",max_series:1}')
+for mcp_fault_mode in timeout denied failure budget; do
+	printf '%s\n' "${mcp_fault_mode}" > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+	case ${mcp_fault_mode} in
+	timeout) mcp_fault_reason=timeout ;;
+	denied) mcp_fault_reason=backend_access_denied ;;
+	failure) mcp_fault_reason=query_failed ;;
+	budget) mcp_fault_reason=evaluation_limit_exceeded ;;
+	esac
+	assert_mcp_tool_error query_metrics "${mcp_fault_request}" "${mcp_fault_reason}" "${MCP_RESPONSE}" || fatal "MCP backend error classification changed for ${mcp_fault_mode}"
+	jq -e '.result.content[0].text | fromjson | .retryable==false and (.message|length)>0' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tool error omitted its public policy"
+	jq -e 'tostring | (contains("private-backend-diagnostics") or contains("backend.invalid") or contains("private-index")) | not' "${MCP_RESPONSE}" > /dev/null || fatal "MCP exposed backend diagnostics"
+done
+printf '%s\n' partial > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+assert_mcp_tool query_metrics "$(jq -c '.names += ["mcp_fault"]' <<< "${mcp_fault_request}")" "${MCP_RESPONSE}" || fatal "MCP discarded successful results after a backend timeout"
+jq -e '
+ .result.structuredContent |
+ .meta.status=="partial" and (.series|length)==1 and .series[0].metric_id=="mcp_value" and
+ any(.meta.issues[]; .reason=="execution_timed_out" and .metric_id=="mcp_fault" and .path=="/series") and
+ (tostring | contains("private-backend-diagnostics") | not)
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP partial timeout classification or retained data changed"
+
+# Reuse the same service process and query routes against controlled ES failures.
+huatuo_apiserver_stop
+mcp_elasticsearch_address=${mcp_prometheus_address}
+printf '%s\n' es_page > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+integration_huatuo_apiserver_start write_config_apiserver_mcp
+mcp_fault_event_request=$(jq -c '.page={limit:1}|del(.tracer_ids)' <<< "${mcp_event_request}")
+for mcp_fault_mode in es_window es_denied es_failure es_timeout es_timeout_shard; do
+	printf '%s\n' "${mcp_fault_mode}" > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+	case ${mcp_fault_mode} in
+	es_window) mcp_fault_reason=result_window_exceeded ;;
+	es_denied) mcp_fault_reason=backend_access_denied ;;
+	es_failure) mcp_fault_reason=query_failed ;;
+	es_timeout | es_timeout_shard) mcp_fault_reason=timeout ;;
+	esac
+	assert_mcp_tool_error query_events "${mcp_fault_event_request}" "${mcp_fault_reason}" "${MCP_RESPONSE}" || fatal "MCP ES error classification changed for ${mcp_fault_mode}"
+	jq -e 'tostring | (contains("private-backend-diagnostics") or contains("backend.invalid") or contains("private-index")) | not' "${MCP_RESPONSE}" > /dev/null || fatal "MCP exposed ES diagnostics"
+
+	# The same backend failure crosses the Profile service and HTTP error mapping.
+	mcp_profile_status=503
+	mcp_profile_code=service_unavailable
+	if [[ ${mcp_fault_mode} == es_window ]]; then
+		mcp_profile_status=400
+		mcp_profile_code=invalid_request
+	fi
+	assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces \
+		'{"profileTypeID":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","labelSelector":"{scope=\"host\",region=\"test\",hostname=\"node-a\"}","start":1735689600000,"end":1735690080000}' \
+		"${HUATUO_BAMAI_TEST_TMPDIR}/profile-query-error.json" "${mcp_profile_status}"
+	jq -e --arg code "${mcp_profile_code}" '
+ .error.code==$code and (.error.message|length)>0 and
+ (tostring | (contains("private-backend-diagnostics") or contains("backend.invalid") or contains("private-index")) | not)
+ ' "${HUATUO_BAMAI_TEST_TMPDIR}/profile-query-error.json" > /dev/null || fatal "Profile HTTP error contract changed for ${mcp_fault_mode}"
+done
+
+printf '%s\n' es_partial > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+assert_mcp_tool query_events "${mcp_fault_event_request}" "${MCP_RESPONSE}" || fatal "MCP discarded partial ES results"
+jq -e '
+ .result.structuredContent | .meta.status=="partial" and (.documents|length)==1 and
+ .documents[0].tracer_id=="event-a" and (.next_cursor // "")=="" and
+ (.meta.issues|length)==2 and
+ any(.meta.issues[]; .path=="/documents" and .reason=="execution_timed_out" and .impact=="incomplete") and
+ any(.meta.issues[]; .path=="/documents" and .reason=="shard_failed" and .retryable==true) and
+ (tostring | (contains("private-backend-diagnostics") or contains("private-index")) | not)
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP lost simultaneous ES failures or returned an unsafe cursor"
+
+printf '%s\n' es_page > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+assert_mcp_tool query_events "${mcp_fault_event_request}" "${MCP_RESPONSE}" || fatal "MCP normal ES pagination failed"
+jq -e '.result.structuredContent | .meta.status=="ok" and (.documents|length)==1 and .documents[0].tracer_id=="event-a" and (.next_cursor|length)>0' "${MCP_RESPONSE}" > /dev/null || fatal "MCP normal page omitted its continuation cursor"
+mcp_cursor=$(jq -r '.result.structuredContent.next_cursor' "${MCP_RESPONSE}")
+assert_mcp_tool query_events "$(jq -c --arg cursor "${mcp_cursor}" '.page.cursor=$cursor' <<< "${mcp_fault_event_request}")" "${MCP_RESPONSE}" || fatal "MCP normal ES continuation failed"
+jq -e '.result.structuredContent | .meta.status=="ok" and (.documents|length)==1 and .documents[0].tracer_id=="event-b" and (.next_cursor // "")==""' "${MCP_RESPONSE}" > /dev/null || fatal "MCP continuation duplicated or skipped an ES result"
+
+# Each subquery fits; the combined identities must use the same budget error.
+printf '%s\n' merged > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+for mcp_mode in time_series summary; do
+	mcp_merged_request=$(jq -c --arg mode "${mcp_mode}" '.mode=$mode|.names=["mcp_value","mcp_other"]' <<< "${mcp_fault_request}")
+	assert_mcp_tool_error query_metrics "${mcp_merged_request}" evaluation_limit_exceeded "${MCP_RESPONSE}" || fatal "MCP merged ${mcp_mode} budget was misclassified"
+	assert_mcp_tool query_metrics "$(jq -c '.max_series=2' <<< "${mcp_merged_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected a merged result at the series limit"
+	jq -e '.result.structuredContent.definitions|length==2' "${MCP_RESPONSE}" > /dev/null || fatal "MCP series boundary fixture did not return both metrics"
+done
+printf '%s\n' comparison > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+mcp_comparison_request=$(jq -c '.mode="comparison"|.baselines=[{id:"before",windows:[{start:"2024-12-31T23:00:00Z",end:"2024-12-31T23:08:00Z"}]}]' <<< "${mcp_fault_request}")
+assert_mcp_tool_error query_metrics "${mcp_comparison_request}" evaluation_limit_exceeded "${MCP_RESPONSE}" || fatal "MCP cross-window series budget was misclassified"
+assert_mcp_tool query_metrics "$(jq -c '.max_series=2' <<< "${mcp_comparison_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected comparison identities at the series limit"
+jq -e '.result.structuredContent.statistics|map(.labels.cpu)|unique|length==2' "${MCP_RESPONSE}" > /dev/null || fatal "MCP comparison fixture did not exercise distinct window identities"
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" huatuo-apiserver || fatal "apiserver logged an unexpected failure; inspect ${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log"

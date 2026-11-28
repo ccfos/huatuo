@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	mcpstorage "github.com/ccfos/huatuo/internal/agent/mcp/storage"
+	"github.com/ccfos/huatuo/internal/log"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -34,7 +35,8 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-func (s *Queries) SearchObjects(ctx context.Context, input *SearchObjectsRequest) (SearchObjectsResponse, error) {
+func (s *Queries) SearchObjects(ctx context.Context, input *SearchObjectsRequest) (_ SearchObjectsResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return SearchObjectsResponse{}, invalid("request is required")
 	}
@@ -210,6 +212,7 @@ func (s *Queries) findObservedNodes(ctx context.Context, region, hostname string
 			Time:       evaluation,
 			MaxSeries:  DefaultMaxPoints,
 		})
+		err = normalizePrometheusError(ctx, "discover nodes", region, err)
 		if err != nil {
 			return nil, err
 		}
@@ -247,6 +250,7 @@ func (s *Queries) findObservedNodes(ctx context.Context, region, hostname string
 			TracerRunType: runType,
 			Limit:         1001,
 		}, "hostname")
+		err = normalizeStorageError(ctx, "discover nodes", region, err)
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +262,8 @@ func (s *Queries) findObservedNodes(ctx context.Context, region, hostname string
 	return hosts, nil
 }
 
-func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservationsRequest) (SearchObservationsResponse, error) {
+func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservationsRequest) (_ SearchObservationsResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return SearchObservationsResponse{}, invalid("request is required")
 	}
@@ -409,6 +414,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 				return SearchObservationsResponse{}, err
 			}
 			profileTypes, err := store.Values(ctx, profileCatalogFilter(identity, &request.Window), "profile_type")
+			err = normalizeStorageError(ctx, "list profile types", identity.Region, err)
 			if err != nil {
 				return SearchObservationsResponse{}, err
 			}
@@ -427,7 +433,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 				}
 				if definitionErr != nil {
 					issue := newQueryIssue("", QueryReasonDefinitionUnavailable)
-					issue.Cause = definitionErr
+					log.WithError(definitionErr).Warn("profile label definitions unavailable")
 					descriptorIssues["profile/"+profileType] = []QueryIssue{issue}
 				}
 
@@ -487,7 +493,8 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 	return result, nil
 }
 
-func (s *Queries) SearchRelations(ctx context.Context, input *SearchRelationsRequest) (SearchRelationsResponse, error) {
+func (s *Queries) SearchRelations(ctx context.Context, input *SearchRelationsRequest) (_ SearchRelationsResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return SearchRelationsResponse{}, invalid("request is required")
 	}

@@ -55,7 +55,8 @@ func NewProfileQueryService(profileStorage *profilingstore.Store) (*ProfileQuery
 //
 //	request: querierv1.SelectMergeStacktracesRequest
 //	response: querierv1.SelectMergeStacktracesResponse
-func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *querierv1.SelectMergeStacktracesRequest) (*querierv1.SelectMergeStacktracesResponse, error) {
+func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *querierv1.SelectMergeStacktracesRequest) (_ *querierv1.SelectMergeStacktracesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
@@ -384,7 +385,8 @@ func profileString(table []string, index int64) (string, bool) {
 //
 //	request: querierv1.ProfileTypesRequest
 //	response: querierv1.ProfileTypesResponse
-func (s *ProfileQueryService) ProfileTypes(ctx context.Context, req *querierv1.ProfileTypesRequest) (*querierv1.ProfileTypesResponse, error) {
+func (s *ProfileQueryService) ProfileTypes(ctx context.Context, req *querierv1.ProfileTypesRequest) (_ *querierv1.ProfileTypesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	filter := &profilingstore.Filter{
 		StartTime: time.UnixMilli(req.Start),
 		EndTime:   time.UnixMilli(req.End),

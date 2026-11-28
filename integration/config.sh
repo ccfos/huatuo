@@ -715,7 +715,9 @@ CONFIG
 
 # MCP cases supply one Prometheus source and an isolated ES index.
 write_config_apiserver_mcp() {
+	local address=${mcp_elasticsearch_address:-${STORAGE_ADDR}}
 	write_config_apiserver_base
+	write_config_apiserver_elasticsearch "${address}" "elastic" "mcp-fixture" "${MCP_INDEX}"
 	cat << EOF
 
 [Profiling]
@@ -731,7 +733,7 @@ write_config_apiserver_mcp() {
 
 [[MCP.Storage.Elasticsearch]]
     RegionPattern = "test"
-    Address = "${STORAGE_ADDR}"
+    Address = "${address}"
     Index = "${MCP_INDEX}"
     Username = "elastic"
     Password = "mcp-fixture"

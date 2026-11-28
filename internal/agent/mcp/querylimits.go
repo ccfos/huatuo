@@ -100,10 +100,7 @@ func (s *Queries) checkOutput(ctx context.Context, value any) error {
 		return err
 	}
 	if size > s.config.MaxOutputPerQuery {
-		return &QueryError{
-			Reason:  "output_limit_exceeded",
-			Message: "result exceeds MCP.MaxOutputPerQuery; narrow the window or filters, or reduce the page size",
-		}
+		return ErrOutputLimitExceeded
 	}
 	return ctx.Err()
 }

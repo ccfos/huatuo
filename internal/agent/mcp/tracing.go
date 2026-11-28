@@ -61,9 +61,9 @@ func tracingFilters(filters []LabelFilter) ([]driver.Filter, error) {
 		condition, err := tracingstore.BuildFieldFilter(filter.Name, driver.Op(filter.Operator), values)
 		if err != nil {
 			if errors.Is(err, driver.ErrUnsupported) {
-				return nil, unsupported("%v", err)
+				return nil, unsupported("tracing field %q is not queryable", filter.Name)
 			}
-			return nil, invalid("%v", err)
+			return nil, invalid("invalid condition for tracing field %q; check operator and value count", filter.Name)
 		}
 		result = append(result, condition)
 	}
@@ -81,7 +81,8 @@ func normalizedStrings(values []string) ([]string, error) {
 	return slices.Compact(values), nil
 }
 
-func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, toolName string) (QueryTracingResponse, error) {
+func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, toolName string) (_ QueryTracingResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return QueryTracingResponse{}, invalid("request is required")
 	}
@@ -188,10 +189,7 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 				if size+2048 > s.config.MaxOutputPerQuery {
 					response.Documents = response.Documents[:len(response.Documents)-1]
 					if len(response.Documents) == 0 {
-						return &QueryError{
-							Reason:  "output_limit_exceeded",
-							Message: "one tracing payload exceeds the output limit; select another tracer or narrow filters",
-						}
+						return ErrOutputLimitExceeded
 					}
 					hasMore = true
 					return errPageFull
@@ -200,7 +198,8 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 			}
 			return nil
 		})
-		if err != nil && (!errors.Is(err, errPageFull) || errors.Is(err, driver.ErrQueryTimeout) || errors.Is(err, driver.ErrShardFailure)) {
+		err = normalizeStorageError(ctx, toolName, identity.Region, err)
+		if err != nil && !errors.Is(err, errPageFull) {
 			if ctx.Err() != nil {
 				return QueryTracingResponse{}, ctx.Err()
 			}
@@ -212,9 +211,9 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 				issue.RequestPath = fmt.Sprintf("/tracer_types/%d", requestIndex)
 			}
 			issues = append(issues, issue)
-			if errors.Is(err, driver.ErrQueryTimeout) && errors.Is(err, driver.ErrShardFailure) {
+			if errors.Is(err, ErrQueryTimeout) && errors.Is(err, ErrShardFailure) {
 				shardIssue := newQueryIssue("/documents", QueryReasonShardFailed)
-				shardIssue.RequestPath, shardIssue.Retryable, shardIssue.Cause = issue.RequestPath, true, err
+				shardIssue.RequestPath, shardIssue.Retryable = issue.RequestPath, true
 				issues = append(issues, shardIssue)
 			}
 			// An incomplete stream does not establish a safe continuation position.

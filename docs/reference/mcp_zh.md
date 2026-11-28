@@ -111,3 +111,5 @@ curl -sS --max-time 40 http://localhost:12740/v1/mcp \
 集合分页将响应中的 `next_cursor` 传入相同工具和查询的 `page.cursor`。游标有效期为 15 分钟，服务重启后失效；查询期间数据更新可能影响后续页。查询中断时可返回部分结果，但不提供继续游标。收到 `result_window_exceeded` 时，缩小窗口或增加筛选条件后再查。
 
 整次查询失败时不返回成功数据。工具执行错误通过 `result.isError=true` 和 `result.content[0].text` 中的 JSON 错误 `reason / retryable / message` 表达，不返回 `structuredContent`。HTTP 请求超过速率限制时返回 429，可稍后重试；输出超限应缩小范围，支持分页的工具也可减小 `page.limit`。
+
+整次指标查询因序列数、数据点或计算预算超限而失败时，使用 `evaluation_limit_exceeded`；多个指标或窗口合并后超限也使用该原因码。缩小查询范围或增加筛选条件后再查。

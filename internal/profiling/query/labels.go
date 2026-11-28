@@ -310,7 +310,8 @@ func parseLabelSelector(matchers []string, start, end int64) (*Selector, error) 
 }
 
 // LabelNames preserves the empty-request capability list for existing clients.
-func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.LabelNamesRequest) (*typesv1.LabelNamesResponse, error) {
+func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.LabelNamesRequest) (_ *typesv1.LabelNamesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
@@ -352,7 +353,8 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 	return &typesv1.LabelNamesResponse{Names: slices.Compact(names)}, nil
 }
 
-func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.LabelValuesRequest) (*typesv1.LabelValuesResponse, error) {
+func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.LabelValuesRequest) (_ *typesv1.LabelValuesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}

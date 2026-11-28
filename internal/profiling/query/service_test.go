@@ -36,6 +36,7 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -209,7 +210,7 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 		declaredType        string
 		sampleName          string
 		sampleUnit          string
-		wantErr             string
+		wantErr             error
 	}{
 		{name: "periodless CPU", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds"},
 		{name: "periodless off-CPU", profileType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"},
@@ -270,37 +271,37 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 			name:         "wrong document type",
 			profileType:  "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			declaredType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",
-			wantErr:      "does not match query type",
+			wantErr:      ErrBackendUnavailable,
 		},
 		{
 			name:        "wrong sample name",
 			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			sampleName:  "offcpu",
-			wantErr:     "stored profile lacks sample type",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name:        "wrong sample unit",
 			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			sampleUnit:  "milliseconds",
-			wantErr:     "stored profile lacks sample type",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name:         "physical usage wrong document type",
 			profileType:  "memory:physical_usage:bytes:space:bytes",
 			declaredType: "memory:physical_alloc:bytes:space:bytes",
-			wantErr:      "does not match query type",
+			wantErr:      ErrBackendUnavailable,
 		},
 		{
 			name:        "physical usage wrong sample name",
 			profileType: "memory:physical_usage:bytes:space:bytes",
 			sampleName:  "physical_alloc",
-			wantErr:     "stored profile lacks sample type",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name:        "physical usage wrong sample unit",
 			profileType: "memory:physical_usage:bytes:space:bytes",
 			sampleUnit:  "count",
-			wantErr:     "stored profile lacks sample type",
+			wantErr:     ErrBackendUnavailable,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,10 +385,10 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 				LabelSelector: selector,
 				ProfileTypeID: tc.profileType,
 			})
-			if tc.wantErr != "" {
-				matchesError := err != nil && strings.Contains(err.Error(), tc.wantErr)
+			if tc.wantErr != nil {
+				matchesError := errors.Is(err, tc.wantErr)
 				if !matchesError || result != nil {
-					t.Errorf("result=%v, error=%v; want %q without partial flamegraph", result, err, tc.wantErr)
+					t.Errorf("result=%v, error=%v; want %v without partial flamegraph", result, err, tc.wantErr)
 				}
 				if errors.Is(err, ErrInvalidQuery) {
 					t.Errorf("stored data error classified as invalid query: %v", err)
@@ -1897,5 +1898,62 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 	selection.DocumentFilter.ContainerNamespace = "cannot-express"
 	if raw, err := BuildViewURL("https://profiles.example/d", selection); err != nil || raw != "" {
 		t.Fatalf("unrepresentable selection returned a broader link = %q, %v", raw, err)
+	}
+}
+
+func TestProfileQueryErrorContract(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  []error
+	}{
+		{
+			name:  "window",
+			cause: driver.ErrResultWindowExceeded,
+			want:  []error{ErrResultWindowExceeded},
+		},
+		{
+			name:  "timeout and shard",
+			cause: errors.Join(driver.ErrQueryTimeout, driver.ErrShardFailure),
+			want:  []error{ErrQueryTimeout, ErrShardFailure},
+		},
+		{
+			name:  "backend credentials",
+			cause: driver.ErrAccessDenied,
+			want:  []error{ErrBackendAccessDenied},
+		},
+		{
+			name:  "backend invalid query",
+			cause: driver.ErrInvalidQuery,
+			want:  []error{ErrBackendUnavailable},
+		},
+		{
+			name:  "backend unsupported",
+			cause: driver.ErrUnsupported,
+			want:  []error{ErrUnsupported},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := fmt.Errorf("private-index private backend diagnostics: %w", tc.cause)
+			err := normalizeQueryError(t.Context(), cause)
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("query error=%v, want %v", err, want)
+				}
+			}
+			if errors.Is(err, tc.cause) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("backend error escaped: %v", err)
+			}
+		})
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := normalizeQueryError(ctx, fmt.Errorf("private diagnostics: %w", ctx.Err()))
+	if !errors.Is(err, ErrQueryTimeout) || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("query deadline=%v", err)
+	}
+	err = normalizeQueryError(t.Context(), fmt.Errorf("private diagnostics: %w", context.DeadlineExceeded))
+	if !errors.Is(err, ErrQueryTimeout) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("backend deadline misclassified as caller deadline: %v", err)
 	}
 }

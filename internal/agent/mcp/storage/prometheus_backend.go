@@ -17,6 +17,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -30,6 +31,9 @@ import (
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 )
+
+// ErrEvaluationLimitExceeded indicates that a metric query exceeded an explicit budget.
+var ErrEvaluationLimitExceeded = errors.New("metric query evaluation limit exceeded")
 
 type PrometheusBackend struct {
 	regionPattern *regexp.Regexp
@@ -185,7 +189,7 @@ func (b *PrometheusBackend) Query(ctx context.Context, request PrometheusQueryRe
 		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus instant query requires a vector result")
 	}
 	if len(vector) > request.MaxSeries {
-		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", driver.ErrInvalidQuery, request.MaxSeries)
+		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, request.MaxSeries)
 	}
 	return PrometheusQueryResponse{
 		Region:   request.Region,
@@ -200,7 +204,7 @@ func (b *PrometheusBackend) QueryRange(ctx context.Context, request *PrometheusR
 		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus range requires explicit ordered times and positive step, series, and point limits")
 	}
 	if request.End.Sub(request.Start)/request.Step >= time.Duration(request.MaxPoints) {
-		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus evaluation grid exceeds %d points; increase step", driver.ErrInvalidQuery, request.MaxPoints)
+		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus evaluation grid exceeds %d points; increase step", ErrEvaluationLimitExceeded, request.MaxPoints)
 	}
 	expression, err := b.prepareExpression(request.Region, request.Expression)
 	if err != nil {
@@ -221,13 +225,13 @@ func (b *PrometheusBackend) QueryRange(ctx context.Context, request *PrometheusR
 		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus range query requires a matrix result")
 	}
 	if len(matrix) > request.MaxSeries {
-		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", driver.ErrInvalidQuery, request.MaxSeries)
+		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, request.MaxSeries)
 	}
 	points := 0
 	for _, series := range matrix {
 		count := len(series.Values) + len(series.Histograms)
 		if count > request.MaxPoints-points {
-			return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus result exceeds %d points; increase step", driver.ErrInvalidQuery, request.MaxPoints)
+			return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus result exceeds %d points; increase step", ErrEvaluationLimitExceeded, request.MaxPoints)
 		}
 		points += count
 	}

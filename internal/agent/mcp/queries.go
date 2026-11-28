@@ -106,10 +106,7 @@ func (s *Queries) begin(ctx context.Context) (context.Context, func(), error) {
 	if s.isClosed || s.shutdown.Err() != nil {
 		s.mu.Unlock()
 		cancel()
-		return nil, nil, &QueryError{
-			Reason:  QueryReasonCanceled,
-			Message: "query service is shutting down",
-		}
+		return nil, nil, context.Canceled
 	}
 	if err := ctx.Err(); err != nil {
 		s.mu.Unlock()

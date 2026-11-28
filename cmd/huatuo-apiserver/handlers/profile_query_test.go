@@ -17,8 +17,10 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -29,6 +31,7 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	prommodel "github.com/prometheus/common/model"
 
 	"github.com/ccfos/huatuo/internal/agent/mcp"
@@ -39,6 +42,7 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
@@ -350,7 +354,7 @@ func TestMCPRetainsAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Meta.Status != mcp.QueryStatusPartial || result.Meta.Issues[0].Cause == nil {
+	if result.Meta.Status != mcp.QueryStatusPartial || len(result.Meta.Issues) == 0 || result.Meta.Issues[0].Reason != mcp.QueryReasonStatisticsInvalid {
 		t.Fatalf("annotation lost: %+v", result.Meta)
 	}
 	raw, err := json.Marshal(result)
@@ -501,7 +505,7 @@ func TestMCPTimeoutWaitsForBackend(t *testing.T) {
 	}
 	select {
 	case err := <-completed:
-		if !errors.Is(err, context.DeadlineExceeded) {
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, mcp.ErrQueryTimeout) {
 			t.Fatalf("timeout=%v", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -567,7 +571,7 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 					continue
 				}
 				matched++
-				if issue.Path != tc.path || issue.RequestPath != tc.requestPath || issue.Impact != tc.impact || issue.Cause == nil {
+				if issue.Path != tc.path || issue.RequestPath != tc.requestPath || issue.Impact != tc.impact {
 					t.Fatalf("issue=%+v", issue)
 				}
 			}
@@ -667,5 +671,289 @@ func TestMCPMissingStatisticIsPartial(t *testing.T) {
 	issue := result.Meta.Issues[0]
 	if issue.Path != "/statistics/2" || issue.Reason != mcp.QueryReasonStatisticsInvalid || issue.Impact != mcp.QueryIssueImpactIncomplete {
 		t.Fatalf("issue=%+v", issue)
+	}
+}
+
+func TestMCPMetricErrorContract(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		errorType string
+		want      error
+		reason    string
+	}{
+		{
+			name:      "backend timeout",
+			status:    http.StatusUnprocessableEntity,
+			errorType: "timeout",
+			want:      mcp.ErrQueryTimeout,
+			reason:    "timeout",
+		},
+		{
+			name:      "backend failure",
+			status:    http.StatusUnprocessableEntity,
+			errorType: "execution",
+			want:      mcp.ErrQueryFailed,
+			reason:    "query_failed",
+		},
+		{
+			name:      "generated query rejected",
+			status:    http.StatusBadRequest,
+			errorType: "bad_data",
+			want:      mcp.ErrQueryFailed,
+			reason:    "query_failed",
+		},
+		{
+			name:      "backend unauthorized",
+			status:    http.StatusUnauthorized,
+			errorType: "bad_data",
+			want:      mcp.ErrBackendAccessDenied,
+			reason:    "backend_access_denied",
+		},
+		{
+			name:      "backend forbidden",
+			status:    http.StatusForbidden,
+			errorType: "bad_data",
+			want:      mcp.ErrBackendAccessDenied,
+			reason:    "backend_access_denied",
+		},
+		{
+			name:      "backend canceled",
+			status:    http.StatusUnprocessableEntity,
+			errorType: "canceled",
+			want:      mcp.ErrQueryFailed,
+			reason:    "query_failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries, _ := newMCPMetricQueries(t, false, func(w http.ResponseWriter, _ *http.Request) bool {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				if err := json.NewEncoder(w).Encode(map[string]string{
+					"status":    "error",
+					"errorType": tc.errorType,
+					"error":     "private backend address/index diagnostics",
+				}); err != nil {
+					t.Error(err)
+				}
+				return true
+			})
+			_, err := queries.QueryMetrics(t.Context(), metricQueryRequest())
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("QueryMetrics() error = %v, want %v", err, tc.want)
+			}
+			var backendErr *prometheusv1.Error
+			if errors.As(err, &backendErr) || errors.Is(err, driver.ErrAccessDenied) ||
+				errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+				strings.Contains(err.Error(), "private backend") {
+				t.Fatalf("backend diagnostics or cancellation identity escaped: %v", err)
+			}
+			handler := mcp.NewHandler(queries)
+			args, err := json.Marshal(metricQueryRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
+				fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_metrics","arguments":%s}}`, args),
+			))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var envelope struct {
+				Result struct {
+					IsError bool `json:"isError"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if !envelope.Result.IsError || len(envelope.Result.Content) != 1 {
+				t.Fatalf("tool error = %s", response.Body.String())
+			}
+			var failure struct {
+				Reason    string `json:"reason"`
+				Retryable bool   `json:"retryable"`
+			}
+			if err := json.Unmarshal([]byte(envelope.Result.Content[0].Text), &failure); err != nil {
+				t.Fatal(err)
+			}
+			if failure.Reason != tc.reason || failure.Retryable || strings.Contains(response.Body.String(), "private backend") {
+				t.Fatalf("public error = %s", response.Body.String())
+			}
+		})
+	}
+}
+
+func TestMCPMetricEvaluationLimitContract(t *testing.T) {
+	queries, _ := newMCPMetricQueries(t, false, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/query_range" {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"__name__":"test_metric","region":"test","cpu":"0"},"values":[]},{"metric":{"__name__":"test_metric","region":"test","cpu":"1"},"values":[]}]}}`)); err != nil {
+			t.Error(err)
+		}
+		return true
+	})
+	request := metricQueryRequest()
+	request.MaxSeries = 1
+	_, err := queries.QueryMetrics(t.Context(), request)
+	if !errors.Is(err, mcp.ErrEvaluationLimitExceeded) || errors.Is(err, driver.ErrInvalidQuery) || errors.Is(err, mcpstorage.ErrEvaluationLimitExceeded) {
+		t.Fatalf("query limit classification = %v", err)
+	}
+}
+
+func TestMCPStorageErrorContract(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		want      []error
+		partial   bool
+		paginated bool
+	}{
+		{
+			name:   "result window",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"type":"illegal_argument_exception","reason":"Result window is too large; index.max_result_window private backend diagnostics"},"status":400}`,
+			want:   []error{mcp.ErrResultWindowExceeded},
+		},
+		{
+			name:   "access denied",
+			status: http.StatusForbidden,
+			body:   `{"error":{"type":"security_exception","reason":"private backend diagnostics"},"status":403}`,
+			want:   []error{mcp.ErrBackendAccessDenied},
+		},
+		{
+			name:   "invalid backend query",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"type":"parsing_exception","reason":"private backend diagnostics"},"status":400}`,
+			want:   []error{mcp.ErrQueryFailed},
+		},
+		{
+			name:   "timeout and shard failure",
+			status: http.StatusOK,
+			body:   `{"timed_out":true,"_shards":{"failed":1},"hits":{"hits":[]}}`,
+			want:   []error{mcp.ErrQueryTimeout, mcp.ErrShardFailure},
+		},
+		{
+			name:    "partial timeout and shard failure",
+			status:  http.StatusOK,
+			partial: true,
+		},
+		{
+			name:      "normal pagination",
+			status:    http.StatusOK,
+			paginated: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				body := tc.body
+				switch {
+				case r.URL.Path == "/":
+					body = `{"version":{"number":"8.15.5"}}`
+				case r.Method == http.MethodDelete:
+					body = `{"succeeded":true,"num_freed":1}`
+				default:
+					w.WriteHeader(tc.status)
+					if tc.partial || tc.paginated {
+						source := map[string]any{
+							"region": "test", "hostname": "node-a", "tracer_id": "event-a",
+							"tracer_type": "event", "tracer_name": "blk_device_health",
+							"observed_timestamp": "2026-11-01T00:01:00Z",
+							"uploaded_timestamp": "2026-11-01T00:01:00Z",
+							"tracer_data":        map[string]any{"type": "block_error"},
+						}
+						failed := 0
+						if tc.partial {
+							failed = 1
+						}
+						payload := map[string]any{
+							"timed_out": tc.partial,
+							"_shards":   map[string]any{"failed": failed},
+							"hits": map[string]any{"hits": []any{
+								map[string]any{"_id": "a", "_source": source},
+								map[string]any{"_id": "b", "_source": source},
+							}},
+						}
+						if err := json.NewEncoder(w).Encode(payload); err != nil {
+							t.Error(err)
+						}
+						return
+					}
+				}
+				if _, err := w.Write([]byte(body)); err != nil {
+					t.Error(err)
+				}
+			}))
+			t.Cleanup(backend.Close)
+			config := mcp.DefaultConfig()
+			config.Storage.Elasticsearch = []mcpstorage.ElasticsearchConfig{{
+				RegionPattern: "test",
+				Address:       backend.URL,
+				Index:         "private-index",
+				Username:      "test",
+				Password:      "test",
+			}}
+			queries, err := mcp.NewQueries(t.Context(), &config, backend.Client(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := queries.Close(context.WithoutCancel(t.Context())); err != nil {
+					t.Error(err)
+				}
+			})
+			response, err := queries.QueryEvents(t.Context(), &mcp.QueryTracingRequest{
+				Object: mcp.ObjectRef{
+					Kind: mcp.ObjectKindNode,
+					ID:   base64.RawURLEncoding.EncodeToString([]byte(`{"region":"test","hostname":"node-a"}`)),
+				},
+				Window: metricQueryRequest().Window,
+				Page:   mcp.PageRequest{Limit: 1},
+			})
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("QueryEvents() = %v, want %v", err, want)
+				}
+			}
+			if err != nil {
+				for _, backendErr := range []error{driver.ErrQueryTimeout, driver.ErrShardFailure, driver.ErrResultWindowExceeded, driver.ErrAccessDenied} {
+					if errors.Is(err, backendErr) {
+						t.Fatalf("backend identity escaped: %v", err)
+					}
+				}
+				if strings.Contains(err.Error(), "private") {
+					t.Fatalf("backend text escaped: %v", err)
+				}
+			}
+			if tc.partial {
+				if err != nil || len(response.Documents) != 1 || response.Meta.Status != mcp.QueryStatusPartial || response.NextCursor != "" || len(response.Meta.Issues) != 2 {
+					t.Fatalf("partial response=%+v error=%v", response, err)
+				}
+				if response.Meta.Issues[0].Reason != mcp.QueryReasonExecutionTimedOut || response.Meta.Issues[1].Reason != mcp.QueryReasonShardFailed || !response.Meta.Issues[1].Retryable {
+					t.Fatalf("partial reasons=%+v", response.Meta.Issues)
+				}
+			}
+			if tc.paginated && (err != nil || len(response.Documents) != 1 || response.NextCursor == "" || response.Meta.Status != mcp.QueryStatusOK) {
+				t.Fatalf("normal page=%+v error=%v", response, err)
+			}
+		})
+	}
+}
+
+func TestMCPOutputLimitMessageUsesPublicReason(t *testing.T) {
+	if string(mcp.QueryReasonOutputLimitExceeded) != "output_limit_exceeded" {
+		t.Fatalf("output limit reason changed: %q", mcp.QueryReasonOutputLimitExceeded)
+	}
+	message := mcp.QueryReasonOutputLimitExceeded.Message()
+	if !strings.Contains(message, "MCP.MaxOutputPerQuery") || !strings.Contains(message, "narrow") || message == string(mcp.QueryReasonOutputLimitExceeded) {
+		t.Fatalf("output limit message is not actionable: %q", message)
 	}
 }

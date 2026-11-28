@@ -290,6 +290,13 @@ Success returns `200 OK` with the current task snapshot. Terminal tasks return `
 
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
+
+Error responses use JSON. Invalid parameters or an exceeded pagination result window return
+`400/invalid_request`; `SelectMergeStacktraces` returns `404/not_found` when no profiles match.
+Backend timeouts, shard failures, denied access, unsupported queries, and retrieval or processing
+failures return `503/service_unavailable` without raw backend diagnostics. For persistent failures,
+check the server logs and storage configuration.
+
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.
 Container queries require `container_id` or one task `id`. Host queries cannot include container filters.

@@ -60,7 +60,8 @@ type StackResult struct {
 
 // SelectStacks uses the same bounded reader and sample validation as flamegraphs.
 // It retains complete stacks before any presentation truncation or comparison.
-func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Selector) (StackResult, error) {
+func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Selector) (_ StackResult, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	if selector == nil || selector.DocumentFilter.Window == nil || selector.DocumentFilter.ProfileType == "" {
 		return StackResult{}, fmt.Errorf("%w: stack query requires a type and observation window", ErrInvalidQuery)
 	}

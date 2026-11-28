@@ -111,3 +111,5 @@ Unavailable metric definitions retain an unknown type and `definition_unavailabl
 For collection pagination, pass the returned `next_cursor` as `page.cursor` to the same tool with the same query. Cursors expire after 15 minutes and on service restart. Data updates during a query can affect subsequent pages. Interrupted queries may return partial results without a continuation cursor. On `result_window_exceeded`, narrow the window or add filters before retrying.
 
 A wholly failed query returns no successful data. Tool execution errors set `result.isError=true`; `result.content[0].text` contains a JSON error with `reason / retryable / message`, and `structuredContent` is omitted. HTTP requests exceeding the rate limit return 429; retry later. For output limits, narrow the scope or reduce `page.limit` when the tool supports pagination.
+
+A metric query that fails entirely because a series, point, or evaluation budget was exceeded uses `evaluation_limit_exceeded`, including limits exceeded after combining metrics or windows. Narrow the query or add filters before retrying.

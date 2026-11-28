@@ -17,61 +17,33 @@ package mcp
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
-
-	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
-
-	"github.com/ccfos/huatuo/internal/storage/driver"
 )
-
-// QueryError is an actionable public failure; backend diagnostics remain in Cause.
-type QueryError struct {
-	Reason    QueryReason `json:"reason"`
-	Retryable bool        `json:"retryable"`
-	Message   string      `json:"message"`
-	Cause     error       `json:"-"`
-}
-
-func (e *QueryError) Error() string { return string(e.Reason) + ": " + e.Message }
-func (e *QueryError) Unwrap() error { return e.Cause }
-func invalid(format string, args ...any) error {
-	return &QueryError{
-		Reason:  "invalid_argument",
-		Message: fmt.Sprintf(format, args...),
-	}
-}
-
-func unsupported(format string, args ...any) error {
-	return &QueryError{
-		Reason:  "unsupported",
-		Message: fmt.Sprintf(format, args...),
-	}
-}
 
 func classifyQueryError(err error) (QueryReason, bool) {
 	switch {
-	case errors.Is(err, driver.ErrUnsupported):
-		return "unsupported", false
-	case errors.Is(err, driver.ErrResultWindowExceeded):
-		return QueryReasonResultWindowExceeded, false
 	case errors.Is(err, context.Canceled):
 		return QueryReasonCanceled, false
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, driver.ErrQueryTimeout):
+	case errors.Is(err, ErrInvalidArgument):
+		return QueryReasonInvalidArgument, false
+	case errors.Is(err, ErrUnsupported):
+		return QueryReasonUnsupported, false
+	case errors.Is(err, ErrOutputLimitExceeded):
+		return QueryReasonOutputLimitExceeded, false
+	case errors.Is(err, ErrQueryTimeout):
 		return QueryReasonTimeout, false
-	case errors.Is(err, driver.ErrShardFailure):
+	case errors.Is(err, ErrResultWindowExceeded):
+		return QueryReasonResultWindowExceeded, false
+	case errors.Is(err, ErrShardFailure):
 		return QueryReasonShardFailure, true
-	case errors.Is(err, driver.ErrInvalidQuery):
+	case errors.Is(err, ErrEvaluationLimitExceeded):
 		return QueryReasonEvaluationLimitExceeded, false
-	case errors.Is(err, driver.ErrAccessDenied):
+	case errors.Is(err, ErrBackendAccessDenied):
 		return QueryReasonBackendAccessDenied, false
+	default:
+		return QueryReasonQueryFailed, false
 	}
-	var queryErr *QueryError
-	if errors.As(err, &queryErr) {
-		return queryErr.Reason, queryErr.Retryable
-	}
-	return QueryReasonQueryFailed, false
 }
 
 type queryReasonDefinition struct {
@@ -100,6 +72,8 @@ func (r QueryReason) Message() string {
 		return definition.Help
 	}
 	switch r {
+	case QueryReasonOutputLimitExceeded:
+		return "result exceeds MCP.MaxOutputPerQuery; narrow the window or filters, or reduce the page size"
 	case QueryReasonComparisonDataMissing:
 		return "comparison data is missing"
 	case QueryReasonComparisonAmbiguous:
@@ -139,17 +113,13 @@ func queryIssueForError(path string, err error) QueryIssue {
 	case QueryReasonEvaluationLimitExceeded:
 		reason = QueryReasonBudgetExceeded
 	case QueryReasonResultWindowExceeded:
-	case "unsupported":
+	case QueryReasonUnsupported:
 		reason = QueryReasonSampleTypeUnsupported
 	default:
 		reason = QueryReasonExecutionFailed
 	}
-	var prometheusErr *prometheusv1.Error
-	if errors.As(err, &prometheusErr) && prometheusErr.Type == prometheusv1.ErrTimeout {
-		reason = QueryReasonExecutionTimedOut
-	}
 	issue := newQueryIssue(path, reason)
-	issue.Retryable, issue.Cause = retryable, err
+	issue.Retryable = retryable
 	return issue
 }
 
@@ -180,14 +150,10 @@ func responseMeta(issues []QueryIssue) ResponseMeta {
 	seen := map[QueryIssue]bool{}
 	for i := range issues {
 		issue := &issues[i]
-		// Backend diagnostics may hold non-comparable values; only public fields
-		// define duplicate issues, and the first diagnostic remains available.
-		key := *issue
-		key.Cause = nil
-		if seen[key] {
+		if seen[*issue] {
 			continue
 		}
-		seen[key] = true
+		seen[*issue] = true
 		result.Issues = append(result.Issues, *issue)
 		if issue.Impact == QueryIssueImpactIncomplete {
 			result.Status = QueryStatusPartial

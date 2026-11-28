@@ -311,6 +311,12 @@ curl -sS \
 
 Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyroscope 兼容接口。
 请求与成功响应使用二进制 `application/proto`，需管理员权限；`id` 仅作过滤，不执行任务所有者授权。
+
+错误响应使用 JSON。参数错误或分页结果窗口超限返回 `400/invalid_request`；
+`SelectMergeStacktraces` 没有匹配的 Profile 时返回 `404/not_found`。
+后端查询超时、分片失败、访问被拒绝、不支持该查询或读取处理失败，返回
+`503/service_unavailable`，不返回后端原始诊断。持续失败时检查服务日志和存储配置。
+
 `SelectMergeStacktraces` 的标签选择器必须指定 `scope="host"` 或 `scope="container"`。
 `region` 是 Agent 配置的区域，`hostname` 仅表示采集节点，不隐含宿主机范围。
 容器查询使用 `container_id` 或单个任务 `id` 定位目标；宿主机查询不能携带容器条件。

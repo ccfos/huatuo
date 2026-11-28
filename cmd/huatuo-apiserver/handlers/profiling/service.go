@@ -26,7 +26,9 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
+	"github.com/ccfos/huatuo/internal/log"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
@@ -47,6 +49,8 @@ var (
 	ErrResultNotFound = errors.New("profiling result is not found")
 	// ErrResultUnavailable indicates that the Job cannot provide a complete result.
 	ErrResultUnavailable = errors.New("profiling result is unavailable")
+	// ErrResultWindowExceeded requires a narrower result page or selection.
+	ErrResultWindowExceeded = errors.New("profiling result window exceeded")
 	// ErrResultStoreUnavailable indicates that result storage could not serve a query.
 	ErrResultStoreUnavailable = errors.New("profiling result store is unavailable")
 )
@@ -232,12 +236,7 @@ func (s *Service) RawProfiles(
 
 	documents, err := s.profileStore.ListByTracerID(ctx, requestID, limit+1, offset)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"%w: query profiles for request %q: %w",
-			ErrResultStoreUnavailable,
-			requestID,
-			err,
-		)
+		return nil, normalizeResultStoreError(ctx, requestID, err)
 	}
 	hasMore := len(documents) > limit
 	if hasMore {
@@ -305,11 +304,11 @@ func (s *Service) ResultURL(
 	}
 	regions, err := s.profileStore.Values(ctx, filter, "region")
 	if err != nil {
-		return nil, fmt.Errorf("%w: query result regions: %w", ErrResultStoreUnavailable, err)
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
 	}
 	profileTypes, err := s.profileStore.Values(ctx, filter, "profile_type")
 	if err != nil {
-		return nil, fmt.Errorf("%w: query result profile types: %w", ErrResultStoreUnavailable, err)
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
 	}
 	if len(regions) == 0 || len(profileTypes) == 0 {
 		return nil, nil
@@ -321,14 +320,23 @@ func (s *Service) ResultURL(
 func (s *Service) isPublished(ctx context.Context, requestID string) (bool, error) {
 	published, err := s.profileStore.IsCommitted(ctx, requestID)
 	if err != nil {
-		return false, fmt.Errorf(
-			"%w: query publication for request %q: %w",
-			ErrResultStoreUnavailable,
-			requestID,
-			err,
-		)
+		return false, normalizeResultStoreError(ctx, requestID, err)
 	}
 	return published, nil
+}
+
+func normalizeResultStoreError(ctx context.Context, requestID string, err error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	log.WithError(err).WithField("request_id", requestID).Warn("profiling result query failed")
+
+	if errors.Is(err, driver.ErrResultWindowExceeded) {
+		return ErrResultWindowExceeded
+	}
+
+	return ErrResultStoreUnavailable
 }
 
 func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType string) *string {

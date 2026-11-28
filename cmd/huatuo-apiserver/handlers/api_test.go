@@ -17,6 +17,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
+	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -110,6 +112,7 @@ func TestServerAPIErrorMapsStableResultErrors(t *testing.T) {
 		err      error
 		wantCode apiv1.ErrorCode
 	}{
+		{err: profilinghandler.ErrResultWindowExceeded, wantCode: apiv1.ErrorCodeInvalidRequest},
 		{err: profilinghandler.ErrResultNotReady, wantCode: serverapi.ErrorCodeResultNotReady},
 		{err: profilinghandler.ErrResultNotFound, wantCode: serverapi.ErrorCodeResultNotFound},
 		{err: profilinghandler.ErrResultUnavailable, wantCode: serverapi.ErrorCodeResultUnavailable},
@@ -189,6 +192,58 @@ func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
 			result, _, err = rawProfile(source)
 			if err != nil || result.DroppedSamples != nil {
 				t.Fatalf("absent diagnostics = %v, error %v", result.DroppedSamples, err)
+			}
+		})
+	}
+}
+
+func TestProfileQueryErrorMapsServiceContract(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code apiv1.ErrorCode
+	}{
+		{
+			name: "window",
+			err:  profilequery.ErrResultWindowExceeded,
+			code: apiv1.ErrorCodeInvalidRequest,
+		},
+		{
+			name: "invalid parameters",
+			err:  profilequery.ErrInvalidQuery,
+			code: apiv1.ErrorCodeInvalidRequest,
+		},
+		{
+			name: "absence",
+			err:  profilequery.ErrProfilesAbsent,
+			code: apiv1.ErrorCodeNotFound,
+		},
+		{
+			name: "timeout",
+			err:  profilequery.ErrQueryTimeout,
+			code: apiv1.ErrorCodeServiceUnavailable,
+		},
+		{
+			name: "shard",
+			err:  profilequery.ErrShardFailure,
+			code: apiv1.ErrorCodeServiceUnavailable,
+		},
+		{
+			name: "backend credentials",
+			err:  profilequery.ErrBackendAccessDenied,
+			code: apiv1.ErrorCodeServiceUnavailable,
+		},
+		{
+			name: "backend unavailable",
+			err:  profilequery.ErrBackendUnavailable,
+			code: apiv1.ErrorCodeServiceUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := profileQueryError(fmt.Errorf("select profiles: %w", tc.err))
+			var apiErr *response.APIError
+			if !errors.As(err, &apiErr) || apiErr.Code != tc.code {
+				t.Fatalf("profileQueryError() = %v, want %s", err, tc.code)
 			}
 		})
 	}

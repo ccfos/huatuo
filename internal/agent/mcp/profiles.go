@@ -49,7 +49,7 @@ func (s *Queries) profileSelection(input *ProfileSelector) (*query.Selector, err
 	}
 	definitions, err := query.QueryLabels(input.ProfileTypeID, observation.ScopeTypeHost)
 	if err != nil {
-		return nil, unsupported("%v", err)
+		return nil, normalizeProfileQueryError(err)
 	}
 	available := make(map[string]*query.QueryLabel, len(definitions))
 	for i := range definitions {
@@ -107,6 +107,7 @@ func (s *Queries) selectProfileStacks(ctx context.Context, input *ProfileSelecto
 		return query.StackResult{}, ProfileSummary{}, err
 	}
 	stacks, err := service.SelectStacks(ctx, selection)
+	err = normalizeProfileQueryError(err)
 	if err != nil {
 		return query.StackResult{}, ProfileSummary{}, err
 	}
@@ -149,7 +150,8 @@ func profileFrame(frame *query.Frame) StackFrame {
 	return result
 }
 
-func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest) (QueryProfilesResponse, error) {
+func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest) (_ QueryProfilesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return QueryProfilesResponse{}, invalid("request is required")
 	}
@@ -212,7 +214,8 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 	return result, nil
 }
 
-func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesRequest) (CompareProfilesResponse, error) {
+func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesRequest) (_ CompareProfilesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return CompareProfilesResponse{}, invalid("request is required")
 	}

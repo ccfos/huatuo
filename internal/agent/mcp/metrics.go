@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	mcpstorage "github.com/ccfos/huatuo/internal/agent/mcp/storage"
+	"github.com/ccfos/huatuo/internal/log"
 )
 
 type metricQueryLimits struct {
@@ -61,7 +62,8 @@ func resolveMetricQueryLimits(request *QueryMetricsRequest) (metricQueryLimits, 
 	}, nil
 }
 
-func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) (QueryMetricsResponse, error) {
+func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) (_ QueryMetricsResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	if input == nil {
 		return QueryMetricsResponse{}, invalid("request is required")
 	}
@@ -216,7 +218,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 		definitions[response.Changes[i].MetricID] = true
 	}
 	if len(identities) > limits.MaxSeries {
-		return QueryMetricsResponse{}, invalid("result exceeds max_series=%d across query windows; narrow names or labels", limits.MaxSeries)
+		return QueryMetricsResponse{}, fmt.Errorf("%w: result exceeds max_series=%d across query windows; narrow names or labels", ErrEvaluationLimitExceeded, limits.MaxSeries)
 	}
 	names := make([]string, 0, len(definitions))
 	for name := range definitions {
@@ -234,12 +236,12 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 		issue := newQueryIssue(fmt.Sprintf("/definitions/%d", index), QueryReasonDefinitionUnavailable)
 		if index < DefaultMaxStatisticQueries {
 			metadata, err := backend.Metadata(ctx, request.Regions[0], name)
+			err = normalizePrometheusError(ctx, "metadata", request.Regions[0], err)
 			if err != nil {
 				if ctx.Err() != nil {
 					return QueryMetricsResponse{}, ctx.Err()
 				}
 				_, issue.Retryable = classifyQueryError(err)
-				issue.Cause = err
 			} else if len(metadata.Definitions) > 0 && len(metadata.Warnings) == 0 && len(metadata.Infos) == 0 {
 				first := metadata.Definitions[0]
 				compatible := true
@@ -302,6 +304,7 @@ func (s *Queries) discoverMetricNames(ctx context.Context, backend *mcpstorage.P
 		Time:       at,
 		MaxSeries:  DefaultMaxStatisticQueries,
 	})
+	err = normalizePrometheusError(ctx, "discover metric names", request.Regions[0], err)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -324,11 +327,12 @@ func prometheusIssues(response *mcpstorage.PrometheusQueryResponse, path string)
 	issue := newQueryIssue(path, QueryReasonStatisticsInvalid)
 	// Annotations can identify omitted or altered values. Retain diagnostics
 	// internally without exposing backend addresses or raw error text.
-	issue.Cause = fmt.Errorf("Prometheus warnings=%q infos=%q", response.Warnings, response.Infos)
+	log.WithField("warnings", response.Warnings).WithField("infos", response.Infos).Warn("metric backend returned query annotations")
 	return []QueryIssue{issue}
 }
 
-func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits, offset int) ([]MetricSeries, []QueryIssue, error) {
+func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits, offset int) (_ []MetricSeries, _ []QueryIssue, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	names := request.Names
 	if len(names) == 0 {
 		names = []string{""}
@@ -356,6 +360,7 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 			MaxSeries:  limits.MaxSeries,
 			MaxPoints:  limits.MaxPoints - points,
 		})
+		err = normalizePrometheusError(ctx, "query metric series", request.Regions[0], err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
@@ -423,12 +428,13 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 		issues = append(issues, newQueryIssue("/series", QueryReasonSampleTimestampUnavailable))
 	}
 	if len(series) > limits.MaxSeries {
-		return nil, nil, invalid("result exceeds max_series=%d; narrow metric names or labels", limits.MaxSeries)
+		return nil, nil, fmt.Errorf("%w: result exceeds max_series=%d; narrow metric names or labels", ErrEvaluationLimitExceeded, limits.MaxSeries)
 	}
 	return series, issues, ctx.Err()
 }
 
-func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, functions []string, path string, limits metricQueryLimits, used, usedPoints *int) ([]metricSeriesStatistics, []QueryIssue, error) {
+func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, functions []string, path string, limits metricQueryLimits, used, usedPoints *int) (_ []metricSeriesStatistics, _ []QueryIssue, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	var statistics []metricSeriesStatistics
 	indexes := map[string]int{}
 	var issues []QueryIssue
@@ -455,6 +461,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 				// Screening cannot discard unchanged series before evaluating amplitude.
 				MaxSeries: limits.MaxPoints - *usedPoints,
 			})
+			err = normalizePrometheusError(ctx, "query metric statistics", request.Regions[0], err)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, nil, ctx.Err()
@@ -487,7 +494,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 				index, found := indexes[key]
 				if !found {
 					if len(statistics) >= limits.MaxPoints {
-						return nil, nil, invalid("statistic identities exceed evaluation budget")
+						return nil, nil, fmt.Errorf("%w: statistic identities exceed evaluation budget", ErrEvaluationLimitExceeded)
 					}
 					index = len(statistics)
 					indexes[key] = index

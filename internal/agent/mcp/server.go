@@ -27,7 +27,6 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -109,8 +108,16 @@ func NewHandler(queries *Queries) http.Handler {
 					return nil, marshalErr
 				}
 				if size > queries.config.MaxOutputPerQuery {
+					raw, err := json.Marshal(toolErrorPayload{
+						Reason:  QueryReasonOutputLimitExceeded,
+						Message: QueryReasonOutputLimitExceeded.Message(),
+					})
+					if err != nil {
+						return nil, err
+					}
+
 					bounded := &sdk.CallToolResult{}
-					bounded.SetError(errors.New(`{"reason":"output_limit_exceeded","retryable":false,"message":"tool output exceeds MCP.MaxOutputPerQuery; narrow the query"}`))
+					bounded.SetError(errors.New(string(raw)))
 					return bounded, nil
 				}
 			}
@@ -123,6 +130,12 @@ func NewHandler(queries *Queries) http.Handler {
 		Stateless:    true,
 		JSONResponse: true,
 	})
+}
+
+type toolErrorPayload struct {
+	Reason    QueryReason `json:"reason"`
+	Retryable bool        `json:"retryable"`
+	Message   string      `json:"message"`
 }
 
 func addQueryTool[In, Out any](server *sdk.Server, name, description string, invoke func(context.Context, *In) (Out, error)) {
@@ -150,20 +163,16 @@ func addQueryTool[In, Out any](server *sdk.Server, name, description string, inv
 		output, err := invoke(ctx, &input)
 		if err != nil {
 			reason, retryable := classifyQueryError(err)
-			if reason == QueryReasonQueryFailed || reason == QueryReasonBackendAccessDenied || reason == QueryReasonShardFailure {
-				log.WithError(err).WithField("tool", name).Warn("MCP backend query failed")
-			}
 			message := reason.Message()
-			var public *QueryError
-			if errors.As(err, &public) {
-				message = public.Message
+			if errors.Is(err, ErrInvalidArgument) || errors.Is(err, ErrUnsupported) {
+				message = err.Error()
 			}
 			// Parameter errors can contain caller text; bound that diagnostic too.
 			runes := []rune(message)
 			if len(runes) > 512 {
 				message = string(runes[:512]) + "..."
 			}
-			raw, marshalErr := json.Marshal(QueryError{
+			raw, marshalErr := json.Marshal(toolErrorPayload{
 				Reason:    reason,
 				Retryable: retryable,
 				Message:   message,

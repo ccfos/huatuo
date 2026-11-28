@@ -119,6 +119,9 @@ const (
 	QueryReasonZeroBaseline           QueryReason = "zero_baseline"
 
 	// Tool failures retain their public error codes.
+	QueryReasonInvalidArgument         QueryReason = "invalid_argument"
+	QueryReasonUnsupported             QueryReason = "unsupported"
+	QueryReasonOutputLimitExceeded     QueryReason = "output_limit_exceeded"
 	QueryReasonEvaluationLimitExceeded QueryReason = "evaluation_limit_exceeded"
 	QueryReasonTimeout                 QueryReason = "timeout"
 	QueryReasonCanceled                QueryReason = "cancelled" //nolint:misspell // Public protocol spelling.
@@ -144,7 +147,6 @@ type QueryIssue struct {
 	SeriesID    string           `json:"series_id,omitempty"`
 	Function    string           `json:"function,omitempty"`
 	RequestPath string           `json:"request_path,omitempty"`
-	Cause       error            `json:"-"`
 }
 
 // ValueKind selects the single populated member of Value.
