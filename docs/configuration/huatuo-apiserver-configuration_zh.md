@@ -69,13 +69,13 @@ weight: 5
     # ListenAddress = ":12740"
 
     # Request rate limiting.
-    [APIServer.RateLimit]
+    [APIServer.RequestRateLimit]
         # - RequestsPerSecond
-        # Maximum process-wide request rate per second.
+        # Maximum request rate per user or anonymous source address.
         # Default: 200
         #
         # - Burst
-        # Maximum process-wide request burst.
+        # Maximum request burst per user or anonymous source address.
         # Default: 200
         #
         # RequestsPerSecond = 200
@@ -85,10 +85,12 @@ weight: 5
 | 字段 | 说明 |
 | --- | --- |
 | `ListenAddress` | 字符串，默认 `":12740"`。使用 `host:port` 格式，主机为空表示监听所有网络接口。 |
-| `RateLimit.RequestsPerSecond` | 整数，默认 `200`，单位为请求/秒，必须大于 `0`。限制整个服务进程的请求速率。 |
-| `RateLimit.Burst` | 整数，默认 `200`，必须大于 `0`。令牌桶容量，限制突发请求数量。 |
+| `RequestRateLimit.RequestsPerSecond` | 整数，默认 `200`，单位为请求/秒，必须大于 `0`。按已认证用户限速，匿名请求按来源地址限速。 |
+| `RequestRateLimit.Burst` | 整数，默认 `200`，必须大于 `0`。令牌桶容量，限制突发请求数量。 |
 
-HTTP 超时和请求大小限制使用服务内置值，不提供配置项。
+已有配置中的 `[APIServer.RateLimit]` 需改为 `[APIServer.RequestRateLimit]`。
+
+HTTP 读取超时和请求大小限制使用服务内置值，不提供配置项。MCP 查询超时通过 `MCP.ToolTimeout` 配置。
 
 ### 5. 任务管理
 
@@ -305,6 +307,46 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
 
 | 字段 | 说明 |
 | --- | --- |
-| `DashboardBaseURL` | 字符串，默认空，不生成 Dashboard URL。配置时必须为包含主机的 HTTP/HTTPS 地址；配置文件中的地址仅为示例。 |
+| `DashboardBaseURL` | 字符串，默认空。用于任务结果链接和 MCP `view_url`；配置为包含主机的 HTTP/HTTPS 地址。未配置时省略链接。 |
 
 结果链接仅在任务已结束、结果为已完成或未知，且查询后端确认数据已发布时生成。Profiler 的执行和聚合参数在节点配置中维护。
+
+### 10. MCP 查询
+
+MCP 使用同一服务的 `/v1/mcp` 入口，采用 Streamable HTTP 和现有 Bearer Token 认证。普通用户需要相应路径权限，例如 `Permissions = ["POST /v1/mcp"]`；查询工具不额外要求管理员角色。配置存储后，客户端通过 `tools/list` 获取本部署支持的工具。用法和能力边界见 [MCP 查询接口](/docs/reference/mcp_zh.md)。
+
+以下地址和凭据为配置示例。两类 Storage 列表默认均为空；缺少来源的工具不会注册，不继承全局 `[Elasticsearch]` 写入配置。
+
+```toml
+[MCP]
+    MaxQueryTimeRange = "12h"
+    MaxRegionsPerQuery = 1
+    MaxOutputPerQuery = 1048576
+    ToolTimeout = "30s"
+
+[[MCP.Storage.Prometheus]]
+    RegionPattern = "cn-.*"
+    Address = "http://prometheus:9090"
+
+[[MCP.Storage.Elasticsearch]]
+    RegionPattern = "cn-.*"
+    Address = "http://elasticsearch:9200"
+    Index = "huatuo_bamai"
+    Username = "elastic"
+    Password = "<password>"
+```
+
+| 字段 | 类型、默认值和约束 |
+| --- | --- |
+| `MaxQueryTimeRange` | 带单位的时长字符串，默认 `"12h"`，大于零且不超过 12 小时。目标和每个基线窗口分别检查，不要求窗口等长。 |
+| `MaxRegionsPerQuery` | 整数，默认且只允许 `1`。从请求、对象和标签解析后，只查询一个具体 region。 |
+| `MaxOutputPerQuery` | 整数，默认 `1048576` 字节，至少 `4096`。限制成功响应的 `structuredContent` 或错误响应的 `content` 的 JSON 大小，按 UTF-8 编码并包含 JSON 转义，不计协议外层字段。 |
+| `ToolTimeout` | 带单位的时长字符串，默认 `"30s"`，必须大于零。限制单次查询的总执行时间；客户端可提前取消查询。 |
+| `Storage.Prometheus[].RegionPattern` | 必填 Go 正则，匹配完整 region。 |
+| `Storage.Prometheus[].Address` | 必填 HTTP(S) 地址，包含主机，不允许 URL 凭据、查询参数或 fragment。 |
+| `Storage.Elasticsearch[].RegionPattern` | 必填 Go 正则，匹配完整 region。 |
+| `Storage.Elasticsearch[].Address` | 必填 HTTP(S) 地址，约束同上。 |
+| `Storage.Elasticsearch[].Index` | 必填索引名称。 |
+| `Storage.Elasticsearch[].Username / Password` | 必填后端凭据，不传递给客户端。 |
+
+同类来源按配置顺序选择第一个匹配项；重复模式拒绝启动，其他重叠允许。需要默认来源时，在最后配置 `.*`。未匹配或已选来源失败时不会尝试其他地址。修改来源或限制后重启服务。

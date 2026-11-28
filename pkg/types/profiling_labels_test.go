@@ -148,3 +148,23 @@ func BenchmarkValidateNumericProfileLabels(b *testing.B) {
 		})
 	}
 }
+
+func TestProfileSampleLabelDefinitionsAreOwnedAndUsable(t *testing.T) {
+	definitions := ProfileSampleLabelDefinitions()
+	seen := make(map[string]bool)
+	for _, definition := range definitions {
+		if definition.Name == "" || definition.Help == "" || definition.Kind != ProfileLabelString || seen[definition.Name] {
+			t.Fatalf("invalid or duplicate built-in label: %+v", definition)
+		}
+		seen[definition.Name] = true
+	}
+	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
+		if !seen[name] {
+			t.Fatalf("producer label missing from declarations: %q", name)
+		}
+	}
+	definitions[0].Name = "mutated"
+	if ProfileSampleLabelDefinitions()[0].Name == "mutated" {
+		t.Fatal("caller changed shared declarations")
+	}
+}

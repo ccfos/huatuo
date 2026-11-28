@@ -19,6 +19,9 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 )
 
+// TracerNameDropwatch identifies stored dropwatch observations.
+const TracerNameDropwatch = "dropwatch"
+
 // DropWatchTracing is the canonical JSON schema for a dropwatch event,
 // shared between the dropwatch tool (producer) and huatuo-bamai (consumer).
 //

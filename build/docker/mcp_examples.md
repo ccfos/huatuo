@@ -1,0 +1,343 @@
+# MCP 请求与响应示例
+
+在仓库根目录运行 `make compose-dev-up`，另开终端执行：
+
+```bash
+bash build/docker/run_test_mcp.sh
+```
+
+需要 Bash、curl、jq。脚本使用开发环境的 `http://127.0.0.1:12740/v1/mcp`、Token `huatuo-dev-api-token`、region `pre-test` 和节点 `huatuo-dev-node`，默认查询最近 10 分钟。首次启动后，需等 Prometheus 完成一次采集（间隔 15 秒）。
+
+脚本逐项打印 **请求 JSON、HTTP 状态和完整响应**，并将原始文件保存在打印出的 `/tmp/huatuo-mcp.*` 目录。它覆盖初始化、工具列表、七个查询工具，以及指标的四种模式。只读取已有数据。
+
+开发配置已声明 MCP 的 Prometheus 和 Elasticsearch 来源。如果修改配置前服务已经启动，先重启 apiserver：
+
+```bash
+docker compose --project-directory build/docker \
+  -f build/docker/docker-compose.yml \
+  -f build/docker/docker-compose.dev.yml restart huatuo-apiserver
+```
+
+可指定已有数据的时间范围：
+
+```bash
+MCP_START=2026-11-27T09:00:00Z MCP_END=2026-11-27T09:10:00Z \
+  bash build/docker/run_test_mcp.sh
+```
+
+`MCP_API_URL`、`MCP_API_TOKEN`、`MCP_REGION`、`MCP_HOSTNAME` 也可覆盖默认值。`MCP_METRIC_NAME` 可指定节点上的单时序指标，默认 `huatuo_bamai_cpu_util_total`。时间使用 UTC 整秒格式，窗口为 `[start,end)`。
+
+## HTTP 调用
+
+所有请求发送到同一个入口。例如获取工具列表：
+
+```bash
+curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
+  -H 'Authorization: Bearer huatuo-dev-api-token' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-11-25' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | jq .
+```
+
+工具调用的请求格式：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {"name": "工具名", "arguments": {}}
+}
+```
+
+下面展示 `params` 和 `result.structuredContent` 的**字段示意及响应摘录**。时间、节点引用和数值以实际输出为准；`<node-id>` 替换为 `search_objects` 返回的 ID。成功响应只在 `structuredContent` 返回数据，`result.content` 为 `[]`。工具执行错误设置 `result.isError:true`，错误 JSON 位于 `result.content[0].text`，不返回 `structuredContent`。
+
+## 1. 查找节点：search_objects
+
+请求：
+
+```json
+{
+  "name": "search_objects",
+  "arguments": {
+    "regions": ["pre-test"],
+    "scope": {"hostname": "huatuo-dev-node"},
+    "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+    "page": {"limit": 1}
+  }
+}
+```
+
+响应摘录：
+
+```json
+{
+  "objects": [{
+    "object": {
+      "ref": {"kind": "node", "id": "<node-id>"},
+      "scope": {"region": "pre-test", "hostname": "huatuo-dev-node"}
+    }
+  }]
+}
+```
+
+后续工具复用 `objects[0].object.ref`；脚本会自动提取。
+
+## 2. 查询目录与标签：search_observations
+
+请求：
+
+```json
+{
+  "name": "search_observations",
+  "arguments": {
+    "object": {"kind": "node", "id": "<node-id>"},
+    "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+    "forms": ["event", "autotracing", "profile"],
+    "page": {"limit": 20}
+  }
+}
+```
+
+响应摘录：
+
+```json
+{
+  "observations": [{
+    "id": "huatuo.tracing.event.dropwatch.v1",
+    "form": "event",
+    "query_tool": "query_events",
+    "labels": [{
+      "name": "hostname",
+      "value_kind": "string",
+      "operators": ["eq", "ne", "in", "exists", "not_exists"]
+    }]
+  }]
+}
+```
+
+`forms:["metric"]` 返回指标目录；`ids` 可筛选指定目录项。当前节点的指标名称超过 128 个时，指标目录查询会返回 `evaluation_limit_exceeded`，缩小 `page.limit` 无效；脚本直接使用明确的指标名称。目录中的 `labels` 描述可用查询条件，不枚举候选值。事件目录声明不代表当前已有事件。
+
+## 3. 查询指标：query_metrics
+
+请求：
+
+```json
+{
+  "name": "query_metrics",
+  "arguments": {
+    "regions": ["pre-test"],
+    "names": ["huatuo_bamai_cpu_util_total"],
+    "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+    "filters": [{"name": "hostname", "operator": "eq", "values": [{"kind": "string", "string": "huatuo-dev-node"}]}],
+    "mode": "time_series",
+    "step_seconds": 30,
+    "max_series": 1
+  }
+}
+```
+
+响应摘录：
+
+```json
+{
+  "series": [{
+    "metric_id": "huatuo_bamai_cpu_util_total",
+    "labels": {"region": "pre-test", "hostname": "huatuo-dev-node"},
+    "step_seconds": 30,
+    "points": [
+      {"time": "2026-11-27T09:00:30Z", "value": 12.5},
+      {"time": "2026-11-27T09:01:00Z", "value": 18.2}
+    ]
+  }],
+  "meta": {
+    "status": "ok",
+    "queried_at": "2026-11-28T00:00:00Z",
+    "issues": [{"path": "/series", "reason": "sample_timestamp_unavailable", "impact": "limitation"}]
+  }
+}
+```
+
+| `mode` | 主要结果 |
+| --- | --- |
+| `time_series` | `series[].points`：时序值。`time` 是求值时间。 |
+| `summary` | `statistics[]`：`function`、`value`、单位及窗口。 |
+| `changes` | `changes[]`、`series[]`：窗口内变化描述及相关时序。 |
+| `comparison` | `comparisons[]`：与 `baselines` 指定窗口比较；保留不可比原因。 |
+
+脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。示例设置 `max_series:1`，所选指标匹配多条时序时会报错；查询完整性仍需查看 `meta`。
+
+## 4. 查询事件：query_events
+
+请求：
+
+```json
+{
+  "name": "query_events",
+  "arguments": {
+    "object": {"kind": "node", "id": "<node-id>"},
+    "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+    "tracer_names": ["dropwatch", "tcp_retransmit", "blk_device_health"],
+    "page": {"limit": 2}
+  }
+}
+```
+
+没有已存储事件时：
+
+```json
+{"documents": [], "meta": {"status": "ok"}}
+```
+
+有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及实际事件内容 `tracer_data`。脚本从目录的 `query_arguments.tracer_names` 提取可查询的追踪器；读到未声明的历史载荷会返回 `unsupported`。可通过 `tracer_names:["dropwatch"]` 选择追踪器，通过 `next_cursor` 继续分页。
+
+已有块设备事件的响应摘录示意：
+
+```json
+{
+  "documents": [{
+    "hostname": "huatuo-dev-node",
+    "tracer_name": "blk_device_health",
+    "tracer_type": "event",
+    "timestamp": "2026-11-27T09:02:00Z",
+    "tracer_data": {"type": "block_error", "device": "nvme0n1", "operation": "read", "io_error_status": "IOERR", "sector": 1024}
+  }]
+}
+```
+
+## 5. 查询自动追踪：query_traces
+
+请求：
+
+```json
+{
+  "name": "query_traces",
+  "arguments": {
+    "object": {"kind": "node", "id": "<node-id>"},
+    "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+    "tracer_names": ["iotracing"],
+    "page": {"limit": 2}
+  }
+}
+```
+
+没有已存储记录时：
+
+```json
+{"documents": [], "meta": {"status": "ok"}}
+```
+
+有数据时，`tracer_data` 直接返回已有自动追踪的触发信息、快照及调用栈。窗口内未存储相应记录时返回空结果；MCP 查询不会触发采集。
+
+已有 IO 追踪的响应摘录示意（延迟单位为微秒）：
+
+```json
+{
+  "documents": [{
+    "tracer_name": "iotracing",
+    "tracer_type": "autotracing",
+    "timestamp": "2026-11-27T09:03:00Z",
+    "tracer_data": {
+      "process_file_io_stats": [{"pid": 1234, "comm": "worker", "total_disk_read_bps": 1048576}],
+      "io_schedule_timeout_stacks": [{"pid": 1234, "schedule_latency_us": 250000, "stack": ["io_schedule", "wait_on_page_bit_common"]}]
+    }
+  }]
+}
+```
+
+## 6. 查询 Profile 热点：query_profiles
+
+请求：
+
+```json
+{
+  "name": "query_profiles",
+  "arguments": {
+    "selector": {
+      "object": {"kind": "node", "id": "<node-id>"},
+      "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+      "profile_type_id": "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+    },
+    "top_n": 5,
+    "sort_by": "total"
+  }
+}
+```
+
+有样本时的响应摘录：
+
+```json
+{
+  "profile": {
+    "summary": {"kind": "cpu", "mode": "oncpu", "sample_count": 100, "total_weight": 1000000000, "unit": "nanoseconds"},
+    "hotspots": [{
+      "frame": {"function": "work", "module": "example@build-id", "file": "main.c"},
+      "self_weight": 400000000,
+      "total_weight": 600000000,
+      "self_ratio": 0.4,
+      "total_ratio": 0.6
+    }]
+  }
+}
+```
+
+没有样本时，`sample_count`、`total_weight` 为 `0`，`hotspots` 为 `[]`。需要非空结果时，先通过已有 Profiling 接口采集**宿主机** CPU Profile，再查询包含采集时间的窗口。当前 MCP 不支持容器 Profile 选择。
+
+`selector.filters` 可添加目录声明的样本条件，例如 `{"name":"comm","operator":"eq","values":[{"kind":"string","string":"worker"}]}`。只有匹配样本参与热点计算。`sort_by` 支持 `self/total`。当前页面时间语义与 MCP 不同，`view_url` 省略。
+
+## 7. 比较 Profile：compare_profiles
+
+请求：
+
+```json
+{
+  "name": "compare_profiles",
+  "arguments": {
+    "baseline": {
+      "object": {"kind": "node", "id": "<node-id>"},
+      "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:05:00Z"},
+      "profile_type_id": "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+    },
+    "target": {
+      "object": {"kind": "node", "id": "<node-id>"},
+      "window": {"start": "2026-11-27T09:05:00Z", "end": "2026-11-27T09:10:00Z"},
+      "profile_type_id": "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+    },
+    "method": "both",
+    "normalization": "none",
+    "match_by": "stack",
+    "top_n": 5
+  }
+}
+```
+
+双方均无样本时的响应摘录：
+
+```json
+{
+  "comparable": false,
+  "reason": "invalid profile query: Profile comparison requires samples on both sides",
+  "differences": []
+}
+```
+
+双方有可比较数据时，`comparable:true`，`differences[]` 返回调用栈、两侧权重、`delta` 和 `change_ratio`。比较使用完整输入，再截取前五项。
+
+## 查看与重放实际结果
+
+将脚本打印的目录保存为 `mcp_result_dir`：
+
+```bash
+mcp_result_dir=/tmp/huatuo-mcp.XXXXXX
+jq '.result.structuredContent' "$mcp_result_dir/query_profiles.response.json"
+
+curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
+  -H 'Authorization: Bearer huatuo-dev-api-token' \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-11-25' \
+  --data-binary "@$mcp_result_dir/query_profiles.request.json" | jq .
+```
+
+工具错误检查 `result.isError`，查询问题检查 `result.structuredContent.meta.issues`。`HTTP 200` 不保证工具成功，`partial` 表示至少有一个 `incomplete` 问题，不表示对象异常；仅有 `limitation`、正常分页和按请求返回 Top N 时仍为 `ok`。所有返回均已移除 `sources` 和 `completeness`。完整参数和结果含义见 [MCP 接口说明](../../docs/reference/mcp_zh.md)。

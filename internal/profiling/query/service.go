@@ -71,12 +71,12 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, errors.Join(ErrInvalidQuery, err)
 	}
 
-	selector, err := parseProfileSelector(req.LabelSelector, req.ProfileTypeID)
+	selector, err := ParseSelector(req.LabelSelector, req.ProfileTypeID)
 	if err != nil {
 		return nil, err
 	}
 
-	filter := &selector.documentFilter
+	filter := &selector.DocumentFilter
 	filter.StartTime = time.UnixMilli(req.Start)
 	filter.EndTime = time.UnixMilli(req.End)
 
@@ -104,8 +104,9 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
-	err = s.visitSelectedProfiles(ctx, filter, func(profile *googlev1.Profile) error {
-		if len(selector.sampleMatchers) > 0 {
+	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document) error {
+		profile := document.ProfileData.Profile
+		if len(selector.SampleMatchers) > 0 {
 			// The merger does not distinguish numeric label values. Filter before
 			// merging, using this query's exclusively owned decoded samples.
 			selected := profile.Sample[:0]
@@ -114,7 +115,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 					return err
 				}
 
-				matched, err := matchSampleLabels(profile, sample, selector.sampleMatchers)
+				matched, err := matchSampleLabels(profile, sample, selector.SampleMatchers)
 				if err != nil {
 					return err
 				}
@@ -269,8 +270,9 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 			return fmt.Errorf("%w: conflicting scope matchers", ErrInvalidQuery)
 		}
 		filter.Scope = scope
-	case "id":
+	case "id", "tracer_id":
 		filter.ID = matcher.Value
+		filter.TracerID = matcher.Value
 	case observation.FieldRegion:
 		filter.Region = matcher.Value
 	case observation.FieldHostname:
@@ -287,7 +289,7 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 		filter.ContainerType = matcher.Value
 	case observation.FieldContainerQoS:
 		filter.ContainerQoS = matcher.Value
-	case "__profile_type__":
+	case "__profile_type__", "profile_type":
 		filter.ProfileType = matcher.Value
 	default:
 		return fmt.Errorf("%w: invalid label %q", ErrInvalidQuery, matcher.Name)
@@ -304,7 +306,7 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 func resolveProfileMatchers(filter *profilingstore.Filter, matchers []*labels.Matcher, profileTypeID string) error {
 	matcherSet := newProfileMatcherSet(filter)
 	for _, matcher := range matchers {
-		if matcher.Name == "__profile_type__" {
+		if matcher.Name == "__profile_type__" || matcher.Name == "profile_type" {
 			if matcher.Type != labels.MatchEqual || matcher.Value != profileTypeID {
 				return fmt.Errorf("%w: __profile_type__ must equal ProfileTypeID %q", ErrInvalidQuery, profileTypeID)
 			}

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers"
@@ -27,6 +28,8 @@ import (
 func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, error) {
 	runningServer, err := handlers.Start(&handlers.ServerOptions{
 		Addr:                d.opts.Config.APIServer.ListenAddress,
+		Queries:             d.queries,
+		QueryTimeout:        time.Duration(d.opts.Config.MCP.ToolTimeout),
 		PromReg:             d.metrics,
 		JobManager:          d.jobManager,
 		ProfileStorage:      d.profileStorage,
@@ -37,9 +40,9 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 		AuthUsers:   authUsers(d.opts.Config.Auth.Users),
 		EnablePProf: d.opts.EnablePProf,
 		VersionInfo: &d.opts.VersionInfo,
-		RateLimit: &httpserver.RateLimitConfig{
-			RequestsPerSecond: d.opts.Config.APIServer.RateLimit.RequestsPerSecond,
-			Burst:             d.opts.Config.APIServer.RateLimit.Burst,
+		RequestRateLimit: &httpserver.RequestRateLimitConfig{
+			RequestsPerSecond: d.opts.Config.APIServer.RequestRateLimit.RequestsPerSecond,
+			Burst:             d.opts.Config.APIServer.RequestRateLimit.Burst,
 		},
 	})
 	if err != nil {

@@ -14,6 +14,14 @@
 
 package profiling
 
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/ccfos/huatuo/pkg/types"
+)
+
 const (
 	// ProfileTypeCpuSample is the profile type for CPU sample.
 	ProfileTypeCpuSample        = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
@@ -27,3 +35,59 @@ const (
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
 )
+
+// SampleLabels selects producer-defined labels for a stored profile type.
+func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) {
+	var names []string
+	switch profileTypeID {
+	case ProfileTypeCpuSample:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelJavaEntry, types.ProfileLabelPythonEntry}
+	case ProfileTypeOffCpuSample:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelOffCPUReason}
+	case ProfileTypeVirtualAlloc, ProfileTypePhysicalAlloc, ProfileTypeObjectAlloc, ProfileTypeObjectUsage:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelJavaEntry}
+	case ProfileTypePhysicalUsage:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm}
+	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
+	case ProfileTypeIRQTracingSample:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
+	default:
+		return nil, fmt.Errorf("sample label definitions unavailable for profile type %q", profileTypeID)
+	}
+	var result []types.ProfileLabelDefinition
+	for _, definition := range types.ProfileSampleLabelDefinitions() {
+		if slices.Contains(names, definition.Name) {
+			result = append(result, definition)
+		}
+	}
+	return result, nil
+}
+
+// DescribeType returns only metadata that is unambiguous in the persisted type.
+func DescribeType(id string) (Type, Mode, string, string, error) {
+	parts := strings.Split(id, ":")
+	if len(parts) != 5 || slices.Contains(parts, "") {
+		return TypeUnknown, ModeUnknown, "", "", fmt.Errorf("invalid profile type %q", id)
+	}
+	kind, mode := TypeUnknown, ModeUnknown
+	switch id {
+	case ProfileTypeCpuSample:
+		kind, mode = TypeCPU, ModeOnCPU
+	case ProfileTypeOffCpuSample:
+		kind, mode = TypeCPU, ModeOffCPU
+	case ProfileTypeVirtualAlloc:
+		kind, mode = TypeMemory, ModeVirtualAlloc
+	case ProfileTypePhysicalAlloc:
+		kind, mode = TypeMemory, ModePhysicalAlloc
+	case ProfileTypeObjectAlloc:
+		kind, mode = TypeMemory, ModeObjectAlloc
+	case ProfileTypeObjectUsage:
+		kind, mode = TypeMemory, ModeObjectUsage
+	case ProfileTypePhysicalUsage:
+		kind, mode = TypeMemory, ModePhysicalUsage
+	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
+		kind = TypeLock
+	}
+	return kind, mode, parts[1], parts[2], nil
+}

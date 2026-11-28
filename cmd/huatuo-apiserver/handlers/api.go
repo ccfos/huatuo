@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
@@ -643,6 +644,8 @@ func invokeProfileQuery[Request, Result proto.Message](
 
 func profileQueryError(err error) error {
 	switch {
+	case errors.Is(err, driver.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, profilequery.ErrInvalidQuery):
 		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilequery.ErrProfilesAbsent):
@@ -666,6 +669,8 @@ func requestPrincipal(ctx context.Context) auth.Principal {
 
 func serverAPIError(err error) error {
 	switch {
+	case errors.Is(err, driver.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
 		return response.NewAPIError(serverapi.ErrorCodeJobNotFound, "Job not found")
 	case errors.Is(err, auth.ErrPermissionDenied):

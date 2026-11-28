@@ -96,7 +96,7 @@ func (p *pythonCPUProfiler) Start(_ context.Context) error {
 			return err
 		}
 
-		p.labels[pid] = append(labels, types.ProfileStringLabel("python_entry", entry))
+		p.labels[pid] = append(labels, types.ProfileStringLabel(types.ProfileLabelPythonEntry, entry))
 	}
 
 	p.pids = pids
@@ -186,7 +186,10 @@ func runPySpy(
 	return profilerexec.RunWithMemfd(
 		ctx,
 		pids,
-		&executil.Spec{Path: pyspyBin, StopSignal: syscall.SIGINT},
+		&executil.Spec{
+			Path:       pyspyBin,
+			StopSignal: syscall.SIGINT,
+		},
 		func(pid int, outputPath string) []string {
 			return buildPySpyArgs(
 				pid,

@@ -44,22 +44,6 @@ type ProfileFrame struct {
 	Line int64  `json:"line,omitempty"`
 }
 
-type ProfileLabelKind uint8
-
-const (
-	ProfileLabelUnknown ProfileLabelKind = iota
-	ProfileLabelString
-	ProfileLabelNumber
-)
-
-type ProfileLabel struct {
-	Name        string           `json:"name"`
-	Kind        ProfileLabelKind `json:"kind"`
-	StringValue string           `json:"string_value,omitempty"`
-	NumberValue int64            `json:"number_value,omitempty"`
-	NumberUnit  string           `json:"number_unit,omitempty"`
-}
-
 type AggregatedProfile struct {
 	TimeNanos     int64              `json:"time_nanos"`
 	DurationNanos int64              `json:"duration_nanos"`

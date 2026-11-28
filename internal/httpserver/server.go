@@ -43,7 +43,7 @@ const (
 // Config defines the configuration options for the HTTP server.
 type Config struct {
 	EnablePProf       bool
-	RateLimit         *RateLimitConfig
+	RequestRateLimit  *RequestRateLimitConfig
 	EnableRetry       bool
 	AuthTokens        []string
 	AuthUsers         []UserConfig
@@ -60,8 +60,8 @@ type Config struct {
 	ErrorStatusMapper response.HTTPStatusMapper
 }
 
-// RateLimitConfig enables per-client rate limiting.
-type RateLimitConfig struct {
+// RequestRateLimitConfig enables per-client rate limiting.
+type RequestRateLimitConfig struct {
 	RequestsPerSecond int
 	Burst             int
 }

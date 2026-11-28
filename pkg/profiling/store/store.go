@@ -55,6 +55,7 @@ type Filter struct {
 	ContainerQoS       string
 	TracerID           string
 	StartTime          time.Time
+	Window             *observation.TimeRange
 	EndTime            time.Time
 	ProfileType        string
 	Limit              int
@@ -93,7 +94,10 @@ func NewFromConfig(ctx context.Context, config Config) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, profileStore.Close(context.WithoutCancel(ctx)))
 	}
-	return &Store{store: profileStore, commits: commits}, nil
+	return &Store{
+		store:   profileStore,
+		commits: commits,
+	}, nil
 }
 
 // SaveSync persists a profiling window and waits until subsequent queries can see it.
@@ -131,6 +135,9 @@ func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Docu
 	if s == nil || s.store == nil {
 		return errors.New("profile storage is not initialized")
 	}
+	if err := validateObservationWindow(filter); err != nil {
+		return err
+	}
 	return s.store.Query(ctx, buildSearchQuery(filter), consume)
 }
 
@@ -165,6 +172,9 @@ func (s *Store) Values(
 	if s == nil || s.store == nil {
 		return nil, errors.New("profile storage is not initialized")
 	}
+	if err := validateObservationWindow(filter); err != nil {
+		return nil, err
+	}
 	normalizedField, err := normalizeAggregationField(field)
 	if err != nil {
 		return nil, err
@@ -185,22 +195,45 @@ func buildSearchQuery(filter *Filter) driver.Query {
 		query.Offset = filter.Offset
 	}
 	timestampField := types.DocumentFieldUploadedTimestamp
-	if filter != nil && filter.ProfileType == profiling.ProfileTypePhysicalUsage {
+	if filter != nil && (filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage) {
 		timestampField = types.DocumentFieldStartedTimestamp
 	}
-	query.Sorts = []driver.Sort{{Field: timestampField, Desc: true}}
+	query.Sorts = []driver.Sort{{
+		Field:        timestampField,
+		Desc:         true,
+		UnmappedType: "date",
+	}}
 	return query
 }
 
 func buildAggregationQuery(filter *Filter) driver.Query {
-	query := driver.Query{Filters: make([]driver.Filter, 0, 8)}
+	query := driver.Query{Filters: []driver.Filter{{
+		Field: types.DocumentFieldTracerType + ".keyword",
+		Op:    driver.OpEq,
+		Value: types.TracerRunTypeProfiling,
+	}}}
 	if filter == nil {
 		return query
 	}
 	// Live snapshots are selected by observation time, independent of delivery lag.
 	timestampField := types.DocumentFieldUploadedTimestamp
-	if filter.ProfileType == profiling.ProfileTypePhysicalUsage {
+	if filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage {
 		timestampField = types.DocumentFieldStartedTimestamp
+	}
+	if filter.Window != nil {
+		query.Filters = append(
+			query.Filters,
+			driver.Filter{
+				Field: timestampField,
+				Op:    driver.OpGte,
+				Value: timeutil.FormatUTC(filter.Window.Start),
+			},
+			driver.Filter{
+				Field: timestampField,
+				Op:    driver.OpLt,
+				Value: timeutil.FormatUTC(filter.Window.End),
+			},
+		)
 	}
 	if !filter.StartTime.IsZero() {
 		query.Filters = append(query.Filters, driver.Filter{
@@ -318,4 +351,62 @@ func (s *Store) IsCommitted(ctx context.Context, taskID string) (bool, error) {
 		return false, errors.New("profiling commit store is not initialized")
 	}
 	return s.commits.IsCommitted(ctx, taskID)
+}
+
+func validateObservationWindow(filter *Filter) error {
+	if filter == nil || filter.Window == nil {
+		return nil
+	}
+	if !filter.StartTime.IsZero() || !filter.EndTime.IsZero() {
+		return fmt.Errorf("%w: observation window cannot be combined with legacy start or end time", driver.ErrInvalidQuery)
+	}
+	if filter.Window.Start.IsZero() || filter.Window.End.IsZero() || !filter.Window.Start.Before(filter.Window.End) {
+		return fmt.Errorf("%w: observation window requires nonzero start < end", driver.ErrInvalidQuery)
+	}
+	return nil
+}
+
+// QueryLabels declares the document conditions supported by profiling reads.
+func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error) {
+	metadata, err := observation.MetadataLabels(scope)
+	if err != nil {
+		return nil, err
+	}
+	// The legacy empty LabelNames response exposes this declaration order.
+	result := []observation.LabelDefinition{
+		{
+			Name:      "tracer_id",
+			Help:      "Profiling task ID",
+			ValueKind: "string",
+		},
+		{
+			Name:      "scope",
+			Help:      "Host or container scope",
+			ValueKind: "string",
+		},
+	}
+	result = append(result, metadata...)
+	result = append(result, observation.LabelDefinition{
+		Name:      "profile_type",
+		Help:      "Stored profile type",
+		ValueKind: "string",
+	})
+	for i := range result {
+		result[i].Operators = []string{"eq"}
+	}
+	// Indexed identity is readable by the legacy value API, but not a selector.
+	result = append(
+		result,
+		observation.LabelDefinition{
+			Name:      "tracer_name",
+			Help:      "Producer name",
+			ValueKind: "string",
+		},
+		observation.LabelDefinition{
+			Name:      "tracer_type",
+			Help:      "Observation category",
+			ValueKind: "string",
+		},
+	)
+	return result, nil
 }

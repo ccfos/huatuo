@@ -712,3 +712,33 @@ CONFIG
 		printf ' SlidingWindowLength = %s\n' "${burst_window}"
 	fi
 }
+
+# MCP cases supply one Prometheus source and an isolated ES index.
+write_config_apiserver_mcp() {
+	write_config_apiserver_base
+	cat << EOF
+
+[Profiling]
+    DashboardBaseURL = "https://profiles.example/d"
+
+[MCP]
+    ToolTimeout = "60s"
+    MaxOutputPerQuery = ${mcp_output_limit}
+
+[[MCP.Storage.Prometheus]]
+    RegionPattern = "test"
+    Address = "${mcp_prometheus_address}"
+
+[[MCP.Storage.Elasticsearch]]
+    RegionPattern = "test"
+    Address = "${STORAGE_ADDR}"
+    Index = "${MCP_INDEX}"
+    Username = "elastic"
+    Password = "mcp-fixture"
+
+[[Auth.Users]]
+    ID = "mcp-reader"
+    BearerToken = "${MCP_READER_TOKEN}"
+    Permissions = ["POST /v1/mcp"]
+EOF
+}

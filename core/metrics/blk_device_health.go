@@ -35,7 +35,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const blkDeviceHealthName = "blk_device_health"
+const blkDeviceHealthName = types.TracerNameBlkDeviceHealth
 
 const (
 	blkDeviceHealthCounterBlockError = iota + 1

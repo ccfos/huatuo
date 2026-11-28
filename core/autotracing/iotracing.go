@@ -54,15 +54,15 @@ const (
 var pendingReasons sync.Map
 
 type pendingIOTracingReason struct {
-	reason           *reasonSnapshot
+	reason           *types.IOReason
 	startedTimestamp timeutil.Timestamp
 	received         chan struct{}
 	result           chan error
 }
 
 func init() {
-	tracing.RegisterEventTracing(iotracingToolName, newIOTracing)
-	toolstream.RegisterDefault[types.IOTracingSnapshot](iotracingToolName, handleIotracingEvent)
+	tracing.RegisterEventTracing(types.TracerNameIOTracing, newIOTracing)
+	toolstream.RegisterDefault[types.IOTracingSnapshot](types.TracerNameIOTracing, handleIotracingEvent)
 }
 
 func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.IOTracingSnapshot]) error {
@@ -82,9 +82,9 @@ func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.I
 	reason := pending.reason
 
 	err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       iotracingToolName,
+		TracerName:       types.TracerNameIOTracing,
 		StartedTimestamp: pending.startedTimestamp,
-		TracerData: &ioStatusData{
+		TracerData: &types.IOPayload{
 			Reason:        reason,
 			FailureReason: ev.FailureReason,
 			Processes:     ev.Processes,
@@ -142,26 +142,8 @@ type rawDiskstatsSnapshot struct {
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/iotracing.c -o $BPF_DIR/iotracing.o
 
-type ioStatusData struct {
-	Reason        *reasonSnapshot            `json:"reason_snapshot"`
-	FailureReason string                     `json:"failure_reason,omitempty"`
-	Processes     []types.ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks   []types.IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
-}
-
-type diskStatus struct {
-	ReadBPS    uint64 `json:"read_bps"`
-	ReadIOPS   uint64 `json:"read_iops"`
-	ReadAwait  uint64 `json:"read_await"`
-	WriteBPS   uint64 `json:"write_bps"`
-	WriteIOPS  uint64 `json:"write_iops"`
-	WriteAwait uint64 `json:"write_await"`
-	IOUtil     uint64 `json:"io_util"`
-	QueueSize  uint64 `json:"queue_size"`
-}
-
 // diskMetricStatus preserves fractional values for threshold and Prometheus
-// calculations without changing the persisted diskStatus contract.
+// calculations without changing the persisted types.IODiskStatus contract.
 type diskMetricStatus struct {
 	ReadBPS    float64
 	ReadIOPS   float64
@@ -171,15 +153,6 @@ type diskMetricStatus struct {
 	WriteAwait float64
 	IOUtil     float64
 	QueueSize  float64
-}
-
-type reasonSnapshot struct {
-	Type        string     `json:"type"`
-	Device      string     `json:"device"`
-	MajorNumber uint32     `json:"major_num"`
-	MinorNumber uint32     `json:"minor_num"`
-	IOStatus    diskStatus `json:"iostatus"`
-	Summary     string     `json:"summary"`
 }
 
 type ioThresholds struct {
@@ -415,7 +388,7 @@ func evaluateThresholds(
 	snapshot *diskStatusSnapshot,
 	lastMetrics map[string]diskMetricStatus,
 	thresholds ioThresholds,
-) *reasonSnapshot {
+) *types.IOReason {
 	for name := range lastMetrics {
 		if _, valid := snapshot.devices[name]; !valid {
 			delete(lastMetrics, name)
@@ -443,7 +416,7 @@ func evaluateThresholds(
 		if reasonType != ioReasonNone {
 			device := raw.devices[name]
 			persisted := persistedDiskStatus(status)
-			return &reasonSnapshot{
+			return &types.IOReason{
 				Type:        string(reasonType),
 				Device:      device.DeviceName,
 				MajorNumber: device.MajorNumber,
@@ -460,8 +433,8 @@ func evaluateThresholds(
 	return nil
 }
 
-func persistedDiskStatus(status diskMetricStatus) diskStatus {
-	return diskStatus{
+func persistedDiskStatus(status diskMetricStatus) types.IODiskStatus {
+	return types.IODiskStatus{
 		ReadBPS:    uint64(status.ReadBPS),
 		ReadIOPS:   uint64(status.ReadIOPS),
 		ReadAwait:  uint64(status.ReadAwait),
@@ -473,7 +446,7 @@ func persistedDiskStatus(status diskMetricStatus) diskStatus {
 	}
 }
 
-func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds ioThresholds) (*reasonSnapshot, error) {
+func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds ioThresholds) (*types.IOReason, error) {
 	var previous *rawDiskstatsSnapshot
 	lastMetrics := make(map[string]diskMetricStatus)
 	ticker := time.NewTicker(time.Duration(intervalSeconds) * time.Second)
@@ -777,7 +750,7 @@ func waitForSnapshotSave(
 func iotracingSummary(
 	reasonType thresholdReason,
 	device string,
-	ioStatus diskStatus,
+	ioStatus types.IODiskStatus,
 	thresholds ioThresholds,
 ) string {
 	switch reasonType {

@@ -19,7 +19,7 @@ ARG BUILD_MODE=static
 # Install development environment
 # Disable the elasticsearch and kubelet fetching pods.
 #
-FROM golang:1.24 AS build
+FROM golang:1.25 AS build
 ARG BUILD_PATH="/go/huatuo-bamai"
 ARG RUN_PATH="/home/huatuo-bamai"
 ARG BUILD_MODE
@@ -54,10 +54,9 @@ WORKDIR ${RUN_PATH}
 
 # Release nostatic docker image
 #
-# golang:1.24 based on debian
-# https://hub.docker.com/layers/library/golang/1.24/images/sha256-9138c01eea9effb74a8fe9ae32329d7e37b56c35ea4e1ce5b0fc913de4bb84f3
+# golang:1.25 based on debian
 #
-FROM golang:1.24 AS run-nostatic
+FROM golang:1.25 AS run-nostatic
 ARG RUN_PATH="/home/huatuo-bamai"
 RUN apt-get update && apt-get install -y --no-install-recommends curl libelf1 libnuma1 &&\
     rm -rf /var/lib/apt/lists/*

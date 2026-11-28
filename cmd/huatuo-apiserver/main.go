@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/client"
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/job"
 	"github.com/ccfos/huatuo/internal/log"
@@ -85,6 +86,7 @@ type Daemon struct {
 	profileQueryService *profilequery.ProfileQueryService
 	agentObserver       client.NodeRequestObserver
 	apiServer           *httpserver.Server
+	queries             *mcp.Queries
 	steps               []daemonStep
 }
 
@@ -96,6 +98,10 @@ func NewDaemon(opts *Options) *Daemon {
 			{name: "cgroup", setup: setupCgroup},
 			{name: "profile-query-service", setup: setupProfileQueryService},
 			{name: "metrics", setup: setupMetrics},
+			{
+				name:  "mcp-queries",
+				setup: setupMCPQueries,
+			},
 			{name: "job-managers", setup: setupJobManagers},
 			{name: "handlers", setup: startHandlers},
 		},

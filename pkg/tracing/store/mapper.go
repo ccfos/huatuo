@@ -15,7 +15,9 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -41,12 +43,40 @@ func (mapper) Encode(document *Document) ([]byte, error) {
 }
 
 func (mapper) Decode(record driver.Record) (*Document, error) {
-	var document Document
-	if err := json.Unmarshal(record.Data, &document); err != nil {
+	// Keep raw payload bytes so decoding heterogeneous data cannot round integers.
+	var stored struct {
+		types.Document
+		TracerData json.RawMessage `json:"tracer_data"`
+	}
+	if err := json.Unmarshal(record.Data, &stored); err != nil {
 		return nil, err
 	}
+	document := Document{
+		Document:   stored.Document,
+		TracerData: stored.TracerData,
+	}
+
 	if err := document.validate(); err != nil {
 		return nil, err
+	}
+	var value any
+	switch stored.TracerName {
+	case types.TracerNameDropwatch:
+		value = &types.DropWatchTracing{}
+	case types.TracerNameTCPRetransmit:
+		value = &types.TCPRetransmitTracing{}
+	case types.TracerNameBlkDeviceHealth:
+		value = &types.BlkDeviceHealthEvent{}
+	case types.TracerNameIOTracing:
+		value = &types.IOPayload{}
+	default:
+		return nil, fmt.Errorf("%w: tracing payload %q", driver.ErrUnsupported, stored.TracerName)
+	}
+	if len(stored.TracerData) == 0 || bytes.Equal(bytes.TrimSpace(stored.TracerData), []byte("null")) {
+		return nil, fmt.Errorf("stored %s tracing data is missing", stored.TracerName)
+	}
+	if err := json.Unmarshal(stored.TracerData, value); err != nil {
+		return nil, fmt.Errorf("decode %s tracing data: %w", stored.TracerName, err)
 	}
 	return &document, nil
 }

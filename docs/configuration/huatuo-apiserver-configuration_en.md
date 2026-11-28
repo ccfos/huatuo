@@ -69,13 +69,13 @@ The service does not create its own cgroup by default. The following limits appl
     # ListenAddress = ":12740"
 
     # Request rate limiting.
-    [APIServer.RateLimit]
+    [APIServer.RequestRateLimit]
         # - RequestsPerSecond
-        # Maximum process-wide request rate per second.
+        # Maximum request rate per user or anonymous source address.
         # Default: 200
         #
         # - Burst
-        # Maximum process-wide request burst.
+        # Maximum request burst per user or anonymous source address.
         # Default: 200
         #
         # RequestsPerSecond = 200
@@ -85,10 +85,12 @@ The service does not create its own cgroup by default. The following limits appl
 | Field | Description |
 | --- | --- |
 | `ListenAddress` | String. Default: `":12740"`. Uses `host:port` format. An empty host listens on all network interfaces. |
-| `RateLimit.RequestsPerSecond` | Integer. Default: `200` requests per second. Must be greater than `0`. Limits the request rate across the entire service process. |
-| `RateLimit.Burst` | Integer. Default: `200`. Must be greater than `0`. Token bucket capacity, which limits request bursts. |
+| `RequestRateLimit.RequestsPerSecond` | Integer. Default: `200` requests per second. Must be greater than `0`. Limits requests per authenticated user, or per source address for anonymous requests. |
+| `RequestRateLimit.Burst` | Integer. Default: `200`. Must be greater than `0`. Token bucket capacity, which limits request bursts. |
 
-HTTP timeouts and request size limits use built-in values and are not configurable.
+Rename `[APIServer.RateLimit]` to `[APIServer.RequestRateLimit]` in existing configuration files.
+
+HTTP read timeouts and request size limits use built-in values and are not configurable. Configure the MCP query timeout with `MCP.ToolTimeout`.
 
 ### 5. Job Management
 
@@ -305,6 +307,46 @@ When the backend is disabled, the endpoints remain registered, but raw Profile a
 
 | Field | Description |
 | --- | --- |
-| `DashboardBaseURL` | String. Empty by default, which omits Dashboard URLs. When set, must be an HTTP/HTTPS address with a host. The address in the configuration file is only an example. |
+| `DashboardBaseURL` | String, empty by default. Base URL for task result links and MCP `view_url`; requires an HTTP/HTTPS host. Links are omitted when unconfigured. |
 
 Result links are generated only when a job has ended with a completed or unknown outcome and the query backend confirms that its data has been published. Profiler execution and aggregation settings are maintained in the node configuration.
+
+### 10. MCP Queries
+
+MCP uses `/v1/mcp` on the same server with Streamable HTTP and existing Bearer Token authentication. Non-admin users need path permission, for example `Permissions = ["POST /v1/mcp"]`; tools add no admin requirement. Clients discover the tools supported by this deployment with `tools/list`. See [MCP queries](/docs/reference/mcp_en.md) for usage and capability limits.
+
+The addresses and credentials below are examples. Both Storage lists default to empty. Tools without a configured source are not registered, and do not inherit the global `[Elasticsearch]` write configuration.
+
+```toml
+[MCP]
+    MaxQueryTimeRange = "12h"
+    MaxRegionsPerQuery = 1
+    MaxOutputPerQuery = 1048576
+    ToolTimeout = "30s"
+
+[[MCP.Storage.Prometheus]]
+    RegionPattern = "cn-.*"
+    Address = "http://prometheus:9090"
+
+[[MCP.Storage.Elasticsearch]]
+    RegionPattern = "cn-.*"
+    Address = "http://elasticsearch:9200"
+    Index = "huatuo_bamai"
+    Username = "elastic"
+    Password = "<password>"
+```
+
+| Field | Type, default, and constraints |
+| --- | --- |
+| `MaxQueryTimeRange` | Duration string with units, default `"12h"`. Positive and at most 12 hours. Checked separately for the target and every baseline; durations need not match. |
+| `MaxRegionsPerQuery` | Integer, default and only allowed value `1`. Requests, objects, and labels must resolve to one concrete region. |
+| `MaxOutputPerQuery` | Integer, default `1048576` bytes, minimum `4096`. Limits the JSON size of `structuredContent` on success or `content` on error, encoded in UTF-8 and including JSON escaping. Protocol envelope fields are excluded. |
+| `ToolTimeout` | Positive duration string with units, default `"30s"`. Limits the total execution time of one query; clients can cancel earlier. |
+| `Storage.Prometheus[].RegionPattern` | Required Go regular expression matching the whole region. |
+| `Storage.Prometheus[].Address` | Required HTTP(S) URL with a host, without URL credentials, query parameters, or a fragment. |
+| `Storage.Elasticsearch[].RegionPattern` | Required Go regular expression matching the whole region. |
+| `Storage.Elasticsearch[].Address` | Required HTTP(S) URL with the same constraints. |
+| `Storage.Elasticsearch[].Index` | Required index name. |
+| `Storage.Elasticsearch[].Username / Password` | Required backend credentials, never returned to clients. |
+
+For each storage kind, the first matching configuration wins. Duplicate patterns prevent startup; other overlaps are allowed. Put a `.*` rule last when a default source is needed. Missing routes and source failures do not fall back to another address. Restart after changing sources or limits.

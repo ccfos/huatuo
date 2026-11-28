@@ -63,10 +63,10 @@ func buildMiddlewareChain(cfg *Config) []httpGin.HandlerFunc {
 			wrapHandler(NewAuthMiddleware(authService, publicPaths, adminPaths)),
 		)
 	}
-	if cfg.RateLimit != nil {
-		chain = append(chain, newRateLimitMiddleware(
-			rate.Limit(cfg.RateLimit.RequestsPerSecond),
-			cfg.RateLimit.Burst,
+	if cfg.RequestRateLimit != nil {
+		chain = append(chain, newRequestRateLimitMiddleware(
+			rate.Limit(cfg.RequestRateLimit.RequestsPerSecond),
+			cfg.RequestRateLimit.Burst,
 		))
 	}
 	return chain
@@ -128,8 +128,8 @@ func newHTTPMetricsMiddleware(reg prometheus.Registerer) httpGin.HandlerFunc {
 	}
 }
 
-// a middleware for global rate limiting.
-func newRateLimitMiddleware(r rate.Limit, burst int) httpGin.HandlerFunc {
+// Requests are limited per authenticated user, or source address when anonymous.
+func newRequestRateLimitMiddleware(r rate.Limit, burst int) httpGin.HandlerFunc {
 	type limiterEntry struct {
 		limiter  *rate.Limiter
 		lastSeen time.Time

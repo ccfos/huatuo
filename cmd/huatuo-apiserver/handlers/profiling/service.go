@@ -20,14 +20,13 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
+	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
@@ -341,28 +340,21 @@ func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType s
 	default:
 		return nil
 	}
-
-	query := url.Values{}
-	query.Set("orgId", "1")
-	query.Set("from", strconv.FormatInt(resultJob.CreatedAt.UnixMilli(), 10))
-	query.Set("to", strconv.FormatInt(resultJob.EndedAt.Add(time.Second).UnixMilli(), 10))
-	query.Set("var-region", region)
-	query.Set("var-hostname", resultJob.Hostname)
-	query.Set("var-task_id", resultJob.ID)
-	query.Set("var-type", profileType)
-	switch resultJob.Scope {
-	case observation.ScopeTypeHost:
-		query.Set("var-scope", "NOT _exists_:container_id")
-		query.Set("var-container_id", "$__all")
-	case observation.ScopeTypeContainer:
-		query.Set("var-scope", "_exists_:container_id")
-		query.Set("var-container_id", resultJob.ContainerID)
-	default:
+	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
+		Region:      region,
+		Hostname:    resultJob.Hostname,
+		ID:          resultJob.ID,
+		Scope:       resultJob.Scope,
+		ContainerID: resultJob.ContainerID,
+		ProfileType: profileType,
+		StartTime:   resultJob.CreatedAt,
+		EndTime:     resultJob.EndedAt.Add(time.Second),
+	}}
+	viewURL, err := profilequery.BuildViewURL(baseURL, selection)
+	if err != nil || viewURL == "" {
 		return nil
 	}
-
-	result := strings.TrimRight(baseURL, "/") + "/continuous-profiling?" + query.Encode()
-	return &result
+	return &viewURL
 }
 
 // NormalizePage applies the public pagination defaults.

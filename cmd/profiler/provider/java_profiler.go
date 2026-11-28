@@ -171,7 +171,7 @@ func prepareJavaSampling(cfg *Config) ([]int, map[int][]types.ProfileLabel, erro
 			return nil, nil, err
 		}
 
-		labels = append(labels, types.ProfileStringLabel("java_entry", entry))
+		labels = append(labels, types.ProfileStringLabel(types.ProfileLabelJavaEntry, entry))
 		labelsByPID[pid] = labels
 	}
 

@@ -123,10 +123,10 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatal(err)
 			}
 			pending := &pendingIOTracingReason{
-				reason: &reasonSnapshot{
+				reason: &types.IOReason{
 					Type:     string(ioReasonUtil),
 					Device:   "sda",
-					IOStatus: diskStatus{IOUtil: 95},
+					IOStatus: types.IODiskStatus{IOUtil: 95},
 				},
 				startedTimestamp: timeutil.Now(),
 				received:         make(chan struct{}),
@@ -185,7 +185,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				TracerName       string             `json:"tracer_name"`
 				TracerRunType    string             `json:"tracer_type"`
 				StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
-				TracerData       ioStatusData       `json:"tracer_data"`
+				TracerData       types.IOPayload    `json:"tracer_data"`
 			}
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
@@ -195,7 +195,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				!document.StartedTimestamp.Equal(pending.startedTimestamp.Time) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
-			wantData := ioStatusData{
+			wantData := types.IOPayload{
 				Reason:        pending.reason,
 				FailureReason: report.FailureReason,
 				Processes:     report.Processes,
@@ -1060,7 +1060,7 @@ func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 		QueueSize:  8.5,
 	})
 
-	raw, err := json.Marshal(reasonSnapshot{
+	raw, err := json.Marshal(types.IOReason{
 		Type:     string(ioReasonUtil),
 		Device:   "sda",
 		IOStatus: status,

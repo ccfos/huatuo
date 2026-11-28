@@ -85,7 +85,7 @@ func enqueueFolded(
 			}
 
 			sampleLabels = filtered
-			sampleLabels = append(sampleLabels, types.ProfileStringLabel("python_entry", entry))
+			sampleLabels = append(sampleLabels, types.ProfileStringLabel(types.ProfileLabelPythonEntry, entry))
 			names = names[1:]
 		}
 

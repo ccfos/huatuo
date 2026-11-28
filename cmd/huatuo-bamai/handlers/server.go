@@ -70,7 +70,7 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 func newHTTPServer(opts *ServerOptions, nodeHandler *NodeAPIHandler) (*httpserver.Server, error) {
 	s := httpserver.NewServer(&httpserver.Config{
 		EnablePProf: true,
-		RateLimit: &httpserver.RateLimitConfig{
+		RequestRateLimit: &httpserver.RequestRateLimitConfig{
 			RequestsPerSecond: 200,
 			Burst:             200,
 		},
