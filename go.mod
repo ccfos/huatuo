@@ -2,6 +2,8 @@ module github.com/ccfos/huatuo
 
 go 1.25.0
 
+toolchain go1.25.14
+
 require (
 	capnproto.org/go/capnp/v3 v3.1.0-alpha.2
 	github.com/charmbracelet/bubbletea v1.3.10
