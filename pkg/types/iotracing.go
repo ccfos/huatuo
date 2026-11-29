@@ -22,7 +22,7 @@ const TracerNameIOTracing = "iotracing"
 const IOTracingFailureReader = "reader_error"
 
 // IOTracingSnapshot is the wire schema produced by one iotracing run and
-// sent to huatuo-bamai over toolstream. The trigger reason snapshot is
+// sent to huatuo-bamai over toolstream. The condition snapshot is
 // attached by the daemon after receipt and is not part of this payload.
 type IOTracingSnapshot struct {
 	FailureReason string               `json:"failure_reason,omitempty"`
@@ -78,9 +78,9 @@ type FileIOStats struct {
 	MaxD2CUs     uint64 `json:"max_d2c_us"`
 }
 
-// IOPayload is the persisted IO observation, including its trigger reason.
+// IOPayload is the persisted IO observation, including its condition snapshot.
 type IOPayload struct {
-	Reason        *IOReason            `json:"reason_snapshot"`
+	Condition     *IOConditionSnapshot `json:"reason_snapshot"`
 	FailureReason string               `json:"failure_reason,omitempty"`
 	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
 	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
@@ -98,8 +98,8 @@ type IODiskStatus struct {
 	QueueSize  uint64 `json:"queue_size"`
 }
 
-// IOReason records the condition that triggered IO collection.
-type IOReason struct {
+// IOConditionSnapshot records the disk condition and metrics that led to IO tracing.
+type IOConditionSnapshot struct {
 	Type        string       `json:"type"`
 	Device      string       `json:"device"`
 	MajorNumber uint32       `json:"major_num"`

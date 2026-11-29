@@ -49,15 +49,15 @@ const (
 	iotracingSamplingIntervalSeconds = 5
 )
 
-// pendingReasons correlates an inflight subprocess invocation with
-// the core-side trigger reason that the subprocess cannot provide.
-var pendingReasons sync.Map
+// pendingIOConditions correlates an inflight subprocess invocation with
+// the core-side condition snapshot that the subprocess cannot provide.
+var pendingIOConditions sync.Map
 
-type pendingIOTracingReason struct {
-	reason           *types.IOReason
-	startedTimestamp timeutil.Timestamp
-	received         chan struct{}
-	result           chan error
+type pendingIOTracingCondition struct {
+	conditionSnapshot *types.IOConditionSnapshot
+	startedTimestamp  timeutil.Timestamp
+	received          chan struct{}
+	result            chan error
 }
 
 func init() {
@@ -70,22 +70,22 @@ func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.I
 		return nil
 	}
 	ev := request.Data
-	var pending *pendingIOTracingReason
-	if v, ok := pendingReasons.LoadAndDelete(request.TaskID); ok {
-		pending = v.(*pendingIOTracingReason)
+	var pending *pendingIOTracingCondition
+	if v, ok := pendingIOConditions.LoadAndDelete(request.TaskID); ok {
+		pending = v.(*pendingIOTracingCondition)
 		close(pending.received)
 	}
 
 	if pending == nil {
 		return errors.New("iotracing snapshot has no pending request")
 	}
-	reason := pending.reason
+	conditionSnapshot := pending.conditionSnapshot
 
 	err := tracing.Save(&tracing.WriteRequest{
 		TracerName:       types.TracerNameIOTracing,
 		StartedTimestamp: pending.startedTimestamp,
 		TracerData: &types.IOPayload{
-			Reason:        reason,
+			Condition:     conditionSnapshot,
 			FailureReason: ev.FailureReason,
 			Processes:     ev.Processes,
 			StallStacks:   ev.StallStacks,
@@ -388,7 +388,7 @@ func evaluateThresholds(
 	snapshot *diskStatusSnapshot,
 	lastMetrics map[string]diskMetricStatus,
 	thresholds ioThresholds,
-) *types.IOReason {
+) *types.IOConditionSnapshot {
 	for name := range lastMetrics {
 		if _, valid := snapshot.devices[name]; !valid {
 			delete(lastMetrics, name)
@@ -416,7 +416,7 @@ func evaluateThresholds(
 		if reasonType != ioReasonNone {
 			device := raw.devices[name]
 			persisted := persistedDiskStatus(status)
-			return &types.IOReason{
+			return &types.IOConditionSnapshot{
 				Type:        string(reasonType),
 				Device:      device.DeviceName,
 				MajorNumber: device.MajorNumber,
@@ -446,7 +446,7 @@ func persistedDiskStatus(status diskMetricStatus) types.IODiskStatus {
 	}
 }
 
-func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds ioThresholds) (*types.IOReason, error) {
+func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds ioThresholds) (*types.IOConditionSnapshot, error) {
 	var previous *rawDiskstatsSnapshot
 	lastMetrics := make(map[string]diskMetricStatus)
 	ticker := time.NewTicker(time.Duration(intervalSeconds) * time.Second)
@@ -467,14 +467,14 @@ func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds io
 			}
 
 			snapshot := buildDiskStatusSnapshot(previous, current)
-			reason := evaluateThresholds(
+			conditionSnapshot := evaluateThresholds(
 				current,
 				snapshot,
 				lastMetrics,
 				thresholds,
 			)
-			if reason != nil {
-				return reason, nil
+			if conditionSnapshot != nil {
+				return conditionSnapshot, nil
 			}
 			previous = current
 		}
@@ -517,10 +517,10 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 }
 
 // Start waits for a disk-burst trigger then runs the iotracing tool as a
-// subprocess; results stream back via toolstream. The trigger reason is
+// subprocess; results stream back via toolstream. The condition snapshot is
 // stashed under a generated task ID so handleIotracingEvent can attach it.
 func (i *ioTracing) Start(ctx context.Context) error {
-	reasonSnapshot, err := waitForDiskEvent(
+	conditionSnapshot, err := waitForDiskEvent(
 		ctx,
 		i.samplingIntervalSeconds,
 		i.thresholds,
@@ -529,7 +529,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		return err
 	}
 
-	log.WithField("reason_snapshot", reasonSnapshot).
+	log.WithField("reason_snapshot", conditionSnapshot).
 		Debug("detected disk io event")
 
 	taskID, err := randomid.New()
@@ -537,13 +537,13 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		return fmt.Errorf("allocate iotracing task id: %w", err)
 	}
 
-	pending := &pendingIOTracingReason{
-		reason:           reasonSnapshot,
-		startedTimestamp: timeutil.Now(),
-		received:         make(chan struct{}),
-		result:           make(chan error, 1),
+	pending := &pendingIOTracingCondition{
+		conditionSnapshot: conditionSnapshot,
+		startedTimestamp:  timeutil.Now(),
+		received:          make(chan struct{}),
+		result:            make(chan error, 1),
 	}
-	pendingReasons.Store(taskID, pending)
+	pendingIOConditions.Store(taskID, pending)
 
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
@@ -561,7 +561,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 	processErr := runErr
 	if err := processErr; err != nil {
 		if errors.Is(err, executil.ErrRunCanceled) || errors.Is(err, executil.ErrRunTimeout) {
-			pendingReasons.Delete(taskID)
+			pendingIOConditions.Delete(taskID)
 			log.Info("iotracing stopped")
 			return nil
 		}
@@ -574,7 +574,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		// partial output which arrives after the process is reaped.
 		var exitErr *exec.ExitError
 		if runErr != nil && !errors.As(runErr, &exitErr) {
-			pendingReasons.Delete(taskID)
+			pendingIOConditions.Delete(taskID)
 			return processErr
 		}
 	}
@@ -683,7 +683,7 @@ func (c *ioTracing) Update() ([]*metric.Data, error) {
 func waitForSnapshotAfterExit(
 	ctx context.Context,
 	taskID string,
-	pending *pendingIOTracingReason,
+	pending *pendingIOTracingCondition,
 	exitErr error,
 	reportTimeout time.Duration,
 	saveTimeout time.Duration,
@@ -698,7 +698,7 @@ func waitForSnapshotAfterExit(
 func waitForSnapshot(
 	ctx context.Context,
 	taskID string,
-	pending *pendingIOTracingReason,
+	pending *pendingIOTracingCondition,
 	reportTimeout time.Duration,
 	saveTimeout time.Duration,
 ) error {
@@ -715,10 +715,10 @@ func waitForSnapshot(
 	case <-pending.received:
 		return waitForSnapshotSave(ctx, pending.result, saveTimeout)
 	case <-ctx.Done():
-		pendingReasons.Delete(taskID)
+		pendingIOConditions.Delete(taskID)
 		return nil
 	case <-timer.C:
-		if _, loaded := pendingReasons.LoadAndDelete(taskID); loaded {
+		if _, loaded := pendingIOConditions.LoadAndDelete(taskID); loaded {
 			return errors.New("iotracing exited without sending a snapshot")
 		}
 		return waitForSnapshotSave(ctx, pending.result, saveTimeout)

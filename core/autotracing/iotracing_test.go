@@ -122,8 +122,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			})); err != nil {
 				t.Fatal(err)
 			}
-			pending := &pendingIOTracingReason{
-				reason: &types.IOReason{
+			pending := &pendingIOTracingCondition{
+				conditionSnapshot: &types.IOConditionSnapshot{
 					Type:     string(ioReasonUtil),
 					Device:   "sda",
 					IOStatus: types.IODiskStatus{IOUtil: 95},
@@ -132,7 +132,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				received:         make(chan struct{}),
 				result:           make(chan error, 1),
 			}
-			pendingReasons.Store(taskID, pending)
+			pendingIOConditions.Store(taskID, pending)
 			report := &types.IOTracingSnapshot{
 				Processes: []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
 				StallStacks: []types.IOScheduleEvent{{
@@ -152,8 +152,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatalf("wait returned before snapshot delivery: %v", err)
 			case <-time.After(10 * time.Millisecond):
 			}
-			if value, ok := pendingReasons.Load(taskID); !ok || value != pending {
-				t.Fatal("child exit did not retain its pending reason")
+			if value, ok := pendingIOConditions.Load(taskID); !ok || value != pending {
+				t.Fatal("child exit did not retain its pending condition snapshot")
 			}
 			handlerDone := make(chan error, 1)
 			handlerStopped := make(chan struct{})
@@ -173,7 +173,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Error("handler did not stop after releasing save")
 				}
-				pendingReasons.Delete(taskID)
+				pendingIOConditions.Delete(taskID)
 			})
 			var record driver.Record
 			select {
@@ -196,7 +196,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
 			wantData := types.IOPayload{
-				Reason:        pending.reason,
+				Condition:     pending.conditionSnapshot,
 				FailureReason: report.FailureReason,
 				Processes:     report.Processes,
 				StallStacks:   report.StallStacks,
@@ -204,8 +204,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if !reflect.DeepEqual(document.TracerData, wantData) {
 				t.Fatalf("saved snapshot = %+v, want %+v", document.TracerData, wantData)
 			}
-			if _, ok := pendingReasons.Load(taskID); ok {
-				t.Fatal("handler retained the delivered pending reason")
+			if _, ok := pendingIOConditions.Load(taskID); ok {
+				t.Fatal("handler retained the delivered pending condition snapshot")
 			}
 			select {
 			case <-pending.received:
@@ -267,15 +267,15 @@ func TestWaitForSnapshotExitConditions(t *testing.T) {
 			taskID := t.Name()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			pending := &pendingIOTracingReason{
+			pending := &pendingIOTracingCondition{
 				received: make(chan struct{}),
 				result:   make(chan error, 1),
 			}
 			if test.hasSnapshot {
 				close(pending.received)
 			} else {
-				pendingReasons.Store(taskID, pending)
-				t.Cleanup(func() { pendingReasons.Delete(taskID) })
+				pendingIOConditions.Store(taskID, pending)
+				t.Cleanup(func() { pendingIOConditions.Delete(taskID) })
 			}
 			if test.isCanceled {
 				cancel()
@@ -296,8 +296,8 @@ func TestWaitForSnapshotExitConditions(t *testing.T) {
 			} else if err == nil || err.Error() != test.wantError {
 				t.Fatalf("waitForSnapshotAfterExit() error = %v, want %q", err, test.wantError)
 			}
-			if _, ok := pendingReasons.Load(taskID); ok {
-				t.Fatal("snapshot wait retained its pending reason")
+			if _, ok := pendingIOConditions.Load(taskID); ok {
+				t.Fatal("snapshot wait retained its pending condition snapshot")
 			}
 		})
 	}
@@ -918,14 +918,14 @@ func TestMDSnapshotDoesNotTriggerDiagnostic(t *testing.T) {
 	}
 
 	lastMetrics := map[string]diskMetricStatus{"md0": status}
-	reason := evaluateThresholds(
+	conditionSnapshot := evaluateThresholds(
 		raw,
 		snapshot,
 		lastMetrics,
 		ioThresholds{UtilThreshold: 90},
 	)
 
-	assert.Nil(t, reason)
+	assert.Nil(t, conditionSnapshot)
 	assert.Contains(t, lastMetrics, "md0")
 }
 
@@ -991,14 +991,14 @@ func TestIOTracingThresholdsRequireConsecutiveWindows(t *testing.T) {
 					devices: map[string]diskMetricStatus{test.device: status},
 					order:   []string{test.device},
 				}
-				reason := evaluateThresholds(raw, snapshot, lastMetrics, thresholds)
+				conditionSnapshot := evaluateThresholds(raw, snapshot, lastMetrics, thresholds)
 				if i == 0 || test.want == ioReasonNone {
-					assert.Nil(t, reason)
+					assert.Nil(t, conditionSnapshot)
 					continue
 				}
-				require.NotNil(t, reason)
-				assert.Equal(t, string(test.want), reason.Type)
-				assert.Equal(t, test.device, reason.Device)
+				require.NotNil(t, conditionSnapshot)
+				assert.Equal(t, string(test.want), conditionSnapshot.Type)
+				assert.Equal(t, test.device, conditionSnapshot.Device)
 			}
 		})
 	}
@@ -1029,15 +1029,15 @@ func TestIOTracingDiagnosticRestartsAfterInvalidWindow(t *testing.T) {
 				}
 				current := metricTestSnapshot(previous.timestamp.Add(time.Second),
 					"sda", stat.MajorNumber, stat.MinorNumber, &stat.IOStats)
-				reason := evaluateThresholds(current,
+				conditionSnapshot := evaluateThresholds(current,
 					buildDiskStatusSnapshot(previous, current), lastMetrics,
 					ioThresholds{UtilThreshold: 90})
 				if step < 3 {
-					assert.Nil(t, reason, "step %d", step)
+					assert.Nil(t, conditionSnapshot, "step %d", step)
 				} else {
-					require.NotNil(t, reason)
-					assert.Equal(t, "ioutil", reason.Type)
-					assert.Equal(t, "sda", reason.Device)
+					require.NotNil(t, conditionSnapshot)
+					assert.Equal(t, "ioutil", conditionSnapshot.Type)
+					assert.Equal(t, "sda", conditionSnapshot.Device)
 				}
 				if step == 1 {
 					assert.NotContains(t, lastMetrics, "sda")
@@ -1048,7 +1048,7 @@ func TestIOTracingDiagnosticRestartsAfterInvalidWindow(t *testing.T) {
 	}
 }
 
-func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
+func TestIOConditionSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 	status := persistedDiskStatus(diskMetricStatus{
 		ReadBPS:    1.75,
 		ReadIOPS:   2.5,
@@ -1060,11 +1060,12 @@ func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 		QueueSize:  8.5,
 	})
 
-	raw, err := json.Marshal(types.IOReason{
+	conditionSnapshot := types.IOConditionSnapshot{
 		Type:     string(ioReasonUtil),
 		Device:   "sda",
 		IOStatus: status,
-	})
+	}
+	raw, err := json.Marshal(conditionSnapshot)
 	require.NoError(t, err)
 	assert.JSONEq(
 		t,
@@ -1074,4 +1075,10 @@ func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 			`"io_util":7,"queue_size":8},"summary":""}`,
 		string(raw),
 	)
+
+	payload, err := json.Marshal(types.IOPayload{Condition: &conditionSnapshot})
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(payload, &fields))
+	assert.JSONEq(t, string(raw), string(fields["reason_snapshot"]))
 }
