@@ -25,7 +25,10 @@ import (
 type exprOp uint8
 
 const (
-	exprLeaf exprOp = iota
+	// exprInvalid is the zero value so an unset node is rejected instead of
+	// silently compiling as a leaf with empty text.
+	exprInvalid exprOp = iota
+	exprLeaf
 	exprAnd
 	exprOr
 	exprNot
