@@ -1318,3 +1318,37 @@ func BenchmarkIOControlWaitIntervals(b *testing.B) {
 		})
 	}
 }
+
+func TestIOControlMetricHelpCatalog(t *testing.T) {
+	t.Parallel()
+
+	catalog := readMetricHelpCatalog(t)
+	for _, definition := range []struct {
+		collector string
+		count     string
+		average   string
+	}{
+		{
+			collector: "blk_iocost",
+			count:     blkIOCostWaitCountHelp,
+			average:   blkIOCostAverageWaitHelp,
+		},
+		{
+			collector: "blk_throtl",
+			count:     blkThrotlDelayedCountHelp,
+			average:   blkThrotlAverageWaitHelp,
+		},
+	} {
+		for _, scope := range []string{"", "container_"} {
+			for suffix, got := range map[string]string{
+				"delayed_io_count":        definition.count,
+				"delayed_average_wait_ms": definition.average,
+			} {
+				name := "huatuo_bamai_" + definition.collector + "_" + scope + suffix
+				if want := catalog[name]; got != want {
+					t.Errorf("%s HELP = %q, catalog = %q", name, got, want)
+				}
+			}
+		}
+	}
+}

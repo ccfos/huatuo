@@ -774,7 +774,7 @@ func (ras *rasTracing) Update() ([]*metric.Data, error) {
 		metrics[i] = metric.NewCounterData(
 			"hw_err_total",
 			float64(ras.counts[i].Load()),
-			"total RAS hardware error events by source type",
+			"cumulative RAS hardware-error events observed by this collector, by source type.",
 			map[string]string{labelType: typeLabel},
 		)
 	}

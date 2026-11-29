@@ -63,6 +63,10 @@ assert_metrics_endpoint() {
 		|| fatal "/metrics omitted huatuo-apiserver runtime metrics"
 	grep -q '^huatuo_http_server_requests_total{method="GET",route="/readyz",status="204"} ' "${body}" \
 		|| fatal "/metrics omitted the /readyz HTTP request counter"
+	assert_metric_help "${body}" huatuo_http_server_requests_total \
+		'cumulative HTTP server requests by route, method and status code.' || fatal "HTTP request HELP differs"
+	assert_metric_help "${body}" huatuo_apiserver_build_info \
+		'API server build information in labels; always 1.' || fatal "API server build HELP differs"
 }
 
 integration_huatuo_apiserver_start write_config_apiserver_base \

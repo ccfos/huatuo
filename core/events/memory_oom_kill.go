@@ -97,12 +97,12 @@ func (c *oomCollector) Update() ([]*metric.Data, error) {
 
 	pruneDeletedContainerOOMCounters(containers)
 
-	metrics = append(metrics, metric.NewCounterData("host_total", outOfMemoryCounterHost, "host oom counter", nil))
+	metrics = append(metrics, metric.NewCounterData("host_total", outOfMemoryCounterHost, "cumulative OOM-kill events not attributed to a discovered container by this process.", nil))
 	for _, container := range containers {
 		if val, exists := outOfMemoryCounterContainer[container.ID]; exists {
 			metrics = append(
 				metrics,
-				metric.NewContainerCounterData(container, "total", float64(val.count), "containers oom counter", map[string]string{"latest_victim_comm": val.latestVictimComm}),
+				metric.NewContainerCounterData(container, "total", float64(val.count), "cumulative OOM-kill events attributed to this container by this process.", map[string]string{"latest_victim_comm": val.latestVictimComm}),
 			)
 		}
 	}

@@ -1,4 +1,4 @@
-# HELP huatuo_bamai_memory_buddyinfo_blocks buddy info
+# HELP huatuo_bamai_memory_buddyinfo_blocks current free buddy-allocator blocks by node, zone and order; each block contains 2^order pages.
 # TYPE huatuo_bamai_memory_buddyinfo_blocks gauge
 huatuo_bamai_memory_buddyinfo_blocks{hostname="huatuo-dev",node="0",order="0",region="dev",zone="DMA"} 0
 huatuo_bamai_memory_buddyinfo_blocks{hostname="huatuo-dev",node="0",order="0",region="dev",zone="DMA32"} 3596

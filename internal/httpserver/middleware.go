@@ -104,13 +104,13 @@ func newHTTPMetricsMiddleware(reg prometheus.Registerer) httpGin.HandlerFunc {
 		Namespace: "huatuo",
 		Subsystem: "http_server",
 		Name:      "requests_total",
-		Help:      "Total API requests by route, method, and status.",
+		Help:      "cumulative HTTP server requests by route, method and status code.",
 	}, []string{"route", "method", "status"})
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: "huatuo",
 		Subsystem: "http_server",
 		Name:      "request_duration_seconds",
-		Help:      "API request duration by route and method.",
+		Help:      "HTTP server request duration in seconds, by route and method.",
 		Buckets:   prometheus.DefBuckets,
 	}, []string{"route", "method"})
 	reg.MustRegister(requests, duration)

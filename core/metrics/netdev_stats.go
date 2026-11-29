@@ -34,6 +34,33 @@ import (
 	"github.com/mdlayher/netlink"
 )
 
+var netdevFieldHelp = map[string]string{
+	"receive_bytes":             "cumulative bytes received by the network device.",
+	"receive_compressed":        "cumulative compressed packets received by the network device.",
+	"receive_crc_errors":        "cumulative network-device receive CRC errors.",
+	"receive_dropped":           "cumulative receive packets dropped or missed by the network device.",
+	"receive_errors":            "cumulative network-device receive errors.",
+	"receive_fifo_errors":       "cumulative network-device receive FIFO errors.",
+	"receive_frame_errors":      "cumulative receive length, overrun, CRC and frame-alignment errors, matching the proc frame aggregate.",
+	"receive_length_errors":     "cumulative network-device receive frame-length errors.",
+	"receive_missed_errors":     "cumulative receive packets missed because of insufficient device resources.",
+	"receive_multicast":         "cumulative multicast packets received by the network device.",
+	"receive_nohandler":         "cumulative receive packets dropped because no protocol handler was available.",
+	"receive_over_errors":       "cumulative network-device receive buffer-overrun errors.",
+	"receive_packets":           "cumulative packets received by the network device.",
+	"transmit_aborted_errors":   "cumulative network-device aborted-transmission errors.",
+	"transmit_bytes":            "cumulative bytes transmitted by the network device.",
+	"transmit_carrier_errors":   "cumulative transmit carrier, abort, window and heartbeat errors, matching the proc carrier aggregate.",
+	"transmit_collisions":       "cumulative network-device transmit collisions.",
+	"transmit_compressed":       "cumulative compressed packets transmitted by the network device.",
+	"transmit_dropped":          "cumulative network-device transmit packet drops.",
+	"transmit_errors":           "cumulative network-device transmit errors.",
+	"transmit_fifo_errors":      "cumulative network-device transmit FIFO errors.",
+	"transmit_heartbeat_errors": "cumulative network-device transmit heartbeat errors.",
+	"transmit_packets":          "cumulative packets transmitted by the network device.",
+	"transmit_window_errors":    "cumulative network-device late-collision window errors.",
+}
+
 type (
 	netdevStats     map[string]map[string]uint64
 	netdevCollector struct{}
@@ -77,10 +104,10 @@ func (c *netdevCollector) Update() ([]*metric.Data, error) {
 				tags := map[string]string{"device": dev}
 				if container != nil {
 					metrics = append(metrics,
-						metric.NewContainerCounterData(container, key+"_total", float64(val), fmt.Sprintf("Network device statistic %s.", key), tags))
+						metric.NewContainerCounterData(container, key+"_total", float64(val), netdevFieldHelp[key], tags))
 				} else {
 					metrics = append(metrics,
-						metric.NewCounterData(key+"_total", float64(val), fmt.Sprintf("Network device statistic %s.", key), tags))
+						metric.NewCounterData(key+"_total", float64(val), netdevFieldHelp[key], tags))
 				}
 			}
 		}

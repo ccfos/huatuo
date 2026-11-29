@@ -9,12 +9,14 @@ weight: 1
 
 本文列出指标名称、单位、标签、来源及统计口径。功能与排查场景见[内核全景观测](/docs/key-feature/kernel-wide-insight_zh.md)。
 
+[完整 HELP 清单](metrics_help.csv)列出固定指标、已知动态字段和 Go/process 指标的英文 HELP、中文释义、单位、范围及内核参考链接。动态字段随内核和驱动变化；Go/process 条目对应 Linux、Go 1.26.4。单位标为 `kernel-defined`、`driver-defined` 或 `device-defined` 时，保留来源的原始数值，不推定换算关系。HELP 中的单位说明不会自动填充 Prometheus 元数据的独立 `unit` 字段。
+
 ## 阅读说明
 
 本文按 CPU、内存、网络、I/O、系统事件和 GPU 分类说明常用指标，供查询和排障时参考。实际输出取决于内核接口、设备驱动、采集器开关和过滤配置，完整指标以节点的 `/metrics` 输出为准。启用方式见[节点配置](/docs/configuration/huatuo-bamai-configuration_zh.md)。
 
 - **名称**：表格统一省略 `huatuo_bamai_` 前缀。例如，`cpu_util_total` 的完整名称为 `huatuo_bamai_cpu_util_total`。
-- **标签**：所有指标带有 `hostname`、`region`；容器指标另带 `container_id`、`container_hostname`、`container_namespace`、`container_qos`、`container_name`、`container_type`。表格仅列附加标签，`—` 表示无附加标签。
+- **标签**：业务采集器指标带有 `hostname`、`region`；容器指标另带 `container_id`、`container_hostname`、`container_namespace`、`container_qos`、`container_name`、`container_type`。表格仅列附加标签，`—` 表示无附加标签。
 - **计数与单位**：计数值表示事件或对象数量，不等于延迟值。累计 Counter 可用 `rate()` 或 `increase()` 分析变化；部分内核累计统计以 Gauge 导出，需结合字段语义判断，不能仅凭类型或名称推断。
 - **示例**：下列数值仅用于说明输出格式，不代表诊断阈值。未输出指标不等于指标值为零。
 
@@ -75,8 +77,8 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `runqlat_container_latency` | 调度延迟分桶计数 | 计数 | 容器 | eBPF | zone |
-| `runqlat_latency` | 调度延迟分桶计数 | 计数 | 宿主机 | eBPF | zone |
+| `runqlat_container_latency` | 任务从就绪至运行的累计观测次数；zone 0/1/2/3 对应 [0,10)/[10,20)/[20,50)/[50,+Inf) 毫秒。 | observations | 容器 | eBPF | zone |
+| `runqlat_latency` | 任务从就绪至运行的累计观测次数；zone 0/1/2/3 对应 [0,10)/[10,20)/[20,50)/[50,+Inf) 毫秒。 | observations | 宿主机 | eBPF | zone |
 
 ### 软中断延迟
 
@@ -84,7 +86,7 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `softirq_latency` | 软中断响应延迟分桶计数 | 计数 | 宿主机 | eBPF | cpuid, type, zone |
+| `softirq_latency` | 软中断从触发至执行的累计观测次数；zone 0/1/2/3 对应 [0,10)/[10,100)/[100,1000)/[1000,+Inf) 微秒。 | observations | 宿主机 | eBPF | cpuid, type, zone |
 
 ### 利用率
 
@@ -92,12 +94,12 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `cpu_util_sys` | CPU 内核态利用率 | % | 宿主机 | — |
-| `cpu_util_usr` | CPU 用户态利用率 | % | 宿主机 | — |
-| `cpu_util_total` | CPU 总利用率 | % | 宿主机 | — |
-| `cpu_util_container_sys` | CPU 内核态利用率 | % | 容器 | — |
-| `cpu_util_container_usr` | CPU 用户态利用率 | % | 容器 | — |
-| `cpu_util_container_total` | CPU 总利用率 | % | 容器 | — |
+| `cpu_util_sys` | CPU 内核态利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 宿主机 | — |
+| `cpu_util_usr` | CPU 用户态利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 宿主机 | — |
+| `cpu_util_total` | CPU 总利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 宿主机 | — |
+| `cpu_util_container_sys` | CPU 内核态利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 容器 | — |
+| `cpu_util_container_usr` | CPU 用户态利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 容器 | — |
+| `cpu_util_container_total` | CPU 总利用率；采样区间内按可用 CPU 容量归一化，范围 0–100%。 | percent | 容器 | — |
 
 ### 可用核数
 
@@ -105,7 +107,7 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `cpu_util_container_cores` | 可用 CPU 容量（可为小数） | 核 | 容器 | — |
+| `cpu_util_container_cores` | 由 CPU quota、cpuset 和主机 CPU 数量共同限制的容器 CPU 容量，单位核。 | Cores | 容器 | — |
 
 ### 限流与争抢
 
@@ -113,9 +115,9 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `cpu_stat_container_nr_throttled` | cgroup 发生 CPU 限流的累计周期数 | 计数 | 容器 | — |
-| `cpu_stat_container_throttled_time` | cgroup 被限流的累计时间 | 纳秒 | 容器 | — |
-| `cpu_stat_container_wait_sum_percent` | 采集区间内 cgroup 在父运行队列的等待时间占可调度时间的比例 | % | 容器 | — |
+| `cpu_stat_container_nr_throttled` | cgroup 发生 CPU 限流的累计周期数 | Count | 容器 | — |
+| `cpu_stat_container_throttled_time` | cgroup 被限流的累计时间 | nanoseconds | 容器 | — |
+| `cpu_stat_container_wait_sum_percent` | 采样区间内，容器运行队列等待时间占等待与 CPU 执行时间之和的百分比，需要启用 schedstats。 | percent | 容器 | — |
 
 等待占比按采集区间计算：`等待时间增量 /（等待时间增量 + CPU 使用时间增量）× 100%`。它描述可调度时间中的等待比例，不是限流时间占比。
 
@@ -130,8 +132,8 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `cpu_stat_container_burst_time` | 使用突发 CPU 容量的累计时间 | 纳秒 | 容器 | — |
-| `cpu_stat_container_nr_bursts` | 使用突发 CPU 容量的累计周期数 | 计数 | 容器 | — |
+| `cpu_stat_container_burst_time` | 使用突发 CPU 容量的累计时间 | nanoseconds | 容器 | — |
+| `cpu_stat_container_nr_bursts` | 使用突发 CPU 容量的累计周期数 | Count | 容器 | — |
 
 ### 负载
 
@@ -139,11 +141,11 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| `loadavg_load1` | 系统过去 1 分钟的平均负载 | 任务数 | 宿主机 | — | — |
-| `loadavg_load5` | 系统过去 5 分钟的平均负载 | 任务数 | 宿主机 | — | — |
-| `loadavg_load15` | 系统过去 15 分钟的平均负载 | 任务数 | 宿主机 | — | — |
-| `loadavg_container_nr_running` | 当前可运行任务数（含正在运行和等待 CPU 的任务） | 计数 | 容器 | — | 只支持 cgroup v1 |
-| `loadavg_container_nr_uninterruptible` | 容器中不可中断任务的数量 | 计数 | 容器 | — | 只支持 cgroup v1 |
+| `loadavg_load1` | 可运行与不可中断睡眠任务数的指数平均，时间常数为 1 分钟。 | Tasks | 宿主机 | — | — |
+| `loadavg_load5` | 可运行与不可中断睡眠任务数的指数平均，时间常数为 5 分钟。 | Tasks | 宿主机 | — | — |
+| `loadavg_load15` | 可运行与不可中断睡眠任务数的指数平均，时间常数为 15 分钟。 | Tasks | 宿主机 | — | — |
+| `loadavg_container_nr_running` | 当前可运行任务数（含正在运行和等待 CPU 的任务） | Count | 容器 | — | 只支持 cgroup v1 |
+| `loadavg_container_nr_uninterruptible` | 容器中不可中断任务的数量 | Count | 容器 | — | 只支持 cgroup v1 |
 
 ## 内存
 
@@ -153,9 +155,9 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `memory_free_allocpages_stall` | 宿主机直接回收累计耗时 | 毫秒 | 宿主机 | eBPF | — |
-| `memory_free_compaction_stall` | 宿主机内存规整累计耗时 | 毫秒 | 宿主机 | eBPF | — |
-| `memory_reclaim_container_directstall` | 容器直接回收事件次数 | 计数 | 容器 | eBPF | — |
+| `memory_free_allocpages_stall` | 宿主机直接回收累计耗时 | milliseconds | 宿主机 | eBPF | — |
+| `memory_free_compaction_stall` | 宿主机内存规整累计耗时 | milliseconds | 宿主机 | eBPF | — |
+| `memory_reclaim_container_directstall` | 容器直接回收事件次数 | Count | 容器 | eBPF | — |
 
 `memory_others_container_directstall_time`、`memory_others_container_asyncreclaim_time`、`memory_others_container_local_direct_reclaim_time` 依赖滴滴定制内核的 `memory.directstall_stat`、`memory.asynreclaim_stat`、`memory.local_direct_reclaim_time` 接口。
 
@@ -165,95 +167,97 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 容器字段来自 `memory.stat`，宿主机字段来自 `/proc/vmstat`，均受 `MetricCollector.Vmstat` 过滤规则影响。字段是否存在及其含义取决于内核和 cgroup 版本。
 
+cgroup v1 的 `pgpgin`、`pgpgout` 分别统计内存 charge、uncharge 事件，一次大页 charge 仍计一次；它们不是字节数，也不是宿主机的块设备读写量。`total_` 字段包含子 cgroup。详见[内核内存控制器手册](https://www.kernel.org/doc/html/v6.6/admin-guide/cgroup-v1/memory.html#stat-file)。
+
 **容器内存**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_container_active_file` | 活跃文件内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_active_anon` | 活跃匿名内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_inactive_file` | 非活跃文件内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_inactive_anon` | 非活跃匿名内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_file_dirty` | 已修改且还未写入磁盘的文件内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_file_writeback` | 正在写回的文件内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_dirty` | 已修改且还未写入磁盘的内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_writeback` | 正在写回的内存大小 | 字节 | 容器 | — |
-| `memory_vmstat_container_pgdeactivate` | 将页面从 active LRU 移动到 inactive LRU 的数量 | 页 | 容器 | — |
-| `memory_vmstat_container_pgrefill` | 在 active LRU 链表上被扫描的页面总数 | 页 | 容器 | — |
-| `memory_vmstat_container_pgscan_direct` | 直接回收时，在 inactive LRU 上扫描过的页面总数 | 页 | 容器 | — |
-| `memory_vmstat_container_pgscan_kswapd` | kswapd 在 inactive LRU 链表上扫描过的页面总数 | 页 | 容器 | — |
-| `memory_vmstat_container_pgsteal_direct` | 直接回收时，成功从 inactive LRU 回收的页面总数 | 页 | 容器 | — |
-| `memory_vmstat_container_pgsteal_kswapd` | kswapd 成功从 inactive LRU 回收的页面总数 | 页 | 容器 | — |
-| `memory_vmstat_container_unevictable` | 不可回收的页面字节数 | 字节 | 容器 | — |
+| `memory_vmstat_container_active_file` | 当前活跃文件 LRU 链表中的内存字节数。 | bytes | 容器 | — |
+| `memory_vmstat_container_active_anon` | 当前活跃匿名 LRU 链表中的内存字节数。 | bytes | 容器 | — |
+| `memory_vmstat_container_inactive_file` | 当前不活跃文件 LRU 链表中的内存字节数。包含 MADV_FREE 匿名页。 | bytes | 容器 | — |
+| `memory_vmstat_container_inactive_anon` | 当前不活跃匿名 LRU 链表中的内存字节数。 | bytes | 容器 | — |
+| `memory_vmstat_container_file_dirty` | 当前文件缓存脏内存，单位字节。 | bytes | 容器 | — |
+| `memory_vmstat_container_file_writeback` | 当前正在回写的文件缓存内存，单位字节。 | bytes | 容器 | — |
+| `memory_vmstat_container_dirty` | 当前文件缓存脏内存，单位字节。 | bytes | 容器 | — |
+| `memory_vmstat_container_writeback` | 当前正在回写的文件缓存内存，单位字节。 | bytes | 容器 | — |
+| `memory_vmstat_container_pgdeactivate` | 累计移至不活跃 LRU 链表的页数。 | pages | 容器 | — |
+| `memory_vmstat_container_pgrefill` | LRU 老化与补充过程中检查的累计页数。 | pages | 容器 | — |
+| `memory_vmstat_container_pgscan_direct` | direct 累计扫描的页数。 | pages | 容器 | — |
+| `memory_vmstat_container_pgscan_kswapd` | kswapd 累计扫描的页数。 | pages | 容器 | — |
+| `memory_vmstat_container_pgsteal_direct` | direct 累计回收的页数。 | pages | 容器 | — |
+| `memory_vmstat_container_pgsteal_kswapd` | kswapd 累计回收的页数。 | pages | 容器 | — |
+| `memory_vmstat_container_unevictable` | 当前不可驱逐内存，单位字节。 | bytes | 容器 | — |
 
 **宿主机内存**
 
-以下名称已包含 `memory_vmstat_` 前缀；底层字段值原样导出，不统一换算为字节。`pgpgin`、`pgpgout` 按内核的 KiB 口径读取，见 [Linux vmstat 实现](https://github.com/torvalds/linux/blob/v6.6/mm/vmstat.c#L1714-L1717)。
+以下名称已包含 `memory_vmstat_` 前缀；底层字段值原样导出，不统一换算为字节。`pgpgin`、`pgpgout` 按内核的 KiB 口径读取，见 [Linux vmstat 实现](https://github.com/torvalds/linux/blob/v6.6/mm/vmstat.c#L1823-L1826)。
 
 **页面状态与 LRU**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_nr_free_pages` | 空闲页面总数（伙伴系统可直接分配）。 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_inactive_anon` | 非活跃匿名页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_inactive_file` | 非活跃文件页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_active_anon` | 活跃匿名页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_active_file` | 活跃文件页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_unevictable` | 不可回收页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_mlock` | 被 mlock() 锁定的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_shmem` | tmpfs / shmem 使用的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_slab_reclaimable` | 可回收 Slab 占用的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_slab_unreclaimable` | 不可回收 Slab 占用的页面数 | 页 | 宿主机 | — |
+| `memory_vmstat_nr_free_pages` | 当前空闲物理内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_inactive_anon` | 当前不活跃匿名 LRU 链表中的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_inactive_file` | 当前不活跃文件 LRU 链表中的页数。包含 MADV_FREE 匿名页。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_active_anon` | 当前活跃匿名 LRU 链表中的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_active_file` | 当前活跃文件 LRU 链表中的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_unevictable` | 当前不可驱逐内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_mlock` | 当前 mlock 锁定内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_shmem` | 当前共享内存和 tmpfs 页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_slab_reclaimable` | 当前可回收 slab 内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_slab_unreclaimable` | 当前不可回收 slab 内存页数。 | pages | 宿主机 | — |
 
 **脏页与写回**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_nr_dirty` | 当前脏页数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_writeback` | 正在写回的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_dirty_threshold` | 触发脏页限流的阈值 | 页 | 宿主机 | — |
-| `memory_vmstat_nr_dirty_background_threshold` | 后台写回开始的阈值 | 页 | 宿主机 | — |
+| `memory_vmstat_nr_dirty` | 当前等待回写的脏内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_writeback` | 当前正在回写的内存页数。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_dirty_threshold` | 前台脏页回写阈值，单位页。 | pages | 宿主机 | — |
+| `memory_vmstat_nr_dirty_background_threshold` | 后台脏页回写阈值，单位页。 | pages | 宿主机 | — |
 
 **缺页与换页**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_pgfault` | 总缺页异常次数 | 计数 | 宿主机 | — |
-| `memory_vmstat_pgmajfault` | 主缺页异常次数 | 计数 | 宿主机 | — |
-| `memory_vmstat_pgpgin` | 从块设备读入的数据量 | KiB | 宿主机 | — |
-| `memory_vmstat_pgpgout` | 写出到块设备的数据量 | KiB | 宿主机 | — |
-| `memory_vmstat_pswpin` | 从 Swap 换入的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pswpout` | 换出到 Swap 的页面数 | 页 | 宿主机 | — |
+| `memory_vmstat_pgfault` | 缺页异常累计次数，包括次要和主要缺页。 | events | 宿主机 | — |
+| `memory_vmstat_pgmajfault` | 需要 I/O 的主要缺页异常累计次数。 | events | 宿主机 | — |
+| `memory_vmstat_pgpgin` | 从块设备读取的数据累计量，单位 KiB。 | KiB | 宿主机 | — |
+| `memory_vmstat_pgpgout` | 向块设备写入的数据累计量，单位 KiB。 | KiB | 宿主机 | — |
+| `memory_vmstat_pswpin` | 累计换入页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pswpout` | 累计换出页数。 | pages | 宿主机 | — |
 
 **回收与扫描**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_pgscan_kswapd` | kswapd 扫描的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pgscan_direct` | 直接回收扫描的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pgscan_khugepaged` | khugepaged 扫描的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pgsteal_kswapd` | kswapd 成功回收的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pgsteal_direct` | 直接回收成功回收的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_pgsteal_khugepaged` | khugepaged 成功回收的页面数 | 页 | 宿主机 | — |
+| `memory_vmstat_pgscan_kswapd` | kswapd 累计扫描的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pgscan_direct` | direct 累计扫描的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pgscan_khugepaged` | khugepaged 累计扫描的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pgsteal_kswapd` | kswapd 累计回收的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pgsteal_direct` | direct 累计回收的页数。 | pages | 宿主机 | — |
+| `memory_vmstat_pgsteal_khugepaged` | khugepaged 累计回收的页数。 | pages | 宿主机 | — |
 
 **透明大页（THP）**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_thp_fault_alloc` | 缺页时成功分配 THP 的次数 | 计数 | 宿主机 | — |
-| `memory_vmstat_thp_fault_fallback` | 缺页时分配 THP 失败而回落普通页的次数 | 计数 | 宿主机 | — |
-| `memory_vmstat_thp_collapse_alloc` | khugepaged 折叠成 THP 的成功次数 | 计数 | 宿主机 | — |
-| `memory_vmstat_thp_collapse_alloc_failed` | khugepaged 折叠 THP 的失败次数 | 计数 | 宿主机 | — |
+| `memory_vmstat_thp_fault_alloc` | 缺页时透明大页分配成功累计次数。 | events | 宿主机 | — |
+| `memory_vmstat_thp_fault_fallback` | 透明大页缺页回退到普通页的累计次数。 | events | 宿主机 | — |
+| `memory_vmstat_thp_collapse_alloc` | 透明大页合并分配成功累计次数。 | events | 宿主机 | — |
+| `memory_vmstat_thp_collapse_alloc_failed` | 透明大页合并分配失败累计次数。 | events | 宿主机 | — |
 
 **NUMA**
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_vmstat_numa_hit` | 在首选 NUMA 节点分配成功的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_numa_miss` | 首选其他节点但在本节点分配的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_numa_foreign` | 首选本节点但在其他节点分配的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_numa_local` | 在当前 CPU 所属 NUMA 节点分配的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_numa_other` | 在当前 CPU 所属节点以外分配的页面数 | 页 | 宿主机 | — |
-| `memory_vmstat_numa_pages_migrated` | 由于自动 NUMA 平衡而成功迁移的页面总数 | 页 | 宿主机 | — |
+| `memory_vmstat_numa_hit` | 在首选 NUMA 节点分配成功的累计页数。 | pages | 宿主机 | — |
+| `memory_vmstat_numa_miss` | 在非首选 NUMA 节点分配的累计页数。 | pages | 宿主机 | — |
+| `memory_vmstat_numa_foreign` | 原计划在本 NUMA 节点分配、实际在其他节点分配的累计页数。 | pages | 宿主机 | — |
+| `memory_vmstat_numa_local` | 在分配任务所在 CPU 的 NUMA 节点分配的累计页数。 | pages | 宿主机 | — |
+| `memory_vmstat_numa_other` | 在分配任务所在 CPU 以外的 NUMA 节点分配的累计页数。 | pages | 宿主机 | — |
+| `memory_vmstat_numa_pages_migrated` | 自动 NUMA 平衡累计迁移页数。 | pages | 宿主机 | — |
 
 参考：
 
@@ -263,16 +267,16 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 ### 内存事件
 
-以下字段来自 `memory.events`，记录回收、内存限制和 OOM 事件。主线内核在 cgroup v2 中提供该接口；滴滴定制内核也可在 cgroup v1 中提供。接口缺失时不输出。各字段的统计条件不同，不能相加作为独立事件总数。
+以下字段来自 `memory.events`，记录回收、内存限制和 OOM 事件。默认包含子 cgroup，cgroup v2 的 `memory_localevents` 挂载选项使其仅统计当前 cgroup。主线内核在 cgroup v2 中提供该接口；滴滴定制内核也可在 cgroup v1 中提供。接口缺失时不输出。各字段的统计条件不同，不能相加作为独立事件总数。
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `memory_events_container_low` | 低于 memory.low 仍因压力发生回收的次数，通常表示低水位保护过量配置 | 计数 | 容器 | — |
-| `memory_events_container_high` | 超过 memory.high 后被节流并进入直接回收的次数 | 计数 | 容器 | — |
-| `memory_events_container_max` | 内存使用量即将超过 memory.max 的次数 | 计数 | 容器 | — |
-| `memory_events_container_oom` | 内存达到限制、分配即将失败并考虑 OOM 处理的次数 | 计数 | 容器 | — |
-| `memory_events_container_oom_kill` | 属于该 cgroup、被任意 OOM killer 杀死的进程数 | 计数 | 容器 | — |
-| `memory_events_container_oom_group_kill` | 发生组 OOM kill 的次数 | 计数 | 容器 | — |
+| `memory_events_container_low` | 低于 memory.low 保护线仍发生回收的累计次数。 | Count | 容器 | — |
+| `memory_events_container_high` | 超过 memory.high 并使任务进入直接回收的累计次数。 | Count | 容器 | — |
+| `memory_events_container_max` | 尝试超过 memory.max 的累计次数。 | Count | 容器 | — |
+| `memory_events_container_oom` | 内存分配进入 OOM 状态的累计次数，不是被杀进程数。 | Count | 容器 | — |
+| `memory_events_container_oom_kill` | 被 OOM killer 杀死的进程累计数。 | Count | 容器 | — |
+| `memory_events_container_oom_group_kill` | 整组 OOM kill 累计次数。 | Count | 容器 | — |
 
 ### 空闲内存块
 
@@ -280,7 +284,7 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `memory_buddyinfo_blocks` | 指定 NUMA 节点、内存区域和阶数的空闲块数 | 块 | 宿主机 | procfs | node, order, zone |
+| `memory_buddyinfo_blocks` | 伙伴系统中指定 node、zone、order 的可用连续物理内存块数；每块为 2^order 个页。 | blocks | 宿主机 | procfs | node, order, zone |
 
 <a id="add-container-reclaim-and-compaction-stall-times"></a>
 
@@ -288,8 +292,8 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 |指标|意义|单位|对象|取值| 标签 |
 |---|---|---|---|---|---|
-|memory_free_container_allocpages_stall|容器任务参与全局直接回收的累计耗时| 毫秒|容器| eBPF | container_hostname, container_id, container_name, container_namespace, container_qos, container_type, hostname, region|
-|memory_free_container_compaction_stall|容器任务参与直接内存规整的累计耗时| 毫秒|容器| eBPF | 同上|
+| memory_free_container_allocpages_stall | 容器任务参与全局直接回收的累计耗时 | milliseconds | 容器 | eBPF | container_hostname, container_id, container_name, container_namespace, container_qos, container_type, hostname, region |
+| memory_free_container_compaction_stall | 容器任务参与直接内存规整的累计耗时 | milliseconds | 容器 | eBPF | 同上 |
 
 两项为累计耗时 Gauge，统计全局直接回收与规整中的任务耗时。主机总量包含容器工作；缺失或归属不明确的容器记录不输出。容器采集失败仍保留主机数据，加载依赖容器探针，加载或挂载失败时该采集器不可用。容器重建后对应容器累计值重新开始，主机累计值不受影响；BPF 重载后两者均归零。
 
@@ -299,7 +303,7 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 |指标|意义|单位|对象|取值| 标签 |
 |---|---|---|---|---|---|
-|memory_reclaim_directstall|整台主机 memcg 限额回收累计次数| 计数| 物理机| eBPF | host, region|
+| memory_reclaim_directstall | 整台主机 memcg 限额回收累计次数 | count | 物理机 | eBPF | host, region |
 
 该 Gauge 统计全机 memcg 回收次数，排除 kswapd，不是全局回收次数或耗时。主机总量包含容器活动，不能与容器计数相加；BPF 重载后归零。
 
@@ -311,10 +315,10 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `tcp_memory_limit_pages` | 系统可使用的 TCP 总内存大小 | 页 | 宿主机 | — |
-| `tcp_memory_usage_bytes` | 系统已使用的 TCP 内存大小 | 字节 | 宿主机 | — |
-| `tcp_memory_usage_pages` | 系统已使用的 TCP 内存大小 | 页 | 宿主机 | — |
-| `tcp_memory_usage_percent` | 系统已使用的 TCP 内存百分比（相对 TCP 内存总限制） | % | 宿主机 | — |
+| `tcp_memory_limit_pages` | tcp_mem 第三项指定的 TCP 内存高水位，单位页。 | pages | 宿主机 | — |
+| `tcp_memory_usage_bytes` | 当前内核全局 TCP socket 内存分配字节数，由页数换算。 | bytes | 宿主机 | — |
+| `tcp_memory_usage_pages` | 当前内核全局 TCP socket 内存分配页数。 | pages | 宿主机 | — |
+| `tcp_memory_usage_percent` | TCP 内存分配量占 tcp_mem 高水位的百分比；高水位为零时输出 0。 | percent | 宿主机 | — |
 
 ### 连接跟踪
 
@@ -324,8 +328,8 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `net_conntrack_entry_count` | 当前 nf_conntrack 表中的条目数 | 个 | 宿主机 | — |
-| `net_conntrack_entry_max` | nf_conntrack 表可容纳的最大条目数 | 个 | 宿主机 | — |
+| `net_conntrack_entry_count` | 连接跟踪表当前条目数。 | entries | 宿主机 | — |
+| `net_conntrack_entry_max` | 连接跟踪表允许的最大条目数。 | entries | 宿主机 | — |
 
 ### ARP 邻居项
 
@@ -333,9 +337,9 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `arp_entries` | 宿主机网络命名空间 ARP 条目数量 | 计数 | 宿主命名空间 | — |
-| `arp_total` | 宿主机所有网络命名空间 ARP 条目数量总和 | 计数 | 宿主机 | — |
-| `arp_container_entries` | 容器网络命名空间 ARP 条目数量 | 计数 | 容器 | — |
+| `arp_entries` | 宿主机网络命名空间 ARP 条目数量 | Count | 宿主命名空间 | — |
+| `arp_total` | 宿主机所有网络命名空间 ARP 条目数量总和 | Count | 宿主机 | — |
+| `arp_container_entries` | 容器网络命名空间 ARP 条目数量 | Count | 容器 | — |
 
 ### 发送队列
 
@@ -343,13 +347,13 @@ Qdisc 指标描述发送队列积压、发送量、丢包和重入队次数，�
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `netdev_qdisc_backlog` | 排队待发送的字节数 | 字节 | 宿主机 | device, kind |
-| `netdev_qdisc_current_queue_length` | 当前排队报文数 | 计数 | 宿主机 | device, kind |
-| `netdev_qdisc_overlimits_total` | 超限次数 | 计数 | 宿主机 | device, kind |
-| `netdev_qdisc_requeues_total` | 由于网卡/驱动暂时无法发送而被重新入队的次数 | 计数 | 宿主机 | device, kind |
-| `netdev_qdisc_drops_total` | 主动丢弃的包数（因队列满、限速策略等原因） | 计数 | 宿主机 | device, kind |
-| `netdev_qdisc_bytes_total` | 累计发送字节数 | 字节 | 宿主机 | device, kind |
-| `netdev_qdisc_packets_total` | 已发送的包数 | 计数 | 宿主机 | device, kind |
+| `netdev_qdisc_backlog` | 排队待发送的字节数 | Bytes | 宿主机 | device, kind |
+| `netdev_qdisc_current_queue_length` | 当前排队报文数 | Count | 宿主机 | device, kind |
+| `netdev_qdisc_overlimits_total` | 超限次数 | Count | 宿主机 | device, kind |
+| `netdev_qdisc_requeues_total` | 由于网卡/驱动暂时无法发送而被重新入队的次数 | Count | 宿主机 | device, kind |
+| `netdev_qdisc_drops_total` | 主动丢弃的包数（因队列满、限速策略等原因） | Count | 宿主机 | device, kind |
+| `netdev_qdisc_bytes_total` | 累计发送字节数 | Bytes | 宿主机 | device, kind |
+| `netdev_qdisc_packets_total` | 已发送的包数 | Count | 宿主机 | device, kind |
 
 ### 硬件丢包
 
@@ -357,7 +361,7 @@ Qdisc 指标描述发送队列积压、发送量、丢包和重入队次数，�
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `netdev_hw_rx_dropped_total` | 接收方向硬件丢包累计数 | 计数 | 宿主机 | sysfs、eBPF | device, driver |
+| `netdev_hw_rx_dropped_total` | 接收方向硬件丢包累计数 | Count | 宿主机 | sysfs、eBPF | device, driver |
 
 ### RDMA 端口统计
 
@@ -377,59 +381,62 @@ netlink 还提供细分错误指标和 `receive_nohandler`，细分错误可能�
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `netdev_receive_bytes_total` | 成功接收的总字节数 | 字节 | 宿主机、容器 | device |
-| `netdev_receive_packets_total` | 成功接收的数据包总数 | 计数 | 宿主机、容器 | device |
-| `netdev_receive_multicast_total` | 接收的组播包数 | 计数 | 宿主机、容器 | device |
-| `netdev_receive_compressed_total` | 接收到的已压缩数据包数 | 计数 | 宿主机、容器 | device |
-| `netdev_receive_frame_errors_total` | 接收长度、溢出、CRC 和帧对齐错误总数 | 计数 | 宿主机、容器 | device |
-| `netdev_receive_errors_total` | 接收错误总数 | 计数 | 宿主机、容器 | device |
-| `netdev_receive_dropped_total` | 接收丢包数，包含 missed errors | 计数 | 宿主机、容器 | device |
-| `netdev_receive_fifo_errors_total` | 接收 FIFO/环形缓冲区溢出错误数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_bytes_total` | 成功发送的总字节数 | 字节 | 宿主机、容器 | device |
-| `netdev_transmit_packets_total` | 成功发送的数据包总数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_collisions_total` | 发送冲突次数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_errors_total` | 发送错误总数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_dropped_total` | 发送过程中被丢弃的包数（队列满、策略丢弃等） | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_fifo_errors_total` | 发送 FIFO/环形缓冲区错误数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_carrier_errors_total` | 发送载波、中止、窗口和心跳错误总数 | 计数 | 宿主机、容器 | device |
-| `netdev_transmit_compressed_total` | 发送的已压缩数据包数 | 计数 | 宿主机、容器 | device |
+| `netdev_receive_bytes_total` | 成功接收的总字节数 | Bytes | 宿主机、容器 | device |
+| `netdev_receive_packets_total` | 成功接收的数据包总数 | Count | 宿主机、容器 | device |
+| `netdev_receive_multicast_total` | 接收的组播包数 | Count | 宿主机、容器 | device |
+| `netdev_receive_compressed_total` | 接收到的已压缩数据包数 | Count | 宿主机、容器 | device |
+| `netdev_receive_frame_errors_total` | 接收长度、溢出、CRC 和帧对齐错误总数 | Count | 宿主机、容器 | device |
+| `netdev_receive_errors_total` | 接收错误总数 | Count | 宿主机、容器 | device |
+| `netdev_receive_dropped_total` | 接收丢包数，包含 missed errors | Count | 宿主机、容器 | device |
+| `netdev_receive_fifo_errors_total` | 接收 FIFO/环形缓冲区溢出错误数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_bytes_total` | 成功发送的总字节数 | Bytes | 宿主机、容器 | device |
+| `netdev_transmit_packets_total` | 成功发送的数据包总数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_collisions_total` | 发送冲突次数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_errors_total` | 发送错误总数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_dropped_total` | 发送过程中被丢弃的包数（队列满、策略丢弃等） | Count | 宿主机、容器 | device |
+| `netdev_transmit_fifo_errors_total` | 发送 FIFO/环形缓冲区错误数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_carrier_errors_total` | 发送载波、中止、窗口和心跳错误总数 | Count | 宿主机、容器 | device |
+| `netdev_transmit_compressed_total` | 发送的已压缩数据包数 | Count | 宿主机、容器 | device |
 
 ### TCP 统计
 
 读取网络命名空间的 `/proc/<pid>/net/netstat` 和 `snmp`，受 `MetricCollector.Netstat` 过滤规则影响。表中列宿主机名称；容器名称在 `netstat_` 后增加 `container_`。
 
+
+`OutRsts` 统计 RST 发送尝试，包含失败；`RcvPruned` 统计回收接收内存后仍超限的情况，不是丢包数。`TW`、`TWKilled` 分别统计普通、短超时 TIME-WAIT 事件：Linux 3.10 在清理时计数，Linux 6.6 在首次安排定时器时计数。依据见 [HELP 清单](metrics_help.csv)中的内核链接。
+
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `netstat_TcpExt_ArpFilter` | 因 ARP 过滤规则而被丢弃的数据包数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_BusyPollRxPackets` | 通过 busy polling 机制接收到的数据包数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_DelayedACKLocked` | 延迟 ACK 定时器到期，但 Socket 被用户态锁定而推迟发送的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_DelayedACKLost` | 收到已确认报文的次数，可能由 ACK 丢失或网络重复报文导致 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_DelayedACKs` | 延迟 ACK 定时器到期并发送 ACK 的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_EmbryonicRsts` | 在 SYN_RECV 状态收到带 RST/SYN 标记的包个数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_ListenDrops` | LISTEN 状态 Socket 丢弃报文的次数，包括接受队列溢出、内存分配失败等情况 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_ListenOverflows` | TCP 接受队列溢出次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_OfoPruned` | 乱序队列因内存不足被修剪的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_OutOfWindowIcmps` | 收到的与当前 TCP 窗口无关的 ICMP 错误报文数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_PruneCalled` | 因内存不足触发缓存清理的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_RcvPruned` | 接收队列因内存不足被修剪（丢弃数据包）的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_SyncookiesFailed` | 验证失败的 SYN cookie 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_SyncookiesRecv` | 接收的 SYN cookie 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_SyncookiesSent` | 发送的 SYN cookie 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPACKSkippedChallenge` | 在处理 Challenge ACK 过程中跳过的其他 ACK 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPACKSkippedFinWait2` | 在 FIN-WAIT-2 状态下跳过的 ACK 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPACKSkippedPAWS` | 因 PAWS 检查失败而跳过的 ACK 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPACKSkippedSeq` | 因为序列号检查而跳过的 ACK 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPACKSkippedTimeWait` | 在 TIME-WAIT 状态下跳过的 ACK 数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPAbortOnClose` | 应用关闭连接时仍有未读取数据而中止连接的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPAbortOnData` | 仍有在途数据时中止连接并发送 RST 的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPAbortOnLinger` | 在 LINGER 状态下等待超时后中止连接的数量 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPAbortOnMemory` | 因内存问题关闭连接的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPAbortOnTimeout` | 因各种计时器的重传次数超过上限而关闭连接的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPLossFailures` | 丢失数据包而进行恢复失败的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPLossProbeRecovery` | 通过 TLP 检测并恢复丢包的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPLossProbes` | 发送尾部丢包探测（TLP）报文的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPLossUndo` | 在恢复过程中检测到丢失而撤销的次数 | 计数 | 宿主机、容器 | — |
-| `netstat_TcpExt_TCPLostRetransmit` | 丢包重传的数量 | 计数 | 宿主机、容器 | — |
+| `netstat_TcpExt_ArpFilter` | 因 ARP 应答路由选择其他接口而抑制应答的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_BusyPollRxPackets` | 忙轮询接收的报文累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_DelayedACKLocked` | 因 socket 被锁定而推迟的延迟 ACK 定时器事件累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_DelayedACKLost` | 接收到低于下一个期望序列号的重复报文段累计数；不等同于已证实的 ACK 丢失。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_DelayedACKs` | 延迟 ACK 定时器到期并触发 ACK 的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_EmbryonicRsts` | SYN-RECEIVED 阶段被重置的连接请求累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_ListenDrops` | TCP 监听 socket 丢弃的报文累计数。 | packets | 宿主机、容器 | — |
+| `netstat_TcpExt_ListenOverflows` | 监听 socket 的 accept 队列溢出累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_OfoPruned` | 接收内存压力下尝试丢弃乱序队列数据的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_OutOfWindowIcmps` | 因引用序列号超出发送窗口而拒绝的 ICMP 错误累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_PruneCalled` | 接收内存裁剪尝试累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_RcvPruned` | 尝试回收接收内存后，socket 仍超过内存限额的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_SyncookiesFailed` | 接收无效 SYN cookie 的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_SyncookiesRecv` | 接收有效 SYN cookie 的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_SyncookiesSent` | 发送 SYN cookie 的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPACKSkippedChallenge` | 受 ACK 速率限制而未发送的 challenge ACK 累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPACKSkippedFinWait2` | FIN-WAIT-2 状态受速率限制而未发送的 ACK 累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPACKSkippedPAWS` | 时间戳校验失败后被抑制的 ACK 累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPACKSkippedSeq` | 序列号无效时被抑制的 ACK 累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPACKSkippedTimeWait` | TIME-WAIT 状态受速率限制而未发送的 ACK 累计数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPAbortOnClose` | 关闭时因存在未读取数据而终止连接的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPAbortOnData` | 因零 SO_LINGER 或接收关闭后仍有数据到达而终止连接的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPAbortOnLinger` | 因 TCP_LINGER2 策略终止 FIN-WAIT-2 连接的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPAbortOnMemory` | 因孤儿 socket 内存或数量限制而终止 TCP 连接的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPAbortOnTimeout` | 因定时器或重试上限而终止 TCP 连接的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPLossFailures` | Loss 拥塞控制状态下首次重传超时的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPLossProbeRecovery` | 尾部丢包探测成功恢复丢包的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPLossProbes` | 发送尾部丢包探测的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPLossUndo` | 撤销 loss 状态拥塞窗口缩减的累计次数。 | events | 宿主机、容器 | — |
+| `netstat_TcpExt_TCPLostRetransmit` | 再次被判定丢失的重传数据包累计数。 | events | 宿主机、容器 | — |
 
 表中仅列部分 TcpExt 字段；其余字段及版本差异见 Linux 内核文档。
 
@@ -441,15 +448,18 @@ netlink 还提供细分错误指标和 `receive_nohandler`，细分错误可能�
 
 读取网络命名空间的 `/proc/<pid>/net/sockstat`。表中列宿主机名称；容器名称在 `sockstat_` 后增加 `container_`。`mem`、`mem_bytes` 仅在宿主机输出。
 
+
+容器前缀表示采集上下文；TCP `orphan`、`alloc`、`mem` 仍是内核全局值，不能按容器相加。TCP `tw` 在 [Linux 3.10](https://github.com/torvalds/linux/blob/v3.10/net/ipv4/proc.c#L53-L67) 中是内核全局值，在 [Linux 6.6](https://github.com/torvalds/linux/blob/v6.6/net/ipv4/proc.c#L51-L73) 中按网络命名空间统计。
+
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `sockstat_sockets_used` | 当前使用的 Socket 数 | 计数 | 宿主机、容器 | — |
-| `sockstat_TCP_inuse` | 当前处于 TCP 连接状态（如 ESTABLISHED、LISTEN 等，除 TIME_WAIT 外）的 socket 数量 | 计数 | 宿主机、容器 | — |
-| `sockstat_TCP_orphan` | 不再关联用户态文件句柄的 TCP Socket 数 | 计数 | 宿主机、容器 | — |
-| `sockstat_TCP_tw` | 当前处于 TIME_WAIT 状态的 TCP Socket 数量 | 计数 | 宿主机、容器 | — |
-| `sockstat_TCP_alloc` | 当前已分配的 TCP Socket 对象总数 | 计数 | 宿主机、容器 | — |
-| `sockstat_TCP_mem` | TCP 套接字当前占用的内核内存页数 | 页 | 宿主机 | — |
-| `sockstat_UDP_inuse` | 当前已绑定了本地端口的 UDP Socket 数量 | 计数 | 宿主机、容器 | — |
+| `sockstat_sockets_used` | sockstat 报告的当前已分配 socket 数，按网络命名空间查询。 | sockets | 宿主机、容器 | — |
+| `sockstat_TCP_inuse` | 网络命名空间中当前使用的 IPv4 TCP socket 数。 | sockets | 宿主机、容器 | — |
+| `sockstat_TCP_orphan` | 当前没有用户态文件句柄的 TCP socket 数，内核全局统计。 | sockets | 宿主机、容器 | — |
+| `sockstat_TCP_tw` | 当前 TCP TIME-WAIT socket 数；Linux 3.10 为内核全局统计，Linux 6.6 为网络命名空间统计。 | sockets | 宿主机、容器 | — |
+| `sockstat_TCP_alloc` | 当前已分配的 TCP socket 数，内核全局统计。 | sockets | 宿主机、容器 | — |
+| `sockstat_TCP_mem` | 当前 TCP socket 内存分配页数，内核全局统计。 | pages | 宿主机 | — |
+| `sockstat_UDP_inuse` | 网络命名空间中当前使用的 IPv4 UDP socket 数。 | sockets | 宿主机、容器 | — |
 
 ## I/O
 
@@ -504,18 +514,18 @@ huatuo_bamai_blk_iotrace_container_q2g_seconds_bucket{container_id="bbbbbbbbbbbb
 
 |指标|意义|单位|对象|
 |---|---|---|---|
-|blk_iotrace_q2d_seconds_bucket|入队到最后一次下发的延时分布|计数|宿主|
-|blk_iotrace_d2c_seconds_bucket|最后一次下发到完成的延时分布|计数|宿主|
-|blk_iotrace_q2g_seconds_bucket|入队到 request 起始时间的延时分布|计数|宿主|
-|blk_iotrace_container_q2d_seconds_bucket|入队到最后一次下发的延时分布|计数|容器|
-|blk_iotrace_container_d2c_seconds_bucket|最后一次下发到完成的延时分布|计数|容器|
-|blk_iotrace_container_q2g_seconds_bucket|入队到 request 起始时间的延时分布|计数|容器|
-|blk_iotrace_queued_io_size_bytes_bucket|入队 bio 大小分布|计数|宿主|
-|blk_iotrace_issued_io_size_bytes_bucket|request 大小分布；SCSI 取最后一次下发的完整大小，NVMe/virtio 取完成字节数|计数|宿主|
-|blk_iotrace_container_queued_io_size_bytes_bucket|入队 bio 大小分布|计数|容器|
-|blk_iotrace_container_issued_io_size_bytes_bucket|request 大小分布；SCSI 取最后一次下发的完整大小，NVMe/virtio 取完成字节数|计数|容器|
-|blk_iotrace_interval_start_timestamp_seconds|本区间开始时间|Unix 秒|宿主|
-|blk_iotrace_interval_end_timestamp_seconds|本区间结束时间|Unix 秒|宿主|
+| blk_iotrace_q2d_seconds_bucket | 前后两次成功采集之间，进入块层队列至下发延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 宿主 |
+| blk_iotrace_d2c_seconds_bucket | 前后两次成功采集之间，下发至完成延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 宿主 |
+| blk_iotrace_q2g_seconds_bucket | 前后两次成功采集之间，进入队列至获得请求延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 宿主 |
+| blk_iotrace_container_q2d_seconds_bucket | 前后两次成功采集之间，进入块层队列至下发延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 容器 |
+| blk_iotrace_container_d2c_seconds_bucket | 前后两次成功采集之间，下发至完成延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 容器 |
+| blk_iotrace_container_q2g_seconds_bucket | 前后两次成功采集之间，进入队列至获得请求延迟不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: seconds | 容器 |
+| blk_iotrace_queued_io_size_bytes_bucket | 前后两次成功采集之间，排队 I/O 大小不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: bytes | 宿主 |
+| blk_iotrace_issued_io_size_bytes_bucket | 前后两次成功采集之间，最终完成请求大小不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: bytes | 宿主 |
+| blk_iotrace_container_queued_io_size_bytes_bucket | 前后两次成功采集之间，排队 I/O 大小不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: bytes | 容器 |
+| blk_iotrace_container_issued_io_size_bytes_bucket | 前后两次成功采集之间，最终完成请求大小不大于 le 的观测次数；桶按 le 累加，时间上为区间 Gauge。 | observations; le: bytes | 容器 |
+| blk_iotrace_interval_start_timestamp_seconds | 本区间开始时间 | Unix seconds | 宿主 |
+| blk_iotrace_interval_end_timestamp_seconds | 本区间结束时间 | Unix seconds | 宿主 |
 
 17 个延时桶界（秒）为 `0.00005`、`0.0001`、`0.00025`、`0.0005`、
 `0.001`、`0.002`、`0.004`、`0.008`、`0.016`、`0.032`、`0.064`、`0.128`、
@@ -561,7 +571,7 @@ huatuo_bamai_blk_device_health_freeze_total{disk="sda",hostname="hostname",regio
 
 |指标|意义|单位|对象|标签|
 |---|---|---|---|---|
-|blk_device_health_freeze_total|宿主机磁盘 freeze 次数，换盘清零|计数|宿主|host, region, disk|
+| blk_device_health_freeze_total | 宿主机磁盘 freeze 次数，换盘清零 | count | 宿主 | host, region, disk |
 
 可在宿主机仪表盘的 `Overview → Selected Metric` 中选择此指标。
 
@@ -690,14 +700,14 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
-| `blk_iostat_read_requests_total` | 累积读请求完成数，使用 `rate()` 计算读 IOPS | 计数 | 宿主机 | disk |
-| `blk_iostat_write_requests_total` | 累积写请求完成数，使用 `rate()` 计算写 IOPS | 计数 | 宿主机 | disk |
-| `blk_iostat_read_bytes_total` | 累积读取字节数，使用 `rate()` 计算读吞吐量 | 字节 | 宿主机 | disk |
-| `blk_iostat_written_bytes_total` | 累积写入字节数，使用 `rate()` 计算写吞吐量 | 字节 | 宿主机 | disk |
-| `blk_iostat_read_time_seconds_total` | 已完成读请求的累积耗时 | 秒 | 宿主机 | disk |
-| `blk_iostat_write_time_seconds_total` | 已完成写请求的累积耗时 | 秒 | 宿主机 | disk |
-| `blk_iostat_io_in_progress` | 当前正在进行的 I/O 请求数，即队列深度 | 计数 | 宿主机 | disk |
-| `blk_iostat_disk_iowait_percent` | 采集区间内 CPU 等待 I/O 完成的时间占比 | % | 宿主机 | — |
+| `blk_iostat_read_requests_total` | 累积读请求完成数，使用 `rate()` 计算读 IOPS | Count | 宿主机 | disk |
+| `blk_iostat_write_requests_total` | 累积写请求完成数，使用 `rate()` 计算写 IOPS | Count | 宿主机 | disk |
+| `blk_iostat_read_bytes_total` | 累积读取字节数，使用 `rate()` 计算读吞吐量 | Bytes | 宿主机 | disk |
+| `blk_iostat_written_bytes_total` | 累积写入字节数，使用 `rate()` 计算写吞吐量 | Bytes | 宿主机 | disk |
+| `blk_iostat_read_time_seconds_total` | 已完成读请求的累积耗时 | seconds | 宿主机 | disk |
+| `blk_iostat_write_time_seconds_total` | 已完成写请求的累积耗时 | seconds | 宿主机 | disk |
+| `blk_iostat_io_in_progress` | 当前正在进行的 I/O 请求数，即队列深度 | Count | 宿主机 | disk |
+| `blk_iostat_disk_iowait_percent` | 采集区间内 CPU 等待 I/O 完成的时间占比 | percent | 宿主机 | — |
 
 ### XFS
 
@@ -724,7 +734,7 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `softlockup_total` | 系统 softlockup 事件计数 | 计数 | 宿主机 | eBPF | — |
+| `softlockup_total` | 系统 softlockup 事件计数 | Count | 宿主机 | eBPF | — |
 
 ### 任务阻塞
 
@@ -732,7 +742,7 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 | 指标 | 说明 | 单位 | 范围 | 来源 | 附加标签 |
 | --- | --- | --- | --- | --- | --- |
-| `hungtask_total` | 系统 hungtask 事件计数 | 计数 | 宿主机 | eBPF | — |
+| `hungtask_total` | 系统 hungtask 事件计数 | Count | 宿主机 | eBPF | — |
 
 <a id="attribute-hungtask-events-and-counts-to-containers"></a>
 
@@ -740,7 +750,7 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 |指标|意义|单位|对象|取值| 标签 |
 |---|---|---|---|---|---|
-|hungtask_container_total|已归属容器的阻塞任务事件计数|计数|容器|BPF + CSS 缓存|container_hostname, container_id, container_name, container_namespace, container_qos, container_type, hostname, region|
+| hungtask_container_total | 已归属容器的阻塞任务事件计数 | count | 容器 | BPF + CSS 缓存 | container_hostname, container_id, container_name, container_namespace, container_qos, container_type, hostname, region |
 
 容器计数包含在主机 Counter 中，不受追踪退避影响。容器归属无法解析的事件仍计入主机总量。容器退出后清理其计数，agent 重启后归零；同一阻塞任务重复上报按多次事件计数。
 
@@ -752,31 +762,31 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 | 指标 | 说明 | 单位 | 附加标签 |
 | --- | --- | --- | --- |
-| `metax_gpu_sdk_info` | GPU SDK 信息 | — | version |
-| `metax_gpu_driver_info` | GPU 驱动信息 | — | version |
-| `metax_gpu_info` | GPU 基本信息 | — | gpu, model, uuid, bios_version, bdf, mode, die_count |
+| `metax_gpu_sdk_info` | GPU SDK 信息 | 1 | version |
+| `metax_gpu_driver_info` | GPU 驱动信息 | 1 | version |
+| `metax_gpu_info` | GPU 基本信息 | 1 | gpu, model, uuid, bios_version, bdf, mode, die_count |
 | `metax_gpu_board_power_watts` | GPU 板级功耗 | W | gpu |
 | `metax_gpu_pcie_link_speed_gt_per_second` | GPU PCIe 当前链路速率 | GT/s | gpu |
-| `metax_gpu_pcie_link_width_lanes` | GPU PCIe 当前链路宽度 | 通道数 | gpu |
-| `metax_gpu_pcie_receive_bytes_per_second` | GPU PCIe 接收吞吐率 | B/s | gpu |
-| `metax_gpu_pcie_transmit_bytes_per_second` | GPU PCIe 发送吞吐率 | B/s | gpu |
+| `metax_gpu_pcie_link_width_lanes` | GPU PCIe 当前链路宽度 | lanes | gpu |
+| `metax_gpu_pcie_receive_bytes_per_second` | GPU PCIe 接收吞吐率 | bytes/second | gpu |
+| `metax_gpu_pcie_transmit_bytes_per_second` | GPU PCIe 发送吞吐率 | bytes/second | gpu |
 | `metax_gpu_metaxlink_link_speed_gt_per_second` | GPU MetaXLink 当前链路速率 | GT/s | gpu, metaxlink |
-| `metax_gpu_metaxlink_link_width_lanes` | GPU MetaXLink 当前链路宽度 | 通道数 | gpu, metaxlink |
-| `metax_gpu_metaxlink_receive_bytes_per_second` | GPU MetaXLink 接收吞吐率 | B/s | gpu, metaxlink |
-| `metax_gpu_metaxlink_transmit_bytes_per_second` | GPU MetaXLink 发送吞吐率 | B/s | gpu, metaxlink |
-| `metax_gpu_metaxlink_receive_bytes_total` | GPU MetaXLink 接收数据总量 | 字节 | gpu, metaxlink |
-| `metax_gpu_metaxlink_transmit_bytes_total` | GPU MetaXLink 发送数据总量 | 字节 | gpu, metaxlink |
-| `metax_gpu_metaxlink_aer_errors_total` | GPU MetaXLink AER 错误次数 | 计数 | gpu, metaxlink, error_type |
-| `metax_gpu_status` | GPU 状态 | — | gpu, die |
-| `metax_gpu_temperature_celsius` | GPU 温度 | °C | gpu, die |
-| `metax_gpu_utilization_percent` | GPU 利用率（0–100） | % | gpu, die, ip |
-| `metax_gpu_memory_total_bytes` | 显存总容量 | 字节 | gpu, die |
-| `metax_gpu_memory_used_bytes` | 已使用显存容量 | 字节 | gpu, die |
+| `metax_gpu_metaxlink_link_width_lanes` | GPU MetaXLink 当前链路宽度 | lanes | gpu, metaxlink |
+| `metax_gpu_metaxlink_receive_bytes_per_second` | GPU MetaXLink 接收吞吐率 | bytes/second | gpu, metaxlink |
+| `metax_gpu_metaxlink_transmit_bytes_per_second` | GPU MetaXLink 发送吞吐率 | bytes/second | gpu, metaxlink |
+| `metax_gpu_metaxlink_receive_bytes_total` | GPU MetaXLink 接收数据总量 | Bytes | gpu, metaxlink |
+| `metax_gpu_metaxlink_transmit_bytes_total` | GPU MetaXLink 发送数据总量 | Bytes | gpu, metaxlink |
+| `metax_gpu_metaxlink_aer_errors_total` | GPU MetaXLink AER 错误次数 | Count | gpu, metaxlink, error_type |
+| `metax_gpu_status` | GPU 健康编码：0 正常，其他值表示 SML 定义的故障。 | — | gpu, die |
+| `metax_gpu_temperature_celsius` | GPU 温度 | celsius | gpu, die |
+| `metax_gpu_utilization_percent` | GPU 利用率（0–100） | percent | gpu, die, ip |
+| `metax_gpu_memory_total_bytes` | 显存总容量 | bytes | gpu, die |
+| `metax_gpu_memory_used_bytes` | 已使用显存容量 | bytes | gpu, die |
 | `metax_gpu_clock_mhz` | GPU 时钟频率 | MHz | gpu, die, ip |
-| `metax_gpu_clocks_throttling` | GPU 时钟降频原因 | — | gpu, die, reason |
+| `metax_gpu_clocks_throttling` | 当前生效的 GPU 降频原因，原因在标签中；生效时为 1，未生效时不输出。 | — | gpu, die, reason |
 | `metax_gpu_dpm_performance_level` | GPU DPM 性能等级 | — | gpu, die, ip |
-| `metax_gpu_ecc_memory_errors_total` | GPU ECC 内存错误次数 | 计数 | gpu, die, memory_type, error_type |
-| `metax_gpu_ecc_memory_retired_pages_total` | GPU ECC 内存退役页数 | 计数 | gpu, die |
+| `metax_gpu_ecc_memory_errors_total` | GPU ECC 内存错误次数 | Count | gpu, die, memory_type, error_type |
+| `metax_gpu_ecc_memory_retired_pages_total` | GPU ECC 内存退役页数 | Count | gpu, die |
 
 ### MThreads
 
@@ -786,22 +796,22 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 | 指标 | 说明 | 单位 | 附加标签 |
 | --- | --- | --- | --- |
-| `mthreads_gpu_library_info` | MTML 库信息 | — | version |
-| `mthreads_gpu_device_info` | GPU 信息 | — | gpu, name, brand, serial |
-| `mthreads_gpu_device_pci_info` | GPU PCI 信息 | — | gpu, sbdf |
-| `mthreads_gpu_device_spec` | GPU 规格 | — | gpu, cores |
-| `mthreads_gpu_device_bios_version` | GPU BIOS 版本 | — | gpu, bios |
-| `mthreads_gpu_device_musa_capability` | GPU MUSA 计算能力 | — | gpu, musa_capability |
-| `mthreads_gpu_memory_info` | GPU 内存信息 | — | gpu, type, vendor, bus_width |
+| `mthreads_gpu_library_info` | MTML 库信息 | 1 | version |
+| `mthreads_gpu_device_info` | GPU 信息 | 1 | gpu, name, brand, serial |
+| `mthreads_gpu_device_pci_info` | GPU PCI 信息 | 1 | gpu, sbdf |
+| `mthreads_gpu_device_spec` | GPU 规格 | 1 | gpu, cores |
+| `mthreads_gpu_device_bios_version` | GPU BIOS 版本 | 1 | gpu, bios |
+| `mthreads_gpu_device_musa_capability` | GPU MUSA 计算能力 | 1 | gpu, musa_capability |
+| `mthreads_gpu_memory_info` | GPU 内存信息 | 1 | gpu, type, vendor, bus_width |
 | `mthreads_gpu_pcie_link_max_speed_gt_per_sec` | GPU PCIe 最大链路速率（硬件能力） | GT/s | gpu |
-| `mthreads_gpu_pcie_link_max_width_lanes` | GPU PCIe 最大链路宽度（硬件能力） | 通道数 | gpu |
+| `mthreads_gpu_pcie_link_max_width_lanes` | GPU PCIe 最大链路宽度（硬件能力） | lanes | gpu |
 | `mthreads_gpu_device_power_watts` | GPU 设备功耗 | W | gpu |
-| `mthreads_gpu_gpu_temperature_celsius` | GPU 温度 | °C | gpu |
-| `mthreads_gpu_memory_temperature_celsius` | GPU 内存温度 | °C | gpu |
-| `mthreads_gpu_gpu_utilization_percent` | GPU 利用率（0-100） | % | gpu |
-| `mthreads_gpu_memory_utilization_percent` | GPU 内存利用率（0-100） | % | gpu |
-| `mthreads_gpu_memory_total_bytes` | GPU 总内存 | 字节 | gpu |
-| `mthreads_gpu_memory_used_bytes` | GPU 已使用内存 | 字节 | gpu |
+| `mthreads_gpu_gpu_temperature_celsius` | GPU 温度 | celsius | gpu |
+| `mthreads_gpu_memory_temperature_celsius` | GPU 内存温度 | celsius | gpu |
+| `mthreads_gpu_gpu_utilization_percent` | GPU 利用率（0-100） | percent | gpu |
+| `mthreads_gpu_memory_utilization_percent` | GPU 内存利用率（0-100） | percent | gpu |
+| `mthreads_gpu_memory_total_bytes` | GPU 总内存 | bytes | gpu |
+| `mthreads_gpu_memory_used_bytes` | GPU 已使用内存 | bytes | gpu |
 | `mthreads_gpu_gpu_clock_mhz` | GPU 时钟频率 | MHz | gpu |
 | `mthreads_gpu_gpu_max_clock_mhz` | GPU 最大时钟频率 | MHz | gpu |
 | `mthreads_gpu_memory_clock_mhz` | GPU 内存时钟频率 | MHz | gpu |
@@ -810,15 +820,15 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 | `mthreads_gpu_gpu_power_limit_watts` | GPU 强制功耗限制 | W | gpu |
 | `mthreads_gpu_gpu_power_default_limit_watts` | GPU 默认功耗管理限制 | W | gpu |
 | `mthreads_gpu_fan_rpm` | GPU 风扇转速 | RPM | gpu, fan |
-| `mthreads_gpu_fan_speed_percent` | GPU 风扇速度百分比 | % | gpu, fan |
+| `mthreads_gpu_fan_speed_percent` | GPU 风扇速度百分比 | percent | gpu, fan |
 | `mthreads_gpu_gpu_pstate` | GPU 性能状态（0=P0） | — | gpu |
-| `mthreads_gpu_vpu_utilization_percent` | GPU VPU 利用率（0-100） | % | gpu |
-| `mthreads_gpu_vpu_encoder_utilization_percent` | GPU VPU 编码器利用率（0-100） | % | gpu |
-| `mthreads_gpu_vpu_decoder_utilization_percent` | GPU VPU 解码器利用率（0-100） | % | gpu |
+| `mthreads_gpu_vpu_utilization_percent` | GPU VPU 利用率（0-100） | percent | gpu |
+| `mthreads_gpu_vpu_encoder_utilization_percent` | GPU VPU 编码器利用率（0-100） | percent | gpu |
+| `mthreads_gpu_vpu_decoder_utilization_percent` | GPU VPU 解码器利用率（0-100） | percent | gpu |
 | `mthreads_gpu_vpu_clock_mhz` | GPU VPU 时钟频率 | MHz | gpu |
 | `mthreads_gpu_pcie_link_speed_gt_per_sec` | GPU PCIe 当前链路速率 | GT/s | gpu |
-| `mthreads_gpu_pcie_link_width_lanes` | GPU PCIe 当前链路宽度 | 通道数 | gpu |
-| `mthreads_gpu_pcie_replay_total` | GPU PCIe 重放计数器 | 计数 | gpu |
+| `mthreads_gpu_pcie_link_width_lanes` | GPU PCIe 当前链路宽度 | lanes | gpu |
+| `mthreads_gpu_pcie_replay_total` | GPU PCIe 重放计数器 | Count | gpu |
 | `mthreads_gpu_mtlink_state` | GPU MtLink 状态（0=DOWN,1=UP,2=DOWNGRADE） | — | gpu, link |
 | `mthreads_gpu_mtlink_link_bandwidth_gb_s` | GPU MtLink 每链路最大带宽（设备静态规格，非实时吞吐） | GB/s | gpu |
-| `mthreads_gpu_mtlink_link_count` | GPU MtLink 最大支持链路数（设备静态规格） | 链路数 | gpu |
+| `mthreads_gpu_mtlink_link_count` | GPU MtLink 最大支持链路数（设备静态规格） | Links | gpu |

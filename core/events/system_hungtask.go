@@ -86,7 +86,7 @@ func (c *hungTaskTracing) Update() ([]*metric.Data, error) {
 	// Keep discovery, pruning and the count snapshot ordered with event updates.
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	data := []*metric.Data{metric.NewCounterData("total", float64(atomic.LoadInt64(&hungtaskCounter)), "hungtask counter", nil)}
+	data := []*metric.Data{metric.NewCounterData("total", float64(atomic.LoadInt64(&hungtaskCounter)), "cumulative host hung-task events observed by this process.", nil)}
 	if len(c.containerCounts) == 0 {
 		return data, nil
 	}
@@ -100,7 +100,7 @@ func (c *hungTaskTracing) Update() ([]*metric.Data, error) {
 			delete(c.containerCounts, id)
 			continue
 		}
-		data = append(data, metric.NewContainerCounterData(container, "total", float64(count), "hungtask events attributed to container tasks", nil))
+		data = append(data, metric.NewContainerCounterData(container, "total", float64(count), "cumulative hung-task events attributed to this container by this process.", nil))
 	}
 	return data, nil
 }

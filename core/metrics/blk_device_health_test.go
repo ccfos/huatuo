@@ -1267,7 +1267,7 @@ func TestBlkDeviceHealthFreezeCounter(t *testing.T) {
 			t.Fatalf("freeze collection = (%v, %v), want one counter", metrics, err)
 		}
 		want := metric.NewCounterData("freeze_total", float64(total),
-			"the disk freeze event count", map[string]string{"disk": "sda"})
+			"cumulative block-device freeze events; resets when the device is replaced.", map[string]string{"disk": "sda"})
 		if !reflect.DeepEqual(metrics[0], want) {
 			t.Fatalf("freeze counter = %+v, want %+v", metrics[0], want)
 		}

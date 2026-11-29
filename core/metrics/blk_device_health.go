@@ -169,7 +169,7 @@ func (c *blkDeviceHealthCollector) Update() ([]*metric.Data, error) {
 		metrics = append(metrics, metric.NewCounterData(
 			"collection_errors_total",
 			float64(value),
-			"Best-effort count of event-triggered health collection errors observed by this Huatuo process.",
+			"cumulative event-driven device health collection failures in this process; best effort.",
 			map[string]string{
 				"disk":   key.device,
 				"reason": key.reason,
@@ -180,7 +180,7 @@ func (c *blkDeviceHealthCollector) Update() ([]*metric.Data, error) {
 		metrics = append(metrics, metric.NewCounterData(
 			"event_persistence_failures_total",
 			float64(c.persistenceFailures),
-			"Count of block device health event save calls that returned an error.",
+			"cumulative failed block device health event save calls.",
 			map[string]string{"reason": "save_error"},
 		))
 	}
@@ -241,7 +241,7 @@ func (c *blkDeviceHealthCollector) freezeMetrics() ([]*metric.Data, error) {
 		metrics = append(metrics, metric.NewCounterData(
 			"freeze_total",
 			float64(count),
-			"the disk freeze event count",
+			"cumulative block-device freeze events; resets when the device is replaced.",
 			map[string]string{"disk": filepath.Base(disk)},
 		))
 	}
@@ -254,7 +254,7 @@ func blkDeviceHealthKernelMetric(key blkDeviceHealthCounterKey, value uint64) *m
 		return metric.NewCounterData(
 			"block_errors_total",
 			float64(value),
-			"Best-effort block-layer error events observed by this Huatuo process.",
+			"cumulative block-layer errors observed by this process; best effort.",
 			map[string]string{
 				"disk":      key.device,
 				"operation": key.operation,
@@ -265,21 +265,21 @@ func blkDeviceHealthKernelMetric(key blkDeviceHealthCounterKey, value uint64) *m
 		return metric.NewCounterData(
 			"nvme_timeouts_total",
 			float64(value),
-			"Best-effort NVMe timeout events observed by this Huatuo process.",
+			"cumulative NVMe timeout events observed by this process; best effort.",
 			map[string]string{"disk": key.device},
 		)
 	case blkDeviceHealthCounterNVMeReset:
 		return metric.NewCounterData(
 			"nvme_resets_total",
 			float64(value),
-			"Best-effort NVMe controller reset requests accepted, not completed.",
+			"cumulative accepted NVMe controller reset requests; completion is not counted, best effort.",
 			map[string]string{"disk": key.device},
 		)
 	default:
 		return metric.NewCounterData(
 			"scsi_timeouts_total",
 			float64(value),
-			"Best-effort SCSI command timeout events observed by this Huatuo process.",
+			"cumulative SCSI command timeout events observed by this process; best effort.",
 			map[string]string{"disk": key.device},
 		)
 	}

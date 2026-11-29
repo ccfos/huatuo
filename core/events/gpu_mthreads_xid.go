@@ -203,7 +203,7 @@ func (c *mthreadsXidCollector) Update() ([]*metric.Data, error) {
 	currentValue := float64(atomic.LoadInt64(&mthreadsXidCounter))
 	// Create new metric data instances to avoid race conditions with concurrent scrapes
 	newData := []*metric.Data{
-		metric.NewCounterData("total", currentValue, "mthreads_xid counter", nil),
+		metric.NewCounterData("total", currentValue, "cumulative Mthreads GPU XID fault events whose save operation succeeded in this process.", nil),
 	}
 	return newData, nil
 }

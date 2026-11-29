@@ -278,7 +278,7 @@ func collectMthreadsVersions(ctx context.Context) []*metric.Data {
 
 	if v, err := mtml.LibraryVersion(); err == nil {
 		out = append(out, metric.NewGaugeData("library_info", 1,
-			"MTML library info.", map[string]string{"version": v}))
+			"MTML library version in labels; always 1.", map[string]string{"version": v}))
 	} else {
 		log.Warnf("mthreads: mtml get library version failed: %v", err)
 		return nil
@@ -340,7 +340,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 	}
 	// Emit device_info only when all three identity fields are present.
 	if gotName && gotBrand && gotSerial {
-		out = append(out, metric.NewGaugeData("device_info", 1, "GPU info.", map[string]string{
+		out = append(out, metric.NewGaugeData("device_info", 1, "GPU identity in labels; always 1.", map[string]string{
 			"gpu":    gpuLabel,
 			"name":   name,
 			"brand":  brandStr,
@@ -350,7 +350,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 
 	// pci_info
 	if sbdf, err := dev.PciSbdf(); err == nil {
-		out = append(out, metric.NewGaugeData("device_pci_info", 1, "GPU PCI info.", map[string]string{
+		out = append(out, metric.NewGaugeData("device_pci_info", 1, "GPU PCI identity in labels; always 1.", map[string]string{
 			"gpu":  gpuLabel,
 			"sbdf": sbdf,
 		}))
@@ -360,7 +360,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 
 	// device_spec: cores
 	if cores, err := dev.GpuCores(); err == nil {
-		out = append(out, metric.NewGaugeData("device_spec", 1, "GPU spec.", map[string]string{
+		out = append(out, metric.NewGaugeData("device_spec", 1, "GPU static hardware specifications in labels; always 1.", map[string]string{
 			"gpu":   gpuLabel,
 			"cores": strconv.Itoa(int(cores)),
 		}))
@@ -370,7 +370,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 
 	// bios version
 	if bios, err := dev.BiosVersion(); err == nil {
-		out = append(out, metric.NewGaugeData("device_bios_version", 1, "GPU BIOS version.", map[string]string{
+		out = append(out, metric.NewGaugeData("device_bios_version", 1, "GPU BIOS version in labels; always 1.", map[string]string{
 			"gpu":  gpuLabel,
 			"bios": bios,
 		}))
@@ -380,7 +380,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 
 	// musa compute capability
 	if major, minor, err := dev.MusaComputeCapability(); err == nil {
-		out = append(out, metric.NewGaugeData("device_musa_capability", 1, "GPU MUSA compute capability.", map[string]string{
+		out = append(out, metric.NewGaugeData("device_musa_capability", 1, "GPU MUSA compute capability in labels; always 1.", map[string]string{
 			"gpu":             gpuLabel,
 			"musa_capability": fmt.Sprintf("%d.%d", major, minor),
 		}))
@@ -412,7 +412,7 @@ func collectMthreadsDeviceInfo(ctx context.Context, gpu uint32) ([]*metric.Data,
 		} else {
 			record("memory bus width", err)
 		}
-		out = append(out, metric.NewGaugeData("memory_info", 1, "GPU memory info.", labels))
+		out = append(out, metric.NewGaugeData("memory_info", 1, "GPU memory specifications in labels; always 1.", labels))
 	} else {
 		record("init memory", err)
 	}
@@ -592,7 +592,7 @@ func collectMthreadsHealth(ctx context.Context, dev *mtml.Device, gpu uint32) ([
 	if g != nil {
 		if u, err := g.Utilization(); err == nil {
 			out = append(out, metric.NewGaugeData("gpu_utilization_percent", float64(u),
-				"GPU utilization (0-100).", map[string]string{"gpu": gpuLabel}))
+				"GPU utilization reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel}))
 		} else {
 			record("gpu utilization", err)
 		}
@@ -600,19 +600,19 @@ func collectMthreadsHealth(ctx context.Context, dev *mtml.Device, gpu uint32) ([
 	if mem != nil {
 		if u, err := mem.Utilization(); err == nil {
 			out = append(out, metric.NewGaugeData("memory_utilization_percent", float64(u),
-				"GPU memory utilization (0-100).", map[string]string{"gpu": gpuLabel}))
+				"GPU memory utilization reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel}))
 		} else {
 			record("memory utilization", err)
 		}
 		if total, err := mem.Total(); err == nil {
 			out = append(out, metric.NewGaugeData("memory_total_bytes", float64(total),
-				"Total GPU memory in bytes.", map[string]string{"gpu": gpuLabel}))
+				"total GPU memory in bytes.", map[string]string{"gpu": gpuLabel}))
 		} else {
 			record("memory total", err)
 		}
 		if used, err := mem.Used(); err == nil {
 			out = append(out, metric.NewGaugeData("memory_used_bytes", float64(used),
-				"Used GPU memory in bytes.", map[string]string{"gpu": gpuLabel}))
+				"used GPU memory in bytes.", map[string]string{"gpu": gpuLabel}))
 		} else {
 			record("memory used", err)
 		}
@@ -659,7 +659,7 @@ func collectMthreadsHealth(ctx context.Context, dev *mtml.Device, gpu uint32) ([
 			}
 			if sp, err := dev.FanSpeed(i); err == nil {
 				out = append(out, metric.NewGaugeData("fan_speed_percent", float64(sp),
-					"GPU fan speed percent.", map[string]string{"gpu": gpuLabel, "fan": strconv.Itoa(int(i))}))
+					"current GPU fan speed reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel, "fan": strconv.Itoa(int(i))}))
 			} else {
 				record(fmt.Sprintf("fan %d speed", i), err)
 			}
@@ -671,7 +671,7 @@ func collectMthreadsHealth(ctx context.Context, dev *mtml.Device, gpu uint32) ([
 	// pstate
 	if ps, err := dev.PerformanceState(); err == nil {
 		out = append(out, metric.NewGaugeData("gpu_pstate", float64(ps),
-			"GPU performance state (0=P0).", map[string]string{"gpu": gpuLabel}))
+			"current GPU performance state: 0 denotes P0; other values use MTML performance-state codes.", map[string]string{"gpu": gpuLabel}))
 	} else {
 		record("gpu pstate", err)
 	}
@@ -682,11 +682,11 @@ func collectMthreadsHealth(ctx context.Context, dev *mtml.Device, gpu uint32) ([
 			out = append(
 				out,
 				metric.NewGaugeData("vpu_utilization_percent", float64(util.Util),
-					"GPU VPU utilization (0-100).", map[string]string{"gpu": gpuLabel}),
+					"GPU VPU utilization reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel}),
 				metric.NewGaugeData("vpu_encoder_utilization_percent", float64(util.EncUtil),
-					"GPU VPU encoder utilization (0-100).", map[string]string{"gpu": gpuLabel}),
+					"GPU VPU encoder utilization reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel}),
 				metric.NewGaugeData("vpu_decoder_utilization_percent", float64(util.DecUtil),
-					"GPU VPU decoder utilization (0-100).", map[string]string{"gpu": gpuLabel}),
+					"GPU VPU decoder utilization reported by MTML; percent (0-100).", map[string]string{"gpu": gpuLabel}),
 			)
 		} else {
 			record("vpu utilization", err)
@@ -738,7 +738,7 @@ func collectMthreadsPCIe(ctx context.Context, dev *mtml.Device, gpu uint32) ([]*
 	}
 	if rc, err := dev.PcieReplayCounter(); err == nil {
 		out = append(out, metric.NewCounterData("pcie_replay_total", float64(rc),
-			"GPU PCIe replay counter.", map[string]string{"gpu": gpuLabel}))
+			"cumulative GPU PCIe replay events, as reported by MTML.", map[string]string{"gpu": gpuLabel}))
 	} else {
 		record("pcie replay counter", err)
 	}

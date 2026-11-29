@@ -192,19 +192,19 @@ func (c *blkIOStatCollector) collectDiskstats() ([]*metric.Data, error) {
 		metrics = append(
 			metrics,
 			metric.NewCounterData(blkIOStatReadRequestsMetric, float64(ds.ReadIOs),
-				"Total number of read requests completed successfully.", deviceLabel),
+				"cumulative completed block-device read requests.", deviceLabel),
 			metric.NewCounterData(blkIOStatWriteRequestsMetric, float64(ds.WriteIOs),
-				"Total number of write requests completed successfully.", deviceLabel),
+				"cumulative completed block-device write requests.", deviceLabel),
 			metric.NewCounterData(blkIOStatReadBytesMetric, float64(ds.ReadSectors)*sectorSize,
-				"Total number of bytes read from the device.", deviceLabel),
+				"cumulative bytes read from the block device.", deviceLabel),
 			metric.NewCounterData(blkIOStatWrittenBytesMetric, float64(ds.WriteSectors)*sectorSize,
-				"Total number of bytes written to the device.", deviceLabel),
+				"cumulative bytes written to the block device.", deviceLabel),
 			metric.NewCounterData(blkIOStatReadTimeMetric, float64(ds.ReadTicks)/1000,
-				"Total seconds spent by completed read requests.", deviceLabel),
+				"cumulative time spent on completed block-device reads in seconds.", deviceLabel),
 			metric.NewCounterData(blkIOStatWriteTimeMetric, float64(ds.WriteTicks)/1000,
-				"Total seconds spent by completed write requests.", deviceLabel),
+				"cumulative time spent on completed block-device writes in seconds.", deviceLabel),
 			metric.NewGaugeData(blkIOStatInProgressMetric, float64(ds.IOsInProgress),
-				"Number of I/O requests currently in flight (queue depth).", deviceLabel),
+				"current block-device I/O requests in flight.", deviceLabel),
 		)
 	}
 
@@ -247,6 +247,6 @@ func (c *blkIOStatCollector) collectIOWait() ([]*metric.Data, error) {
 
 	return []*metric.Data{
 		metric.NewGaugeData(blkIOStatIOWaitPercentMetric, iowaitPercent,
-			"CPU time spent waiting for I/O during the collection interval.", nil),
+			"host CPU iowait accounting over the sampling interval, as a percentage of total CPU time (0-100).", nil),
 	}, nil
 }

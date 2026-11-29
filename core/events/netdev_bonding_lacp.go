@@ -121,7 +121,7 @@ func (lacp *lacpTracing) Start(ctx context.Context) (retErr error) {
 func (lacp *lacpTracing) Update() ([]*metric.Data, error) {
 	return []*metric.Data{
 		metric.NewCounterData("total", float64(atomic.LoadUint64(&lacp.count)),
-			"lacp disabled count", nil),
+			"cumulative observations of a bond member losing LACP collecting or distributing state.", nil),
 	}, nil
 }
 

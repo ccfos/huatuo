@@ -56,36 +56,26 @@ type blkIOTraceBucketMetric struct {
 var blkIOTraceStageMetrics = [blkIOTraceStageCount]blkIOTraceBucketMetric{
 	blkIOTraceStageQ2D: {
 		name: "q2d_seconds_bucket",
-		help: "Cumulative number of block IO queue-to-issue latency " +
-			"observations at or below le seconds between consecutive " +
-			"successful blk_iotrace collections.",
+		help: "block I/O queue-to-issue latency observations <= le seconds between successful collections.",
 	},
 	blkIOTraceStageD2C: {
 		name: "d2c_seconds_bucket",
-		help: "Cumulative number of block IO issue-to-complete latency " +
-			"observations at or below le seconds between consecutive " +
-			"successful blk_iotrace collections.",
+		help: "block I/O issue-to-complete latency observations <= le seconds between successful collections.",
 	},
 	blkIOTraceStageQ2G: {
 		name: "q2g_seconds_bucket",
-		help: "Cumulative number of block IO queue-to-get-request latency " +
-			"observations at or below le seconds between consecutive " +
-			"successful blk_iotrace collections.",
+		help: "block I/O queue-to-get-request latency observations <= le seconds between successful collections.",
 	},
 }
 
 var blkIOTraceQueuedSizeMetric = blkIOTraceBucketMetric{
 	name: "queued_io_size_bytes_bucket",
-	help: "Cumulative number of queued block IO size observations at or " +
-		"below le bytes between consecutive successful blk_iotrace " +
-		"collections.",
+	help: "queued block I/O size observations <= le bytes between successful collections.",
 }
 
 var blkIOTraceIssuedSizeMetric = blkIOTraceBucketMetric{
 	name: "issued_io_size_bytes_bucket",
-	help: "Cumulative number of final-completion request size observations at or " +
-		"below le bytes between consecutive successful blk_iotrace " +
-		"collections.",
+	help: "final-completion request size observations <= le bytes between successful collections.",
 }
 
 type blkIOTraceContainerSample struct {

@@ -61,7 +61,7 @@ func newSoftLockup() (*tracing.EventTracingAttr, error) {
 	return &tracing.EventTracingAttr{
 		TracingData: &softLockupTracing{
 			data: []*metric.Data{
-				metric.NewCounterData("total", 0, "softlockup counter", nil),
+				metric.NewCounterData("total", 0, "cumulative host soft-lockup events observed by this process.", nil),
 			},
 			backoff: bo,
 		},

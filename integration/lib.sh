@@ -984,6 +984,23 @@ assert_metrics_response() {
 	grep -Eqi '^Content-Type:[[:blank:]]*text/plain([;[:space:]]|$)' "${prefix}.headers" || return 1
 }
 
+assert_metric_help() {
+	local file=$1 name=$2 expected=$3
+	awk -v name="${name}" -v expected="${expected}" '
+		$1 == "#" && $2 == "HELP" && $3 == name {
+			count++
+			line=$0; sub(/^# HELP [^ ]+ /, "", line)
+			if (line != expected) bad=1
+		}
+		END {
+			if (count != 1 || bad) {
+				printf "%s: expected one HELP declaration matching %s; found %d\n", name, expected, count > "/dev/stderr"
+				exit 1
+			}
+		}
+	' "${file}"
+}
+
 # assert_metrics <desc> <present_pattern>... [-- <absent_pattern>...]
 assert_metrics() {
 	local desc=$1 pattern found status

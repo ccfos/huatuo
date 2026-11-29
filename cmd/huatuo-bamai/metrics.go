@@ -38,7 +38,7 @@ func setupMetrics(d *Daemon) (func(context.Context) error, error) {
 		metric.DefaultNamespace,
 		runtime.BuildInOpts{
 			Name:   "build_info",
-			Help:   "Build information for the application.",
+			Help:   "bamai build information in labels; always 1.",
 			Labels: d.opts.VersionInfo.Labels(),
 		},
 	)

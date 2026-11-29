@@ -91,13 +91,13 @@ func NewCollectorManager(blackListed []string, metadata *observation.Metadata) (
 
 	scrapeDurationDesc := prometheus.NewDesc(
 		prometheus.BuildFQName(DefaultNamespace, "scrape", "collector_duration_seconds"),
-		DefaultNamespace+": Duration of a collector scrape.",
+		"duration of the latest collector scrape in seconds.",
 		[]string{observation.FieldHostname, observation.FieldRegion, "collector"},
 		nil,
 	)
 	scrapeSuccessDesc := prometheus.NewDesc(
 		prometheus.BuildFQName(DefaultNamespace, "scrape", "collector_success"),
-		DefaultNamespace+": Whether a collector succeeded.",
+		"collector scrape status: 1 for success, 0 for an error or no data.",
 		[]string{observation.FieldHostname, observation.FieldRegion, "collector"},
 		nil,
 	)

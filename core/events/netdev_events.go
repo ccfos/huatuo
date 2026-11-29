@@ -32,6 +32,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var netdevEventHelp = map[linkstatus.Types]string{
+	linkstatus.AdminUp:     "cumulative network-device administrative transitions to UP.",
+	linkstatus.AdminDown:   "cumulative network-device administrative transitions to DOWN.",
+	linkstatus.CarrierUp:   "cumulative network-device carrier transitions to UP.",
+	linkstatus.CarrierDown: "cumulative network-device carrier transitions to DOWN.",
+}
+
 type netdevInfo struct {
 	flags           uint32
 	driver          string
@@ -127,7 +134,7 @@ func (netdev *netdevTracing) Update() ([]*metric.Data, error) {
 				continue
 			}
 			metrics = append(metrics, metric.NewCounterData(
-				typ.String()+"_total", float64(count), typ.String(),
+				typ.String()+"_total", float64(count), netdevEventHelp[typ],
 				map[string]string{
 					"device":           ifname,
 					"driver":           info.driver,
