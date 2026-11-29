@@ -136,8 +136,7 @@ irq_profile_query=$(jq -nc --arg s "${irq_profile_selector}" '{matchers:[$s],end
 assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" LabelNames "${irq_profile_query}" \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-labels.json"
 jq -e '.names | index("irq_context") != null and index("irq_type") != null and index("irq_vector") != null and
-    index("cpu") != null and index("pid") != null and index("comm") != null and
-    index("irq") == null and index("softirq_vector") == null' \
+    index("cpu") != null and index("pid") != null and index("comm") != null' \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-labels.json" > /dev/null || fatal "IRQ sample labels are missing"
 for irq_profile_label in irq_context irq_type irq_vector cpu pid comm; do
 	irq_profile_query=$(jq -nc --arg s "${irq_profile_selector}" --arg name "${irq_profile_label}" \

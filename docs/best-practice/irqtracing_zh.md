@@ -97,8 +97,7 @@ sudo ./_output/bin/irqtracing \
 | `pid`、`comm` | 采样时的进程 ID（TGID）和当前任务名；source 不代表业务来源进程归属 |
 
 展示时仅对 `irq_type=softirq` 将 `irq_vector` 映射为 NET_RX 等名称；存储和查询仍使用编号。
-内核栈帧带 `_[k]` 后缀。新结果使用 `irq_context`、`irq_vector` 替代原来的 `irq`、
-`softirq_vector`；历史数据不改写，查询历史结果时仍使用原标签。
+内核栈帧带 `_[k]` 后缀。
 
 `dropped_samples.collection` 合计限速和 counts map 写入失败的丢样数，不区分原因。
 非零表示结果不完整；读取计数器失败则采集失败。零值可省略。

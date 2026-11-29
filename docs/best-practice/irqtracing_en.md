@@ -97,8 +97,6 @@ Use `--output-format json --output-path irqtracing.json` to save the same window
 
 Display formats map `irq_vector` to names such as NET_RX only for `irq_type=softirq`;
 storage and queries retain the numeric string. Kernel frames use the `_[k]` suffix.
-New results replace `irq` and `softirq_vector` with `irq_context` and `irq_vector`.
-Historical data is unchanged; queries for those results still use the original labels.
 
 `dropped_samples.collection` combines losses from rate limiting and counts-map
 write failures without distinguishing their causes. Nonzero values indicate
