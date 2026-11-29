@@ -170,7 +170,7 @@ type xidKey struct {
 var mthreadsXidCounter int64
 
 func init() {
-	tracing.RegisterEventTracing("mthreads_xid", newMthreadsXid)
+	tracing.RegisterEventTracing(types.TracerNameMthreadsXID, newMthreadsXid)
 	log.Debugf("mthreads_xid: registered event tracer")
 }
 
@@ -372,7 +372,7 @@ func (c *mthreadsXidCollector) parseEvent(msg []byte, registeredAt time.Time, mi
 	scopeStr := scopeString(scope)
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:        "mthreads_xid",
+		TracerName:        types.TracerNameMthreadsXID,
 		ObservedTimestamp: timeutil.Now(),
 		TracerData: &MthreadsXidTracingData{
 			UUID:       formatUUID(uuid),

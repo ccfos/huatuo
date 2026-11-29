@@ -35,6 +35,7 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kmsgutil"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cloudflare/backoff"
 )
@@ -63,7 +64,7 @@ func init() {
 		return
 	}
 
-	tracing.RegisterEventTracing("hungtask", newHungTask)
+	tracing.RegisterEventTracing(types.TracerNameHungTask, newHungTask)
 }
 
 func newHungTask() (*tracing.EventTracingAttr, error) {
@@ -173,7 +174,7 @@ func (c *hungTaskTracing) Start(ctx context.Context) (retErr error) {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "hungtask",
+				TracerName:        types.TracerNameHungTask,
 				ObservedTimestamp: timeutil.Now(),
 				ContainerID:       containerID,
 				TracerData: &HungTaskTracerData{

@@ -150,7 +150,7 @@ func (*memBurstTracing) saveBurst(job *burstSnapshotJob, snapshots []burstProces
 		return
 	}
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       "memburst",
+		TracerName:       types.TracerNameMemBurst,
 		ContainerID:      "",
 		StartedTimestamp: timeutil.Timestamp{Time: job.started},
 		TracerData:       data,

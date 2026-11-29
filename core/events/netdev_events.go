@@ -40,7 +40,6 @@ type netdevInfo struct {
 }
 
 type netdevTracing struct {
-	name                  string
 	linkUpdateCh          chan netlink.LinkUpdate
 	linkDoneCh            chan struct{}
 	mu                    sync.Mutex
@@ -62,7 +61,7 @@ type netdevEventData struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing("netdev_events", newNetdevTracing)
+	tracing.RegisterEventTracing(types.TracerNameNetdevEvents, newNetdevTracing)
 }
 
 func newNetdevTracing() (*tracing.EventTracingAttr, error) {
@@ -75,7 +74,6 @@ func newNetdevTracing() (*tracing.EventTracingAttr, error) {
 		TracingData: &netdevTracing{
 			netdevInfoStore:       make(map[string]*netdevInfo),
 			linkStatusEventCounts: initMap,
-			name:                  "netdev_events",
 		},
 		Interval: 10,
 		Flag:     tracing.FlagTracing | tracing.FlagMetric,
@@ -216,7 +214,7 @@ func (netdev *netdevTracing) updateAndSaveEvent(data *netdevEventData) {
 	if !data.IsAtStart && data.LinkStatus != "" {
 		log.Infof("%s %+v", data.LinkStatus, data)
 		if err := tracing.Save(&tracing.WriteRequest{
-			TracerName:        netdev.name,
+			TracerName:        types.TracerNameNetdevEvents,
 			ObservedTimestamp: timeutil.Now(),
 			TracerData:        data,
 		}); err != nil {

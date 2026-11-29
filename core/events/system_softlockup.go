@@ -29,6 +29,7 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kmsgutil"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cloudflare/backoff"
 )
@@ -50,7 +51,7 @@ type softLockupTracing struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing("softlockup", newSoftLockup)
+	tracing.RegisterEventTracing(types.TracerNameSoftLockup, newSoftLockup)
 }
 
 func newSoftLockup() (*tracing.EventTracingAttr, error) {
@@ -126,7 +127,7 @@ func (c *softLockupTracing) Start(ctx context.Context) (retErr error) {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "softlockup",
+				TracerName:        types.TracerNameSoftLockup,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData: &SoftLockupTracerData{
 					CPU:       data.CPU,

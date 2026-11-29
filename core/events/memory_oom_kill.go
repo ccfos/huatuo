@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/memory_oom_kill.c -o $BPF_DIR/memory_oom_kill.o
@@ -66,7 +67,7 @@ var (
 )
 
 func init() {
-	tracing.RegisterEventTracing("memory_oom_kill", newOOMCollector)
+	tracing.RegisterEventTracing(types.TracerNameMemoryOOMKill, newOOMCollector)
 }
 
 func newOOMCollector() (*tracing.EventTracingAttr, error) {
@@ -163,7 +164,7 @@ func (c *oomCollector) Start(ctx context.Context) (retErr error) {
 			mutex.Unlock()
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "memory_oom_kill",
+				TracerName:        types.TracerNameMemoryOOMKill,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        oomData,
 				ContainerID:       oomData.Victim.ContainerID,

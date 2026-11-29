@@ -35,8 +35,6 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const blkDeviceHealthName = types.TracerNameBlkDeviceHealth
-
 const (
 	blkDeviceHealthCounterBlockError = iota + 1
 	blkDeviceHealthCounterNVMeTimeout
@@ -45,7 +43,7 @@ const (
 )
 
 func init() {
-	tracing.RegisterEventTracing(blkDeviceHealthName, newBlkDeviceHealth)
+	tracing.RegisterEventTracing(types.TracerNameBlkDeviceHealth, newBlkDeviceHealth)
 }
 
 func newBlkDeviceHealth() (*tracing.EventTracingAttr, error) {
@@ -125,7 +123,7 @@ func saveBlkDeviceHealthEvent(
 	event types.BlkDeviceHealthEvent,
 ) error {
 	return tracing.Save(&tracing.WriteRequest{
-		TracerName:        blkDeviceHealthName,
+		TracerName:        types.TracerNameBlkDeviceHealth,
 		ObservedTimestamp: timeutil.Timestamp{Time: triggeredAt},
 		TracerData:        event,
 	})

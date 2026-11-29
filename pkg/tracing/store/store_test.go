@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/watch"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -443,11 +444,10 @@ func TestStoredTracingPayloadPreservesLargeIntegers(t *testing.T) {
 		t.Fatalf("payload integer or forward-compatible fields changed: %s", encoded)
 	}
 	for _, tc := range []struct {
-		name            string
-		tracer          string
-		payload         string
-		wantErr         bool
-		wantUnsupported bool
+		name    string
+		tracer  string
+		payload string
+		wantErr bool
 	}{
 		{
 			name:    "dropwatch",
@@ -465,42 +465,116 @@ func TestStoredTracingPayloadPreservesLargeIntegers(t *testing.T) {
 			payload: `{"process_file_io_stats":[],"io_schedule_timeout_stacks":[]}`,
 		},
 		{
-			name:            "unknown tracer",
-			tracer:          "unknown",
-			payload:         `{}`,
-			wantErr:         true,
-			wantUnsupported: true,
+			name:    "unknown tracer",
+			tracer:  "future_tracer",
+			payload: `{"future_field":true}`,
 		},
 		{
-			name:    "integer overflow",
+			name:    "integer beyond uint64",
 			tracer:  types.TracerNameBlkDeviceHealth,
 			payload: `{"sector":18446744073709551616}`,
+		},
+		{
+			name:    "producer field types",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `{"sector":"123"}`,
+		},
+		{
+			name:    "array",
+			tracer:  "future_tracer",
+			payload: `[1,{"counter":18446744073709551615}]`,
+		},
+		{
+			name:    "boolean",
+			tracer:  "future_tracer",
+			payload: `false`,
+		},
+		{
+			name:    "number",
+			tracer:  "future_tracer",
+			payload: `18446744073709551615`,
+		},
+		{
+			name:    "string",
+			tracer:  "future_tracer",
+			payload: `"value"`,
+		},
+		{
+			name:    "null",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `null`,
 			wantErr: true,
 		},
 		{
-			name:    "wrong type",
+			name:    "whitespace null",
 			tracer:  types.TracerNameBlkDeviceHealth,
-			payload: `{"sector":"123"}`,
+			payload: ` null `,
 			wantErr: true,
 		},
 		{
 			name:    "missing payload",
 			tracer:  types.TracerNameBlkDeviceHealth,
-			payload: `null`,
+			wantErr: true,
+		},
+		{
+			name:    "invalid JSON",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `{`,
 			wantErr: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			record := `{"uploaded_timestamp":"2026-11-01T00:00:01Z","observed_timestamp":"2026-11-01T00:00:00Z","tracer_type":"event","tracer_name":"` + tc.tracer + `","tracer_data":` + tc.payload + `}`
-			doc, err := (mapper{}).Decode(driver.Record{Data: []byte(record)})
+			encoded := `{"uploaded_timestamp":"2026-11-01T00:00:01Z",` +
+				`"observed_timestamp":"2026-11-01T00:00:00Z",` +
+				`"tracer_type":"event","tracer_name":"` + tc.tracer + `"`
+			if tc.payload != "" {
+				encoded += `,"tracer_data":` + tc.payload
+			}
+			encoded += `}`
+			doc, err := (mapper{}).Decode(driver.Record{Data: []byte(encoded)})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("decode %s error=%v", tc.tracer, err)
 			}
-			if errors.Is(err, driver.ErrUnsupported) != tc.wantUnsupported {
-				t.Fatalf("unsupported error=%v", err)
+			if tc.wantErr {
+				return
 			}
-			if !tc.wantErr && doc == nil {
-				t.Fatal("decoded document is nil")
+
+			payload, ok := doc.TracerData.(json.RawMessage)
+			if !ok || string(payload) != tc.payload {
+				t.Fatalf("stored JSON changed: %s", payload)
+			}
+		})
+	}
+}
+
+func TestStoredObservationDefinitions(t *testing.T) {
+	for _, definition := range tracing.ObservationDefinitions() {
+		t.Run(definition.RunType+"/"+definition.Name, func(t *testing.T) {
+			const payload = `{"counter":18446744073709551615,"future_field":{"value":true}}`
+			const timestamp = "2026-11-01T00:00:00Z"
+			timeField, err := TimestampField(definition.RunType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded := `{"uploaded_timestamp":"` + timestamp +
+				`","` + timeField + `":"` + timestamp +
+				`","tracer_type":"` + definition.RunType +
+				`","tracer_name":"` + definition.Name + `","tracer_data":` + payload + `}`
+			document, err := (mapper{}).Decode(driver.Record{Data: []byte(encoded)})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := json.Marshal(document.TracerData)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if string(data) != payload {
+				t.Fatalf("stored JSON changed: %s", data)
+			}
+			if document.TracerName != definition.Name || document.TracerRunType != definition.RunType {
+				t.Fatalf("observation identity changed: %+v", document)
 			}
 		})
 	}

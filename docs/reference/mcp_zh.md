@@ -18,16 +18,16 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 | `search_objects` | Prometheus 或 ES；按 region 和 hostname 发现已有观测的节点。`at` 与 `window` 二选一；ES 来源支持窗口查询。引用表示 region 内的观测主机，不承诺机器重启身份或 Kubernetes Node UID。 |
 | `search_observations` | 返回指标、事件、AutoTracing、Profile 目录及固定查询标签 `labels`；`ids` 可选择目录项。不执行数据查询或枚举标签值，目录声明不证明采集覆盖。 |
 | `query_metrics` | Prometheus；`time_series / summary / changes / comparison` 四种模式。名称为原生精确指标名；空名称列表表示所选 region、标签和窗口内的全量指标，仍受预算约束。标签仅支持 `eq` 单值精确匹配。 |
-| `query_events` | ES；默认查询 `event` 类型。通过 `tracer_names` 选择目录中的追踪器；不支持的 Payload 返回错误。 |
+| `query_events` | ES；默认查询 `event` 类型。通过 `tracer_names` 精确选择追踪器；省略时查询所有名称。 |
 | `query_traces` | ES；默认 `autotracing`，读取已有 Huatuo 自动追踪记录。 |
 | `query_profiles` | ES；通过 `selector.object / window / profile_type_id / filters` 查询摘要和函数热点。`top_n` 默认 10、最大 1000；`sort_by=self / total`，默认 `total`。 |
 | `compare_profiles` | ES；两个显式 Profile 范围，`match_by=stack`，`normalization=none / total`，`method=absolute / relative / both`。使用完整输入比较后返回前 `top_n` 项（默认 10、最大 1000）。 |
 
 `search_objects.fields` 当前只支持 `region / hostname`，其他字段返回 `unsupported` 工具错误。
 
-当前支持 `dropwatch`、`tcp_retransmit`、`blk_device_health` 事件，以及 `iotracing` AutoTracing。`search_relations`、Pod 身份、生命周期和状态历史、分布式请求 Trace、原始 Profile 产物精确引用及容器 Profile 选择尚不支持。
+事件和 AutoTracing 支持读取所有已存储的非 `null` JSON 载荷。`search_observations` 声明现有追踪器及其类型，不表示实际采集覆盖；目录之外的历史名称也可通过 `tracer_names` 查询。载荷字段及类型由生产者定义，查询保留扩展字段和整数精度；缺失或为 `null` 的载荷返回错误。`search_relations`、Pod 身份、生命周期和状态历史、分布式请求 Trace、原始 Profile 产物精确引用及容器 Profile 选择尚不支持。
 
-`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识及上传、开始、事件观测和内核观测时间（存在时），并提供统一观测时间 `timestamp`。`ref.region / ref.id` 标识原始记录。所有 MCP 返回均不包含 `sources`、记录级或目录项级 `completeness`；查询问题统一通过 `meta.issues` 表达。`tracer_data` 直接保存事件详情、触发指标、现场快照及调用栈等已存储数据。独立指标时序和统计通过 `query_metrics` 查询。
+`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识及上传、开始、事件观测和内核观测时间（存在时），并提供统一观测时间 `timestamp`。`ref.region / ref.id` 标识原始记录。MCP 元信息不包含 `sources`、记录级或目录项级 `completeness`；查询问题统一通过 `meta.issues` 表达。这些名称不限制 `tracer_data` 中由生产者定义的业务字段。`tracer_data` 直接保存事件详情、触发指标、现场快照及调用栈等已存储数据。独立指标时序和统计通过 `query_metrics` 查询。
 
 所有查询的标签条件统一使用 `filters`，例如：
 

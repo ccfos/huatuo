@@ -709,7 +709,7 @@ func TestActionBatchRevalidatesContainerBeforePersistence(t *testing.T) {
 			if err := store.Close(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(filepath.Join(outputDir, memoryThresholdSnapshotTracer))
+			raw, err := os.ReadFile(filepath.Join(outputDir, types.TracerNameMemoryThresholdSnapshot))
 			if changed {
 				if !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("changed container snapshot exists: error=%v data=%s", err, raw)
@@ -740,7 +740,7 @@ func TestActionBatchRevalidatesContainerBeforePersistence(t *testing.T) {
 			if persisted.ObservedTimestamp == nil || !persisted.ObservedTimestamp.Equal(result.SnapshotStartedAt) {
 				t.Fatalf("observed timestamp = %v, want %s", persisted.ObservedTimestamp, result.SnapshotStartedAt)
 			}
-			if persisted.TracerName != memoryThresholdSnapshotTracer || persisted.TracerData.VictimPID != 42 ||
+			if persisted.TracerName != types.TracerNameMemoryThresholdSnapshot || persisted.TracerData.VictimPID != 42 ||
 				persisted.TracerData.Snapshot == nil || persisted.TracerData.Snapshot.Status != test.status ||
 				persisted.TracerData.Snapshot.StatusReason != result.Snapshot.StatusReason {
 				t.Fatalf("persisted snapshot = %+v", persisted)

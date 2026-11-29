@@ -42,43 +42,28 @@ func (mapper) Encode(document *Document) ([]byte, error) {
 	return json.Marshal(document)
 }
 
-func (mapper) Decode(record driver.Record) (*Document, error) {
-	// Keep raw payload bytes so decoding heterogeneous data cannot round integers.
+func (mapper) Decode(encoded driver.Record) (*Document, error) {
 	var stored struct {
 		types.Document
 		TracerData json.RawMessage `json:"tracer_data"`
 	}
-	if err := json.Unmarshal(record.Data, &stored); err != nil {
-		return nil, err
+	if err := json.Unmarshal(encoded.Data, &stored); err != nil {
+		return nil, fmt.Errorf("decode tracing document: %w", err)
 	}
-	document := Document{
+	document := &Document{
 		Document:   stored.Document,
 		TracerData: stored.TracerData,
 	}
-
 	if err := document.validate(); err != nil {
 		return nil, err
 	}
-	var value any
-	switch stored.TracerName {
-	case types.TracerNameDropwatch:
-		value = &types.DropWatchTracing{}
-	case types.TracerNameTCPRetransmit:
-		value = &types.TCPRetransmitTracing{}
-	case types.TracerNameBlkDeviceHealth:
-		value = &types.BlkDeviceHealthEvent{}
-	case types.TracerNameIOTracing:
-		value = &types.IOPayload{}
-	default:
-		return nil, fmt.Errorf("%w: tracing payload %q", driver.ErrUnsupported, stored.TracerName)
-	}
-	if len(stored.TracerData) == 0 || bytes.Equal(bytes.TrimSpace(stored.TracerData), []byte("null")) {
+
+	payload := bytes.TrimSpace(stored.TracerData)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
 		return nil, fmt.Errorf("stored %s tracing data is missing", stored.TracerName)
 	}
-	if err := json.Unmarshal(stored.TracerData, value); err != nil {
-		return nil, fmt.Errorf("decode %s tracing data: %w", stored.TracerName, err)
-	}
-	return &document, nil
+
+	return document, nil
 }
 
 func (mapper) Fields(document *Document) (map[string]any, error) {

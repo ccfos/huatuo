@@ -2178,7 +2178,7 @@ func TestSchedBlamePipeline(t *testing.T) {
 		t.Fatal("sched-blame anomaly was not written")
 	}
 	require.NotNil(t, request)
-	assert.Equal(t, schedBlameExternalTracerName, request.TracerName)
+	assert.Equal(t, types.TracerNameSchedBlameExternal, request.TracerName)
 	assert.Equal(t, targets[schedBlameHighlightIndex].containerID,
 		request.ContainerID)
 	assert.Equal(t, start.Add(

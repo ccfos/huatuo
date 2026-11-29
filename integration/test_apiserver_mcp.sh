@@ -86,21 +86,17 @@ assert_mcp_tool() {
 	assert_mcp_http 200 "${MCP_READER_TOKEN}" \
 		"$(jq -nc --arg name "${tool}" --argjson arguments "${arguments}" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$name,arguments:$arguments}}')" \
 		"${response_file}" || return 1
-	jq -e '.error == null and (.result.isError // false) == false and .result.structuredContent != null' "${response_file}" > /dev/null \
-		|| {
-			cat "${response_file}" >&2
-			return 1
-		}
-	jq -e '.result.content == []' "${response_file}" > /dev/null \
-		|| return 1
 	jq -e '
- .result.structuredContent as $data |
- all($data | .. | objects; (has("sources") | not) and (has("completeness") | not)) and
+ .error==null and (.result.isError // false)==false and .result.content==[] and
+ .result.structuredContent!=null and
+ (.result.structuredContent as $data |
+ all($data, $data.meta, $data.documents[]?, $data.observations[]?;
+     (has("sources") | not) and (has("completeness") | not)) and
  ($data.meta | (.queried_at | type)=="string" and
  (.status=="ok" or .status=="partial") and
  (([.issues[]? | select(.impact=="incomplete")] | length>0) == (.status=="partial")) and
  all(.issues[]?; (.path | startswith("/")) and (.impact=="incomplete" or .impact=="limitation")) and
- ((.issues // [] | length) == (.issues // [] | unique | length)))
+ ((.issues // [] | length) == (.issues // [] | unique | length))))
  ' "${response_file}" > /dev/null || return 1
 }
 
@@ -229,6 +225,20 @@ jq -nc '
  (if $quality=="top" then [{location_id:[2],value:[200],label:[{key:5,str:6}]}] else [] end))
  }}
  }' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
+# Use a separate window to preserve the existing event pagination fixtures.
+jq -nc '
+ [
+  {id:"event-oom",name:"memory_oom_kill",run_type:"event",time:"2025-01-01T00:30:00Z"},
+  {id:"event-future",name:"future_tracer",run_type:"event",time:"2025-01-01T00:30:01Z"},
+  {id:"trace-cpusys",name:"cpusys",run_type:"autotracing",time:"2025-01-01T00:30:00Z"},
+  {id:"trace-memburst",name:"memburst",run_type:"autotracing",time:"2025-01-01T00:30:01Z"}
+ ][] | {index:{_id:.id}}, ({
+ region:"test",hostname:"node-a",tracer_id:.id,tracer_type:.run_type,tracer_name:.name,
+ uploaded_timestamp:"2025-01-02T00:00:00Z",
+ tracer_data:{counter:7,future_field:{value:true},sources:["device-a"],completeness:{status:"observed"}}
+ } + { (if .run_type=="event" then "observed_timestamp" else "started_timestamp" end):.time})
+' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
+sed -i 's/"counter":7/"counter":9007199254740993/g' "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
 storage_curl --fail -X POST "${STORAGE_ADDR}/${MCP_INDEX}/_bulk?refresh=true" \
 	-H 'Content-Type: application/x-ndjson' --data-binary "@${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/seed.json"
@@ -241,6 +251,7 @@ jq -e '.result.protocolVersion == "2025-11-25"' "${MCP_RESPONSE}" > /dev/null ||
 assert_mcp_http 200 "${MCP_READER_TOKEN}" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "${MCP_RESPONSE}" || fatal "MCP HTTP contract failed; inspect ${MCP_RESPONSE}"
 jq -e '([.result.tools[].name]|sort) == ["compare_profiles","query_events","query_metrics","query_profiles","query_traces","search_objects","search_observations"]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP advertised unsupported tools or omitted supported tools"
 jq -e '.result.tools | map(select(.name=="query_events" or .name=="query_traces")) | length==2 and all(.[]; .outputSchema.properties.documents.items.properties | has("ref") and has("timestamp") and (has("sources") | not) and (has("completeness") | not))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing output schema retained redundant record metadata"
+jq -e '.result.tools | map(select(.name=="query_events" or .name=="query_traces")) | length==2 and all(.[]; .outputSchema.properties.documents.items.properties.tracer_data == {not:{type:"null"}})' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing schema must accept arbitrary non-null JSON"
 jq -e '
  [.result.tools[] | select(.name|IN("query_metrics","query_events","query_traces","query_profiles","compare_profiles")) |
  [.inputSchema | .. | objects | select(.properties? | has("name") and has("operator") and has("values"))]] |
@@ -264,6 +275,18 @@ mcp_object=$(jq -c '.result.structuredContent.objects[0].object.ref' "${MCP_RESP
 assert_mcp_tool search_observations "$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{object:$object,window:$window}')" "${MCP_RESPONSE}" || fatal "search_observations returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '.result.structuredContent.observations | any(.form=="profile") and any(.form=="metric") and any(.form=="event" and (.labels|length)>0)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP observation catalog omitted configured capabilities"
 jq -e '.result.structuredContent.observations | all(.[]; (.labels|length)>0 and all(.labels[]; .operators==["eq"]))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog advertised filters beyond equality"
+
+jq -e '
+ .result.structuredContent.observations | map(select(.form=="event" or .form=="autotracing")) |
+ length==21 and (map(.id)|unique|length)==21 and
+ (map(select(.form=="event"))|length)==15 and
+ (map(select(.form=="autotracing"))|length)==6 and
+ all(.[]; .query_arguments.tracer_types==[.form] and (.query_arguments.tracer_names|length)==1 and
+ .query_tool==(if .form=="event" then "query_events" else "query_traces" end)) and
+ any(.form=="event" and .query_arguments.tracer_names==["lacp"]) and
+ any(.form=="event" and .query_arguments.tracer_names==["sched-blame-external"]) and
+ any(.form=="autotracing" and .query_arguments.tracer_names==["memory_threshold_snapshot"])
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing catalog omitted or misclassified stored observation types"
 
 assert_mcp_tool search_observations "$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{object:$object,window:$window,page:{limit:1}}')" "${MCP_RESPONSE}" || fatal "MCP catalog pagination failed"
 jq -e '.result.structuredContent | .next_cursor!=null and .meta.status=="ok" and (.meta|has("issues")|not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog pagination became incomplete"
@@ -310,6 +333,22 @@ assert_mcp_tool query_metrics "$(jq -c '
  .mode="comparison" | .names=["mcp_shape"] | .baselines=[{id:"ambiguous",windows:[.window]}]
  ' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP comparison rejected ambiguous series"
 jq -e '.result.structuredContent.comparisons | length>0 and all(.[]; .comparable==false and .reason=="comparison_ambiguous" and .target.labels=={} and .baseline.labels=={})' "${MCP_RESPONSE}" > /dev/null || fatal "MCP comparison did not preserve ambiguous series"
+
+# Cross a run-type boundary as well as tracer names while paging stored JSON.
+mcp_json_request=$(jq -nc --argjson object "${mcp_object}" '{regions:["test"],object:$object,window:{start:"2025-01-01T00:30:00Z",end:"2025-01-01T00:31:00Z"},tracer_types:["event","autotracing"],page:{limit:1}}')
+for mcp_json_id in trace-cpusys trace-memburst event-oom event-future; do
+	assert_mcp_tool query_traces "${mcp_json_request}" "${MCP_RESPONSE}" || fatal "MCP rejected mixed stored JSON"
+	jq -e --arg id "${mcp_json_id}" '
+ .result.structuredContent | (.documents|length)==1 and .documents[0].tracer_id==$id and
+ (.documents[0].tracer_data | .future_field=={value:true} and
+ .sources==["device-a"] and .completeness=={status:"observed"}) and
+ .meta.status=="ok" and ((.next_cursor!=null)==($id!="event-future"))
+ ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed a stored payload or its continuation"
+	assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["structuredContent"]["documents"][0]["tracer_data"]["counter"])' "${MCP_RESPONSE}")" 9007199254740993 "MCP generic JSON integer" || fatal "MCP rounded a stored integer"
+	mcp_json_request=$(jq -c --argjson request "${mcp_json_request}" '.result.structuredContent.next_cursor as $cursor | $request | .page.cursor=($cursor // "")' "${MCP_RESPONSE}")
+done
+assert_mcp_tool query_events "$(jq -c 'del(.page.cursor,.tracer_types)|.tracer_names=["future_tracer"]' <<< "${mcp_json_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected an explicit historical tracer name"
+jq -e '.result.structuredContent | (.documents|length)==1 and .documents[0].tracer_name=="future_tracer" and .documents[0].tracer_type=="event"' "${MCP_RESPONSE}" > /dev/null || fatal "MCP historical tracer selection failed"
 
 mcp_event_request=$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{regions:["test"],object:$object,window:$window,tracer_names:["blk_device_health"],page:{limit:1}}')
 assert_mcp_tool query_events "${mcp_event_request}" "${MCP_RESPONSE}" || fatal "query_events returned an invalid response; inspect ${MCP_RESPONSE}"
@@ -500,6 +539,12 @@ mcp_elasticsearch_address=${mcp_prometheus_address}
 printf '%s\n' es_page > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
 integration_huatuo_apiserver_start write_config_apiserver_mcp
 mcp_fault_event_request=$(jq -c '.page={limit:1}|del(.tracer_ids)' <<< "${mcp_event_request}")
+printf '%s\n' es_json > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+assert_mcp_tool query_events "$(jq -c '.page.limit=2' <<< "${mcp_fault_event_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected JSON beyond the float64 range"
+jq -e '.result.structuredContent | (.documents|length)==2 and .next_cursor==null and .meta.status=="ok" and all(.documents[]; .tracer_data.sources==["device-a"] and .tracer_data.completeness=={status:"observed"})' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed generic JSON fields or query status"
+assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["structuredContent"]["documents"][0]["tracer_data"]["counter"])' "${MCP_RESPONSE}")" "$(printf '1%0399d' 0)" "MCP large JSON integer" || fatal "MCP changed an integer beyond the float64 range"
+printf '%s\n' es_json_null > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
+assert_mcp_tool_error query_events "${mcp_fault_event_request}" query_failed "${MCP_RESPONSE}" || fatal "MCP accepted a null stored payload"
 for mcp_fault_mode in es_window es_denied es_failure es_timeout es_timeout_shard; do
 	printf '%s\n' "${mcp_fault_mode}" > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
 	case ${mcp_fault_mode} in

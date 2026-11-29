@@ -35,10 +35,8 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const cpuIdleTracerName = "cpuidle"
-
 func init() {
-	tracing.RegisterEventTracing(cpuIdleTracerName, newCPUIdle)
+	tracing.RegisterEventTracing(types.TracerNameCPUIdle, newCPUIdle)
 }
 
 func newCPUIdle() (*tracing.EventTracingAttr, error) {
@@ -418,7 +416,7 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       cpuIdleTracerName,
+		TracerName:       types.TracerNameCPUIdle,
 		ContainerID:      state.containerID,
 		StartedTimestamp: traceTime,
 		TracerID:         result.taskID,

@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/tracing"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -376,31 +377,32 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 		if _, err := s.storage.Resolve(StorageKindElasticsearch, identity.Region); err != nil {
 			return SearchObservationsResponse{}, err
 		}
-		for _, definition := range tracingToolPayloads {
-			if !wanted(definition.runType) {
+		labels := filterEqualityLabels(tracingstore.QueryLabels())
+		for _, definition := range tracing.ObservationDefinitions() {
+			if !wanted(definition.RunType) {
 				continue
 			}
 			tool := "query_events"
-			if definition.runType == types.TracerRunTypeAutotracing {
+			if definition.RunType == types.TracerRunTypeAutotracing {
 				tool = "query_traces"
 			}
 			raw, err := json.Marshal(QueryTracingRequest{
 				Regions:     []string{identity.Region},
 				Object:      request.Object,
 				Window:      request.Window,
-				TracerTypes: []string{definition.runType},
-				TracerNames: []string{definition.name},
+				TracerTypes: []string{definition.RunType},
+				TracerNames: []string{definition.Name},
 			})
 			if err != nil {
 				return SearchObservationsResponse{}, err
 			}
 			items = append(items, ObservationDescriptor{
-				Labels:         filterEqualityLabels(tracingstore.QueryLabels()),
+				Labels:         labels,
 				Regions:        []string{identity.Region},
-				ID:             "huatuo.tracing." + definition.runType + "." + definition.name + ".v1",
-				Form:           definition.runType,
+				ID:             "huatuo.tracing." + definition.RunType + "." + definition.Name + ".v1",
+				Form:           definition.RunType,
 				Dimensions:     []string{},
-				Help:           "Declared payload schema; collection and historical coverage are unknown",
+				Help:           "Read stored JSON; collection and historical coverage are unknown",
 				QueryTool:      tool,
 				QueryArguments: raw,
 			})

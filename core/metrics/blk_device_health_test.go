@@ -199,7 +199,7 @@ func TestSaveBlkDeviceHealthEventUsesObservedTimestamp(t *testing.T) {
 	}
 	select {
 	case saved := <-documents:
-		if saved.TracerName != blkDeviceHealthName || saved.TracerRunType != types.TracerRunTypeEvent ||
+		if saved.TracerName != types.TracerNameBlkDeviceHealth || saved.TracerRunType != types.TracerRunTypeEvent ||
 			saved.ObservedTimestamp == nil || !saved.ObservedTimestamp.Equal(triggeredAt) ||
 			saved.StartedTimestamp != nil || saved.KernelObservedTimestamp != nil ||
 			!reflect.DeepEqual(saved.TracerData, event) {

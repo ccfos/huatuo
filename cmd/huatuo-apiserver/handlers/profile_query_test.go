@@ -43,6 +43,10 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/storage/driver"
+	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
@@ -1081,6 +1085,334 @@ func TestMCPMetricEqualityPreservesLiteralValues(t *testing.T) {
 				}
 			default:
 				t.Fatal("metric query did not reach the range endpoint")
+			}
+		})
+	}
+}
+
+// newMCPStoredQueries owns the backend protocol and cleanup for stored JSON tests.
+func newMCPStoredQueries(
+	t *testing.T,
+	document *types.Document,
+	payload json.RawMessage,
+) *mcp.Queries {
+	t.Helper()
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body any
+		switch {
+		case r.URL.Path == "/":
+			body = map[string]any{"version": map[string]string{"number": "8.15.5"}}
+		case r.Method == http.MethodDelete:
+			body = map[string]any{"succeeded": true, "num_freed": 1}
+		case r.URL.Path == "/_search/scroll":
+			body = map[string]any{
+				"_scroll_id": "observation-scroll",
+				"hits":       map[string]any{"hits": []any{}},
+			}
+		default:
+			if document == nil {
+				t.Errorf("catalog queried stored data: %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+
+			source := struct {
+				*types.Document
+				Payload json.RawMessage `json:"tracer_data"`
+			}{
+				Document: document,
+				Payload:  payload,
+			}
+			body = map[string]any{
+				"_scroll_id": "observation-scroll",
+				"hits": map[string]any{"hits": []any{map[string]any{
+					"_id":     "observation-a",
+					"_source": source,
+				}}},
+			}
+		}
+
+		if err := json.NewEncoder(w).Encode(body); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(backend.Close)
+
+	config := mcp.DefaultConfig()
+	config.Storage.Elasticsearch = []mcpstorage.ElasticsearchConfig{{
+		RegionPattern: "test",
+		Address:       backend.URL,
+		Index:         "observations",
+		Username:      "test",
+		Password:      "test",
+	}}
+	queries, err := mcp.NewQueries(t.Context(), &config, backend.Client(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := queries.Close(context.WithoutCancel(t.Context())); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return queries
+}
+
+func TestMCPStoredObservationCatalog(t *testing.T) {
+	queries := newMCPStoredQueries(t, nil, nil)
+	catalog, err := queries.SearchObservations(t.Context(), &mcp.SearchObservationsRequest{
+		Object: mcp.ObjectRef{
+			Kind: mcp.ObjectKindNode,
+			ID:   base64.RawURLEncoding.EncodeToString([]byte(`{"region":"test","hostname":"node-a"}`)),
+		},
+		Window: metricQueryRequest().Window,
+		Forms:  []string{types.TracerRunTypeEvent, types.TracerRunTypeAutotracing},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	definitions := tracing.ObservationDefinitions()
+	if len(catalog.Observations) != len(definitions) {
+		t.Fatalf("catalog size=%d, want %d", len(catalog.Observations), len(definitions))
+	}
+
+	for _, definition := range definitions {
+		id := "huatuo.tracing." + definition.RunType + "." + definition.Name + ".v1"
+		index := slices.IndexFunc(catalog.Observations, func(item mcp.ObservationDescriptor) bool {
+			return item.ID == id
+		})
+		if index < 0 {
+			t.Fatalf("catalog omitted %s", id)
+		}
+
+		item := &catalog.Observations[index]
+		var selection mcp.QueryTracingRequest
+		if err := json.Unmarshal(item.QueryArguments, &selection); err != nil {
+			t.Fatal(err)
+		}
+
+		tool := "query_events"
+		if definition.RunType == types.TracerRunTypeAutotracing {
+			tool = "query_traces"
+		}
+
+		if item.Form != definition.RunType || item.QueryTool != tool {
+			t.Fatalf("catalog classification changed: %+v", item)
+		}
+		if !slices.Equal(selection.TracerNames, []string{definition.Name}) {
+			t.Fatalf("catalog tracer selection=%v", selection.TracerNames)
+		}
+		if !slices.Equal(selection.TracerTypes, []string{definition.RunType}) {
+			t.Fatalf("catalog type selection=%v", selection.TracerTypes)
+		}
+	}
+}
+
+func TestMCPStoredObservationJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		runType    string
+		payload    string
+		corruption string
+		wantErr    bool
+	}{
+		{
+			name:    types.TracerNameMemoryOOMKill,
+			runType: types.TracerRunTypeEvent,
+			payload: `{"counter":18446744073709551615,"future_field":{"value":true}}`,
+		},
+		{
+			name:    types.TracerNameCPUSys,
+			runType: types.TracerRunTypeAutotracing,
+			payload: `{"counter":18446744073709551615,"stacks":[]}`,
+		},
+		{
+			name:    types.TracerNameSchedBlameExternal,
+			runType: types.TracerRunTypeEvent,
+			payload: `{"stacks":[]}`,
+		},
+		{
+			name:    "future_array",
+			runType: types.TracerRunTypeEvent,
+			payload: `[18446744073709551615,{"future_field":true}]`,
+		},
+		{
+			name:    "future_number",
+			runType: types.TracerRunTypeAutotracing,
+			payload: `18446744073709551615`,
+		},
+		{
+			name:    "future_large_exponent",
+			runType: types.TracerRunTypeAutotracing,
+			payload: `{"counter":1e400}`,
+		},
+		{
+			name:    "future_integer_digits",
+			runType: types.TracerRunTypeEvent,
+			payload: `{"counter":` + strings.Repeat("9", 400) + `}`,
+		},
+		{
+			name:    "future_exponent_digits",
+			runType: types.TracerRunTypeEvent,
+			payload: `1e9999999`,
+		},
+		{
+			name:    "future_payload_metadata",
+			runType: types.TracerRunTypeEvent,
+			payload: `{"sources":["device-a"],"completeness":{"status":"observed"}}`,
+		},
+		{
+			name:    "invalid_payload",
+			runType: types.TracerRunTypeEvent,
+			payload: `null`,
+			wantErr: true,
+		},
+		{
+			name:       "invalid_region",
+			runType:    types.TracerRunTypeEvent,
+			payload:    `{}`,
+			corruption: "region",
+			wantErr:    true,
+		},
+		{
+			name:       "invalid_hostname",
+			runType:    types.TracerRunTypeEvent,
+			payload:    `{}`,
+			corruption: "hostname",
+			wantErr:    true,
+		},
+		{
+			name:       "invalid_identity",
+			runType:    types.TracerRunTypeAutotracing,
+			payload:    `{}`,
+			corruption: "identity",
+			wantErr:    true,
+		},
+		{
+			name:       "invalid_timestamp",
+			runType:    types.TracerRunTypeAutotracing,
+			payload:    `{}`,
+			corruption: "timestamp",
+			wantErr:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timestamp := timeutil.Timestamp{Time: metricQueryRequest().Window.Start.Add(time.Minute)}
+			document := types.Document{
+				Metadata: observation.Metadata{
+					Region:   "test",
+					Hostname: "node-a",
+				},
+				TracerID:          "observation-a",
+				TracerName:        tc.name,
+				TracerRunType:     tc.runType,
+				UploadedTimestamp: timestamp,
+			}
+			if tc.runType == types.TracerRunTypeEvent {
+				document.ObservedTimestamp = &timestamp
+			} else {
+				document.StartedTimestamp = &timestamp
+			}
+			switch tc.corruption {
+			case "region":
+				document.Region = "other"
+			case "hostname":
+				document.Hostname = ""
+			case "identity":
+				document.TracerID = ""
+			case "timestamp":
+				document.StartedTimestamp = nil
+			}
+
+			queries := newMCPStoredQueries(t, &document, json.RawMessage(tc.payload))
+			args, err := json.Marshal(mcp.QueryTracingRequest{
+				Object: mcp.ObjectRef{
+					Kind: mcp.ObjectKindNode,
+					ID:   base64.RawURLEncoding.EncodeToString([]byte(`{"region":"test","hostname":"node-a"}`)),
+				},
+				Window:      metricQueryRequest().Window,
+				TracerNames: []string{tc.name},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tool := "query_events"
+			if tc.runType == types.TracerRunTypeAutotracing {
+				tool = "query_traces"
+			}
+
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(
+				fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tool, args),
+			))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Accept", "application/json, text/event-stream")
+			response := httptest.NewRecorder()
+			mcp.NewHandler(queries).ServeHTTP(response, request)
+
+			var envelope struct {
+				Error  json.RawMessage `json:"error"`
+				Result struct {
+					IsError bool `json:"isError"`
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+					StructuredContent struct {
+						Documents []struct {
+							Name    string          `json:"tracer_name"`
+							RunType string          `json:"tracer_type"`
+							Payload json.RawMessage `json:"tracer_data"`
+						} `json:"documents"`
+						Meta mcp.ResponseMeta `json:"meta"`
+					} `json:"structuredContent"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+
+			if response.Code != http.StatusOK || len(envelope.Error) > 0 {
+				t.Fatalf("MCP protocol response=%s", response.Body.String())
+			}
+			if envelope.Result.IsError != tc.wantErr {
+				t.Fatalf("MCP observation response=%s", response.Body.String())
+			}
+			if tc.wantErr {
+				if len(envelope.Result.Content) != 1 {
+					t.Fatalf("MCP tool error=%s", response.Body.String())
+				}
+
+				var failure struct {
+					Reason mcp.QueryReason `json:"reason"`
+				}
+				if err := json.Unmarshal([]byte(envelope.Result.Content[0].Text), &failure); err != nil {
+					t.Fatal(err)
+				}
+				if failure.Reason != mcp.QueryReasonQueryFailed {
+					t.Fatalf("invalid stored JSON reason=%s", failure.Reason)
+				}
+
+				return
+			}
+
+			result := &envelope.Result.StructuredContent
+			if result.Meta.Status != mcp.QueryStatusOK || len(result.Meta.Issues) != 0 {
+				t.Fatalf("normal stored JSON read is incomplete: %+v", result.Meta)
+			}
+			if len(envelope.Result.Content) != 0 || len(result.Documents) != 1 {
+				t.Fatalf("MCP JSON collections=%s", response.Body.String())
+			}
+
+			saved := &result.Documents[0]
+			if saved.Name != tc.name || saved.RunType != tc.runType {
+				t.Fatalf("stored observation identity=%+v", saved)
+			}
+			if string(saved.Payload) != tc.payload {
+				t.Fatalf("stored JSON changed: %s", saved.Payload)
 			}
 		})
 	}

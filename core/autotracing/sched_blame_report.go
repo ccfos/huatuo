@@ -30,7 +30,6 @@ import (
 )
 
 const (
-	schedBlameExternalTracerName                 = "sched-blame-external"
 	schedBlameExternalContentionRatioHistorySize = 600
 	schedBlameExternalMinimumSamples             = 60
 	schedBlameExternalPercentile                 = 99
@@ -570,7 +569,7 @@ func (state *schedBlameState) enqueueExternalEvent(
 	}
 	return uploader.enqueue(schedBlameUpload{
 		request: &tracing.WriteRequest{
-			TracerName:        schedBlameExternalTracerName,
+			TracerName:        types.TracerNameSchedBlameExternal,
 			ContainerID:       target.containerID,
 			ObservedTimestamp: timeutil.Timestamp{Time: occurredAt},
 			TracerData:        payload,

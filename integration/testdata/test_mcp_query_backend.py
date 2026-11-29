@@ -121,6 +121,15 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
                         },
                     }
                 ]
+            tracer_data = {"type": "block_error"}
+            if mode == "es_json":
+                tracer_data = {
+                    "counter": 10**399,
+                    "sources": ["device-a"],
+                    "completeness": {"status": "observed"},
+                }
+            elif mode == "es_json_null":
+                tracer_data = None
             payload = {
                 "_scroll_id": "fixture-scroll",
                 "timed_out": mode in ("es_timeout", "es_timeout_shard", "es_partial"),
@@ -137,11 +146,11 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
                                 "tracer_name": "blk_device_health",
                                 "observed_timestamp": "2025-01-01T00:01:00Z",
                                 "uploaded_timestamp": "2025-01-01T00:01:00Z",
-                                "tracer_data": {"type": "block_error"},
+                                "tracer_data": tracer_data,
                             },
                         }
                         for name in ("event-a", "event-b")
-                        if mode in ("es_page", "es_partial")
+                        if mode in ("es_page", "es_partial", "es_json", "es_json_null")
                         and request.path != "/_search/scroll"
                     ]
                 },

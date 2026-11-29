@@ -18,16 +18,16 @@ weight: 8
 | `search_objects` | Prometheus or ES; discover observed nodes by region and hostname. Supply exactly one of `at` and `window`; ES supports window queries. References identify an observed host in a region, without asserting boot identity or Kubernetes Node UID. |
 | `search_observations` | Return metric, event, AutoTracing, and Profile entries with declared query `labels`; use `ids` to select entries. No data queries or label-value enumeration. Declarations do not prove collection coverage. |
 | `query_metrics` | Prometheus; `time_series / summary / changes / comparison`. Names are exact native names; an empty list selects all metrics within the requested region, labels, window, and budgets. Labels support only single-value exact matching with `eq`. |
-| `query_events` | ES; defaults to the `event` type. Select catalog tracers with `tracer_names`; unsupported payloads return an error. |
+| `query_events` | ES; defaults to the `event` type. Select exact tracer names with `tracer_names`; omit it to query all names. |
 | `query_traces` | ES; defaults to `autotracing` and reads existing Huatuo automatic tracing records. |
 | `query_profiles` | ES; supply `selector.object / window / profile_type_id / filters` for a summary and function hotspots. `top_n`: default 10, maximum 1000. `sort_by=self / total`, default `total`. |
 | `compare_profiles` | ES; two explicit Profile ranges, `match_by=stack`, `normalization=none / total`, and `method=absolute / relative / both`. Compare complete inputs before returning the first `top_n` differences (default 10, maximum 1000). |
 
 `search_objects.fields` currently supports only `region / hostname`; other fields return an `unsupported` tool error.
 
-Supported tracers are `dropwatch`, `tcp_retransmit`, and `blk_device_health` events, plus `iotracing` AutoTracing. `search_relations`, Pod identity, lifecycle/state history, distributed request traces, exact raw Profile product references, and container Profile selection are unavailable.
+Events and AutoTracing accept all stored non-null JSON payloads. `search_observations` declares existing tracer names and types without asserting collection coverage; historical names outside the catalog can also be queried through `tracer_names`. Producers define payload fields and types; queries preserve extension fields and integer precision. Missing or `null` payloads return an error. `search_relations`, Pod identity, lifecycle/state history, distributed request traces, exact raw Profile product references, and container Profile selection are unavailable.
 
-`query_events/query_traces` return `documents[]` with stored host/container metadata, tracer identities, and upload, start, event-observation, and kernel-observation timestamps where present, plus a unified observation `timestamp`. `ref.region / ref.id` identify the stored record. All MCP responses omit `sources` and record/catalog `completeness`; query issues are reported through `meta.issues`. `tracer_data` directly contains stored event details, trigger metrics, snapshots, and stacks. Use `query_metrics` for independent metric time series and statistics.
+`query_events/query_traces` return `documents[]` with stored host/container metadata, tracer identities, and upload, start, event-observation, and kernel-observation timestamps where present, plus a unified observation `timestamp`. `ref.region / ref.id` identify the stored record. MCP metadata omits `sources` and record/catalog `completeness`; query issues are reported through `meta.issues`. These names do not restrict producer-defined business fields inside `tracer_data`. `tracer_data` directly contains stored event details, trigger metrics, snapshots, and stacks. Use `query_metrics` for independent metric time series and statistics.
 
 All query label conditions use `filters`, for example:
 

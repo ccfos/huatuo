@@ -190,7 +190,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 {"documents": [], "meta": {"status": "ok"}}
 ```
 
-有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及实际事件内容 `tracer_data`。脚本从目录的 `query_arguments.tracer_names` 提取可查询的追踪器；读到未声明的历史载荷会返回 `unsupported`。可通过 `tracer_names:["dropwatch"]` 选择追踪器，通过 `next_cursor` 继续分页。
+有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及实际事件内容 `tracer_data`。脚本从目录的 `query_arguments.tracer_names` 提取已声明的追踪器，目录不表示实际采集覆盖；目录之外的历史名称只要载荷是非 `null` JSON，也可查询。可通过 `tracer_names:["dropwatch"]` 选择追踪器，通过 `next_cursor` 继续分页。
 
 已有块设备事件的响应摘录示意：
 

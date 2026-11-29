@@ -33,12 +33,8 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const (
-	cpuSysTracerName = "cpusys"
-)
-
 func init() {
-	tracing.RegisterEventTracing(cpuSysTracerName, newCPUSys)
+	tracing.RegisterEventTracing(types.TracerNameCPUSys, newCPUSys)
 }
 
 func newCPUSys() (*tracing.EventTracingAttr, error) {
@@ -308,7 +304,7 @@ func (c *cpuSysTracing) saveCPUSysTrace(
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       cpuSysTracerName,
+		TracerName:       types.TracerNameCPUSys,
 		StartedTimestamp: traceTime,
 		TracerID:         result.taskID,
 		TracerData:       &tracerData,

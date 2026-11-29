@@ -33,8 +33,6 @@ import (
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/sched_tick.c -o $BPF_DIR/sched_tick.o
 
-const schedTickTracerName = "sched_tick"
-
 type schedTickTracing struct{}
 
 var tickRestartSymbols = []string{
@@ -63,7 +61,7 @@ type SchedTickTracingData struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing(schedTickTracerName, newSchedTick)
+	tracing.RegisterEventTracing(types.TracerNameSchedTick, newSchedTick)
 }
 
 func newSchedTick() (*tracing.EventTracingAttr, error) {
@@ -153,7 +151,7 @@ func (*schedTickTracing) Start(ctx context.Context) (retErr error) {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        schedTickTracerName,
+				TracerName:        types.TracerNameSchedTick,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData: &SchedTickTracingData{
 					TickIntervalNS:          data.TickIntervalNS,
