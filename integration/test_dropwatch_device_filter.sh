@@ -34,6 +34,7 @@ readonly DEVICE_FILTER_DEVICE_B="vb_${DEVICE_FILTER_PREFIX}"
 readonly DEVICE_FILTER_PEER_B="vp_${DEVICE_FILTER_PREFIX}"
 readonly DEVICE_FILTER_DURATION=6
 readonly DEVICE_FILTER_TIMEOUT=30
+readonly DEVICE_FILTER_UDP_RATE=10 # datagrams per second
 
 require_commands bash ip iptables jq timeout ss nsenter awk
 require_readable /sys/kernel/btf/vmlinux
@@ -84,10 +85,17 @@ trap 'exit 143' TERM
 # Callers start this function in the background; its traps belong to that worker.
 device_filter_send_traffic() {
 	local destination=$1 stop_file=$2 protocol=$3 port=$4 connection_pid="" status
+	local deadline=$((SECONDS + DEVICE_FILTER_TIMEOUT))
+	local sent=0 max_datagrams=$((DEVICE_FILTER_UDP_RATE * DEVICE_FILTER_TIMEOUT))
+	local udp_interval=""
 	trap 'stop_and_wait_by_pid "${connection_pid}" 2 || true' EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	while [[ ! -e "${stop_file}" ]]; do
+	if [[ "${protocol}" == udp ]]; then
+		udp_interval=$(awk -v rate="${DEVICE_FILTER_UDP_RATE}" \
+			'BEGIN { printf "%.3f", 1 / rate }')
+	fi
+	while [[ ! -e "${stop_file}" ]] && ((SECONDS < deadline)); do
 		case "${protocol}" in
 		tcp)
 			# Each dropped connect waits 0.5 seconds, bounding the packet rate.
@@ -102,13 +110,25 @@ device_filter_send_traffic() {
 				|| fatal "expected a dropped connect to time out; actual status=${status}"
 			;;
 		udp)
-			nsenter --net="/run/netns/${NETNS_CLIENT}" bash -c \
-				'exec 3<>/dev/udp/"$1"/"$2"; printf x >&3' device-filter "${destination}" "${port}"
-			sleep 0.1
+			# Bound the sender by both deadline and datagram count, and fail
+			# on a write error; the caller asserts this exit status.
+			((sent < max_datagrams)) || break
+			if ! nsenter --net="/run/netns/${NETNS_CLIENT}" bash -c \
+				'exec 3<>/dev/udp/"$1"/"$2"; printf x >&3' device-filter "${destination}" "${port}"; then
+				log_error "cannot send UDP datagram to ${destination}:${port}"
+				return 1
+			fi
+			sent=$((sent + 1))
+			# Pace the stream at the declared rate so datagrams span the whole
+			# capture window; this is flow control, not event synchronization.
+			sleep "${udp_interval}"
 			;;
 		*) fatal "unknown traffic protocol: ${protocol}" ;;
 		esac
 	done
+	if [[ "${protocol}" == udp ]]; then
+		log_info "sent ${sent} UDP datagrams to ${destination}:${port}"
+	fi
 }
 
 device_filter_drop_count() {
