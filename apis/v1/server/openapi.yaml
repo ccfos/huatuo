@@ -213,6 +213,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
         '415':
@@ -467,7 +469,7 @@ x-error-codes:
     description: The Job state does not permit result access.
   result_not_found:
     httpStatus: 404
-    description: The published Profiling result does not exist or has expired.
+    description: The requested Profiling result does not exist or has expired.
   result_too_large:
     httpStatus: 413
     description: The requested raw Profiling result page exceeds the response limit.

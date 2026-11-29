@@ -215,4 +215,10 @@ assert_profile_query_result SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
 		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"sample-task-a\",future_label=\"a+b\"}"}')" \
 	'.flamegraph.total == "7"'
+assert_profile_query "$PROFILE_FILTER_ADDR" "$PROFILE_FILTER_TOKEN" SelectMergeStacktraces \
+	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"missing-task\"}"}')" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" 404
+jq -e '.error.code == "result_not_found"' "${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" > /dev/null \
+	|| fatal "missing Profile did not return result_not_found"
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" "huatuo-apiserver"

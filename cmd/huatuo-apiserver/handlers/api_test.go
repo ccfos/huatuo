@@ -216,7 +216,7 @@ func TestProfileQueryErrorMapsServiceContract(t *testing.T) {
 		{
 			name: "absence",
 			err:  profilequery.ErrProfilesAbsent,
-			code: apiv1.ErrorCodeNotFound,
+			code: serverapi.ErrorCodeResultNotFound,
 		},
 		{
 			name: "timeout",

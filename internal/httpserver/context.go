@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"strconv"
 
+	v1 "github.com/ccfos/huatuo/apis/v1"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 
 	httpGin "github.com/gin-gonic/gin"
@@ -45,7 +46,7 @@ type ErrHandlerContextFunc func(*Context) error
 
 // newContext creates a Context and stores it in the gin.Context.
 func newContext(c *httpGin.Context, statusMappers ...response.HTTPStatusMapper) *Context {
-	statusMapper := response.LegacyHTTPStatusForErrorCode
+	statusMapper := v1.HTTPStatusForErrorCode
 	if len(statusMappers) > 0 && statusMappers[0] != nil {
 		statusMapper = statusMappers[0]
 	}

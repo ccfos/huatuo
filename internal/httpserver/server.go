@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	v1 "github.com/ccfos/huatuo/apis/v1"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/version"
 
@@ -295,7 +296,7 @@ func (c *Config) applyDefaults() {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	if c.ErrorStatusMapper == nil {
-		c.ErrorStatusMapper = response.LegacyHTTPStatusForErrorCode
+		c.ErrorStatusMapper = v1.HTTPStatusForErrorCode
 	}
 }
 

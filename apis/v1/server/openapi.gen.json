@@ -1190,6 +1190,9 @@
           "403": {
             "$ref": "#/components/responses/PermissionDenied"
           },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
           },
@@ -1644,7 +1647,7 @@
       "httpStatus": 429
     },
     "result_not_found": {
-      "description": "The published Profiling result does not exist or has expired.",
+      "description": "The requested Profiling result does not exist or has expired.",
       "httpStatus": 404
     },
     "result_not_ready": {

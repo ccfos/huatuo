@@ -20,7 +20,6 @@ import (
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/internal/httpserver"
-	"github.com/ccfos/huatuo/internal/httpserver/response"
 	nodecloudevents "github.com/ccfos/huatuo/internal/nodeagent/cloudevents"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	nodeprofiling "github.com/ccfos/huatuo/internal/nodeagent/profiling"
@@ -81,12 +80,9 @@ func newHTTPServer(opts *ServerOptions, nodeHandler *NodeAPIHandler) (*httpserve
 			"/readyz",
 			"/v1/containers/:container_id",
 		},
-		PromReg:     opts.PromReg,
-		VersionInfo: opts.VersionInfo,
-		ErrorStatusMapper: response.ChainHTTPStatusMappers(
-			nodeapi.HTTPStatusForErrorCode,
-			response.LegacyHTTPStatusForErrorCode,
-		),
+		PromReg:           opts.PromReg,
+		VersionInfo:       opts.VersionInfo,
+		ErrorStatusMapper: nodeapi.HTTPStatusForErrorCode,
 	})
 
 	errorHandlers := s.StrictErrorHandlers()

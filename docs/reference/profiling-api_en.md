@@ -292,7 +292,7 @@ Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
 
 Error responses use JSON. Invalid parameters or an exceeded pagination result window return
-`400/invalid_request`; `SelectMergeStacktraces` returns `404/not_found` when no profiles match.
+`400/invalid_request`; `SelectMergeStacktraces` returns `404/result_not_found` when no profiles match.
 Backend timeouts, shard failures, denied access, unsupported queries, and retrieval or processing
 failures return `503/service_unavailable` without raw backend diagnostics. For persistent failures,
 check the server logs and storage configuration.

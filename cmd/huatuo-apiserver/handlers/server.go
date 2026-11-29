@@ -27,7 +27,6 @@ import (
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
 	"github.com/ccfos/huatuo/internal/httpserver"
-	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
@@ -91,10 +90,6 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if opts.QueryTimeout <= time.Duration(math.MaxInt64)-5*time.Second {
 		writeTimeout = max(60*time.Second, opts.QueryTimeout+5*time.Second)
 	}
-	statusMapper := response.ChainHTTPStatusMappers(
-		serverapi.HTTPStatusForErrorCode,
-		response.LegacyHTTPStatusForErrorCode,
-	)
 	httpServer := httpserver.NewServer(&httpserver.Config{
 		EnablePProf:      opts.EnablePProf,
 		WriteTimeout:     writeTimeout,
@@ -106,7 +101,7 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 		},
 		PromReg:           opts.PromReg,
 		VersionInfo:       opts.VersionInfo,
-		ErrorStatusMapper: statusMapper,
+		ErrorStatusMapper: serverapi.HTTPStatusForErrorCode,
 	})
 
 	errorHandlers := httpServer.StrictErrorHandlers()

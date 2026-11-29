@@ -138,7 +138,7 @@ func TestSelectMergeStacktracesMapsProfileAbsence(t *testing.T) {
 		serverapi.SelectMergeStacktracesRequestObject{Body: bytes.NewReader(nil)},
 	)
 	var apiErr *response.APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != "not_found" {
+	if !errors.As(err, &apiErr) || apiErr.Code != serverapi.ErrorCodeResultNotFound {
 		t.Fatalf("SelectMergeStacktraces() error = %v", err)
 	}
 }

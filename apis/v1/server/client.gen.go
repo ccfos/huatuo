@@ -1406,6 +1406,7 @@ type SelectMergeStacktracesResponse struct {
 	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
+	JSON404      *NotFound
 	JSON413      *RequestTooLarge
 	JSON415      *UnsupportedMediaType
 	JSON500      *InternalError
@@ -2327,6 +2328,13 @@ func ParseSelectMergeStacktracesResponse(rsp *http.Response) (*SelectMergeStackt
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
 		var dest RequestTooLarge

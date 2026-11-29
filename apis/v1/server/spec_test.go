@@ -91,6 +91,10 @@ func TestServerHTTPStatusForErrorCode(t *testing.T) {
 	if status != http.StatusUnauthorized || !ok {
 		t.Errorf("HTTPStatusForErrorCode(unauthenticated) = (%d, %t), want (401, true)", status, ok)
 	}
+	status, ok = HTTPStatusForErrorCode(apiv1.ErrorCodeRateLimited)
+	if status != http.StatusTooManyRequests || !ok {
+		t.Errorf("HTTPStatusForErrorCode(rate_limited) = (%d, %t), want (429, true)", status, ok)
+	}
 }
 
 func TestRemovedServerRoutesAreNotRegistered(t *testing.T) {

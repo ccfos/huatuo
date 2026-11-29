@@ -648,7 +648,7 @@ func profileQueryError(err error) error {
 	case errors.Is(err, profilequery.ErrInvalidQuery):
 		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilequery.ErrProfilesAbsent):
-		return response.ErrNotFound.WithMessage("profiles not found")
+		return response.NewAPIError(serverapi.ErrorCodeResultNotFound, "profiles not found")
 	case errors.Is(err, profilequery.ErrQueryTimeout), errors.Is(err, profilequery.ErrShardFailure),
 		errors.Is(err, profilequery.ErrBackendAccessDenied), errors.Is(err, profilequery.ErrUnsupported),
 		errors.Is(err, profilequery.ErrBackendUnavailable):

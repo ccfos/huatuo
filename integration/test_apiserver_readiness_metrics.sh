@@ -72,3 +72,37 @@ assert_readiness_endpoint "${APISERVER_ADDR}/readyz" "${HUATUO_BAMAI_TEST_TMPDIR
 assert_metrics_endpoint
 assert_build_info "${APISERVER_ADDR}" huatuo_apiserver "" ""
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" huatuo-apiserver
+
+huatuo_apiserver_stop
+write_config_apiserver_base > "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf"
+cat >> "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf" << 'EOF'
+[APIServer.RequestRateLimit]
+    RequestsPerSecond = 1
+    Burst = 1
+EOF
+integration_huatuo_apiserver_start : --log-debug
+
+# A request burst checks HTTP limiting independently of Job quotas.
+readonly READINESS_RATE_RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/rate-limit.json"
+readonly READINESS_RATE_ERROR="${HUATUO_BAMAI_TEST_TMPDIR}/rate-limit.err"
+readiness_rate_status=""
+for readiness_rate_attempt in {1..20}; do
+	readiness_rate_curl_status=0
+	readiness_rate_status=$(curl -sS "${CURL_TIMEOUT[@]}" \
+		-H "Authorization: Bearer ${API_TOKEN}" \
+		-o "${READINESS_RATE_RESPONSE}" -w '%{http_code}' \
+		"${APISERVER_ADDR}/v1/profiling/capabilities" 2> "${READINESS_RATE_ERROR}") || readiness_rate_curl_status=$?
+	if [[ ${readiness_rate_curl_status} -ne 0 ]]; then
+		report_http_response "rate limit request" "${READINESS_RATE_RESPONSE}" "${READINESS_RATE_ERROR}"
+		fatal "rate limit request failed: curl exited ${readiness_rate_curl_status}"
+	fi
+	if [[ ${readiness_rate_status} == 429 ]]; then break; fi
+	assert_eq "${readiness_rate_status}" 200 "capabilities before rate limit" \
+		|| fatal "capabilities returned HTTP ${readiness_rate_status}; inspect ${READINESS_RATE_RESPONSE}"
+done
+report_http_response "rate limit response" "${READINESS_RATE_RESPONSE}" "${READINESS_RATE_ERROR}"
+assert_eq "${readiness_rate_status}" 429 "HTTP request rate limit" \
+	|| fatal "request burst did not reach the configured HTTP rate limit"
+jq -e '.error.code == "rate_limited"' "${READINESS_RATE_RESPONSE}" > /dev/null \
+	|| fatal "HTTP rate limit did not return rate_limited"
+assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" huatuo-apiserver
