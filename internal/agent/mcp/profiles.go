@@ -58,31 +58,24 @@ func (s *Queries) profileSelection(input *ProfileSelector) (*query.Selector, err
 	parts := []string{"region=" + strconv.Quote(identity.Region), "hostname=" + strconv.Quote(identity.Hostname), "scope=\"host\""}
 	for i := range input.Filters {
 		filter := &input.Filters[i]
-		definition, exists := available[filter.Name]
-		if !exists || !slices.Contains(definition.Operators, string(filter.Operator)) {
-			return nil, unsupported("unsupported Profile label or operator: %s %s", filter.Name, filter.Operator)
-		}
-		values, err := labelStringValues(filter)
+		value, err := parseLabelFilterValue(filter)
 		if err != nil {
 			return nil, err
 		}
-		if len(values) != 1 {
-			return nil, invalid("Profile label %q requires one value", filter.Name)
+		definition, exists := available[filter.Name]
+		if !exists || !slices.Contains(definition.Operators, string(FilterOperatorEqual)) {
+			return nil, unsupported("unsupported Profile label: %s", filter.Name)
 		}
-		if filter.Name == "region" && values[0] != identity.Region {
+		if filter.Name == "region" && value != identity.Region {
 			return nil, invalid("region filter conflicts with object")
 		}
-		if filter.Name == "hostname" && values[0] != identity.Hostname {
+		if filter.Name == "hostname" && value != identity.Hostname {
 			return nil, invalid("hostname filter conflicts with object")
 		}
-		if definition.Level == query.LabelQueryLevelDocument && (values[0] == "" || values[0] == "all" || values[0] == "All" || values[0] == "*") {
+		if definition.Level == query.LabelQueryLevelDocument && (value == "all" || value == "All" || value == "*") {
 			return nil, invalid("document label %q requires an exact non-wildcard value", filter.Name)
 		}
-		op := "="
-		if filter.Operator == "regex" {
-			op = "=~"
-		}
-		parts = append(parts, filter.Name+op+strconv.Quote(values[0]))
+		parts = append(parts, filter.Name+"="+strconv.Quote(value))
 	}
 	selector, err := query.ParseSelector("{"+strings.Join(parts, ",")+"}", input.ProfileTypeID)
 	if err != nil {

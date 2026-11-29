@@ -17,7 +17,7 @@ weight: 8
 | --- | --- |
 | `search_objects` | Prometheus or ES; discover observed nodes by region and hostname. Supply exactly one of `at` and `window`; ES supports window queries. References identify an observed host in a region, without asserting boot identity or Kubernetes Node UID. |
 | `search_observations` | Return metric, event, AutoTracing, and Profile entries with declared query `labels`; use `ids` to select entries. No data queries or label-value enumeration. Declarations do not prove collection coverage. |
-| `query_metrics` | Prometheus; `time_series / summary / changes / comparison`. Names are exact native names; an empty list selects all metrics within the requested region, labels, window, and budgets. Label operators are `eq / ne / in / regex / not_regex`. |
+| `query_metrics` | Prometheus; `time_series / summary / changes / comparison`. Names are exact native names; an empty list selects all metrics within the requested region, labels, window, and budgets. Labels support only single-value exact matching with `eq`. |
 | `query_events` | ES; defaults to the `event` type. Select catalog tracers with `tracer_names`; unsupported payloads return an error. |
 | `query_traces` | ES; defaults to `autotracing` and reads existing Huatuo automatic tracing records. |
 | `query_profiles` | ES; supply `selector.object / window / profile_type_id / filters` for a summary and function hotspots. `top_n`: default 10, maximum 1000. `sort_by=self / total`, default `total`. |
@@ -35,7 +35,7 @@ All query label conditions use `filters`, for example:
 {"filters":[{"name":"hostname","operator":"eq","values":[{"kind":"string","string":"node-a"}]}]}
 ```
 
-Use the names and operators declared in each entry's `labels`. Profile document labels support equality; sample labels support `eq / regex` and select samples before aggregation. Object, region, and label conditions must agree.
+Use the names declared in each entry's `labels` and explicitly set `operator` to `eq`. `values` must contain exactly one nonempty string (`kind=string`, with only the `string` member populated). Values retain whitespace and case; regex-shaped strings match literally. Multiple filters use AND; omit `filters` to add no user conditions. Other operators, empty values, multiple values, and non-string values are rejected. Metric baselines and both sides of Profile comparisons follow the same rules. Profile document labels reject the reserved values `*`, `all`, and `All`; only matching samples contribute to the result. Object, region, and label conditions must agree.
 
 `query_profiles` returns `profile.summary`, `profile.hotspots`, and an optional `profile.view_url`. The summary includes type, unambiguous collection mode, applied filters, sample count, unit, and total weight. Hotspots merge source lines by function, module, and file. Self weight counts leaf samples; total weight counts each function once per stack. Ratios use the complete weight before Top N truncation. Selecting the requested Top N is a normal result and does not create an issue.
 
@@ -110,6 +110,6 @@ Unavailable metric definitions retain an unknown type and `definition_unavailabl
 
 For collection pagination, pass the returned `next_cursor` as `page.cursor` to the same tool with the same query. Cursors expire after 15 minutes and on service restart. Data updates during a query can affect subsequent pages. Interrupted queries may return partial results without a continuation cursor. On `result_window_exceeded`, narrow the window or add filters before retrying.
 
-A wholly failed query returns no successful data. Tool execution errors set `result.isError=true`; `result.content[0].text` contains a JSON error with `reason / retryable / message`, and `structuredContent` is omitted. HTTP requests exceeding the rate limit return 429; retry later. For output limits, narrow the scope or reduce `page.limit` when the tool supports pagination.
+Arguments that do not match the tool input schema may return plain error text. A wholly failed query returns no successful data. Tool execution errors set `result.isError=true`; `result.content[0].text` contains a JSON error with `reason / retryable / message`, and `structuredContent` is omitted. HTTP requests exceeding the rate limit return 429; retry later. For output limits, narrow the scope or reduce `page.limit` when the tool supports pagination.
 
 A metric query that fails entirely because a series, point, or evaluation budget was exceeded uses `evaluation_limit_exceeded`, including limits exceeded after combining metrics or windows. Narrow the query or add filters before retrying.

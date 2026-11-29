@@ -17,7 +17,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 | --- | --- |
 | `search_objects` | Prometheus 或 ES；按 region 和 hostname 发现已有观测的节点。`at` 与 `window` 二选一；ES 来源支持窗口查询。引用表示 region 内的观测主机，不承诺机器重启身份或 Kubernetes Node UID。 |
 | `search_observations` | 返回指标、事件、AutoTracing、Profile 目录及固定查询标签 `labels`；`ids` 可选择目录项。不执行数据查询或枚举标签值，目录声明不证明采集覆盖。 |
-| `query_metrics` | Prometheus；`time_series / summary / changes / comparison` 四种模式。名称为原生精确指标名；空名称列表表示所选 region、标签和窗口内的全量指标，仍受预算约束。标签支持 `eq / ne / in / regex / not_regex`。 |
+| `query_metrics` | Prometheus；`time_series / summary / changes / comparison` 四种模式。名称为原生精确指标名；空名称列表表示所选 region、标签和窗口内的全量指标，仍受预算约束。标签仅支持 `eq` 单值精确匹配。 |
 | `query_events` | ES；默认查询 `event` 类型。通过 `tracer_names` 选择目录中的追踪器；不支持的 Payload 返回错误。 |
 | `query_traces` | ES；默认 `autotracing`，读取已有 Huatuo 自动追踪记录。 |
 | `query_profiles` | ES；通过 `selector.object / window / profile_type_id / filters` 查询摘要和函数热点。`top_n` 默认 10、最大 1000；`sort_by=self / total`，默认 `total`。 |
@@ -35,7 +35,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 {"filters":[{"name":"hostname","operator":"eq","values":[{"kind":"string","string":"node-a"}]}]}
 ```
 
-使用目录项 `labels` 中声明的名称和操作符。Profile 文档标签支持精确匹配；样本标签支持 `eq / regex`，只对匹配样本计算结果。对象、region 与标签条件必须一致。
+使用目录项 `labels` 中声明的名称，操作符必须显式填写 `eq`；`values` 必须恰好包含一个非空字符串（`kind=string`，仅设置 `string` 字段）。字符串按原值匹配，不去除空白、不转换大小写，正则形状的字符串也按字面量匹配。多个条件取 AND；省略 `filters` 表示不增加用户条件。其他操作符、空值、多值和非字符串值均被拒绝。指标基线和 Profile 比较两侧使用相同约束。Profile 文档标签拒绝保留值 `*`、`all`、`All`；只有匹配样本参与计算。对象、region 与标签条件必须一致。
 
 `query_profiles` 返回 `profile.summary`、`profile.hotspots` 和可选的 `profile.view_url`。摘要包含类型、能够确定的采集模式、生效条件、样本数、单位、总权重。热点按函数、模块和源文件归并不同代码行；自身权重是叶节点权重，总权重在每条栈内去重，占比使用截取前的完整总权重。按请求选择 Top N 属于正常结果，不产生完整性问题。
 
@@ -110,6 +110,6 @@ curl -sS --max-time 40 http://localhost:12740/v1/mcp \
 
 集合分页将响应中的 `next_cursor` 传入相同工具和查询的 `page.cursor`。游标有效期为 15 分钟，服务重启后失效；查询期间数据更新可能影响后续页。查询中断时可返回部分结果，但不提供继续游标。收到 `result_window_exceeded` 时，缩小窗口或增加筛选条件后再查。
 
-整次查询失败时不返回成功数据。工具执行错误通过 `result.isError=true` 和 `result.content[0].text` 中的 JSON 错误 `reason / retryable / message` 表达，不返回 `structuredContent`。HTTP 请求超过速率限制时返回 429，可稍后重试；输出超限应缩小范围，支持分页的工具也可减小 `page.limit`。
+参数不符合工具输入 Schema 时，错误文本可能为普通文本。整次查询失败时不返回成功数据。工具执行错误通过 `result.isError=true` 和 `result.content[0].text` 中的 JSON 错误 `reason / retryable / message` 表达，不返回 `structuredContent`。HTTP 请求超过速率限制时返回 429，可稍后重试；输出超限应缩小范围，支持分页的工具也可减小 `page.limit`。
 
 整次指标查询因序列数、数据点或计算预算超限而失败时，使用 `evaluation_limit_exceeded`；多个指标或窗口合并后超限也使用该原因码。缩小查询范围或增加筛选条件后再查。

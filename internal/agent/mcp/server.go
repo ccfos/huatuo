@@ -274,6 +274,42 @@ func querySchema[T any]() (*jsonschema.Schema, error) {
 		return nil, err
 	}
 	zeroItems := 0
+	one := 1
+	filterSchema := &jsonschema.Schema{
+		Type:     "object",
+		Required: []string{"name", "operator", "values"},
+		Properties: map[string]*jsonschema.Schema{
+			"name": {
+				Type:      "string",
+				MinLength: &one,
+			},
+			"operator": {
+				Type: "string",
+				Enum: []any{string(FilterOperatorEqual)},
+			},
+			"values": {
+				Type:     "array",
+				MinItems: &one,
+				MaxItems: &one,
+				Items: &jsonschema.Schema{
+					Type:     "object",
+					Required: []string{"kind", "string"},
+					Properties: map[string]*jsonschema.Schema{
+						"kind": {
+							Type: "string",
+							Enum: []any{string(ValueKindString)},
+						},
+						"string": {
+							Type:      "string",
+							MinLength: &one,
+						},
+					},
+					AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+				},
+			},
+		},
+		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	}
 	zero, pageMaximum := 0.0, float64(maxPageLimit)
 	pageSchema.Properties["limit"].Minimum = &zero
 	pageSchema.Properties["limit"].Maximum = &pageMaximum
@@ -296,6 +332,7 @@ func querySchema[T any]() (*jsonschema.Schema, error) {
 		},
 		reflect.TypeFor[json.RawMessage](): {},
 		reflect.TypeFor[PageRequest]():     pageSchema,
+		reflect.TypeFor[LabelFilter]():     filterSchema,
 		reflect.TypeFor[Value](): {
 			Type:  "object",
 			OneOf: valueVariants,
@@ -303,10 +340,6 @@ func querySchema[T any]() (*jsonschema.Schema, error) {
 		reflect.TypeFor[ValueKind](): {
 			Type: "string",
 			Enum: []any{"string", "integer", "number", "boolean", "strings", "integers"},
-		},
-		reflect.TypeFor[FilterOperator](): {
-			Type: "string",
-			Enum: []any{"eq", "ne", "in", "regex", "not_regex", "exists", "not_exists"},
 		},
 		reflect.TypeFor[ProfileSortBy](): {
 			Type: "string",

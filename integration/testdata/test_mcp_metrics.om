@@ -26,6 +26,8 @@ mcp_value{region="other",hostname="node-a"} 900 1735689900
 mcp_value{region="other",hostname="node-a"} 900 1735689960
 mcp_value{region="other",hostname="node-a"} 900 1735690020
 mcp_value{region="other",hostname="node-a"} 900 1735690080
+mcp_value{region="test",hostname="node.*"} 7 1735689600
+mcp_value{region="test",hostname="node.*"} 7 1735689660
 # TYPE mcp_shape gauge
 mcp_shape{region="test",hostname="node-a",shape="trend"} 10 1735689600
 mcp_shape{region="test",hostname="node-a",shape="trend"} 20 1735689660

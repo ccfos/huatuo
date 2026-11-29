@@ -54,11 +54,11 @@ func tracingFilters(filters []LabelFilter) ([]driver.Filter, error) {
 	var result []driver.Filter
 	for i := range filters {
 		filter := &filters[i]
-		values, err := labelStringValues(filter)
+		value, err := parseLabelFilterValue(filter)
 		if err != nil {
 			return nil, err
 		}
-		condition, err := tracingstore.BuildFieldFilter(filter.Name, driver.Op(filter.Operator), values)
+		condition, err := tracingstore.BuildFieldFilter(filter.Name, driver.OpEq, []string{value})
 		if err != nil {
 			if errors.Is(err, driver.ErrUnsupported) {
 				return nil, unsupported("tracing field %q is not queryable", filter.Name)

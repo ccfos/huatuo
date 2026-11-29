@@ -172,7 +172,7 @@ func (s *Queries) SearchObjects(ctx context.Context, input *SearchObjectsRequest
 func (s *Queries) findObservedNodes(ctx context.Context, region, hostname string, at *time.Time, window *TimeRange) ([]string, error) {
 	labels := []LabelFilter{{
 		Name:     "region",
-		Operator: "eq",
+		Operator: FilterOperatorEqual,
 		Values: []Value{{
 			Kind:   ValueKindString,
 			String: &region,
@@ -181,7 +181,7 @@ func (s *Queries) findObservedNodes(ctx context.Context, region, hostname string
 	if hostname != "" {
 		labels = append(labels, LabelFilter{
 			Name:     "hostname",
-			Operator: "eq",
+			Operator: FilterOperatorEqual,
 			Values: []Value{{
 				Kind:   ValueKindString,
 				String: &hostname,
@@ -324,14 +324,14 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 			Window:  request.Window,
 			Filters: []LabelFilter{{
 				Name:     "hostname",
-				Operator: "eq",
+				Operator: FilterOperatorEqual,
 				Values: []Value{{
 					Kind:   ValueKindString,
 					String: &identity.Hostname,
 				}},
 			}, {
 				Name:     "region",
-				Operator: "eq",
+				Operator: FilterOperatorEqual,
 				Values: []Value{{
 					Kind:   ValueKindString,
 					String: &identity.Region,
@@ -351,6 +351,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 		if err != nil {
 			return SearchObservationsResponse{}, err
 		}
+		metricLabels = filterEqualityLabels(metricLabels)
 		for _, name := range names {
 			metricRequest.Names = []string{name}
 			raw, err := json.Marshal(metricRequest)
@@ -394,7 +395,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 				return SearchObservationsResponse{}, err
 			}
 			items = append(items, ObservationDescriptor{
-				Labels:         tracingstore.QueryLabels(),
+				Labels:         filterEqualityLabels(tracingstore.QueryLabels()),
 				Regions:        []string{identity.Region},
 				ID:             "huatuo.tracing." + definition.runType + "." + definition.name + ".v1",
 				Form:           definition.runType,
@@ -456,7 +457,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 					Mode:           mode,
 					SampleType:     sampleType,
 					Unit:           unit,
-					Labels:         labels,
+					Labels:         filterEqualityLabels(labels),
 					Dimensions:     []string{},
 					Help:           "Stored Profile type; collection coverage is unknown",
 					QueryTool:      "query_profiles",

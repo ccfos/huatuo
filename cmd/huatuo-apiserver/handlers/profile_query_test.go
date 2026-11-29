@@ -957,3 +957,131 @@ func TestMCPOutputLimitMessageUsesPublicReason(t *testing.T) {
 		t.Fatalf("output limit message is not actionable: %q", message)
 	}
 }
+
+func TestMCPFilterRejectsInvalidArgumentsBeforeBackendAccess(t *testing.T) {
+	queries, calls := newMCPMetricQueries(t, false)
+	before := calls.Load()
+	invalidFilters := map[string]string{
+		"missing operator": `{"name":"hostname","values":[{"kind":"string","string":"node-a"}]}`,
+		"unknown operator": `{"name":"hostname","operator":"unknown","values":[{"kind":"string","string":"node-a"}]}`,
+		"empty name":       `{"name":"","operator":"eq","values":[{"kind":"string","string":"node-a"}]}`,
+		"missing values":   `{"name":"hostname","operator":"eq"}`,
+		"empty values":     `{"name":"hostname","operator":"eq","values":[]}`,
+		"multiple values":  `{"name":"hostname","operator":"eq","values":[{"kind":"string","string":"node-a"},{"kind":"string","string":"node-b"}]}`,
+		"empty string":     `{"name":"hostname","operator":"eq","values":[{"kind":"string","string":""}]}`,
+		"integer value":    `{"name":"hostname","operator":"eq","values":[{"kind":"integer","integer":1}]}`,
+		"missing string":   `{"name":"hostname","operator":"eq","values":[{"kind":"string"}]}`,
+		"missing kind":     `{"name":"hostname","operator":"eq","values":[{"string":"node-a"}]}`,
+		"unknown kind":     `{"name":"hostname","operator":"eq","values":[{"kind":"unknown","string":"node-a"}]}`,
+		"wrong member":     `{"name":"hostname","operator":"eq","values":[{"kind":"string","integer":1}]}`,
+		"extra member":     `{"name":"hostname","operator":"eq","values":[{"kind":"string","string":"node-a","boolean":false}]}`,
+	}
+	for _, operator := range []string{"ne", "in", "regex", "not_regex", "exists", "not_exists"} {
+		invalidFilters[operator] = fmt.Sprintf(`{"name":"hostname","operator":%q,"values":[{"kind":"string","string":"node-a"}]}`, operator)
+	}
+	for name, raw := range invalidFilters {
+		t.Run(name, func(t *testing.T) {
+			var filter mcp.LabelFilter
+			if err := json.Unmarshal([]byte(raw), &filter); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{"metrics", "metric baseline", "events", "traces", "profile", "comparison baseline", "comparison target"} {
+				t.Run(path, func(t *testing.T) {
+					metric := metricQueryRequest()
+					selector := mcp.ProfileSelector{
+						Regions: []string{"test"},
+						Object: mcp.ObjectRef{
+							Kind: mcp.ObjectKindNode,
+							ID:   base64.RawURLEncoding.EncodeToString([]byte(`{"region":"test","hostname":"node-a"}`)),
+						},
+						Window:        metric.Window,
+						ProfileTypeID: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+					}
+					var err error
+					switch path {
+					case "metrics":
+						metric.Filters = []mcp.LabelFilter{filter}
+						_, err = queries.QueryMetrics(t.Context(), metric)
+					case "metric baseline":
+						metric.Mode = mcp.QueryModeComparison
+						metric.Baselines = []mcp.BaselineRequest{{
+							ID:      "before",
+							Windows: []mcp.TimeRange{metric.Window},
+							Filters: []mcp.LabelFilter{filter},
+						}}
+						_, err = queries.QueryMetrics(t.Context(), metric)
+					case "events", "traces":
+						request := &mcp.QueryTracingRequest{
+							Object:  selector.Object,
+							Window:  metric.Window,
+							Filters: []mcp.LabelFilter{filter},
+						}
+						if path == "events" {
+							_, err = queries.QueryEvents(t.Context(), request)
+						} else {
+							_, err = queries.QueryTraces(t.Context(), request)
+						}
+					case "profile":
+						selector.Filters = []mcp.LabelFilter{filter}
+						_, err = queries.QueryProfiles(t.Context(), &mcp.QueryProfilesRequest{Selector: selector})
+					case "comparison baseline", "comparison target":
+						request := &mcp.CompareProfilesRequest{
+							Baseline:      selector,
+							Target:        selector,
+							Method:        mcp.ProfileComparisonMethodBoth,
+							Normalization: mcp.ProfileNormalizationNone,
+							MatchBy:       mcp.ProfileMatchByStack,
+						}
+						if path == "comparison baseline" {
+							request.Baseline.Filters = []mcp.LabelFilter{filter}
+						} else {
+							request.Target.Filters = []mcp.LabelFilter{filter}
+						}
+						_, err = queries.CompareProfiles(t.Context(), request)
+					}
+					if !errors.Is(err, mcp.ErrInvalidArgument) {
+						t.Fatalf("%s accepted invalid filter or returned another category: %v", path, err)
+					}
+					if calls.Load() != before {
+						t.Fatal("invalid filter reached the query backend")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestMCPMetricEqualityPreservesLiteralValues(t *testing.T) {
+	for _, value := range []string{` Worker.*"\ `, " "} {
+		t.Run(value, func(t *testing.T) {
+			captured := make(chan string, 1)
+			queries, _ := newMCPMetricQueries(t, false, func(_ http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path == "/api/v1/query_range" {
+					captured <- r.Form.Get("query")
+				}
+				return false
+			})
+			request := metricQueryRequest()
+			request.Filters = []mcp.LabelFilter{{
+				Name:     "hostname",
+				Operator: mcp.FilterOperatorEqual,
+				Values: []mcp.Value{{
+					Kind:   mcp.ValueKindString,
+					String: &value,
+				}},
+			}}
+			if _, err := queries.QueryMetrics(t.Context(), request); err != nil {
+				t.Fatal(err)
+			}
+			want := "hostname=" + strconv.Quote(value)
+			select {
+			case got := <-captured:
+				if !strings.Contains(got, want) {
+					t.Fatalf("selector=%q, want literal equality %q", got, want)
+				}
+			default:
+				t.Fatal("metric query did not reach the range endpoint")
+			}
+		})
+	}
+}

@@ -165,14 +165,8 @@ const (
 type FilterOperator string
 
 const (
-	FilterOperatorUnknown   FilterOperator = ""
-	FilterOperatorEqual     FilterOperator = "eq"
-	FilterOperatorNotEqual  FilterOperator = "ne"
-	FilterOperatorIn        FilterOperator = "in"
-	FilterOperatorRegex     FilterOperator = "regex"
-	FilterOperatorNotRegex  FilterOperator = "not_regex"
-	FilterOperatorExists    FilterOperator = "exists"
-	FilterOperatorNotExists FilterOperator = "not_exists"
+	FilterOperatorUnknown FilterOperator = ""
+	FilterOperatorEqual   FilterOperator = "eq"
 )
 
 type ProfileSortBy string

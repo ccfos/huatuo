@@ -44,42 +44,11 @@ func labelSelector(name string, filters []LabelFilter) (string, error) {
 		if !labelNamePattern.MatchString(filter.Name) || filter.Name == "__name__" {
 			return "", invalid("invalid label name %q", filter.Name)
 		}
-		values, err := labelStringValues(filter)
+		value, err := parseLabelFilterValue(filter)
 		if err != nil {
 			return "", err
 		}
-		operator := ""
-		switch filter.Operator {
-		case "eq":
-			operator = "="
-		case "ne":
-			operator = "!="
-		case "regex":
-			operator = "=~"
-		case "not_regex":
-			operator = "!~"
-		case "in":
-			if len(values) == 0 {
-				return "", invalid("label %q requires values", filter.Name)
-			}
-			escaped := make([]string, len(values))
-			for j, value := range values {
-				escaped[j] = regexp.QuoteMeta(value)
-			}
-			parts = append(parts, filter.Name+"=~"+strconv.Quote(strings.Join(escaped, "|")))
-			continue
-		default:
-			return "", invalid("label %q has unsupported operator %q", filter.Name, filter.Operator)
-		}
-		if len(values) != 1 {
-			return "", invalid("label %q requires exactly one value", filter.Name)
-		}
-		if operator == "=~" || operator == "!~" {
-			if _, err := regexp.Compile(values[0]); err != nil {
-				return "", invalid("invalid label regular expression for %q", filter.Name)
-			}
-		}
-		parts = append(parts, filter.Name+operator+strconv.Quote(values[0]))
+		parts = append(parts, filter.Name+"="+strconv.Quote(value))
 	}
 	if name == "" {
 		parts = append(parts, `__name__!=""`)
@@ -159,7 +128,7 @@ func exactLabels(values map[string]string) []LabelFilter {
 		value := values[name]
 		result = append(result, LabelFilter{
 			Name:     name,
-			Operator: "eq",
+			Operator: FilterOperatorEqual,
 			Values: []Value{{
 				Kind:   ValueKindString,
 				String: &value,
@@ -183,25 +152,25 @@ func (s *Queries) prepareMetricsRequest(input *QueryMetricsRequest) (QueryMetric
 		return QueryMetricsRequest{}, err
 	}
 	regions := slices.Clone(request.Regions)
-	for _, label := range request.Filters {
-		if label.Name == "region" && (label.Operator == "eq" || label.Operator == "in" && len(label.Values) == 1) {
-			for _, value := range label.Values {
-				regions = append(regions, *value.String)
+	for i := range request.Filters {
+		filter := &request.Filters[i]
+		if filter.Name == "region" {
+			value, err := parseLabelFilterValue(filter)
+			if err != nil {
+				return QueryMetricsRequest{}, err
 			}
+			regions = append(regions, value)
 		}
 	}
 	region, err := requireSingleRegion(regions)
 	if err != nil {
 		return QueryMetricsRequest{}, err
 	}
-	if err := validateRegionLabels(region, request.Filters); err != nil {
-		return QueryMetricsRequest{}, err
-	}
 	request.Regions = []string{region}
 	request.Filters = cloneLabelFilters(request.Filters)
 	request.Filters = append(request.Filters, LabelFilter{
 		Name:     "region",
-		Operator: "eq",
+		Operator: FilterOperatorEqual,
 		Values: []Value{{
 			Kind:   ValueKindString,
 			String: &region,
@@ -264,7 +233,7 @@ func (s *Queries) prepareMetricsRequest(input *QueryMetricsRequest) (QueryMetric
 		}
 		baseline.Filters = append(cloneLabelFilters(baseline.Filters), LabelFilter{
 			Name:     "region",
-			Operator: "eq",
+			Operator: FilterOperatorEqual,
 			Values: []Value{{
 				Kind:   ValueKindString,
 				String: &region,
@@ -295,29 +264,16 @@ func cloneLabelFilters(filters []LabelFilter) []LabelFilter {
 }
 
 func validateRegionLabels(region string, filters []LabelFilter) error {
-	for _, filter := range filters {
+	for i := range filters {
+		filter := &filters[i]
 		if filter.Name != "region" {
 			continue
 		}
-		matches := false
-		switch filter.Operator {
-		case "eq":
-			matches = *filter.Values[0].String == region
-		case "ne":
-			matches = *filter.Values[0].String != region
-		case "in":
-			matches = slices.ContainsFunc(filter.Values, func(value Value) bool { return value.String != nil && *value.String == region })
-		case "regex", "not_regex":
-			pattern, err := regexp.Compile("^(?:" + *filter.Values[0].String + ")$")
-			if err != nil {
-				return invalid("invalid region label expression")
-			}
-			matches = pattern.MatchString(region)
-			if filter.Operator == "not_regex" {
-				matches = !matches
-			}
+		value, err := parseLabelFilterValue(filter)
+		if err != nil {
+			return err
 		}
-		if !matches {
+		if value != region {
 			return invalid("region label conditions conflict with resolved region")
 		}
 	}

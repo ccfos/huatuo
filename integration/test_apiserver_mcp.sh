@@ -32,6 +32,7 @@ readonly MCP_PROMETHEUS_IMAGE="prom/prometheus:v2.53.3"
 readonly MCP_START="2025-01-01T00:00:00Z"
 readonly MCP_END="2025-01-01T00:08:00Z"
 readonly MCP_OUTPUT_LIMIT=32768
+readonly MCP_FILTER_LITERAL=' container.*"\ '
 
 require_commands docker curl jq ss python3 timeout
 
@@ -112,6 +113,15 @@ assert_mcp_tool_error() {
 		|| return 1
 }
 
+assert_mcp_invalid_arguments() {
+	local tool=$1 arguments=$2 response_file=$3
+	assert_mcp_http 200 "${MCP_READER_TOKEN}" \
+		"$(jq -nc --arg name "${tool}" --argjson arguments "${arguments}" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$name,arguments:$arguments}}')" \
+		"${response_file}" || return 1
+	# Schema failures are rejected by the SDK before the typed query executes.
+	jq -e '.error==null and .result.isError==true and .result.structuredContent==null and (.result.content|length)==1 and .result.content[0].type=="text" and (.result.content[0].text|length)>0' "${response_file}" > /dev/null || return 1
+}
+
 storage_start
 
 if ! docker image inspect "${MCP_PROMETHEUS_IMAGE}" > /dev/null 2>&1; then
@@ -136,7 +146,7 @@ mcp_prometheus_container=$(docker run --detach --user 0 --publish 127.0.0.1::909
 mcp_prometheus_address="http://127.0.0.1:$(docker port "${mcp_prometheus_container}" 9090/tcp | awk -F: 'NR==1 {print $NF}')"
 wait_until 60 1 mcp_prometheus_ready || fatal "Prometheus did not become ready"
 
-jq -nc '
+jq -nc --arg literal "${MCP_FILTER_LITERAL}" '
  [
   {id:"event-a",region:"test",time:"2025-01-01T00:01:00Z"},
   {id:"event-b",region:"test",time:"2025-01-01T00:02:00Z"},
@@ -146,7 +156,7 @@ jq -nc '
   region:.region,hostname:"node-a",tracer_id:.id,tracer_type:"event",tracer_name:"blk_device_health",
   observed_timestamp:.time,uploaded_timestamp:"2025-01-02T00:00:00Z",
   tracer_data:{type:"block_error",device:"中文设备\"",sector:7}
- }
+ } | if .tracer_id=="event-a" then .container_id=$literal else . end
 ' > "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
 # Preserve the exact uint64 literal in the wire fixture; jq numbers may round it.
 sed -i 's/"sector":7/"sector":9007199254740993/g' "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
@@ -179,8 +189,9 @@ jq -nc '
  net_namespace_cookie:1,net_namespace_inum:1,netdev_name:"eth0",netdev_ifindex:1,netdev_queue_mapping:0,
  netdev_linkstatus:[],packet_eth_proto:"0x0800",packet_len_bytes:40,layers:.,stack:"test"}
  }' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
-jq -nc '{index:{_id:"trace-a"}}, {
+jq -nc --arg literal "${MCP_FILTER_LITERAL}" '{index:{_id:"trace-a"}}, {
  region:"test",hostname:"node-a",tracer_id:"trace-a",tracer_type:"autotracing",tracer_name:"iotracing",
+ container_id:$literal,
  started_timestamp:"2025-01-01T00:03:00Z",uploaded_timestamp:"2025-01-02T00:00:00Z",
  tracer_data:{reason_snapshot:null,process_file_io_stats:[],io_schedule_timeout_stacks:[]}
 }' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
@@ -230,6 +241,19 @@ jq -e '.result.protocolVersion == "2025-11-25"' "${MCP_RESPONSE}" > /dev/null ||
 assert_mcp_http 200 "${MCP_READER_TOKEN}" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "${MCP_RESPONSE}" || fatal "MCP HTTP contract failed; inspect ${MCP_RESPONSE}"
 jq -e '([.result.tools[].name]|sort) == ["compare_profiles","query_events","query_metrics","query_profiles","query_traces","search_objects","search_observations"]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP advertised unsupported tools or omitted supported tools"
 jq -e '.result.tools | map(select(.name=="query_events" or .name=="query_traces")) | length==2 and all(.[]; .outputSchema.properties.documents.items.properties | has("ref") and has("timestamp") and (has("sources") | not) and (has("completeness") | not))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing output schema retained redundant record metadata"
+jq -e '
+ [.result.tools[] | select(.name|IN("query_metrics","query_events","query_traces","query_profiles","compare_profiles")) |
+ [.inputSchema | .. | objects | select(.properties? | has("name") and has("operator") and has("values"))]] |
+ length==5 and all(.[]; length>0 and all(.[];
+ (.required|sort)==["name","operator","values"] and
+ (.additionalProperties==false or .additionalProperties=={not:{}}) and
+ .properties.name.minLength==1 and .properties.operator.enum==["eq"] and
+ (.properties.values | .minItems==1 and .maxItems==1 and
+ (.items.required|sort)==["kind","string"] and
+ (.items.additionalProperties==false or .items.additionalProperties=={not:{}}) and
+ (.items.properties|keys)==["kind","string"] and
+ .items.properties.kind.enum==["string"] and .items.properties.string.minLength==1)))
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP filter schemas must require one nonempty string and explicit eq"
 
 jq -e 'all(.result.tools[].outputSchema | .. | objects; (has("sources")|not) and (has("completeness")|not) and (has("coverage_known")|not))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP schema retained obsolete metadata"
 
@@ -239,6 +263,7 @@ mcp_object=$(jq -c '.result.structuredContent.objects[0].object.ref' "${MCP_RESP
 
 assert_mcp_tool search_observations "$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{object:$object,window:$window}')" "${MCP_RESPONSE}" || fatal "search_observations returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '.result.structuredContent.observations | any(.form=="profile") and any(.form=="metric") and any(.form=="event" and (.labels|length)>0)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP observation catalog omitted configured capabilities"
+jq -e '.result.structuredContent.observations | all(.[]; (.labels|length)>0 and all(.labels[]; .operators==["eq"]))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog advertised filters beyond equality"
 
 assert_mcp_tool search_observations "$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{object:$object,window:$window,page:{limit:1}}')" "${MCP_RESPONSE}" || fatal "MCP catalog pagination failed"
 jq -e '.result.structuredContent | .next_cursor!=null and .meta.status=="ok" and (.meta|has("issues")|not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog pagination became incomplete"
@@ -311,10 +336,10 @@ assert_mcp_tool query_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{
 jq -e '.result.structuredContent.profile | .summary.sample_count == 0 and .hotspots == [] and .view_url == null' "${MCP_RESPONSE}" > /dev/null || fatal "MCP fabricated hotspots or a view link for an empty selection"
 assert_mcp_tool_error query_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{selector:($selector|.filters=[{name:"hostname",operator:"eq",values:[{kind:"string",string:"node-b"}]}])}')" invalid_argument "${MCP_RESPONSE}" || fatal "query_profiles did not reject the request as expected; inspect ${MCP_RESPONSE}"
 assert_mcp_tool_error query_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{selector:($selector|.filters=[{name:"undeclared",operator:"eq",values:[{kind:"string",string:"value"}]}])}')" unsupported "${MCP_RESPONSE}" || fatal "query_profiles did not reject the request as expected; inspect ${MCP_RESPONSE}"
-assert_mcp_tool query_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{selector:($selector|.profile_type_id="process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"|.filters=[{name:"offcpu_reason",operator:"regex",values:[{kind:"string",string:"blocked"}]}])}')" "${MCP_RESPONSE}" || fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
+assert_mcp_tool query_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{selector:($selector|.profile_type_id="process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"|.filters=[{name:"offcpu_reason",operator:"eq",values:[{kind:"string",string:"blocked"}]}])}')" "${MCP_RESPONSE}" || fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '.result.structuredContent.profile | .summary.sample_count == 1 and .summary.total_weight == 100 and .summary.mode == "offcpu"' "${MCP_RESPONSE}" > /dev/null || fatal "MCP off-CPU sample query used document-level matching"
 assert_mcp_tool search_observations "$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{object:$object,window:$window,forms:["profile"],ids:["process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"]}')" "${MCP_RESPONSE}" || fatal "search_observations returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent.observations | length==1 and (.[0].labels | any(.name=="hostname" and .operators==["eq"])) and (.[0].labels | any(.name=="offcpu_reason" and (.operators|index("regex"))!=null)) and (.[0] | has("fields") | not) and (.[0] | has("formats") | not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog labels diverged from query capabilities or ignored ids"
+jq -e '.result.structuredContent.observations | length==1 and (.[0].labels | any(.name=="hostname" and .operators==["eq"])) and (.[0].labels | any(.name=="offcpu_reason" and .operators==["eq"])) and (.[0] | has("fields") | not) and (.[0] | has("formats") | not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP catalog labels diverged from query capabilities or ignored ids"
 assert_mcp_tool compare_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{baseline:($selector|.window.end="2025-01-01T00:04:00Z"),target:($selector|.window.start="2025-01-01T00:04:00Z"),method:"both",normalization:"none",match_by:"stack",top_n:1}')" "${MCP_RESPONSE}" || fatal "compare_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '.result.structuredContent | .comparable == true and .differences[0].delta == 100 and .differences[0].change_ratio == 1' "${MCP_RESPONSE}" > /dev/null || fatal "MCP Profile comparison is incorrect"
 
@@ -332,6 +357,69 @@ for mcp_quality in top unresolved loss; do
 		;;
 	esac
 done
+
+# The same filter contract applies to each tool and each comparison side.
+mcp_invalid_filters=$(jq -nc '
+ {name:"hostname",operator:"eq",values:[{kind:"string",string:"node-a"}]} as $base |
+ (["ne","in","regex","not_regex","exists","not_exists","unknown",""] | map(. as $op|$base|.operator=$op)) + [
+ ($base|del(.operator)), ($base|.name=""), ($base|.values=[]), ($base|del(.values)),
+ ($base|.values=null), ($base|.values[0].string=""), ($base|.values += .values),
+ ($base|.values=[{kind:"integer",integer:1}]), ($base|.values[0].kind="unknown"),
+ ($base|del(.values[0].string)), ($base|.values[0].integer=1), ($base|.extra=true),
+ ($base|.values[0].extra=true)
+ ] | .[]')
+while IFS= read -r mcp_invalid_filter; do
+	assert_mcp_invalid_arguments query_metrics "$(jq -c --argjson filter "${mcp_invalid_filter}" '.filters=[$filter]' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP metrics accepted invalid filter: ${mcp_invalid_filter}"
+	assert_mcp_invalid_arguments query_metrics "$(jq -c --argjson filter "${mcp_invalid_filter}" '.mode="comparison"|.baselines=[{id:"before",windows:[.window],filters:[$filter]}]' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP metric baseline accepted invalid filter: ${mcp_invalid_filter}"
+	for mcp_tool in query_events query_traces; do
+		assert_mcp_invalid_arguments "${mcp_tool}" "$(jq -c --argjson filter "${mcp_invalid_filter}" 'del(.tracer_names)|.filters=[$filter]' <<< "${mcp_event_request}")" "${MCP_RESPONSE}" || fatal "${mcp_tool} accepted invalid filter: ${mcp_invalid_filter}"
+	done
+	assert_mcp_invalid_arguments query_profiles "$(jq -nc --argjson selector "${mcp_selector}" --argjson filter "${mcp_invalid_filter}" '{selector:($selector|.filters=[$filter])}')" "${MCP_RESPONSE}" || fatal "MCP Profile accepted invalid filter: ${mcp_invalid_filter}"
+	for mcp_side in baseline target; do
+		assert_mcp_invalid_arguments compare_profiles "$(jq -nc --arg side "${mcp_side}" --argjson selector "${mcp_selector}" --argjson filter "${mcp_invalid_filter}" '{baseline:$selector,target:$selector,method:"both",normalization:"none",match_by:"stack"}|.[$side].filters=[$filter]')" "${MCP_RESPONSE}" || fatal "MCP Profile ${mcp_side} accepted invalid filter: ${mcp_invalid_filter}"
+	done
+done <<< "${mcp_invalid_filters}"
+
+for mcp_literal in 'node-.*' ' node-a ' NODE-A; do
+	assert_mcp_tool query_metrics "$(jq -c --arg value "${mcp_literal}" '.mode="time_series"|.filters[0].values[0].string=$value' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected a literal metric label"
+	jq -e '.result.structuredContent.series==[]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed metric label whitespace, case, or regex meaning"
+done
+assert_mcp_tool query_metrics "$(jq -c '.mode="time_series"|.filters[0].values[0].string="node.*"|.max_series=1' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP regex-shaped equality matched other nodes"
+jq -e '.result.structuredContent | (.series|length)==1 and .series[0].labels.hostname=="node.*" and all(.series[0].points[]; .value==7)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP did not match the stored regex-shaped label literally"
+
+for mcp_mode in time_series summary changes comparison; do
+	for mcp_names in omitted empty; do
+		mcp_all_metrics_request=$(jq -c --arg mode "${mcp_mode}" --arg names "${mcp_names}" '
+ .mode=$mode | if $names=="omitted" then del(.names) else .names=[] end |
+ if $mode=="comparison" then .baselines=[{id:"same",windows:[.window]}] else . end
+ ' <<< "${mcp_metric_request}")
+		assert_mcp_tool query_metrics "${mcp_all_metrics_request}" "${MCP_RESPONSE}" || fatal "MCP ${mcp_mode} lost the ${mcp_names} names query"
+		jq -e '.result.structuredContent.definitions|map(.name)|sort==["mcp_counter_total","mcp_shape","mcp_value"]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP full-name query ignored its exact node filter"
+	done
+done
+assert_mcp_tool query_metrics "$(jq -c '.mode="summary"|.regions=[]|.filters += [{name:"region",operator:"eq",values:[{kind:"string",string:"test"}]}]' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP did not resolve an equality region filter"
+assert_mcp_tool_error query_metrics "$(jq -c '.filters += [{name:"region",operator:"eq",values:[{kind:"string",string:"other"}]}]' <<< "${mcp_metric_request}")" invalid_argument "${MCP_RESPONSE}" || fatal "MCP accepted a conflicting region filter"
+assert_mcp_tool query_metrics "$(jq -c '.mode="comparison"|.baselines=[{id:"other-node",windows:[.window],filters:[{name:"hostname",operator:"eq",values:[{kind:"string",string:"node-b"}]}]}]' <<< "${mcp_metric_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected baseline equality filters"
+jq -e '.result.structuredContent.statistics | (map(.labels.hostname)|unique)==["node-a","node-b"] and all(.[]|select(.labels.hostname=="node-b"); .value==1 or (.function=="stddev" and .value==0) or (.function=="count" and .value==8))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP did not apply the metric baseline filters"
+
+for mcp_tool in query_events query_traces; do
+	mcp_id=event-a
+	mcp_tracer=blk_device_health
+	if [[ ${mcp_tool} == query_traces ]]; then
+		mcp_id=trace-a
+		mcp_tracer=iotracing
+	fi
+	assert_mcp_tool "${mcp_tool}" "$(jq -c --arg tracer "${mcp_tracer}" --arg literal "${MCP_FILTER_LITERAL}" '.tracer_names=[$tracer]|.page.limit=10|.filters=[{name:"container_id",operator:"eq",values:[{kind:"string",string:$literal}]},{name:"hostname",operator:"eq",values:[{kind:"string",string:"node-a"}]}]' <<< "${mcp_event_request}")" "${MCP_RESPONSE}" || fatal "${mcp_tool} rejected exact filters"
+	jq -e --arg id "${mcp_id}" --arg literal "${MCP_FILTER_LITERAL}" '.result.structuredContent.documents | length==1 and .[0].tracer_id==$id and .[0].container_id==$literal' "${MCP_RESPONSE}" > /dev/null || fatal "${mcp_tool} changed literal equality or ignored AND filters"
+	assert_mcp_tool "${mcp_tool}" "$(jq -c --arg tracer "${mcp_tracer}" '.tracer_names=[$tracer]|.filters=[{name:"container_id",operator:"eq",values:[{kind:"string",string:" container.+"}]}]' <<< "${mcp_event_request}")" "${MCP_RESPONSE}" || fatal "${mcp_tool} rejected a regex-shaped literal"
+	jq -e '.result.structuredContent.documents==[]' "${MCP_RESPONSE}" > /dev/null || fatal "${mcp_tool} interpreted equality as a regex"
+done
+for mcp_literal in 'worker|other' ' worker ' WORKER; do
+	assert_mcp_tool query_profiles "$(jq -nc --argjson selector "${mcp_selector}" --arg value "${mcp_literal}" '{selector:($selector|.filters=[{name:"comm",operator:"eq",values:[{kind:"string",string:$value}]}])}')" "${MCP_RESPONSE}" || fatal "MCP rejected a literal Profile sample filter"
+	jq -e '.result.structuredContent.profile.summary.sample_count==0' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed Profile label whitespace, case, or regex meaning"
+done
+assert_mcp_tool compare_profiles "$(jq -nc --argjson selector "${mcp_selector}" '{baseline:($selector|.filters=[{name:"comm",operator:"eq",values:[{kind:"string",string:"worker"}]}]),target:($selector|.filters=[{name:"comm",operator:"eq",values:[{kind:"string",string:"other"}]}]),method:"both",normalization:"none",match_by:"stack"}')" "${MCP_RESPONSE}" || fatal "MCP rejected equality filters on Profile comparison sides"
+jq -e '.result.structuredContent | .comparable==true and .baseline.total_weight==100 and .target.total_weight==200 and .differences[0].delta==100' "${MCP_RESPONSE}" > /dev/null || fatal "MCP did not apply both Profile comparison filters"
 
 # Each document fits alone but exceeds the limit when duplicated as JSON text.
 jq -nc '

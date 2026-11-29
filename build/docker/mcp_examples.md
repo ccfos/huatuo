@@ -111,13 +111,13 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
     "labels": [{
       "name": "hostname",
       "value_kind": "string",
-      "operators": ["eq", "ne", "in", "exists", "not_exists"]
+      "operators": ["eq"]
     }]
   }]
 }
 ```
 
-`forms:["metric"]` 返回指标目录；`ids` 可筛选指定目录项。当前节点的指标名称超过 128 个时，指标目录查询会返回 `evaluation_limit_exceeded`，缩小 `page.limit` 无效；脚本直接使用明确的指标名称。目录中的 `labels` 描述可用查询条件，不枚举候选值。事件目录声明不代表当前已有事件。
+`forms:["metric"]` 返回指标目录；`ids` 可筛选指定目录项。当前节点的指标名称超过 128 个时，指标目录查询会返回 `evaluation_limit_exceeded`，缩小 `page.limit` 无效；脚本直接使用明确的指标名称。目录中的 `labels` 描述可用查询条件，只声明 `eq`，不枚举候选值。`filters` 必须显式使用 `operator:"eq"`，每个条件只接受一个非空字符串；多个条件取 AND。字符串按原值精确匹配，正则形状也作为字面量。省略 `filters` 表示不增加用户条件，缺失操作符或使用其他操作符、空值、多值、非字符串值都会被拒绝。事件目录声明不代表当前已有事件。
 
 ## 3. 查询指标：query_metrics
 
@@ -340,4 +340,4 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
   --data-binary "@$mcp_result_dir/query_profiles.request.json" | jq .
 ```
 
-工具错误检查 `result.isError`，查询问题检查 `result.structuredContent.meta.issues`。`HTTP 200` 不保证工具成功，`partial` 表示至少有一个 `incomplete` 问题，不表示对象异常；仅有 `limitation`、正常分页和按请求返回 Top N 时仍为 `ok`。所有返回均已移除 `sources` 和 `completeness`。完整参数和结果含义见 [MCP 接口说明](../../docs/reference/mcp_zh.md)。
+工具错误检查 `result.isError`；不符合输入 Schema 的参数可能返回普通错误文本，执行错误文本为 JSON。查询问题检查 `result.structuredContent.meta.issues`。`HTTP 200` 不保证工具成功，`partial` 表示至少有一个 `incomplete` 问题，不表示对象异常；仅有 `limitation`、正常分页和按请求返回 Top N 时仍为 `ok`。所有返回均已移除 `sources` 和 `completeness`。完整参数和结果含义见 [MCP 接口说明](../../docs/reference/mcp_zh.md)。
