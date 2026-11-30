@@ -131,6 +131,22 @@ References:
 - [CFS bandwidth statistics](https://docs.kernel.org/scheduler/sched-bwc.html#statistics)
 - [cgroup v2 CPU interface](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html#cpu-interface-files)
 
+### SchedBlame Contention
+
+The daemon exports both gauges whenever SchedBlame runs, for selected targets
+only. It refreshes them about once per second, independently of external anomaly
+uploads. Scrapes read the latest evaluation; slower scrapes can miss short
+spikes. A ratio with a zero denominator is omitted; valid zero values are kept.
+
+| Metric | Description | Unit | Scope | Additional Labels |
+| --- | --- | --- | --- | --- |
+| `sched_blame_container_external_contention_percent` | estimated external CPU contention as a percentage of target runtime plus external contention. | percent | Container | — |
+| `sched_blame_container_internal_contention_percent` | estimated internally contended CPU runtime as a percentage of target runtime. | percent | Container | — |
+
+Throttling is separate. Divide the increase in `cpu_stat_container_throttled_time`
+by elapsed wall time in nanoseconds to get CPU-seconds throttled per wall-second.
+The result can exceed 1 when multiple runqueues are throttled concurrently.
+
 ### Burst Usage
 
 Counts periods and time using burst CPU capacity. Emitted only when the kernel provides the corresponding fields.

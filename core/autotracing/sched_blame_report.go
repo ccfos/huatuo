@@ -260,6 +260,11 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 		debugSamples = make([]schedBlameExternalRatioDebugSample, 0,
 			state.activeTargetCount())
 	}
+	var contentionSnapshot *schedBlameContentionSnapshot
+	if state.contentionMetrics != nil {
+		contentionSnapshot = new(schedBlameContentionSnapshot)
+		*contentionSnapshot = make(schedBlameContentionSnapshot, 0, state.activeTargetCount())
+	}
 	var liveCSS map[uint64]string
 	var liveContainerByID map[string]*pod.Container
 	for targetIndex := range state.targets {
@@ -287,6 +292,14 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 		if internalSampleValid {
 			currentInternalContentionRatio = float64(internal) /
 				float64(runtime)
+		}
+		if contentionSnapshot != nil && externalSampleValid {
+			*contentionSnapshot = append(*contentionSnapshot, schedBlameContentionSample{
+				container:       target.container,
+				externalPercent: schedBlameRatioToPercent(currentExternalContentionRatio),
+				internalPercent: schedBlameRatioToPercent(currentInternalContentionRatio),
+				internalValid:   internalSampleValid,
+			})
 		}
 		breached := externalSampleValid && ready && historicalP99 > 0 &&
 			currentExternalContentionRatio > externalContentionRatioThreshold
@@ -371,6 +384,9 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 			// The current second must not influence its own threshold.
 			history.add(currentExternalContentionRatio)
 		}
+	}
+	if contentionSnapshot != nil {
+		state.contentionMetrics.latest.Store(contentionSnapshot)
 	}
 	var debugWriteErr error
 	if debugWriter != nil && len(debugSamples) != 0 {

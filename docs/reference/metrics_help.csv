@@ -710,6 +710,8 @@ huatuo_bamai_process_virtual_memory_max_bytes,runtime,gauge,application,bytes,Ma
 huatuo_bamai_ras_hw_err_total,fixed,counter,host,events,"cumulative RAS hardware-error events observed by this collector, by source type.",按 type 区分硬件错误来源的 RAS 事件累计数。,,
 huatuo_bamai_runqlat_container_latency,fixed,counter,container,observations,"cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.","任务从就绪至运行的累计观测次数；zone 0/1/2/3 对应 [0,10)/[10,20)/[20,50)/[50,+Inf) 毫秒。",,
 huatuo_bamai_runqlat_latency,fixed,counter,host,observations,"cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.","任务从就绪至运行的累计观测次数；zone 0/1/2/3 对应 [0,10)/[10,20)/[20,50)/[50,+Inf) 毫秒。",,
+huatuo_bamai_sched_blame_container_external_contention_percent,fixed,gauge,container,percent,estimated external CPU contention as a percentage of target runtime plus external contention.,估算的外部 CPU 争抢时间占目标运行时间与外部争抢时间之和的百分比。,,
+huatuo_bamai_sched_blame_container_internal_contention_percent,fixed,gauge,container,percent,estimated internally contended CPU runtime as a percentage of target runtime.,估算的内部争抢运行时间占目标运行时间的百分比。,,
 huatuo_bamai_scrape_collector_duration_seconds,fixed,gauge,application,seconds,duration of the latest collector scrape in seconds.,采集器本次采集耗时。,,
 huatuo_bamai_scrape_collector_success,fixed,gauge,application,boolean (0/1),"collector scrape status: 1 for success, 0 for an error or no data.",本次采集是否成功；1 成功，0 失败或无数据。,,
 huatuo_bamai_sockstat_FRAG_inuse,known-dynamic,gauge,host,queues,current IPv4 fragment reassembly queues.,当前 IPv4 分片重组队列数。,/proc/<pid>/net/sockstat,https://github.com/torvalds/linux/blob/v6.6/net/ipv4/proc.c

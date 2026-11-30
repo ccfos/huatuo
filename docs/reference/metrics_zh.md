@@ -126,6 +126,20 @@ Gauge，分别表示 bamai 和 apiserver 当前运行的构建。两者由各自
 - [CFS 带宽统计](https://docs.kernel.org/scheduler/sched-bwc.html#statistics)
 - [cgroup v2 CPU 接口](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html#cpu-interface-files)
 
+### SchedBlame 争抢
+
+守护进程运行 SchedBlame 时默认输出以下指标，仅覆盖已选目标。指标约每秒更新一次，
+不依赖外部争抢告警上报。抓取只读取最近一次评估结果，较慢的抓取可能遗漏短暂峰值。
+分母为零时不输出对应指标，有效的零值仍会输出。
+
+| 指标 | 说明 | 单位 | 范围 | 附加标签 |
+| --- | --- | --- | --- | --- |
+| `sched_blame_container_external_contention_percent` | 估算的外部 CPU 争抢时间占目标运行时间与外部争抢时间之和的百分比。 | percent | 容器 | — |
+| `sched_blame_container_internal_contention_percent` | 估算的内部争抢运行时间占目标运行时间的百分比。 | percent | 容器 | — |
+
+限流单独统计。用 `cpu_stat_container_throttled_time` 的增量除以同一窗口的墙钟时间
+（均以纳秒计），得到每墙钟秒内被限流的 CPU 秒数。多个运行队列同时被限流时，结果可以大于 1。
+
 ### 突发使用
 
 统计 cgroup 使用突发 CPU 容量的周期数和时间，仅在内核提供对应字段时输出。
