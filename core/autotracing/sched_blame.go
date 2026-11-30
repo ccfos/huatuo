@@ -50,7 +50,8 @@ func init() {
 func newSchedBlameTracing() (*tracing.EventTracingAttr, error) {
 	return &tracing.EventTracingAttr{
 		TracingData: &schedBlameTracing{
-			eventWriter: tracing.SaveContext,
+			eventWriter:       tracing.SaveContext,
+			contentionMetrics: &schedBlameDaemonMetrics,
 		},
 		Interval: 300,
 		Flag:     tracing.FlagTracing,
@@ -338,6 +339,7 @@ type schedBlameTarget struct {
 	containerID string
 	name        string
 	cgroupPath  string
+	container   *pod.Container
 	cssID       uint16
 	cssKnown    bool
 }
@@ -392,6 +394,7 @@ type schedBlameState struct {
 	externalContentionRatioHistory [schedBlameMaxTargets]schedBlameExternalContentionRatioHistory
 	sampleScale                    float64
 	invalidThrottleDenseIDs        uint64
+	contentionMetrics              *schedBlameMetricCollector
 }
 
 func newSchedBlameState(
@@ -698,6 +701,7 @@ func schedBlameTargetFromContainer(
 		containerID: containerID,
 		name:        container.Hostname,
 		cgroupPath:  container.CgroupPath,
+		container:   container,
 	}, true
 }
 
@@ -1896,7 +1900,8 @@ func (runner *schedBlameRunner) run(ctx context.Context) error {
 }
 
 type schedBlameTracing struct {
-	eventWriter schedBlameEventWriter
+	eventWriter       schedBlameEventWriter
+	contentionMetrics *schedBlameMetricCollector
 }
 
 func schedBlameSliceKeepThreshold(sliceDropPercent uint32) (uint32, uint32) {
@@ -1912,6 +1917,9 @@ func schedBlameSliceKeepThreshold(sliceDropPercent uint32) (uint32, uint32) {
 }
 
 func (tracer *schedBlameTracing) Start(ctx context.Context) error {
+	if tracer.contentionMetrics != nil {
+		defer tracer.contentionMetrics.latest.Store(nil)
+	}
 	runtimeConfig := schedBlameRuntimeConfigSnapshot()
 	subscription, err := pod.SubscribeContainers(ctx)
 	if err != nil {
@@ -1966,6 +1974,7 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) error {
 	}
 
 	state := newSchedBlameState(sliceDropPercent)
+	state.contentionMetrics = tracer.contentionMetrics
 	if err := publishSchedBlameTargets(b, state, &targets); err != nil {
 		return err
 	}

@@ -48,7 +48,7 @@ write_config_blacklist_except() {
 		memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
 		mthreads_xid net_conntrack net_rx_latency netdev netdev_bonding_lacp \
 		netdev_dcb netdev_events netdev_hw netdev_qdisc netdev_rdma_link \
-		netdev_txqueue_timeout netstat ras runqlat sched-blame \
+		netdev_txqueue_timeout netstat ras runqlat sched-blame sched_blame \
 		sched_tick sockstat softirq softlockup tcp_memory \
 		tcp_retransmit tracing_status xfs; do
 		for enabled in "$@"; do
