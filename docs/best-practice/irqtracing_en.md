@@ -135,6 +135,11 @@ timestamp, and clears any previous sample filters. Flame graph weights are stack
 sample counts, not interrupt duration. Nonzero **dropped_samples** indicates
 collection losses; inspect **_source** for the original record.
 
+The flame graph uses `irq_context` to group stacks under **source** and **victim**
+roots for the triggering context and the directly preempted task. Historical
+profiles using the `irq` label are also grouped; existing category roots are not
+added again.
+
 ### Completion
 
 A task succeeds only after the profile is queryable, publication succeeds, and the tool receives the daemon's acknowledgment. Ending data transmission alone, collection failure, or disconnection does not publish a task completion marker. If the acknowledgment is lost, results may already be published; query by task ID to confirm. See [Profiling Window Commit](/docs/development/storage_en.md#profiling-window-commit) for implementation details.

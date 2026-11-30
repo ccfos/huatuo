@@ -212,7 +212,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		value := sample.Value[sampleTypeIndex]
 
 		// Build stack trace string from location ids
-		stack := make([]string, 0, len(sample.LocationId))
+		stack := make([]string, 0, len(sample.LocationId)+1)
 		for _, locId := range sample.LocationId {
 			loc, exists := locationMap[locId]
 			if !exists || len(loc.Line) == 0 {
@@ -241,6 +241,13 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 
 		// Insert stack into tree (leaf is at stack[0], so we need to reverse for phlaremodel.Tree)
 		if len(stack) > 0 {
+			if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
+				// IRQ roles are stored as labels; restore their display roots here.
+				if root := irqSampleRoot(profile, sample); root != "" && stack[len(stack)-1] != root {
+					stack = append(stack, root)
+				}
+			}
+
 			for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
 				stack[i], stack[j] = stack[j], stack[i]
 			}
@@ -253,6 +260,28 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	return &querierv1.SelectMergeStacktracesResponse{
 		Flamegraph: phlaremodel.NewFlameGraph(phlaremodelTree, req.GetMaxNodes()),
 	}, nil
+}
+
+func irqSampleRoot(profile *googlev1.Profile, sample *googlev1.Sample) string {
+	var legacyRoot string
+	for _, label := range sample.Label {
+		if label == nil {
+			continue
+		}
+		name, _ := profileString(profile.StringTable, label.Key)
+		if name != "irq_context" && name != "irq" {
+			continue
+		}
+		value, _ := profileString(profile.StringTable, label.Str)
+		if value != "source" && value != "victim" {
+			continue
+		}
+		if name == "irq_context" {
+			return value
+		}
+		legacyRoot = value
+	}
+	return legacyRoot
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {

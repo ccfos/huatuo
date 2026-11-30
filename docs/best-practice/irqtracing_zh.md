@@ -131,6 +131,9 @@ IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`�
 火焰图权重为栈样本数，不表示中断耗时。**dropped_samples** 非零时表示采集存在丢样；
 可在 **_source** 中检查原始记录。
 
+火焰图按 `irq_context` 分为 **source** 和 **victim** 两类根节点，分别展示触发来源和
+被直接抢占任务的调用栈。历史 profile 的 `irq` 标签也支持此分组；已有分类根节点不会重复添加。
+
 ### 完成条件
 
 只有 profile 已可查询、发布成功且工具收到守护进程的确认，采集任务才成功。仅结束数据传输、采集失败或断连均不发布任务完成标记。确认响应丢失时结果可能已发布，应按任务 ID 查询确认。实现细节见[Profiling 窗口提交](/docs/development/storage_zh.md#profiling-窗口提交)。
