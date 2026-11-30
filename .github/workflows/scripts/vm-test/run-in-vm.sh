@@ -349,11 +349,22 @@ run_guest_tests() {
 	# Preparation and testing use separate SSH sessions.
 	export PYTHONPATH="/usr/local/lib/huatuo-test-python${PYTHONPATH:+:$PYTHONPATH}"
 	export GOCACHE=/root/.cache/go-build
+	source /mnt/host/e2e/apiserver_profiling_matrix_images.sh
+	export APISERVER_TEST_NATIVE_IMAGE=${APISERVER_TEST_NATIVE_IMAGE:-$APISERVER_MATRIX_GCC_ECR}
 	quiesce_apt_updates
 	if [[ ${1:-} != --test-only ]]; then
 		grow_root_filesystem
 		print_sys_info
 		install_test_dependencies
+		mkdir -p /mnt/host/_output
+		source /mnt/host/integration/lib_container_image.sh
+		local -a gcc_images=("$APISERVER_TEST_NATIVE_IMAGE")
+		if [[ $APISERVER_TEST_NATIVE_IMAGE == "$APISERVER_MATRIX_GCC_ECR" ]]; then
+			gcc_images+=("$APISERVER_MATRIX_GCC_HUB")
+		fi
+		# Kubelet may evict unused images before E2E, where the case checks again.
+		cri_image_prepare /mnt/host/_output/apiserver-matrix-image-pull.log "${gcc_images[@]}" > /dev/null \
+			|| vm_log 'GCC image prefetch failed; the profiling matrix will retry'
 	fi
 	# CI restores the Go cache after growing the filesystem, before any Go builds.
 	if [[ ${1:-} == --prepare-only ]]; then exit 0; fi
@@ -365,8 +376,6 @@ run_guest_tests() {
 	export JAVA_PROFILER_CONTAINERD_IMAGE=docker.io/library/eclipse-temurin:17-jdk
 	export NATIVE_PROFILER_DOCKER_IMAGE=busybox:1.36.1
 	export NATIVE_PROFILER_CONTAINERD_IMAGE=docker.io/library/busybox:1.36.1
-	# Use Docker's public ECR copy when shared CI IPs hit Docker Hub limits.
-	export APISERVER_TEST_NATIVE_IMAGE=${APISERVER_TEST_NATIVE_IMAGE:-public.ecr.aws/docker/library/gcc:14}
 	# These pinned PR images must keep exercising the split-v1 memory CSS path.
 	local ID VERSION_ID
 	source /etc/os-release
