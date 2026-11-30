@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,7 +33,6 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
-	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -429,8 +427,6 @@ func validIOTracingConfig() *Config {
 	return config
 }
 
-// Disk window and exported metric contracts.
-
 func metricTestSnapshot(
 	at time.Time,
 	device string,
@@ -453,256 +449,57 @@ func metricTestSnapshot(
 	}
 }
 
-func assertDiskMetrics(t *testing.T, metrics []*metric.Data, device string, values []float64) {
-	t.Helper()
-	names := []string{
-		"read_bps",
-		"write_bps",
-		"read_iops",
-		"write_iops",
-		"read_await_ms",
-		"write_await_ms",
-		"io_util_percent",
-		"average_queue_size",
-	}
-	require.Len(t, metrics, len(names))
-	require.Len(t, values, len(names))
-	for i, name := range names {
-		require.NotNil(t, metrics[i], name)
-		assert.Equal(t, name, metrics[i].Name())
-		assert.Equal(t, metric.MetricTypeGauge, metrics[i].Type(), name)
-		assert.Equal(t, values[i], metrics[i].Value, name)
-		assert.NotEmpty(t, metrics[i].Help(), name)
-		labels := metrics[i].Labels()
-		delete(labels, observation.FieldHostname)
-		delete(labels, observation.FieldRegion)
-		assert.Equal(t, map[string]string{"disk": device}, labels, name)
-	}
-}
+func TestNewIOTracingRegistersDiagnosticsOnly(t *testing.T) {
+	previousConfig := configSnapshot()
+	t.Cleanup(func() { Set(previousConfig) })
+	Set(validIOTracingConfig())
 
-func TestNewIOTracingInitializesMetricBaseline(t *testing.T) {
-	for _, hasDiskstats := range []bool{false, true} {
-		t.Run(fmt.Sprintf("diskstats available=%t", hasDiskstats), func(t *testing.T) {
-			previousConfig := configSnapshot()
-			Set(validIOTracingConfig())
-			t.Cleanup(func() { Set(previousConfig) })
-			originalPrefix := filepath.Dir(procfs.DefaultPath())
-			root := t.TempDir()
-			procfs.RootPrefix(root)
-			t.Cleanup(func() { procfs.RootPrefix(originalPrefix) })
-			if hasDiskstats {
-				require.NoError(t, os.MkdirAll(filepath.Join(root, "sys", "dev", "block", "8:0"), 0o755))
-				require.NoError(t, os.MkdirAll(filepath.Join(root, "proc"), 0o755))
-				require.NoError(t, os.WriteFile(
-					filepath.Join(root, "proc", "diskstats"),
-					[]byte("8 0 sda 100 0 1000 100 0 0 0 0 0 100 100\n"),
-					0o600,
-				))
-			}
-
-			attr, err := newIOTracing()
-			require.NoError(t, err)
-			assert.Equal(t, tracing.FlagTracing|tracing.FlagMetric, attr.Flag)
-			tracer, ok := attr.TracingData.(*ioTracing)
-			require.True(t, ok)
-			if !hasDiskstats {
-				assert.Nil(t, tracer.metricPrevious)
-				return
-			}
-			require.NotNil(t, tracer.metricPrevious)
-			assert.Contains(t, tracer.metricPrevious.devices, "sda")
-		})
-	}
-}
-
-func TestIOTracingUpdateUsesConsecutiveMetricReads(t *testing.T) {
-	startedAt := time.Unix(100, 0)
-	previous := metricTestSnapshot(
-		startedAt,
-		"sda",
-		8,
-		0,
-		&promblockdevice.IOStats{
-			ReadIOs:         100,
-			ReadSectors:     1000,
-			ReadTicks:       1000,
-			WriteIOs:        50,
-			WriteSectors:    500,
-			WriteTicks:      500,
-			IOsTotalTicks:   100,
-			WeightedIOTicks: 200,
-		},
-	)
-	reads := []*rawDiskstatsSnapshot{
-		metricTestSnapshot(
-			startedAt.Add(2*time.Second),
-			"sda",
-			8,
-			0,
-			&promblockdevice.IOStats{
-				ReadIOs:         103,
-				ReadSectors:     1005,
-				ReadTicks:       4751,
-				WriteIOs:        55,
-				WriteSectors:    507,
-				WriteTicks:      13003,
-				IOsTotalTicks:   2000,
-				WeightedIOTicks: 446,
-			},
-		),
-		metricTestSnapshot(
-			startedAt.Add(3*time.Second),
-			"sda",
-			8,
-			0,
-			&promblockdevice.IOStats{
-				ReadIOs:         107,
-				ReadSectors:     1015,
-				ReadTicks:       6751,
-				WriteIOs:        57,
-				WriteSectors:    511,
-				WriteTicks:      14003,
-				IOsTotalTicks:   2500,
-				WeightedIOTicks: 646,
-			},
-		),
-	}
-
-	readIndex := 0
-	tracer := &ioTracing{
-		metricPrevious: previous,
-		readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-			if readIndex >= len(reads) {
-				return nil, errors.New("unexpected metric diskstats read")
-			}
-			current := reads[readIndex]
-			readIndex++
-			return current, nil
-		},
-	}
-
-	first, err := tracer.Update()
+	attr, err := newIOTracing()
 	require.NoError(t, err)
-	assertDiskMetrics(t, first, "sda", []float64{
-		1280,
-		1792,
-		1.5,
-		2.5,
-		1250.33,
-		2500.6,
-		95,
-		0.12,
-	})
-
-	second, err := tracer.Update()
-	require.NoError(t, err)
-	assertDiskMetrics(t, second, "sda", []float64{
-		5120,
-		2048,
-		4,
-		2,
-		500,
-		500,
-		50,
-		0.2,
-	})
-}
-
-func TestIOTracingUpdateRebuildsBaseline(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		hasBaseline  bool
-		readFailures int
-		major        uint32
-	}{
-		{name: "missing initial baseline", major: 8},
-		{name: "read failure", hasBaseline: true, readFailures: 2, major: 8},
-		{name: "device identity changed", hasBaseline: true, major: 9},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			startedAt := time.Unix(100, 0)
-			reads := []*rawDiskstatsSnapshot{
-				metricTestSnapshot(
-					startedAt.Add(2*time.Second),
-					"sda",
-					test.major,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 20},
-				),
-				metricTestSnapshot(
-					startedAt.Add(3*time.Second),
-					"sda",
-					test.major,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 24},
-				),
-			}
-			readFailure := errors.New("temporary diskstats failure")
-			readIndex := 0
-			tracer := &ioTracing{readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-				readIndex++
-				if readIndex <= test.readFailures {
-					return nil, readFailure
-				}
-				index := readIndex - test.readFailures - 1
-				if index >= len(reads) {
-					return nil, errors.New("unexpected metric diskstats read")
-				}
-				return reads[index], nil
-			}}
-			if test.hasBaseline {
-				tracer.metricPrevious = metricTestSnapshot(
-					startedAt,
-					"sda",
-					8,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 10},
-				)
-			}
-
-			for range test.readFailures {
-				metrics, err := tracer.Update()
-				assert.Nil(t, metrics)
-				assert.ErrorIs(t, err, readFailure)
-			}
-			metrics, err := tracer.Update()
-			assert.Nil(t, metrics)
-			assert.ErrorIs(t, err, metric.ErrNoData)
-
-			metrics, err = tracer.Update()
-			require.NoError(t, err)
-			assert.Equal(t, float64(4), metrics[2].Value)
-		})
-	}
-}
-
-func TestIOTracingUpdateExportsMDSnapshot(t *testing.T) {
-	startedAt := time.Unix(100, 0)
-	tracer := &ioTracing{
-		metricPrevious: metricTestSnapshot(
-			startedAt,
-			"md0",
-			9,
-			0,
-			&promblockdevice.IOStats{},
-		),
-		readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-			return metricTestSnapshot(
-				startedAt.Add(time.Second),
-				"md0",
-				9,
-				0,
-				&promblockdevice.IOStats{},
-			), nil
-		},
-	}
-
-	metrics, err := tracer.Update()
-	require.NoError(t, err)
-	assertDiskMetrics(t, metrics, "md0", make([]float64, 8))
+	assert.Equal(t, tracing.FlagTracing, attr.Flag)
 }
 
 // Diskstats snapshots, elapsed time, and counter transitions.
+
+func TestBuildDiskMetricConvertsDiskstatsDeltas(t *testing.T) {
+	previous := blockdevice.Diskstats{
+		IOStats: promblockdevice.IOStats{
+			ReadIOs:         10,
+			ReadSectors:     100,
+			ReadTicks:       20,
+			WriteIOs:        15,
+			WriteSectors:    200,
+			WriteTicks:      30,
+			IOsTotalTicks:   250,
+			WeightedIOTicks: 200,
+		},
+	}
+	current := blockdevice.Diskstats{
+		IOStats: promblockdevice.IOStats{
+			ReadIOs:         15,
+			ReadSectors:     112,
+			ReadTicks:       45,
+			WriteIOs:        22,
+			WriteSectors:    222,
+			WriteTicks:      72,
+			IOsTotalTicks:   2150,
+			WeightedIOTicks: 5200,
+		},
+	}
+
+	got, ok := buildDiskMetric(&previous, &current, 2*time.Second)
+	require.True(t, ok)
+	assert.Equal(t, diskMetricStatus{
+		ReadBPS:    3072,
+		ReadIOPS:   2.5,
+		ReadAwait:  5,
+		WriteBPS:   5632,
+		WriteIOPS:  3.5,
+		WriteAwait: 6,
+		IOUtil:     95,
+		QueueSize:  2.5,
+	}, got)
+}
 
 func TestBuildDiskMetricRejectsInvalidWindows(t *testing.T) {
 	previous := blockdevice.Diskstats{

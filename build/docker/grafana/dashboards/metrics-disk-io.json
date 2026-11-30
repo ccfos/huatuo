@@ -330,7 +330,7 @@
             "type": "prometheus",
             "uid": "huatuo-bamai-prom"
           },
-          "expr": "rate(huatuo_bamai_blk_iostat_read_time_seconds_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) / clamp_min(rate(huatuo_bamai_blk_iostat_read_requests_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]), 1e-9) * 1000",
+          "expr": "rate(huatuo_bamai_blk_iostat_read_time_seconds_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) / (rate(huatuo_bamai_blk_iostat_read_requests_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) > 0) * 1000",
           "legendFormat": "Read Latency - {{disk}}",
           "refId": "A"
         },
@@ -339,7 +339,7 @@
             "type": "prometheus",
             "uid": "huatuo-bamai-prom"
           },
-          "expr": "rate(huatuo_bamai_blk_iostat_write_time_seconds_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) / clamp_min(rate(huatuo_bamai_blk_iostat_write_requests_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]), 1e-9) * 1000",
+          "expr": "rate(huatuo_bamai_blk_iostat_write_time_seconds_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) / (rate(huatuo_bamai_blk_iostat_write_requests_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m]) > 0) * 1000",
           "legendFormat": "Write Latency - {{disk}}",
           "refId": "B"
         }
@@ -435,88 +435,13 @@
             "type": "prometheus",
             "uid": "huatuo-bamai-prom"
           },
-          "expr": "huatuo_bamai_blk_iostat_io_in_progress{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}",
-          "legendFormat": "Queue Depth - {{disk}}",
+          "expr": "rate(huatuo_bamai_blk_iostat_weighted_io_time_seconds_total{hostname=~\"$host\",region=~\"$region\",disk!~\"loop.*\"}[5m])",
+          "legendFormat": "Average Queue Length - {{disk}}",
           "refId": "A"
         }
       ],
-      "title": "Disk Queue Depth (I/O in progress)",
+      "title": "Average Disk Queue Length",
       "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "huatuo-bamai-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "max": 100,
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green"
-              },
-              {
-                "color": "yellow",
-                "value": 60.0
-              },
-              {
-                "color": "red",
-                "value": 80.0
-              }
-            ]
-          },
-          "unit": "percent"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 12,
-        "y": 17
-      },
-      "id": 229,
-      "options": {
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true,
-        "legend": {
-          "placement": "bottom",
-          "displayMode": "table",
-          "showLegend": true,
-          "calcs": [
-            "last",
-            "mean"
-          ]
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "huatuo-bamai-prom"
-          },
-          "expr": "huatuo_bamai_blk_iostat_disk_iowait_percent{hostname=~\"$host\",region=~\"$region\"}",
-          "refId": "A",
-          "legendFormat": "IO Wait %"
-        }
-      ],
-      "title": "CPU IO Wait Percent",
-      "type": "gauge"
     }
   ],
   "schemaVersion": 39,
@@ -534,7 +459,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "query": "label_values(huatuo_bamai_blk_iostat_disk_iowait_percent, region)",
+        "query": "label_values(huatuo_bamai_blk_iostat_read_requests_total, region)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -547,7 +472,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "query": "label_values(huatuo_bamai_blk_iostat_disk_iowait_percent{region=\"$region\"}, hostname)",
+        "query": "label_values(huatuo_bamai_blk_iostat_read_requests_total{region=~\"$region\"}, hostname)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,

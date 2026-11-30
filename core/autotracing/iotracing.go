@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -38,7 +37,6 @@ import (
 	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
-	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -106,22 +104,14 @@ func newIOTracing() (*tracing.EventTracingAttr, error) {
 		return nil, err
 	}
 
-	if previous, err := readRawDiskstatsSnapshot(); err != nil {
-		log.WithError(err).Warn("read initial /proc/diskstats for metrics")
-	} else {
-		tracer.metricPrevious = previous
-	}
-
 	return &tracing.EventTracingAttr{
 		TracingData: tracer,
 		Interval:    5,
-		Flag:        tracing.FlagTracing | tracing.FlagMetric,
+		Flag:        tracing.FlagTracing,
 	}, nil
 }
 
 type ioTracing struct {
-	metricPrevious          *rawDiskstatsSnapshot
-	readMetricSnapshot      func() (*rawDiskstatsSnapshot, error)
 	thresholds              ioThresholds
 	samplingIntervalSeconds uint64
 	runDurationSeconds      uint64
@@ -142,8 +132,8 @@ type rawDiskstatsSnapshot struct {
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/iotracing.c -o $BPF_DIR/iotracing.o
 
-// diskMetricStatus preserves fractional values for threshold and Prometheus
-// calculations without changing the persisted types.IODiskStatus contract.
+// diskMetricStatus preserves fractional values for threshold evaluation.
+// Persisted diagnostics use the integer types.IODiskStatus format.
 type diskMetricStatus struct {
 	ReadBPS    float64
 	ReadIOPS   float64
@@ -587,97 +577,6 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		iotracingSnapshotTimeout,
 		iotracingSnapshotSaveTimeout,
 	)
-}
-
-// round2 rounds v to two decimal places. All iotracing gauge values are
-// exported at this precision so scrapes stay free of floating point noise.
-func round2(v float64) float64 {
-	return math.Round(v*100) / 100
-}
-
-// Update uses uninterrupted metric reads. A failed read invalidates the
-// baseline so recovery does not spread the failed window into a later point.
-func (c *ioTracing) Update() ([]*metric.Data, error) {
-	readSnapshot := c.readMetricSnapshot
-	if readSnapshot == nil {
-		readSnapshot = readRawDiskstatsSnapshot
-	}
-
-	current, err := readSnapshot()
-	if err != nil {
-		c.metricPrevious = nil
-		return nil, err
-	}
-	previous := c.metricPrevious
-	c.metricPrevious = current
-	if previous == nil {
-		return nil, metric.ErrNoData
-	}
-	snapshot := buildDiskStatusSnapshot(previous, current)
-
-	metrics := make([]*metric.Data, 0, len(snapshot.devices)*8)
-	for _, device := range snapshot.order {
-		status, ok := snapshot.devices[device]
-		if !ok {
-			continue
-		}
-		labels := map[string]string{"disk": device}
-		metrics = append(
-			metrics,
-			metric.NewGaugeData(
-				"read_bps",
-				round2(status.ReadBPS),
-				"disk read throughput between consecutive metric reads in bytes per second.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"write_bps",
-				round2(status.WriteBPS),
-				"disk write throughput between consecutive metric reads in bytes per second.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"read_iops",
-				round2(status.ReadIOPS),
-				"disk read operations per second between consecutive metric reads.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"write_iops",
-				round2(status.WriteIOPS),
-				"disk write operations per second between consecutive metric reads.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"read_await_ms",
-				round2(status.ReadAwait),
-				"average read completion time between consecutive metric reads in milliseconds.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"write_await_ms",
-				round2(status.WriteAwait),
-				"average write completion time between consecutive metric reads in milliseconds.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"io_util_percent",
-				round2(status.IOUtil),
-				"percentage of time spent doing I/O between consecutive metric reads.",
-				labels,
-			),
-			metric.NewGaugeData(
-				"average_queue_size",
-				round2(status.QueueSize),
-				"average disk I/O queue size between consecutive metric reads.",
-				labels,
-			),
-		)
-	}
-	if len(metrics) == 0 {
-		return nil, metric.ErrNoData
-	}
-	return metrics, nil
 }
 
 func waitForSnapshotAfterExit(
