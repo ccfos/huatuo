@@ -52,6 +52,8 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 ### 调用示例
 
+在开发环境运行七个查询工具并查看请求与响应，见 [MCP 请求与响应示例](/docs/development/mcp-examples_zh.md)。
+
 以下请求读取一个 region 中指定指标的统计。将地址、Token、region、指标名和窗口替换为部署中的真实值。客户端通常先协商 MCP 协议，再通过 `tools/list` 发现工具。
 
 ```bash

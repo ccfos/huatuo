@@ -1,16 +1,29 @@
-# MCP 请求与响应示例
+---
+title: MCP 请求与响应示例
+type: docs
+description: 在开发环境运行 MCP 查询并查看请求与响应
+author: HUATUO Team
+date: 2026-11-30
+weight: 6
+---
 
-在仓库根目录运行 `make compose-dev-up`，另开终端执行：
+使用开发栈运行 MCP 查询，查看七个工具的请求、响应和结果文件。接口能力、参数约束和结果语义见 [MCP 查询接口](/docs/reference/mcp_zh.md)。
+
+## 运行示例
+
+需要 Bash、curl、jq。先按[全组件联调](/docs/development/debugging_zh.md#全组件联调)准备 Linux 开发环境。以下命令均在仓库根目录执行。
+
+运行 `make compose-dev-up` 启动开发栈。首次启动后，等待 Prometheus 完成一次采集（间隔 15 秒），再另开终端执行：
 
 ```bash
 bash build/docker/run_test_mcp.sh
 ```
 
-需要 Bash、curl、jq。脚本使用开发环境的 `http://127.0.0.1:12740/v1/mcp`、Token `huatuo-dev-api-token`、region `pre-test` 和节点 `huatuo-dev-node`，默认查询最近 10 分钟。首次启动后，需等 Prometheus 完成一次采集（间隔 15 秒）。
+脚本默认查询最近 10 分钟，使用开发环境的地址 `http://127.0.0.1:12740/v1/mcp`、Token `huatuo-dev-api-token`、region `pre-test` 和节点 `huatuo-dev-node`。
 
-脚本逐项打印 **请求 JSON、HTTP 状态和完整响应**，并将原始文件保存在打印出的 `/tmp/huatuo-mcp.*` 目录。它覆盖初始化、工具列表、七个查询工具，以及指标的四种模式。只读取已有数据。
+脚本依次执行初始化、获取工具列表和七个工具的查询，覆盖指标的四种模式。每次调用打印请求 JSON、HTTP 状态和完整响应，原始文件保存在输出中的 `/tmp/huatuo-mcp.*` 目录。所有查询只读取已有数据。
 
-开发配置已声明 MCP 的 Prometheus 和 Elasticsearch 来源。如果修改配置前服务已经启动，先重启 apiserver：
+开发配置已声明 MCP 的 Prometheus 和 Elasticsearch 来源。修改存储配置后，重启 apiserver：
 
 ```bash
 docker compose --project-directory build/docker \
@@ -25,7 +38,7 @@ MCP_START=2026-11-27T09:00:00Z MCP_END=2026-11-27T09:10:00Z \
   bash build/docker/run_test_mcp.sh
 ```
 
-`MCP_API_URL`、`MCP_API_TOKEN`、`MCP_REGION`、`MCP_HOSTNAME` 也可覆盖默认值。`MCP_METRIC_NAME` 可指定节点上的单时序指标，默认 `huatuo_bamai_cpu_util_total`。时间使用 UTC 整秒格式，窗口为 `[start,end)`。
+时间使用 UTC 整秒格式，窗口为 `[start,end)`。`MCP_API_URL`、`MCP_API_TOKEN`、`MCP_REGION`、`MCP_HOSTNAME` 可覆盖连接和节点的默认值。通过 `MCP_METRIC_NAME` 选择节点上只有一条时序的指标，默认 `huatuo_bamai_cpu_util_total`。
 
 ## HTTP 调用
 
@@ -51,9 +64,11 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 }
 ```
 
-下面展示 `params` 和 `result.structuredContent` 的**字段示意及响应摘录**。时间、节点引用和数值以实际输出为准；`<node-id>` 替换为 `search_objects` 返回的 ID。成功响应只在 `structuredContent` 返回数据，`result.content` 为 `[]`。工具执行错误设置 `result.isError:true`，错误 JSON 位于 `result.content[0].text`，不返回 `structuredContent`。
+下面的请求示例为 `params`，响应为 `result.structuredContent` 的字段示意及摘录。时间、节点引用和数值以实际输出为准；将 `<node-id>` 替换为 `search_objects` 返回的 ID。
 
-## 1. 查找节点：search_objects
+## 工具示例
+
+### 查找节点：search_objects
 
 请求：
 
@@ -84,7 +99,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 
 后续工具复用 `objects[0].object.ref`；脚本会自动提取。
 
-## 2. 查询目录与标签：search_observations
+### 查询目录与标签：search_observations
 
 请求：
 
@@ -117,9 +132,11 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 }
 ```
 
-`forms:["metric"]` 返回指标目录；`ids` 可筛选指定目录项。当前节点的指标名称超过 128 个时，指标目录查询会返回 `evaluation_limit_exceeded`，缩小 `page.limit` 无效；脚本直接使用明确的指标名称。目录中的 `labels` 描述可用查询条件，只声明 `eq`，不枚举候选值。`filters` 必须显式使用 `operator:"eq"`，每个条件只接受一个非空字符串；多个条件取 AND。字符串按原值精确匹配，正则形状也作为字面量。省略 `filters` 表示不增加用户条件，缺失操作符或使用其他操作符、空值、多值、非字符串值都会被拒绝。事件目录声明不代表当前已有事件。
+`forms:["metric"]` 返回指标目录；`ids` 可筛选指定目录项。节点的指标名称超过 128 个时，指标目录查询会返回 `evaluation_limit_exceeded`，缩小 `page.limit` 无效；可改用明确的指标名称查询，脚本采用此方式。
 
-## 3. 查询指标：query_metrics
+目录中的 `labels` 声明可用的查询条件，不枚举候选值。使用 `filters` 时，显式填写 `operator:"eq"`，每个条件只接受一个非空字符串；多个条件取 AND。目录声明不代表当前已有对应数据。
+
+### 查询指标：query_metrics
 
 请求：
 
@@ -166,9 +183,11 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 | `changes` | `changes[]`、`series[]`：窗口内变化描述及相关时序。 |
 | `comparison` | `comparisons[]`：与 `baselines` 指定窗口比较；保留不可比原因。 |
 
-脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。示例设置 `max_series:1`，所选指标匹配多条时序时会报错；查询完整性仍需查看 `meta`。
+脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。
 
-## 4. 查询事件：query_events
+示例设置 `max_series:1`，所选指标匹配多条时序时会报错。通过 `meta.issues` 检查已报告的查询问题。时序点的 `time` 是求值时间，不能据此断言与事件的先后。
+
+### 查询事件：query_events
 
 请求：
 
@@ -190,9 +209,11 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 {"documents": [], "meta": {"status": "ok"}}
 ```
 
-有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及实际事件内容 `tracer_data`。脚本从目录的 `query_arguments.tracer_names` 提取已声明的追踪器，目录不表示实际采集覆盖；目录之外的历史名称只要载荷是非 `null` JSON，也可查询。可通过 `tracer_names:["dropwatch"]` 选择追踪器，通过 `next_cursor` 继续分页。
+有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及事件内容 `tracer_data`。可通过 `tracer_names:["dropwatch"]` 选择追踪器；目录之外的历史名称，只要已存储的载荷是非 `null` JSON，也可查询。
 
-已有块设备事件的响应摘录示意：
+继续分页时，将响应中的 `next_cursor` 传入相同查询的 `page.cursor`。
+
+块设备事件的响应示意：
 
 ```json
 {
@@ -206,7 +227,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 }
 ```
 
-## 5. 查询自动追踪：query_traces
+### 查询自动追踪：query_traces
 
 请求：
 
@@ -230,7 +251,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 
 有数据时，`tracer_data` 直接返回已有自动追踪的触发信息、快照及调用栈。窗口内未存储相应记录时返回空结果；MCP 查询不会触发采集。
 
-已有 IO 追踪的响应摘录示意（延迟单位为微秒）：
+IO 追踪的响应示意（延迟单位为微秒）：
 
 ```json
 {
@@ -246,7 +267,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 }
 ```
 
-## 6. 查询 Profile 热点：query_profiles
+### 查询 Profile 热点：query_profiles
 
 请求：
 
@@ -282,11 +303,13 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 }
 ```
 
-没有样本时，`sample_count`、`total_weight` 为 `0`，`hotspots` 为 `[]`。需要非空结果时，先通过已有 Profiling 接口采集**宿主机** CPU Profile，再查询包含采集时间的窗口。当前 MCP 不支持容器 Profile 选择。
+没有样本时，`sample_count`、`total_weight` 为 `0`，`hotspots` 为 `[]`。需要非空结果时，先通过 [Profiling API](/docs/reference/profiling-api_zh.md) 采集宿主机 CPU Profile，再查询包含采集时间的窗口。当前 MCP 不支持容器 Profile 选择。
 
-`selector.filters` 可添加目录声明的样本条件，例如 `{"name":"comm","operator":"eq","values":[{"kind":"string","string":"worker"}]}`。只有匹配样本参与热点计算。`sort_by` 支持 `self/total`。当前页面时间语义与 MCP 不同，`view_url` 省略。
+`selector.filters` 可添加目录声明的样本条件，例如 `{"name":"comm","operator":"eq","values":[{"kind":"string","string":"worker"}]}`。只有匹配样本参与热点计算。
 
-## 7. 比较 Profile：compare_profiles
+`sort_by` 支持 `self/total`。当前 Grafana 页面与 MCP 的时间语义不同，响应省略 `view_url`。
+
+### 比较 Profile：compare_profiles
 
 请求：
 
@@ -324,9 +347,9 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 
 双方有可比较数据时，`comparable:true`，`differences[]` 返回调用栈、两侧权重、`delta` 和 `change_ratio`。比较使用完整输入，再截取前五项。
 
-## 查看与重放实际结果
+## 检查与重放结果
 
-将脚本打印的目录保存为 `mcp_result_dir`：
+将下面的目录路径替换为脚本实际打印的目录，再查看结果或重放请求：
 
 ```bash
 mcp_result_dir=/tmp/huatuo-mcp.XXXXXX
@@ -340,4 +363,12 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
   --data-binary "@$mcp_result_dir/query_profiles.request.json" | jq .
 ```
 
-工具错误检查 `result.isError`；不符合输入 Schema 的参数可能返回普通错误文本，执行错误文本为 JSON。查询问题检查 `result.structuredContent.meta.issues`。`HTTP 200` 不保证工具成功，`partial` 表示至少有一个 `incomplete` 问题，不表示对象异常；仅有 `limitation`、正常分页和按请求返回 Top N 时仍为 `ok`。所有返回均已移除 `sources` 和 `completeness`。完整参数和结果含义见 [MCP 接口说明](../../docs/reference/mcp_zh.md)。
+`HTTP 200` 不保证工具成功。按以下字段检查结果：
+
+| 字段 | 检查内容 |
+| --- | --- |
+| `result.isError` | 为 `true` 时工具执行失败，查看 `result.content[0].text`。执行错误文本为 JSON；输入不符合 Schema 时可能为普通文本。 |
+| `result.structuredContent` | 成功查询的数据。此时 `result.content` 为 `[]`；工具执行失败时不返回此字段。 |
+| `result.structuredContent.meta.issues` | 查询问题及其影响。`status=partial` 表示至少有一个 `incomplete` 问题，不表示对象异常。仅有 `limitation`、正常分页或按请求返回 Top N 时仍为 `ok`。 |
+
+空结果不一定表示调用失败。需要验证非空数据时，应选择已有观测记录的时间窗口；Profile 查询需先完成采集。完整错误码和结果语义见 [MCP 查询接口](/docs/reference/mcp_zh.md#结果解释与限制)。
