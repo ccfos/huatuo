@@ -163,7 +163,7 @@ jq -e '.errors == false' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-events.json" > /dev/n
 
 integration_huatuo_apiserver_start write_config_apiserver_mcp
 readonly MCP_RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/mcp.json"
-mcp_window=$(jq -nc --arg start "${MCP_START}" --arg end "${MCP_END}" '{start:$start,end:$end}')
+mcp_window=$(jq -nc --arg window_start "${MCP_START}" --arg window_end "${MCP_END}" '{start:$window_start,end:$window_end}')
 assert_mcp_tool search_objects "$(jq -nc --argjson window "${mcp_window}" '{regions:["test"],query:"node-a",window:$window,scope:{}}')" "${MCP_RESPONSE}" || fatal "search_objects failed before profile data exists"
 mcp_object=$(jq -c '.result.structuredContent.objects[0].object.ref' "${MCP_RESPONSE}")
 [[ ${mcp_object} != null ]] || fatal "MCP did not discover node-a"

@@ -85,14 +85,14 @@ mcp_request initialize initialize \
 mcp_request initialized notifications/initialized '{}'
 mcp_request tools_list tools/list '{}'
 
-mcp_window=$(jq -nc --arg start "${MCP_START:-}" --arg end "${MCP_END:-}" '
+mcp_window=$(jq -nc --arg window_start "${MCP_START:-}" --arg window_end "${MCP_END:-}" '
  now | floor | {
-   start:(if $start == "" then (. - 600 | todateiso8601) else $start end),
-   end:(if $end == "" then todateiso8601 else $end end)
+   start:(if $window_start == "" then (. - 600 | todateiso8601) else $window_start end),
+   end:(if $window_end == "" then todateiso8601 else $window_end end)
  }')
 mcp_baseline_window=$(jq -c '
- (.start | fromdateiso8601) as $start | (.end | fromdateiso8601) as $end
- | .end = (($start + (($end - $start) / 2 | floor)) | todateiso8601)' <<< "$mcp_window")
+ (.start | fromdateiso8601) as $window_start | (.end | fromdateiso8601) as $window_end
+ | .end = (($window_start + (($window_end - $window_start) / 2 | floor)) | todateiso8601)' <<< "$mcp_window")
 mcp_target_window=$(jq -c --argjson baseline "$mcp_baseline_window" '.start=$baseline.end' <<< "$mcp_window")
 
 mcp_request search_objects tools/call "$(jq -nc \
