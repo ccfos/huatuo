@@ -160,7 +160,7 @@ CURRENT_CASE=stack-startup
 start_test_storage
 start_node
 start_server
-continuous_profiling_start_native_cpu_fixture TARGET_PID "${ROOT_DIR}/integration/testdata/test_apiserver_profiling_workload.c"
+continuous_profiling_start_native_cpu_fixture TARGET_PID "${ROOT_DIR}/integration/testdata/test_profiling_workload.c"
 functional_cases
 assert_no_runtime_panics || fatal "service runtime log validation failed"
 cat "$SUMMARY"

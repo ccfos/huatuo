@@ -236,8 +236,8 @@ endif
 		$(PORTABLE_GENERATED_FILES) $(APP_CMD_OUTPUT)/portable-generated.commit
 
 TEST_BINARIES := \
-	_output/tests/apiserver-probe \
-	_output/tests/apiserver-go-workload \
+	_output/tests/profiling-probe \
+	_output/tests/profiling-workload \
 	_output/tests/sysbench
 
 test-build: $(TEST_BINARIES)
@@ -248,17 +248,14 @@ unit: gen-build
 	@go test -count=1 -v ./... -coverprofile=$(APP_CMD_OUTPUT)/unit-coverage.txt -timeout=5m
 	@go tool cover -html=$(APP_CMD_OUTPUT)/unit-coverage.txt -o $(APP_CMD_OUTPUT)/unit-coverage.html
 
-_output/tests/apiserver-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
-	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ $<
-
-_output/tests/apiserver-go-workload: integration/testdata/test_apiserver_profiling_workload.go
-	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ $<
-
+_output/tests/profiling-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
+_output/tests/profiling-workload: integration/testdata/test_profiling_workload.go
 _output/tests/sysbench: $(wildcard integration/testdata/sysbench/*.go) go.mod go.sum
+_output/tests/sysbench: private TEST_BUILD_INPUT := ./integration/testdata/sysbench
+
+$(TEST_BINARIES):
 	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ ./integration/testdata/sysbench
+	CGO_ENABLED=0 go build -mod=vendor -o $@ $(or $(TEST_BUILD_INPUT),$<)
 
 integration: build test-build
 	go build -o $(PPROF_TOOL) ./build/pprof-tool

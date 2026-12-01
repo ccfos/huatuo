@@ -43,7 +43,7 @@ for i in "${!images[@]}"; do
 	cri_image_prepare "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-${i}.log" "$image" > /dev/null \
 		|| fatal "cannot prepare matrix image: $image"
 done
-GO_WORKLOAD="$(cd "${ROOT_DIR}/_output/tests" && pwd)/apiserver-go-workload"
+GO_WORKLOAD="$(cd "${ROOT_DIR}/_output/tests" && pwd)/profiling-workload"
 [[ -x $GO_WORKLOAD ]] || fatal 'missing Go workload; run make test-build'
 for tool in "${PROFILER_TOOL_DIR}/bin/asprof" "${PROFILER_TOOL_DIR}/py-spy"; do
 	[[ -f $tool && -x $tool ]] || fatal "profiling tool missing or not executable: $tool; run make install-tools"
@@ -53,7 +53,7 @@ done
 POD_NAMESPACE="huatuo-apiserver-$(date +%s)-$$"
 kubectl --request-timeout=30s create namespace "$POD_NAMESPACE"
 kubectl --request-timeout=30s -n "$POD_NAMESPACE" create configmap workloads \
-	--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_apiserver_profiling_workload.c" \
+	--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_profiling_workload.c" \
 	--from-file="${ROOT_DIR}/integration/testdata/TestProfilerJavaMemory.java" \
 	--from-file="${ROOT_DIR}/integration/testdata/test_profiler_python_cpu.py"
 
@@ -82,8 +82,8 @@ for language in c c++ go java python; do
 		;;
 	go)
 		image=$go_image
-		matrix_prepare='test -x /fixtures/apiserver-go-workload'
-		command='exec /fixtures/apiserver-go-workload --cpu-worker'
+		matrix_prepare="test -x /fixtures/${GO_WORKLOAD##*/}"
+		command="exec /fixtures/${GO_WORKLOAD##*/} --cpu-worker"
 		;;
 	java)
 		image=$java_image

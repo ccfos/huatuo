@@ -110,7 +110,7 @@ main() {
 		kubectl --request-timeout=10s create namespace "$namespace" > "${output_dir}/namespace.log"
 		cpu_profiler_workload_namespace=$namespace
 		kubectl --request-timeout=10s -n "$namespace" create configmap workload \
-			--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_apiserver_profiling_workload.c" >> "${output_dir}/kubernetes.log"
+			--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_profiling_workload.c" >> "${output_dir}/kubernetes.log"
 		write_config_cpu_profiler_workload_pod "$node" "$cpu_profiler_mode" > "${output_dir}/workload.request.json"
 		kubernetes_pod_create "$output_dir" "$namespace" "${output_dir}/workload.request.json"
 		pod_file=$(kubernetes_pod_wait_ready "$output_dir" "$namespace" workload)
