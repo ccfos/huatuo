@@ -19,6 +19,7 @@
 import http.server
 import json
 import pathlib
+import socketserver
 import sys
 import urllib.parse
 
@@ -170,6 +171,11 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-with http.server.ThreadingHTTPServer(("127.0.0.1", 0), QueryHandler) as server:
+class QueryServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    # EL8's system Python 3.6 predates ThreadingHTTPServer.
+    daemon_threads = True
+
+
+with QueryServer(("127.0.0.1", 0), QueryHandler) as server:
     pathlib.Path(sys.argv[2]).write_text(str(server.server_port))
     server.serve_forever()

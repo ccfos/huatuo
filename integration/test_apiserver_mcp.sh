@@ -69,6 +69,22 @@ mcp_prometheus_ready() {
 	curl -fsS "${CURL_TIMEOUT[@]}" "${mcp_prometheus_address}/-/ready" > /dev/null
 }
 
+assert_mcp_payload_integer() {
+	local field=$1 expected=$2 value
+	value=$(
+		python3 - "${MCP_RESPONSE}" "${field}" << 'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as response:
+    data = json.load(response)["result"]["structuredContent"]
+print(data["documents"][0]["tracer_data"][sys.argv[2]])
+PY
+	) || fatal "cannot read MCP payload integer ${field}; inspect ${MCP_RESPONSE}"
+	assert_eq "${value}" "${expected}" "MCP payload integer ${field}" \
+		|| fatal "MCP changed payload integer ${field}"
+}
+
 assert_mcp_http() {
 	local expected_status=$1 token=$2 request=$3 response_file=$4 status curl_status=0
 	local -a headers=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-11-25')
@@ -344,7 +360,7 @@ for mcp_json_id in trace-cpusys trace-memburst event-oom event-future; do
  .sources==["device-a"] and .completeness=={status:"observed"}) and
  .meta.status=="ok" and ((.next_cursor!=null)==($id!="event-future"))
  ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed a stored payload or its continuation"
-	assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["structuredContent"]["documents"][0]["tracer_data"]["counter"])' "${MCP_RESPONSE}")" 9007199254740993 "MCP generic JSON integer" || fatal "MCP rounded a stored integer"
+	assert_mcp_payload_integer counter 9007199254740993
 	mcp_json_request=$(jq -c --argjson request "${mcp_json_request}" '.result.structuredContent.next_cursor as $cursor | $request | .page.cursor=($cursor // "")' "${MCP_RESPONSE}")
 done
 assert_mcp_tool query_events "$(jq -c 'del(.page.cursor,.tracer_types)|.tracer_names=["future_tracer"]' <<< "${mcp_json_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected an explicit historical tracer name"
@@ -353,7 +369,7 @@ jq -e '.result.structuredContent | (.documents|length)==1 and .documents[0].trac
 mcp_event_request=$(jq -nc --argjson object "${mcp_object}" --argjson window "${mcp_window}" '{regions:["test"],object:$object,window:$window,tracer_names:["blk_device_health"],page:{limit:1}}')
 assert_mcp_tool query_events "${mcp_event_request}" "${MCP_RESPONSE}" || fatal "query_events returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '.result.structuredContent | (.documents | length) == 1 and .documents[0].timestamp == "2025-01-01T00:01:00Z" and .next_cursor != null and .meta.status=="ok" and (.meta|has("issues")|not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP event primary time or pagination is incorrect"
-assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["structuredContent"]["documents"][0]["tracer_data"]["sector"])' "${MCP_RESPONSE}")" 9007199254740993 "MCP uint64 payload" || fatal "MCP rounded payload integer"
+assert_mcp_payload_integer sector 9007199254740993
 jq -e '.result.structuredContent.documents[0] | .region == "test" and .hostname == "node-a" and .tracer_name == "blk_device_health" and .tracer_type == "event" and .observed_timestamp == "2025-01-01T00:01:00.000000000Z" and .uploaded_timestamp == "2025-01-02T00:00:00.000000000Z" and (.tracer_data | type) == "object" and (has("payload") | not)' "${MCP_RESPONSE}" > /dev/null || fatal "MCP event did not preserve its stored document fields"
 mcp_cursor=$(jq -r '.result.structuredContent.next_cursor' "${MCP_RESPONSE}")
 assert_mcp_tool query_events "$(jq -c --arg cursor "${mcp_cursor}" '.page.cursor=$cursor' <<< "${mcp_event_request}")" "${MCP_RESPONSE}" || fatal "query_events returned an invalid response; inspect ${MCP_RESPONSE}"
@@ -481,7 +497,8 @@ for mcp_large_id in large-a large-b; do
  .result.structuredContent | (.documents|length)==1 and .documents[0].tracer_id==$id and
  .documents[0].tracer_data.details==$seed[1].tracer_data.details
  ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP output pagination changed or skipped a large payload"
-	mcp_payload_size=$(python3 -c 'import json,sys; print(len(json.dumps(json.load(open(sys.argv[1]))["result"]["structuredContent"],ensure_ascii=False,separators=(",", ":")).encode()))' "${MCP_RESPONSE}")
+	mcp_payload_size=$(python3 -c 'import json,sys; print(len(json.dumps(json.load(open(sys.argv[1],encoding="utf-8"))["result"]["structuredContent"],ensure_ascii=False,separators=(",", ":")).encode()))' "${MCP_RESPONSE}") \
+		|| fatal "cannot measure MCP structured response size; inspect ${MCP_RESPONSE}"
 	((mcp_payload_size > MCP_OUTPUT_LIMIT / 2 && mcp_payload_size <= MCP_OUTPUT_LIMIT)) || fatal "MCP output fixture does not exercise the single-copy budget"
 	mcp_cursor=$(jq -r '.result.structuredContent.next_cursor // ""' "${MCP_RESPONSE}")
 	if [[ ${mcp_large_id} == large-a ]]; then
@@ -542,7 +559,7 @@ mcp_fault_event_request=$(jq -c '.page={limit:1}|del(.tracer_ids)' <<< "${mcp_ev
 printf '%s\n' es_json > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
 assert_mcp_tool query_events "$(jq -c '.page.limit=2' <<< "${mcp_fault_event_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected JSON beyond the float64 range"
 jq -e '.result.structuredContent | (.documents|length)==2 and .next_cursor==null and .meta.status=="ok" and all(.documents[]; .tracer_data.sources==["device-a"] and .tracer_data.completeness=={status:"observed"})' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed generic JSON fields or query status"
-assert_eq "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["structuredContent"]["documents"][0]["tracer_data"]["counter"])' "${MCP_RESPONSE}")" "$(printf '1%0399d' 0)" "MCP large JSON integer" || fatal "MCP changed an integer beyond the float64 range"
+assert_mcp_payload_integer counter "$(printf '1%0399d' 0)"
 printf '%s\n' es_json_null > "${HUATUO_BAMAI_TEST_TMPDIR}/mcp-backend-mode"
 assert_mcp_tool_error query_events "${mcp_fault_event_request}" query_failed "${MCP_RESPONSE}" || fatal "MCP accepted a null stored payload"
 for mcp_fault_mode in es_window es_denied es_failure es_timeout es_timeout_shard; do
