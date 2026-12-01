@@ -67,6 +67,7 @@ Example with some common fields omitted:
 | `system_percent_threshold` | System-mode utilization threshold (%) |
 | `system_percent_delta` | Increase between consecutive samples (percentage points) |
 | `system_percent_delta_threshold` | Increase threshold (percentage points) |
+| `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
 | `flamedata` | `perf`: flame graph frames, with fields listed below. `profiler`: `null`; query the separate profile using the event `tracer_id` |
 | `flamedata.level` | Stack depth |
 | `flamedata.value` | Sample count for the frame, including children |
@@ -121,6 +122,7 @@ Example with some common fields omitted:
 | `system_percent_delta` / `system_percent_delta_threshold` | System-mode utilization increase (percentage points) and its threshold |
 | `total_percent` / `total_percent_threshold` | Container total CPU utilization at trigger time (%) and its threshold |
 | `total_percent_delta` / `total_percent_delta_threshold` | Total utilization increase (percentage points) and its threshold |
+| `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
 | `flamedata` | `perf`: container flame graph frames, with the same fields as `cpusys`. `profiler`: `null`; query the separate profile using the event `tracer_id` |
 
 ### Container D-State Load

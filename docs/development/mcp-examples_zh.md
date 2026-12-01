@@ -250,7 +250,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 {"documents": [], "meta": {"status": "ok"}}
 ```
 
-有数据时，`tracer_data` 直接返回已有自动追踪的触发信息、快照及调用栈。窗口内未存储相应记录时返回空结果；MCP 查询不会触发采集。
+`tracer_data` 包含已存储的触发信息和现场数据。对 `profile_tool` 为 `perf` 或 `profiler` 的 `cpuidle`、`cpusys` 记录，响应省略 `tracer_data.flamedata`，可用的火焰图链接通过 `view_url` 返回。窗口内未存储相应记录时返回空结果。
 
 IO 追踪的响应示意（延迟单位为微秒）：
 
