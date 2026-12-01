@@ -29,7 +29,8 @@ cri_image_prepare() {
 	done
 	for image in "$@"; do
 		printf 'pulling CRI image: %s\n' "$image" >&2
-		if ! timeout 5m crictl pull "$image" > "$pull_log" 2>&1; then
+		# Keep the pull in the caller's process group so VM prefetch can cancel it.
+		if ! timeout --foreground -k 5s 5m crictl pull "$image" > "$pull_log" 2>&1; then
 			cat "$pull_log" >&2
 			continue
 		fi

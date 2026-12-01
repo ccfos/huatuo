@@ -321,25 +321,38 @@ install_temporary_go_tools() {
 	done
 }
 
-prefetch_storage_images() {
+prefetch_test_images() {
 	source integration/lib_storage.sh
 	local image
 	mkdir -p _output/storage-image-prefetch
 	for image in "${STORAGE_ES7_IMAGE}" "${STORAGE_OPENSEARCH_IMAGE}"; do
 		vm_log "preloading storage image: ${image}"
 		timeout 5m docker pull "${image}" > "_output/storage-image-prefetch/${image##*/}.log" 2>&1 &
-		storage_prefetch_pids+=("$!")
+		image_prefetch_pids+=("$!")
 	done
+
+	if ! APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE=$(mktemp /tmp/huatuo-matrix-image.XXXXXX); then
+		vm_log_error 'cannot create the profiling image lock file; the matrix will pull its image'
+		return 0
+	fi
+	export APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE
+	vm_log 'preloading native profiling image'
+	timeout -k 5s 2m bash e2e/prepare_apiserver_matrix_native_image.sh _output/apiserver-matrix-image-pull.log \
+		> _output/apiserver-matrix-image-prefetch.log 2>&1 &
+	image_prefetch_pids+=("$!")
 }
 
-stop_storage_image_prefetch() {
+stop_test_image_prefetch() {
 	local status=$? pid
 	trap - EXIT
-	for pid in "${storage_prefetch_pids[@]}"; do
+	for pid in "${image_prefetch_pids[@]}"; do
 		# Only signal jobs still owned by this shell; completed PIDs may be reused.
 		if jobs -pr | grep -qx "${pid}"; then kill "${pid}" 2> /dev/null || true; fi
-		wait "${pid}" 2> /dev/null || vm_log "storage image prefetch did not finish successfully; see _output/storage-image-prefetch"
+		wait "${pid}" 2> /dev/null || vm_log "image prefetch did not finish successfully; see prefetch logs in _output"
 	done
+	if [[ -n ${APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE:-} ]]; then
+		rm -f -- "${APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE}" || vm_log_error 'cannot remove the profiling image lock file'
+	fi
 	exit "${status}"
 }
 
@@ -349,22 +362,11 @@ run_guest_tests() {
 	# Preparation and testing use separate SSH sessions.
 	export PYTHONPATH="/usr/local/lib/huatuo-test-python${PYTHONPATH:+:$PYTHONPATH}"
 	export GOCACHE=/root/.cache/go-build
-	source /mnt/host/e2e/apiserver_profiling_matrix_images.sh
-	export APISERVER_TEST_NATIVE_IMAGE=${APISERVER_TEST_NATIVE_IMAGE:-$APISERVER_MATRIX_GCC_ECR}
 	quiesce_apt_updates
 	if [[ ${1:-} != --test-only ]]; then
 		grow_root_filesystem
 		print_sys_info
 		install_test_dependencies
-		mkdir -p /mnt/host/_output
-		source /mnt/host/integration/lib_container_image.sh
-		local -a gcc_images=("$APISERVER_TEST_NATIVE_IMAGE")
-		if [[ $APISERVER_TEST_NATIVE_IMAGE == "$APISERVER_MATRIX_GCC_ECR" ]]; then
-			gcc_images+=("$APISERVER_MATRIX_GCC_HUB")
-		fi
-		# Kubelet may evict unused images before E2E, where the case checks again.
-		cri_image_prepare /mnt/host/_output/apiserver-matrix-image-pull.log "${gcc_images[@]}" > /dev/null \
-			|| vm_log 'GCC image prefetch failed; the profiling matrix will retry'
 	fi
 	# CI restores the Go cache after growing the filesystem, before any Go builds.
 	if [[ ${1:-} == --prepare-only ]]; then exit 0; fi
@@ -392,11 +394,11 @@ run_guest_tests() {
 	# This is the single entry point for all guest test targets.
 	vm_log '⬅️⬅️⬅️ Running tests...'
 
-	# Hide image downloads behind compilation and unit tests. Compatibility cases
-	# still perform their normal pull checks, including when prefetch fails.
-	storage_prefetch_pids=()
-	trap stop_storage_image_prefetch EXIT
-	prefetch_storage_images
+	# Hide image downloads behind compilation and unit tests.
+	image_prefetch_pids=()
+	APISERVER_MATRIX_NATIVE_IMAGE_LOCK_FILE=
+	trap stop_test_image_prefetch EXIT
+	prefetch_test_images
 	make install-tools
 	if [[ -f _output/portable-generated.commit ]]; then
 		make test SKIP_PORTABLE_GENERATION=1

@@ -73,7 +73,7 @@ Common environment variables:
 | `KUBELET_CERT`, `KUBELET_KEY` | Client certificate and private key paths for the local kubelet |
 | `PROFILER_TOOL_DIR` | Java/Python collection tool directory; default `_output/tools` |
 | `APISERVER_TEST_NODE` | Local Kubernetes node name for the apiserver matrix |
-| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images |
+| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images. C/C++ uses the same pinned GCC image digest as CI by default. |
 | `TEST_IO_DISK` | Dedicated scratch disk for IO tests; contents may be overwritten |
 
 Pass overrides with `sudo env NAME=value ...` so sudo environment filtering does not discard them.

@@ -73,7 +73,7 @@ E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑�
 | `KUBELET_CERT`、`KUBELET_KEY` | 本机 kubelet 的客户端证书和私钥路径 |
 | `PROFILER_TOOL_DIR` | Java/Python 采集工具目录，默认 `_output/tools` |
 | `APISERVER_TEST_NODE` | apiserver 矩阵测试使用的本机 Kubernetes 节点名 |
-| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像 |
+| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像。C/C++ 默认使用与 CI 相同的固定 GCC 镜像摘要。 |
 | `TEST_IO_DISK` | IO 专用测试盘，内容可被覆盖 |
 
 通过 `sudo env NAME=value ...` 传入需要覆盖的环境变量，避免被 sudo 的环境过滤规则丢弃。

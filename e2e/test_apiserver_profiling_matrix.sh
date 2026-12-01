@@ -6,7 +6,6 @@ set -euo pipefail
 APISERVER_PROFILE_INTERVAL=2
 source "${ROOT_DIR}/integration/lib_apiserver.sh"
 source "${ROOT_DIR}/integration/lib_container_image.sh"
-source "${ROOT_DIR}/e2e/apiserver_profiling_matrix_images.sh"
 
 # Replace the runner baseline with the kubelet-enabled profiling daemon.
 huatuo_bamai_stop
@@ -33,13 +32,8 @@ PYTHON
 ) || fatal 'cannot identify the local Kubernetes node'
 log_info "profiling matrix node: $APISERVER_TEST_NODE"
 
-native_image=${APISERVER_TEST_NATIVE_IMAGE:-gcc:14}
-apiserver_matrix_native_images=("$native_image")
-if [[ $native_image == "$APISERVER_MATRIX_GCC_ECR" ]]; then
-	apiserver_matrix_native_images+=("$APISERVER_MATRIX_GCC_HUB")
-fi
-native_image=$(cri_image_prepare "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-native.log" "${apiserver_matrix_native_images[@]}") \
-	|| fatal "cannot prepare matrix image: ${APISERVER_TEST_NATIVE_IMAGE:-gcc:14}"
+native_image=$(bash "${ROOT_DIR}/e2e/prepare_apiserver_matrix_native_image.sh" "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-native.log") \
+	|| fatal 'cannot prepare the native profiling image'
 go_image=${APISERVER_TEST_GO_IMAGE:-golang:1.24}
 java_image=${APISERVER_TEST_JAVA_IMAGE:-eclipse-temurin:17-jdk}
 python_image=${APISERVER_TEST_PYTHON_IMAGE:-python:3.11-slim}
