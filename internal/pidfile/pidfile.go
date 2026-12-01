@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"syscall"
@@ -44,47 +45,70 @@ type Handle struct {
 // embeds its recorded pid.
 func Lock(name string) (*Handle, error) {
 	p := path(name)
-
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
+	f, err := openLockedFile(p)
 	if err != nil {
 		return nil, err
 	}
+	h := &Handle{file: f, path: p}
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			pid, readErr := os.ReadFile(p)
-			if readErr != nil {
+	if err := f.Truncate(0); err != nil {
+		h.Unlock()
+		return nil, fmt.Errorf("truncate pid file %s: %w", p, err)
+	}
+	if _, err := fmt.Fprintf(f, "%d", os.Getpid()); err != nil {
+		h.Unlock()
+		return nil, fmt.Errorf("write pid file %s: %w", p, err)
+	}
+
+	return h, nil
+}
+
+func openLockedFile(p string) (*os.File, error) {
+	for {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			if !errors.Is(err, syscall.EWOULDBLOCK) {
+				_ = f.Close()
+				return nil, err
+			}
+			pid, readErr := io.ReadAll(f)
+			_ = f.Close()
+			if readErr != nil || len(bytes.TrimSpace(pid)) == 0 {
 				return nil, fmt.Errorf("already running: %s", p)
 			}
-
 			return nil, fmt.Errorf("already running: %s pid=%s", p, bytes.TrimSpace(pid))
 		}
 
-		return nil, err
-	}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		current, err := os.Stat(p)
+		if err == nil && os.SameFile(info, current) {
+			return f, nil
+		}
 
-	if _, err := fmt.Fprintf(f, "%d", os.Getpid()); err != nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		// A previous owner may have unlinked this inode after we opened it.
 		_ = f.Close()
-		_ = os.Remove(p)
-
-		return nil, err
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 	}
-
-	return &Handle{file: f, path: p}, nil
 }
 
-// Unlock unlocks, closes, and removes the pid file. Calling Unlock more
+// Unlock removes the pid file while holding the lock. Calling Unlock more
 // than once is a no-op.
 func (h *Handle) Unlock() {
 	if h.file == nil {
 		return
 	}
 
-	_ = syscall.Flock(int(h.file.Fd()), syscall.LOCK_UN)
-	_ = h.file.Close()
 	_ = os.Remove(h.path)
+	_ = h.file.Close()
 	h.file = nil
 }
 
