@@ -713,11 +713,12 @@ CONFIG
 	fi
 }
 
-# MCP cases supply one Prometheus source and an isolated ES index.
 write_config_apiserver_mcp() {
-	local address=${mcp_elasticsearch_address:-${STORAGE_ADDR}}
+	local address=${mcp_elasticsearch_address-${STORAGE_ADDR:-}}
 	write_config_apiserver_base
-	write_config_apiserver_elasticsearch "${address}" "elastic" "mcp-fixture" "${MCP_INDEX}"
+	if [[ -n ${address} ]]; then
+		write_config_apiserver_elasticsearch "${address}" "elastic" "mcp-fixture" "${MCP_INDEX}"
+	fi
 	cat << EOF
 
 [Profiling]
@@ -726,10 +727,17 @@ write_config_apiserver_mcp() {
 [MCP]
     ToolTimeout = "60s"
     MaxOutputPerQuery = ${mcp_output_limit}
+EOF
+	if [[ -n ${mcp_prometheus_address} ]]; then
+		cat << EOF
 
 [[MCP.Storage.Prometheus]]
     RegionPattern = "test"
     Address = "${mcp_prometheus_address}"
+EOF
+	fi
+	if [[ -n ${address} ]]; then
+		cat << EOF
 
 [[MCP.Storage.Elasticsearch]]
     RegionPattern = "test"
@@ -737,10 +745,22 @@ write_config_apiserver_mcp() {
     Index = "${MCP_INDEX}"
     Username = "elastic"
     Password = "mcp-fixture"
+EOF
+	fi
+	cat << EOF || return 1
 
 [[Auth.Users]]
     ID = "mcp-reader"
     BearerToken = "${MCP_READER_TOKEN}"
     Permissions = ["POST /v1/mcp"]
 EOF
+	if [[ -n ${MCP_DENIED_TOKEN:-} ]]; then
+		cat << EOF
+
+[[Auth.Users]]
+    ID = "mcp-limited"
+    BearerToken = "${MCP_DENIED_TOKEN}"
+    Permissions = ["GET /v1/profiling"]
+EOF
+	fi
 }
