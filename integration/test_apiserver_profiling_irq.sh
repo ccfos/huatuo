@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Exercise the real IRQ CLI through the profiling API, publication and queries.
-# Stack decoding is covered by irqtracing tests; this case checks service contracts.
+# Compare flamegraph roots with collected labels to catch query regressions.
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
@@ -65,6 +65,26 @@ assert_irq_profile_window() {
             .profile.duration_nanos > 0 and
             ((has("dropped_samples") | not) or (.dropped_samples | valid_losses)))
     ' "$1" > /dev/null || return 1
+}
+
+assert_irq_profile_roots() {
+	local result=$1 context=${2:-}
+	jq -e --argjson weights "${irq_profile_weights}" --arg context "${context}" '
+        .flamegraph as $graph |
+        (if $context == "" then $weights else {($context): $weights[$context]} end) as $expected |
+        ($graph.levels[1].values |
+            [range(0; length; 4) as $i |
+                {key: $graph.names[.[$i + 3]], value: .[$i + 1]}] |
+            from_entries) as $roots |
+        $roots == $expected and
+        ($graph.levels[1].values | length) == 4 * ($expected | length) and
+        ($graph.total | tonumber) == ($expected | add) and
+        ($graph.levels | length) > 2 and
+        ([$graph.levels[2:][].values |
+            range(0; length; 4) as $i | $graph.names[.[$i + 3]]] |
+            all(. != "source" and . != "victim"))
+    ' "${result}" > /dev/null \
+		|| fatal "IRQ flamegraph roots or weights differ from raw samples: context=${context:-all}; inspect ${result} and irq-raw.json"
 }
 
 write_config_bamai_irq_profiling() {
@@ -129,6 +149,22 @@ irq_profile_request GET "/v1/profiling/${irq_profile_id}/raw" 200
 cp "${irq_profile_response}" "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json"
 assert_irq_profile_window "${irq_profile_response}" \
 	|| fatal "IRQ window or loss diagnostics are invalid"
+# Raw samples are the independent reference; collection may have no victim samples.
+irq_profile_weights=$(jq -ce '
+    .data.items[0].profile as $profile |
+    ($profile.sample_type | to_entries[] |
+        select($profile.string_table[.value.type] == "irq" and
+            $profile.string_table[.value.unit] == "count") | .key) as $index |
+    reduce $profile.sample[] as $sample ({};
+        ($sample.label | map(select($profile.string_table[.key] == "irq_context") |
+            $profile.string_table[.str]) | .[0]) as $context |
+        if $context == "source" or $context == "victim" then
+            .[$context] = ((.[$context] // 0) + ($sample.value[$index] | tonumber))
+        else error("IRQ sample has no valid irq_context") end) |
+    select(.source > 0)
+' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json") \
+	|| fatal "cannot calculate IRQ root weights from raw samples; inspect irq-raw.json"
+log_info "IRQ raw sample weights: ${irq_profile_weights}"
 
 irq_profile_selector=$(jq -nr --arg id "${irq_profile_id}" --arg type "${IRQ_PROFILE_TYPE}" \
 	'"{scope=\"host\",id="+($id|tojson)+",__profile_type__="+($type|tojson)+"}"')
@@ -152,16 +188,32 @@ jq -e '.names == ["softirq"]' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-irq_type.json" > 
 	|| fatal "IRQ type is not softirq"
 jq -e '.names | index("source") != null and all(.[]; . == "source" or . == "victim")' \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-irq_context.json" > /dev/null || fatal "IRQ contexts are invalid"
-irq_profile_vector=$(jq -er '.names[0]' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-irq_vector.json")
-for irq_profile_filter in 'irq_context="source"' "irq_type=\"softirq\",irq_vector=\"${irq_profile_vector}\""; do
+for irq_profile_context in all source victim; do
+	if [[ ${irq_profile_context} == victim ]] && ! jq -e '.victim > 0' <<< "${irq_profile_weights}" > /dev/null; then
+		continue
+	fi
+	irq_profile_filter=""
+	[[ ${irq_profile_context} == all ]] || irq_profile_filter=",irq_context=\"${irq_profile_context}\""
 	irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
 		--arg filter "${irq_profile_filter}" \
-		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+","+$filter+"}"),end:"4102444800000"}')
+		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+$filter+"}"),end:"4102444800000"}')
+	irq_profile_graph="${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph-${irq_profile_context}.json"
 	assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" \
-		"${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json"
-	jq -e '.flamegraph.total | tonumber > 0' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json" > /dev/null \
-		|| fatal "IRQ filter ${irq_profile_filter} returned no samples"
+		"${irq_profile_graph}"
+	if [[ ${irq_profile_context} == all ]]; then
+		assert_irq_profile_roots "${irq_profile_graph}"
+	else
+		assert_irq_profile_roots "${irq_profile_graph}" "${irq_profile_context}"
+	fi
 done
+irq_profile_vector=$(jq -er '.names[0]' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-irq_vector.json")
+irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
+	--arg vector "${irq_profile_vector}" \
+	'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+",irq_type=\"softirq\",irq_vector="+($vector|tojson)+"}"),end:"4102444800000"}')
+assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json"
+jq -e '.flamegraph.total | tonumber > 0' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json" > /dev/null \
+	|| fatal "IRQ vector ${irq_profile_vector} returned no samples"
 
 storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/irq-metadata.json" \
 	-H 'Content-Type: application/json' \

@@ -38,6 +38,7 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -980,6 +981,123 @@ func TestLabelValuesRejectsHostScopeWithContainerMetadata(t *testing.T) {
 			})
 			if !errors.Is(err, ErrInvalidQuery) || !strings.Contains(err.Error(), "host scope") {
 				t.Fatalf("LabelValues() error = %v, want host scope conflict before storage access", err)
+			}
+		})
+	}
+}
+
+func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name, label, profileType, selector string
+		existingRoots, bothLabels          bool
+		wantRoots                          map[string]int64
+	}{
+		{name: "current labels", label: "irq_context", wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "legacy labels", label: "irq", wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "current label takes precedence", label: "irq_context", bothLabels: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "existing roots", label: "irq_context", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "historical rooted stacks", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "source filter", label: "irq_context", selector: `,irq_context="source"`, wantRoots: map[string]int64{"source": 7}},
+		{name: "legacy victim filter", label: "irq", selector: `,irq="victim"`, wantRoots: map[string]int64{"victim": 11}},
+		{name: "missing classification", wantRoots: map[string]int64{"work": 18}},
+		{name: "other profile type", label: "irq_context", profileType: profiling.ProfileTypeCpuSample, wantRoots: map[string]int64{"work": 18}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profileType := tc.profileType
+			if profileType == "" {
+				profileType = profiling.ProfileTypeIRQTracingSample
+			}
+			aggregated := types.AggregatedProfile{
+				Frames: []types.ProfileFrame{{Name: "work"}, {Name: "source"}, {Name: "victim"}},
+				Stacks: [][]uint32{{0}, {0}},
+				Samples: []types.AggregatedSample{
+					{UserStack: 1, Value: 7},
+					{UserStack: 2, Value: 11},
+				},
+			}
+			if tc.existingRoots {
+				aggregated.Stacks = [][]uint32{{1, 0}, {2, 0}}
+			}
+			if tc.label != "" {
+				for i, role := range []string{"source", "victim"} {
+					labels := []types.ProfileLabel{types.ProfileStringLabel(tc.label, role)}
+					if tc.bothLabels {
+						labels = append(labels, types.ProfileStringLabel("irq", []string{"victim", "source"}[i]))
+					}
+					labels, err := types.NormalizeLabels(labels)
+					if err != nil {
+						t.Fatal(err)
+					}
+					aggregated.LabelSets = append(aggregated.LabelSets, labels)
+					aggregated.Samples[i].LabelSet = uint32(i + 1)
+				}
+			}
+			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
+				ProfileType: profileType,
+				Aggregated:  aggregated,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			document, err := json.Marshal(map[string]any{
+				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
+				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z",
+				"tracer_type":  "profiling",
+				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, document))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: `{scope="host",id="job-1"` + tc.selector + `}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			graph := response.Flamegraph
+			if len(graph.Levels) < 2 {
+				t.Fatalf("flame graph has %d levels, want sample roots", len(graph.Levels))
+			}
+			roots := make(map[string]int64)
+			for i := 0; i < len(graph.Levels[1].Values); i += 4 {
+				values := graph.Levels[1].Values[i:]
+				roots[graph.Names[values[3]]] += values[1]
+			}
+			if len(roots) != len(tc.wantRoots) {
+				t.Fatalf("roots=%v, want %v", roots, tc.wantRoots)
+			}
+			var total int64
+			for root, weight := range tc.wantRoots {
+				if roots[root] != weight {
+					t.Errorf("root %q weight=%d, want %d", root, roots[root], weight)
+				}
+				total += weight
+			}
+			if graph.Total != total {
+				t.Errorf("total=%d, want %d", graph.Total, total)
+			}
+			wantDepth := 3
+			if _, flat := tc.wantRoots["work"]; flat {
+				wantDepth = 2
+			}
+			if len(graph.Levels) != wantDepth {
+				t.Fatalf("flame graph depth=%d, want %d", len(graph.Levels), wantDepth)
+			}
+			leafWeight := int64(0)
+			leaf := graph.Levels[len(graph.Levels)-1].Values
+			for i := 0; i < len(leaf); i += 4 {
+				if name := graph.Names[leaf[i+3]]; name != "work" {
+					t.Errorf("leaf=%q, want original function work", name)
+				}
+				leafWeight += leaf[i+1]
+			}
+			if leafWeight != total {
+				t.Errorf("leaf weight=%d, want %d", leafWeight, total)
 			}
 		})
 	}

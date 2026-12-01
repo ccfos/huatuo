@@ -2710,7 +2710,7 @@
         "type": "elasticsearch",
         "uid": "huatuo-bamai-es"
       },
-      "description": "",
+      "description": "Stored IRQ profiling windows. This counts collected windows, not interrupts or trigger attempts.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2777,52 +2777,13 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:null AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "null",
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "_id": true,
-              "_index": true,
-              "_type": true,
-              "uploaded_timestamp": true
-            },
-            "indexByName": {
-              "_id": 2,
-              "_index": 3,
-              "_type": 4,
-              "container_namespace": 5,
-              "container_hostname": 6,
-              "container_id": 7,
-              "container_qos": 8,
-              "container_type": 9,
-              "es_index_time": 10,
-              "highlight": 11,
-              "hostname": 12,
-              "region": 13,
-              "sort": 14,
-              "time": 15,
-              "tracer_data.deltauser": 16,
-              "tracer_data.deltauserth": 17,
-              "tracer_data.flamedata": 18,
-              "tracer_data.nowsys": 19,
-              "tracer_data.nowuser": 20,
-              "tracer_data.systhreshold": 21,
-              "tracer_data.userthreshold": 22,
-              "tracer_name": 23,
-              "observed_timestamp": 0,
-              "uploaded_timestamp": 1
-            },
-            "renameByName": {}
-          }
-        }
-      ],
+      "title": "irqtracing",
+      "transformations": [],
       "type": "stat"
     },
     {
@@ -4972,6 +4933,542 @@
             }
           ],
           "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 2,
+            "w": 24,
+            "x": 0,
+            "y": 100
+          },
+          "id": 198,
+          "options": {
+            "code": {
+              "language": "go",
+              "showLineNumbers": false,
+              "showMiniMap": false
+            },
+            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    irqtracing\n  </h3>\n</div>",
+            "mode": "html"
+          },
+          "pluginVersion": "9.5.21",
+          "transparent": true,
+          "type": "text"
+        },
+        {
+          "gridPos": {
+            "h": 7,
+            "w": 4,
+            "x": 0,
+            "y": 102
+          },
+          "id": 199,
+          "options": {
+            "code": {
+              "language": "plaintext",
+              "showLineNumbers": false,
+              "showMiniMap": false
+            },
+            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show stored profiling windows. Click **profile_id** in the details table to open the host flame graph for that collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
+            "mode": "markdown"
+          },
+          "pluginVersion": "9.5.21",
+          "transparent": true,
+          "type": "text"
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 3,
+            "x": 4,
+            "y": 102
+          },
+          "id": 200,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "sum"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "auto",
+            "wideLayout": true
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "IRQ profiling windows",
+          "transformations": [],
+          "type": "stat",
+          "description": "Number of stored IRQ profiling windows in the selected time range."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "#39a7bb",
+                "mode": "fixed"
+              },
+              "custom": {
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 50,
+                "gradientMode": "opacity",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "log": 2,
+                  "type": "log"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 17,
+            "x": 7,
+            "y": 102
+          },
+          "id": 201,
+          "options": {
+            "legend": {
+              "calcs": [
+                "sum"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.0.3",
+          "targets": [
+            {
+              "alias": "Profiling windows",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "IRQ profiling window trend",
+          "transformations": [],
+          "type": "timeseries",
+          "description": "Stored profiling windows per time bucket, not individual interrupt events."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "left",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": true,
+                "inspect": false
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 220
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "targetBlank": true,
+                        "title": "View IRQ flame graph",
+                        "url": "/d/continuous-profiling/continuous-profiling?var-region=${__data.fields.region:percentencode}&var-hostname=${__data.fields.hostname:percentencode}&var-scope=NOT%20_exists_%3Acontainer_id&var-container_id=%24__all&var-type=${__data.fields.profile_type:percentencode}&var-task_id=${__value.raw:percentencode}&var-sample_filters=&from=${__data.fields.profile_from_ms:raw}&to=${__data.fields.profile_to_ms:raw}"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "hostname"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 180
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "started_timestamp"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 210
+                  },
+                  {
+                    "id": "unit",
+                    "value": "dateTimeAsIso"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "dropped_samples"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 160
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "noValue",
+                    "value": "0"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_type"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "uploaded_timestamp"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_from_ms"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_to_ms"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 109
+          },
+          "id": 202,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "countRows": true,
+              "fields": "",
+              "reducer": [
+                "count"
+              ],
+              "show": true
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": true,
+                "displayName": "started_timestamp"
+              }
+            ]
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "IRQ profiling details",
+          "transformations": [
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "uploaded_timestamp",
+                    "started_timestamp",
+                    "hostname",
+                    "region",
+                    "tracer_id",
+                    "profile_data.profile_type",
+                    "profile_data.metrics.dropped_samples.collection",
+                    "_source"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "convertFieldType",
+              "options": {
+                "conversions": [
+                  {
+                    "targetField": "uploaded_timestamp",
+                    "destinationType": "number"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "calculateField",
+              "options": {
+                "mode": "binary",
+                "binary": {
+                  "left": "uploaded_timestamp",
+                  "operator": "-",
+                  "right": "1000"
+                },
+                "alias": "profile_from_ms",
+                "replaceFields": false
+              }
+            },
+            {
+              "id": "calculateField",
+              "options": {
+                "mode": "binary",
+                "binary": {
+                  "left": "uploaded_timestamp",
+                  "operator": "+",
+                  "right": "1000"
+                },
+                "alias": "profile_to_ms",
+                "replaceFields": false
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {},
+                "indexByName": {
+                  "started_timestamp": 0,
+                  "hostname": 1,
+                  "tracer_id": 2,
+                  "profile_data.metrics.dropped_samples.collection": 3,
+                  "_source": 4,
+                  "region": 5,
+                  "profile_data.profile_type": 6,
+                  "uploaded_timestamp": 7,
+                  "profile_from_ms": 8,
+                  "profile_to_ms": 9
+                },
+                "renameByName": {
+                  "tracer_id": "profile_id",
+                  "profile_data.profile_type": "profile_type",
+                  "profile_data.metrics.dropped_samples.collection": "dropped_samples"
+                }
+              }
+            }
+          ],
+          "type": "table",
+          "description": "Open profile_id to view this host collection. The link fixes the task, profile type and upload-time range; dropped_samples reports collection losses."
         }
       ]
     },
