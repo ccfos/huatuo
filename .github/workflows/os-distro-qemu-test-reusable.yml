@@ -215,8 +215,8 @@ jobs:
           sudo apt-get install -y clang libbpf-dev libelf-dev capnproto
           go install github.com/vektra/mockery/v2@v2.53.6
           go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2
-      - name: Generate and verify
-        run: make portable-generated
+      - name: Generate and package portable sources
+        run: .github/workflows/scripts/vm-test/qemu-package-generated.sh _output/portable-generated.tar
       - uses: actions/upload-artifact@v4
         with:
           name: portable-generated

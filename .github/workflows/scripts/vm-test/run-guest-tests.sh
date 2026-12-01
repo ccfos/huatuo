@@ -441,10 +441,10 @@ run_guest_tests() {
 	local -a make_args=(test)
 	if [[ ${1:-} == --integration-e2e ]]; then
 		# Give E2E its own result even when integration stops at its first failure.
-		make_args=(-k -j1 integration e2e VERIFY_PORTABLE_GENERATED_TREE=0)
+		make_args=(-k -j1 integration e2e PORTABLE_WORKTREE_CHECK=0)
 	fi
 	if [[ -f _output/portable-generated.commit ]]; then
-		make_args+=(SKIP_PORTABLE_GENERATION=1)
+		make_args+=(PORTABLE_GENERATION=0)
 	fi
 	make "${make_args[@]}"
 

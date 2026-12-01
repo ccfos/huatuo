@@ -105,8 +105,8 @@ OPENAPI_GENERATED_FILES := $(OPENAPI_CODEGEN_FILES) $(OPENAPI_DERIVED_FILES)
 PORTABLE_GENERATED_FILES := $(OPENAPI_GENERATED_FILES) \
 	pkg/metric/mock_collector_test.go \
 	internal/toolstream/transport/event.capnp.go
-SKIP_PORTABLE_GENERATION ?= 0
-VERIFY_PORTABLE_GENERATED_TREE ?= 1
+PORTABLE_GENERATION ?= 1
+PORTABLE_WORKTREE_CHECK ?= 1
 
 define generate-openapi
 	output_root="$(1)"; \
@@ -212,10 +212,10 @@ clean:
 		$(FIND_EXCLUDE_PATHS) -delete
 
 gen-build: $(BPF_BUILD_STAMP)
-ifeq ($(SKIP_PORTABLE_GENERATION),1)
+ifeq ($(PORTABLE_GENERATION),0)
 	@test "$$(cat $(APP_CMD_OUTPUT)/portable-generated.commit)" = "$$(git rev-parse HEAD)" \
 		|| { echo 'portable generated sources do not match this revision' >&2; exit 1; }
-ifeq ($(VERIFY_PORTABLE_GENERATED_TREE),1)
+ifeq ($(PORTABLE_WORKTREE_CHECK),1)
 	@git diff HEAD --exit-code
 endif
 	@for file in $(PORTABLE_GENERATED_FILES); do \
@@ -227,13 +227,8 @@ else
 	@set -eu; $(generate-non-openapi)
 endif
 
-portable-generated: gen-build
-ifeq ($(VERIFY_PORTABLE_GENERATED_TREE),1)
-	@git diff HEAD --exit-code
-endif
-	@git rev-parse HEAD > $(APP_CMD_OUTPUT)/portable-generated.commit
-	@tar -cf $(APP_CMD_OUTPUT)/portable-generated.tar \
-		$(PORTABLE_GENERATED_FILES) $(APP_CMD_OUTPUT)/portable-generated.commit
+list-portable-generated-files:
+	@printf '%s\n' $(PORTABLE_GENERATED_FILES)
 
 TEST_BINARIES := \
 	_output/tests/profiling-probe \
@@ -264,4 +259,4 @@ integration: build test-build
 e2e: build test-build
 	@bash e2e/run.sh
 
-.PHONY: build install-tools gen-build portable-generated check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down
+.PHONY: build install-tools gen-build list-portable-generated-files check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down

@@ -55,7 +55,7 @@ Matrix:
 
 Requirements:
   A KVM/libvirt host with Docker and passwordless sudo. Matrix mode also needs
-  jq and the tools used by the CI job that runs make portable-generated.
+  jq and the code generation tools listed in the QEMU CI workflow.
 
 Environment:
   RUNNER_TEMP, TMPDIR           Parent of the matrix log directory (default: /tmp).
@@ -179,11 +179,8 @@ qemu_local_matrix() {
 		}
 	done < <(jq -r '[.include[].arch] | unique[]' <<< "$matrix")
 	log_dir="$QEMU_LOCAL_LOG_DIR/generated.log"
-	mkdir -p _output
-	(
-		flock -x 9 && make portable-generated VERIFY_PORTABLE_GENERATED_TREE=0 \
-			&& cp _output/portable-generated.tar "$QEMU_LOCAL_LOG_DIR/"
-	) 9> _output/portable-generated.lock > "$log_dir" 2>&1 || {
+	PORTABLE_WORKTREE_CHECK=0 .github/workflows/scripts/vm-test/qemu-package-generated.sh \
+		"$QEMU_LOCAL_LOG_DIR/portable-generated.tar" > "$log_dir" 2>&1 || {
 		tail -n 30 "$log_dir" >&2
 		return 1
 	}
