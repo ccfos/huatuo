@@ -686,39 +686,13 @@ func pythonMemoryEntryFromArgs(args []string) string {
 	return fallback
 }
 
-func memrayCancelPath(pid int) string {
-	return fmt.Sprintf(
-		"/tmp/.huatuo-memray-cancel-%d-%d",
-		pid,
-		time.Now().UnixNano(),
-	)
-}
-
-func checkMemrayCancellationPath(root *os.Root, targetPath string) error {
-	// The payload treats the real marker as a stop request, even during startup.
-	probePath := strings.TrimPrefix(targetPath, "/") + ".probe"
-	file, err := root.OpenFile(probePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	return errors.Join(file.Close(), root.Remove(probePath))
-}
-
-func signalMemrayCancellation(pid int, targetPath string) error {
-	root, err := os.OpenRoot(fmt.Sprintf("/proc/%d/root", pid))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	file, err := root.OpenFile(strings.TrimPrefix(targetPath, "/"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if os.IsExist(err) {
-		return nil
-	}
+func createMemraySessionFile(tmp *os.Root, name string) error {
+	file, err := tmp.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	if err := file.Close(); err != nil {
-		return err
+		return errors.Join(err, tmp.Remove(name))
 	}
 	return nil
 }
@@ -738,16 +712,32 @@ func (p *pythonMemoryProfiler) runMemraySession(
 		return err
 	}
 	pid := identity.pid
-	cancelTargetPath := memrayCancelPath(pid)
 	root, err := os.OpenRoot(fmt.Sprintf("/proc/%d/root", pid))
 	if err != nil {
-		return fmt.Errorf("open target root for Memray cancellation: %w", err)
+		return fmt.Errorf("open target PID %d root for Memray session: %w", pid, err)
 	}
-	err = checkMemrayCancellationPath(root, cancelTargetPath)
+	tmp, err := root.OpenRoot("tmp")
 	_ = root.Close()
 	if err != nil {
-		return fmt.Errorf("Memray needs writable /tmp in target PID %d to stop tracking: %w", pid, err)
+		return fmt.Errorf("open target PID %d /tmp for Memray session: %w", pid, err)
 	}
+	defer tmp.Close()
+	if err := identity.validate(); err != nil {
+		return err
+	}
+	sessionFile := fmt.Sprintf(".huatuo-memray-session-%d-%d", pid, time.Now().UnixNano())
+	if err := createMemraySessionFile(tmp, sessionFile); err != nil {
+		return fmt.Errorf("Memray needs writable /tmp in target PID %d to manage tracking: %w", pid, err)
+	}
+	// Remove through the original directory even if the target exits. A late
+	// payload cannot start after removal, and the target need not unlink it.
+	removeSessionFile := func() {
+		if err := tmp.Remove(sessionFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Warnf("remove Memray session file %q for PID %d: %v", sessionFile, pid, err)
+		}
+	}
+	defer removeSessionFile()
+
 	inTargetNetNS, err := targetHasDifferentNetNamespace(pid)
 	if err != nil {
 		return err
@@ -821,37 +811,8 @@ func (p *pythonMemoryProfiler) runMemraySession(
 		return fmt.Errorf("invalid duration: %s", p.config.Duration)
 	}
 
-	cancelRequested := false
-	sessionFinished := false
-	trackerMayBeActive := false
-	cancelTracker := func() {
-		if cancelRequested {
-			return
-		}
-		cancelRequested = true
-		if err := identity.validate(); err != nil {
-			log.Debugf("skip memray cancellation for stale PID %d: %v", pid, err)
-			return
-		}
-		if err := signalMemrayCancellation(pid, cancelTargetPath); err != nil {
-			log.Debugf("signal memray cancellation pid=%d: %v", pid, err)
-			return
-		}
-	}
-	defer func() {
-		if !sessionFinished && (ctx.Err() != nil || trackerMayBeActive) {
-			cancelTracker()
-			return
-		}
-		if identity.validate() == nil {
-			if root, err := os.OpenRoot(fmt.Sprintf("/proc/%d/root", pid)); err == nil {
-				_ = root.Remove(strings.TrimPrefix(cancelTargetPath, "/"))
-				_ = root.Close()
-			}
-		}
-	}()
 	payload := buildAttachPayload(
-		trackerCall, int(p.config.Duration/time.Second), []string{pythonPath}, cancelTargetPath, livePort,
+		trackerCall, int(p.config.Duration/time.Second), []string{pythonPath}, "/tmp/"+sessionFile, livePort,
 	)
 
 	// Spawn goroutine to accept control channel and deliver payload.
@@ -932,9 +893,6 @@ func (p *pythonMemoryProfiler) runMemraySession(
 	}()
 
 	// Kick off injector via memray _inject*.so using gdb attach (async).
-	// GDB can schedule the payload and then fail; its return is not proof that
-	// the target never started tracking. Request cancellation on any later error.
-	trackerMayBeActive = true
 	gdbOutput, scheduleSymbol, err := invokeInjector(ctx, identity, hostPythonDir, injectorPath, ctrlPort)
 	if err != nil {
 		return err
@@ -1100,7 +1058,6 @@ func (p *pythonMemoryProfiler) runMemraySession(
 			if err != nil {
 				return fmt.Errorf("incomplete Memray capture before trailer: %w", err)
 			}
-			sessionFinished = true
 			if ctx.Err() != nil && !profile.IsNormalStop(ctx) {
 				return ctx.Err()
 			}
@@ -1116,7 +1073,7 @@ func (p *pythonMemoryProfiler) runMemraySession(
 			}
 			return nil
 		case <-ctxDone:
-			cancelTracker()
+			removeSessionFile()
 			// Drain through the same completion path; the independent watchdog
 			// closes a stalled stream even if flushing is temporarily blocked.
 			ctxDone = nil
@@ -1129,7 +1086,7 @@ func buildAttachPayload(
 	trackerCall string,
 	duration int,
 	pythonPaths []string,
-	cancelPath string,
+	sessionPath string,
 	livePort int,
 ) string {
 	dur := "0"
@@ -1139,7 +1096,7 @@ func buildAttachPayload(
 	return fmt.Sprintf(
 		attachPayloadTemplate,
 		pythonPathsLiteral(pythonPaths),
-		pythonStringLiteral(cancelPath),
+		pythonStringLiteral(sessionPath),
 		livePort,
 		trackerCall,
 		dur,
@@ -1174,7 +1131,7 @@ import threading
 import time
 from contextlib import suppress
 PYTHON_PATHS = %s
-CANCEL_PATH = %s
+SESSION_PATH = %s
 LIVE_PORT = %d
 CONNECTION_TIMEOUT = 10
 def import_memray():
@@ -1220,7 +1177,7 @@ class RepeatingTimer(threading.Thread):
 class AttachSession:
     def __init__(self):
         self.lock = memray.__dict__.setdefault("_huatuo_attach_lock", threading.RLock())
-        self.cancel_path = CANCEL_PATH
+        self.session_path = SESSION_PATH
         self.tracker = None
         self.threads = []
 
@@ -1244,10 +1201,8 @@ class AttachSession:
                 atexit.unregister(self.deactivate)
 
     def cancel_if_requested(self):
-        if not os.path.exists(self.cancel_path):
+        if os.path.exists(self.session_path):
             return False
-        with suppress(OSError):
-            os.unlink(self.cancel_path)
         self.deactivate()
         return True
 
@@ -1259,9 +1214,7 @@ class AttachSession:
                     getattr(memray, "_huatuo_attach_owner", None) is not None):
                 raise BareExceptionMessage("Memray session already active for this process")
             # A previous profiler may have exited before its payload ran.
-            if self.cancel_path and os.path.exists(self.cancel_path):
-                with suppress(OSError):
-                    os.unlink(self.cancel_path)
+            if not os.path.exists(self.session_path):
                 raise BareExceptionMessage("Memray session canceled before activation")
             memray._huatuo_attach_owner = self
             startup_done = threading.Event()
@@ -1271,7 +1224,7 @@ class AttachSession:
             def cancel_pending_connection():
                 while not startup_done.wait(0.05):
                     if (not startup_aborted.is_set() and
-                            not os.path.exists(self.cancel_path) and
+                            os.path.exists(self.session_path) and
                             time.monotonic() < deadline):
                         continue
                     startup_aborted.set()
@@ -1289,9 +1242,7 @@ class AttachSession:
             finally:
                 startup_done.set()
                 startup_watcher.join()
-            if startup_aborted.is_set() or os.path.exists(self.cancel_path):
-                with suppress(OSError):
-                    os.unlink(self.cancel_path)
+            if startup_aborted.is_set() or not os.path.exists(self.session_path):
                 # Never install allocator hooks for the cleanup connection.
                 del tracker
                 raise BareExceptionMessage("Memray connection canceled or timed out before activation")
@@ -1305,10 +1256,9 @@ class AttachSession:
                     timer = threading.Timer(duration, self.deactivate)
                     timer.daemon = True
                     self.threads.append(timer)
-                if self.cancel_path:
-                    watcher = RepeatingTimer(0.2, self.cancel_if_requested)
-                    watcher.daemon = True
-                    self.threads.append(watcher)
+                watcher = RepeatingTimer(0.2, self.cancel_if_requested)
+                watcher.daemon = True
+                self.threads.append(watcher)
                 for thread in self.threads:
                     thread.start()
             except Exception:

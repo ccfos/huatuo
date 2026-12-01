@@ -149,12 +149,13 @@ memory_wait_for_ack startup-cancel-armed
 profiler_pid=$!
 memory_wait_for_ack startup-waiting
 startup_port=$(jq -er '.port' "${MEMORY_STARTUP_CONTROL}.waiting")
-cancel_path=$(jq -er '.cancel_path' "${MEMORY_STARTUP_CONTROL}.waiting")
-[[ "${cancel_path}" == /tmp/.huatuo-memray-cancel-"${MEMORY_TARGET_PID}"-* ]] \
-	|| fatal "unexpected cancellation path: ${cancel_path}"
+session_path=$(jq -er '.session_path' "${MEMORY_STARTUP_CONTROL}.waiting")
+[[ "${session_path}" =~ ^/tmp/\.huatuo-memray-session-"${MEMORY_TARGET_PID}"-[0-9]+$ ]] \
+	|| fatal "unexpected session path: ${session_path}"
 startup_listening() { [[ -n "$(ss -H -lnt "sport = :${startup_port}")" ]]; }
 wait_until 3 0.05 startup_listening || fatal "runtime did not start its data listener"
-touch "${cancel_path}"
+# Simulate the profiler removing its session file while it is paused.
+rm -- "${session_path}"
 startup_released() {
 	local threads
 	kill -0 "${MEMORY_TARGET_PID}" 2> /dev/null || fatal "target exited during startup cancellation"
@@ -172,7 +173,7 @@ assert_memory_log_contains "${startup_log}" 'collect Memray session' \
 	|| fatal "missing canceled-session diagnostic: $(cat "${startup_log}")"
 [[ ! -s "${startup_svg}" ]] || fatal "canceled startup published a profile: ${startup_svg}"
 profiler_pid=""
-rm -f -- "${cancel_path}"
+[[ ! -e "${session_path}" ]] || fatal "canceled startup left a session file"
 
 # A fresh attach must succeed on the same Python process, without restarting it.
 retry_log="${HUATUO_BAMAI_TEST_TMPDIR}/retry-profiler.log"
@@ -191,6 +192,9 @@ profiler_pid=""
 assert_log_has_no_failure "${retry_log}" profiler
 retry_deactivated() { [[ "$(grep -cx deactivated "${MEMORY_FIXTURE_LOG}" || true)" -eq 2 ]]; }
 wait_until 5 0.1 retry_deactivated || fatal "target did not acknowledge retry deactivation"
+if compgen -G "/tmp/.huatuo-memray-session-${MEMORY_TARGET_PID}-*" > /dev/null; then
+	fatal "Memray left a session file for PID ${MEMORY_TARGET_PID}"
+fi
 assert_memory_import_paths_restored \
 	|| fatal "Memray did not restore the target import path: $(cat "${MEMORY_FIXTURE_LOG}")"
 assert_memory_no_tracking_errors || fatal "target tracking failed: $(cat "${MEMORY_FIXTURE_ERR}")"

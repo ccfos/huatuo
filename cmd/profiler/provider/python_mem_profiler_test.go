@@ -98,12 +98,12 @@ p (int)memray_spawn_client($port) ? "FAILURE" : "SUCCESS"`
 
 func TestBuildAttachPayloadForDuration(t *testing.T) {
 	payload := buildAttachPayload(
-		"make_tracker()", 5, []string{"/tmp/memray"}, "/tmp/cancel", 12345,
+		"make_tracker()", 5, []string{"/tmp/memray"}, "/tmp/session", 12345,
 	)
 	for _, want := range []string{
 		`PYTHON_PATHS = ["/tmp/memray"]`,
 		"tracker = make_tracker()",
-		`CANCEL_PATH = "/tmp/cancel"`,
+		`SESSION_PATH = "/tmp/session"`,
 		"LIVE_PORT = 12345",
 		"session.activate(5)",
 		`if getattr(memray, "_huatuo_attach_owner", None) is not self:`,
@@ -162,8 +162,9 @@ class Tracker:
 	}
 	for _, reason := range []string{"normal", "cancel", "import failure", "constructor failure", "enter failure", "exit failure", "application entry"} {
 		t.Run(reason, func(t *testing.T) {
+			sessionPath := filepath.Join(work, "session")
 			payload := buildAttachPayload("memray.Tracker()", 0,
-				[]string{runtimePath, applicationPath, "", runtimePath}, filepath.Join(work, "cancel"), 0)
+				[]string{runtimePath, applicationPath, "", runtimePath}, sessionPath, 0)
 			harness := `
 import importlib.util
 import os
@@ -189,6 +190,8 @@ def check_paths():
         assert importlib.util.find_spec("huatuo_import_probe").origin == probe_before
 
 def run_payload(expected_error=None):
+    with open(` + pythonStringLiteral(sessionPath) + `, "w"):
+        pass
     namespace = {}
     try:
         exec(payload, namespace)
@@ -204,8 +207,7 @@ first = run_payload(expected_error)
 if expected_error is None:
     try:
         if reason == "cancel":
-            with open(first["CANCEL_PATH"], "w"):
-                pass
+            os.unlink(first["SESSION_PATH"])
             first["session"].cancel_if_requested()
         else:
             first["session"].deactivate()
@@ -239,8 +241,12 @@ func TestAttachPayloadSessionOwnership(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 is required to evaluate the attach payload")
 	}
-	payload := buildAttachPayload("memray.Tracker()", 0, nil, filepath.Join(t.TempDir(), "cancel"), 0)
-	// No Memray installation: verify marker-driven cleanup permits a retry,
+	work := t.TempDir()
+	sessionPath := filepath.Join(work, "session")
+	retryPath := filepath.Join(work, "retry")
+	payload := buildAttachPayload("memray.Tracker()", 0, nil, sessionPath, 0)
+	retryPayload := buildAttachPayload("memray.Tracker()", 0, nil, retryPath, 0)
+	// No Memray installation: verify session-file removal permits a retry,
 	// and an old callback cannot stop the new session.
 	harness := `
 import json
@@ -260,6 +266,8 @@ class Tracker:
 memray.Tracker = Tracker
 sys.modules["memray"] = memray
 payload = ` + pythonStringLiteral(payload) + `
+with open(` + pythonStringLiteral(sessionPath) + `, "w"):
+    pass
 first = {}
 exec(payload, first)
 old_callback = first["session"].deactivate
@@ -268,16 +276,23 @@ try:
     exec(payload, {})
 except Exception as error:
     duplicate_error = str(error)
-with open(first["CANCEL_PATH"], "w"):
-    pass
+os.unlink(first["SESSION_PATH"])
 first["session"].cancel_if_requested()
 if not deactivated.wait(2):
-    raise RuntimeError("cancellation marker did not deactivate the tracker")
+    raise RuntimeError("session-file removal did not deactivate the tracker")
 with first["session"].lock:
     if memray._last_tracker is not None or memray._huatuo_attach_owner is not None:
         raise RuntimeError("cancellation did not release session ownership")
 second = {}
-exec(payload, second)
+with open(` + pythonStringLiteral(retryPath) + `, "w"):
+    pass
+try:
+    exec(payload, {})
+except Exception as error:
+    assert "canceled before activation" in str(error), str(error)
+else:
+    raise AssertionError("late payload started after its session file was removed")
+exec(` + pythonStringLiteral(retryPayload) + `, second)
 old_callback()
 print(json.dumps({
     "entered": counts["entered"], "exited": counts["exited"],
@@ -313,7 +328,7 @@ func TestAttachPayloadCancelsPendingConnection(t *testing.T) {
 	}
 	for _, reason := range []string{"cancel", "timeout", "constructor failure"} {
 		t.Run(reason, func(t *testing.T) {
-			payload := buildAttachPayload("memray.Tracker()", 0, []string{t.TempDir()}, filepath.Join(t.TempDir(), "cancel"), 0)
+			payload := buildAttachPayload("memray.Tracker()", 0, []string{t.TempDir()}, filepath.Join(t.TempDir(), "session"), 0)
 			// Match SocketDestination's blocking constructor, not __enter__.
 			// The Python subprocess deadline also bounds a leaked activation lock.
 			harness := `
@@ -330,6 +345,8 @@ reason = ` + pythonStringLiteral(reason) + `
 env = {}
 baseline_path = list(sys.path)
 exec(payload.rsplit("\nsession.activate(", 1)[0], env)
+with open(env["SESSION_PATH"], "w"):
+    pass
 assert sys.path == baseline_path, "Memray import retained a temporary path"
 env["CONNECTION_TIMEOUT"] = 0.15 if reason == "timeout" else 10
 counts = {"entered": 0, "exited": 0}
@@ -382,8 +399,7 @@ if reason == "cancel":
         assert "already active" in str(error), str(error)
     else:
         raise AssertionError("duplicate session was accepted during startup")
-    with open(env["CANCEL_PATH"], "w"):
-        pass
+    os.unlink(env["SESSION_PATH"])
 
 activation.join(2)
 assert not activation.is_alive(), "canceled constructor remained blocked"
@@ -401,7 +417,8 @@ listening.clear()
 constructor_finished.clear()
 errors.clear()
 env["CONNECTION_TIMEOUT"] = 10
-env["session"].cancel_path = ""
+with open(env["SESSION_PATH"], "w"):
+    pass
 activation = threading.Thread(target=activate, daemon=True)
 activation.start()
 assert listening.wait(2), "next session did not bind after failed startup"
@@ -410,7 +427,9 @@ with socket.create_connection(("127.0.0.1", port), timeout=1):
 activation.join(2)
 assert not activation.is_alive() and not errors, errors
 assert constructor_finished.is_set()
+watcher = env["session"].threads[0]
 env["session"].deactivate()
+watcher.join(1)
 assert counts == {"entered": 1, "exited": 1}, counts
 assert set(threading.enumerate()) == baseline_threads, "completed session leaked a thread"
 assert sys.path == baseline_path, "retry changed the import path"
@@ -638,20 +657,20 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cancelPath string
+	var sessionPath string
 	for _, line := range strings.Split(string(payload), "\n") {
-		if value, ok := strings.CutPrefix(line, "CANCEL_PATH = "); ok {
-			if err := json.Unmarshal([]byte(value), &cancelPath); err != nil {
+		if value, ok := strings.CutPrefix(line, "SESSION_PATH = "); ok {
+			if err := json.Unmarshal([]byte(value), &sessionPath); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	if !strings.HasPrefix(cancelPath, fmt.Sprintf("/tmp/.huatuo-memray-cancel-%d-", identity.pid)) {
-		t.Fatalf("unexpected session cancellation path %q", cancelPath)
+	if !strings.HasPrefix(sessionPath, fmt.Sprintf("/tmp/.huatuo-memray-session-%d-", identity.pid)) {
+		t.Fatalf("unexpected Memray session path %q", sessionPath)
 	}
-	t.Cleanup(func() { _ = os.Remove(cancelPath) })
-	if _, err := os.Stat(cancelPath); err != nil {
-		t.Fatalf("uncertain injection did not request target cancellation: %v", err)
+	t.Cleanup(func() { _ = os.Remove(sessionPath) })
+	if _, err := os.Stat(sessionPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uncertain injection left its session file: stat error = %v", err)
 	}
 }
 
@@ -884,29 +903,110 @@ func TestMemrayStreamHeaderUsesNamespacePID(t *testing.T) {
 	}
 }
 
-func TestCheckMemrayCancellationPath(t *testing.T) {
+func TestCreateMemraySessionFile(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
 
-	targetPath := "/tmp/.huatuo-memray-cancel"
-	if err := checkMemrayCancellationPath(root, targetPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("probe without target /tmp: %v, want missing directory", err)
-	}
-	if err := root.Mkdir("tmp", 0o700); err != nil {
+	const sessionFile = ".huatuo-memray-session"
+	if err := createMemraySessionFile(root, sessionFile); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkMemrayCancellationPath(root, targetPath); err != nil {
-		t.Fatal(err)
+	if err := createMemraySessionFile(root, sessionFile); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("recreate session file: %v, want exclusive creation", err)
 	}
-	entries, err := os.ReadDir(filepath.Join(root.Name(), "tmp"))
+	info, err := root.Stat(sessionFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("probe left files in target /tmp: %v", entries)
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("session file mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestAttachPayloadNonRootSessionFile(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root is required to create a root-owned session for a non-root target")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required to evaluate the attach payload")
+	}
+	work, err := os.MkdirTemp("/tmp", "huatuo-memray-session-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(work)
+	if err := os.Chmod(work, os.ModeSticky|0o777); err != nil { // #nosec G302 -- reproduce a shared sticky /tmp.
+		t.Fatal(err)
+	}
+	tmp, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tmp.Close()
+	if err := createMemraySessionFile(tmp, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmp.Remove("failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := createMemraySessionFile(tmp, "retry"); err != nil {
+		t.Fatal(err)
+	}
+	defer tmp.Remove("retry")
+
+	failedPayload := buildAttachPayload("memray.Tracker()", 0, nil, filepath.Join(work, "failed"), 0)
+	retryPath := filepath.Join(work, "retry")
+	retryPayload := buildAttachPayload("memray.Tracker()", 0, nil, retryPath, 0)
+	harness := `
+import os
+import sys
+import types
+try:
+    os.setgid(65534)
+    os.setuid(65534)
+except PermissionError:
+    sys.exit(77)
+
+class Tracker:
+    def __enter__(self):
+        pass
+    def __exit__(self, *args):
+        pass
+memray = types.ModuleType("memray")
+memray.Tracker = Tracker
+sys.modules["memray"] = memray
+
+retry_path = ` + pythonStringLiteral(retryPath) + `
+assert os.path.exists(retry_path)
+try:
+    os.unlink(retry_path)
+except PermissionError:
+    pass
+else:
+    raise AssertionError("target could unlink the profiler's session file")
+try:
+    exec(` + pythonStringLiteral(failedPayload) + `, {})
+except Exception as error:
+    assert "canceled before activation" in str(error), str(error)
+else:
+    raise AssertionError("failed session activated after profiler cleanup")
+env = {}
+exec(` + pythonStringLiteral(retryPayload) + `, env)
+assert env["session"].tracker is not None and memray._last_tracker is env["session"].tracker
+env["session"].deactivate()
+assert memray._last_tracker is None and os.path.exists(retry_path)
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, "python3", "-c", harness).CombinedOutput(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 77 {
+			t.Skip("test process cannot drop privileges")
+		}
+		t.Fatalf("evaluate attach payload as a non-root target: %v\n%s", err, output)
 	}
 }
 

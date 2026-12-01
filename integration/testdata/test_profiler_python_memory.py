@@ -50,7 +50,7 @@ def arm_startup_cancel(memray, control_path):
             profiler_pid = int(control.read())
         payload = sys._getframe(1).f_globals
         # Freeze the reader before the real SocketDestination opens. Shell
-        # waits for LISTEN before writing the payload's cancellation marker.
+        # waits for LISTEN before removing the profiler's session file.
         os.kill(profiler_pid, signal.SIGSTOP)
         deadline = time.monotonic() + 2
         while True:
@@ -63,7 +63,7 @@ def arm_startup_cancel(memray, control_path):
             time.sleep(0.01)
         with open(control_path + ".waiting", "w") as waiting:
             json.dump({"port": payload["LIVE_PORT"],
-                       "cancel_path": payload["CANCEL_PATH"]}, waiting)
+                       "session_path": payload["SESSION_PATH"]}, waiting)
         print("startup-waiting", flush=True)
         return original_tracker(*args, **kwargs)
 

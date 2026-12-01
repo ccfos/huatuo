@@ -376,10 +376,11 @@ files are not the same files visible to the target, it stages the runtime under
 the target's `/tmp/memray`. This also covers chroot targets that share the
 profiler's mount namespace. The profiler must be able to create and write that
 directory, and the target must be able to read and load the staged runtime.
-The profiler also needs to write a stop marker in the target's `/tmp`, even
-when the bundle is already visible and does not need staging. A read-only
-container root therefore needs a writable `/tmp` mount, such as a tmpfs.
-The profiler checks this before injection.
+Even when the bundle needs no staging, the profiler creates a session file in
+the target's `/tmp` before injection and removes it to stop tracking. The target
+only checks whether the file exists; it does not need permission to remove it.
+A read-only container root therefore needs a writable `/tmp` mount, such as
+a tmpfs.
 
 Profiler must identify the target's Python major/minor version from a mapped
 `libpython` filename or a versioned executable name such as `python3.12`.
