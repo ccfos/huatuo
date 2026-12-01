@@ -356,6 +356,38 @@ stop_test_image_prefetch() {
 	exit "${status}"
 }
 
+prepare_kubelet_serving_certificate() {
+	local config=/var/lib/kubelet/config.yaml node csr
+	[[ ! -s /var/lib/kubelet/pki/kubelet-server-current.pem ]] || return 0
+
+	# kubeadm's default serving certificate is self-signed. Use the cluster CA
+	# so the test can verify kubelet with the CA projected into the agent Pod.
+	if grep -q '^serverTLSBootstrap:' "$config"; then
+		sed -i 's/^serverTLSBootstrap:.*/serverTLSBootstrap: true/' "$config"
+	else
+		printf 'serverTLSBootstrap: true\n' >> "$config"
+	fi
+	systemctl restart kubelet
+
+	node=$(hostname --short)
+	csr=$(timeout 60s bash -o pipefail -c '
+		until name=$(kubectl --request-timeout=5s get csr -o json | jq -er --arg user "system:node:$1" \
+			"first(.items[] | select(.spec.signerName == \"kubernetes.io/kubelet-serving\"
+				and .spec.username == \$user and (.status.conditions | length) == 0) | .metadata.name)"); do
+			sleep 1
+		done
+		printf "%s\n" "$name"
+	' _ "$node") || {
+		vm_log_error "kubelet did not request a serving certificate for $node"
+		return 1
+	}
+	kubectl --request-timeout=10s certificate approve "$csr"
+	timeout 60s bash -c 'until [[ -s /var/lib/kubelet/pki/kubelet-server-current.pem ]]; do sleep 1; done' || {
+		vm_log_error "kubelet did not install the serving certificate from CSR $csr"
+		return 1
+	}
+}
+
 run_guest_tests() {
 	configure_proxy
 	export PATH="/usr/local/go/bin:${HOME}/go/bin:${PATH}"
@@ -378,9 +410,14 @@ run_guest_tests() {
 	export JAVA_PROFILER_CONTAINERD_IMAGE=docker.io/library/eclipse-temurin:17-jdk
 	export NATIVE_PROFILER_DOCKER_IMAGE=busybox:1.36.1
 	export NATIVE_PROFILER_CONTAINERD_IMAGE=docker.io/library/busybox:1.36.1
-	# These pinned PR images must keep exercising the split-v1 memory CSS path.
 	local ID VERSION_ID
 	source /etc/os-release
+	# One PR matrix guest covers ServiceAccount sync against the existing cluster.
+	if [[ ${ID,,} == ubuntu && ${VERSION_ID} == 20.04 ]]; then
+		prepare_kubelet_serving_certificate
+		export HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy
+	fi
+	# These pinned PR images must keep exercising the split-v1 memory CSS path.
 	case "${ID,,}:${VERSION_ID}" in
 	ubuntu:20.04 | openeuler:22.03*)
 		export NATIVE_PROFILER_REQUIRE_SPLIT_CGROUP_V1=1

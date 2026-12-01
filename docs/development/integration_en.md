@@ -78,6 +78,8 @@ Common environment variables:
 
 Pass overrides with `sudo env NAME=value ...` so sudo environment filtering does not discard them.
 
+On a Kubernetes test node, run `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` to verify ServiceAccount sync. The test requires a kubeconfig that can create Pods and RBAC resources, local kubelet Webhook authentication and authorization, a verifiable kubelet serving certificate, and `busybox:1.36.1` in the local CRI image store. It uses the cluster CA from kubeconfig by default. Set `HUATUO_KUBELET_SYNC_TEST_CA` to use a different CA file.
+
 ## Results and Logs
 
 | Result | Meaning |
