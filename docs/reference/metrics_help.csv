@@ -130,11 +130,10 @@ huatuo_bamai_blk_iocost_container_delayed_average_wait_ms,fixed,gauge,container,
 huatuo_bamai_blk_iocost_container_delayed_io_count,fixed,gauge,container,events,observed READ/WRITE I/O departures from the IOCOST wait queue between successful collections.,相邻成功采集间离开等待队列的 I/O 次数。,,
 huatuo_bamai_blk_iocost_delayed_average_wait_ms,fixed,gauge,host,milliseconds,average IOCOST queue wait in milliseconds for requests counted by delayed_io_count.,同一成功采集区间内，结束等待的 I/O 的平均排队时间。,,
 huatuo_bamai_blk_iocost_delayed_io_count,fixed,gauge,host,events,observed READ/WRITE I/O departures from the IOCOST wait queue between successful collections.,相邻成功采集间离开等待队列的 I/O 次数。,,
-huatuo_bamai_blk_iostat_disk_iowait_percent,fixed,gauge,host,percent,"host CPU iowait accounting over the sampling interval, as a percentage of total CPU time (0-100).",采集区间内 CPU 等待 I/O 完成的时间占比,/proc/stat,https://www.kernel.org/doc/html/v6.6/filesystems/proc.html
-huatuo_bamai_blk_iostat_io_in_progress,fixed,gauge,host,Count,current block-device I/O requests in flight.,当前正在进行的 I/O 请求数，即队列深度,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_read_bytes_total,fixed,counter,host,Bytes,cumulative bytes read from the block device.,累积读取字节数，使用 `rate()` 计算读吞吐量,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_read_requests_total,fixed,counter,host,Count,cumulative completed block-device read requests.,累积读请求完成数，使用 `rate()` 计算读 IOPS,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_read_time_seconds_total,fixed,counter,host,seconds,cumulative time spent on completed block-device reads in seconds.,已完成读请求的累积耗时,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
+huatuo_bamai_blk_iostat_weighted_io_time_seconds_total,fixed,counter,host,seconds,cumulative weighted block-device I/O time in seconds.,累计加权 I/O 时间，使用 `rate()` 计算平均在途请求数,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_write_requests_total,fixed,counter,host,Count,cumulative completed block-device write requests.,累积写请求完成数，使用 `rate()` 计算写 IOPS,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_write_time_seconds_total,fixed,counter,host,seconds,cumulative time spent on completed block-device writes in seconds.,已完成写请求的累积耗时,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
 huatuo_bamai_blk_iostat_written_bytes_total,fixed,counter,host,Bytes,cumulative bytes written to the block device.,累积写入字节数，使用 `rate()` 计算写吞吐量,/proc/diskstats,https://www.kernel.org/doc/html/v6.6/admin-guide/iostats.html
@@ -198,14 +197,6 @@ huatuo_bamai_go_sched_gomaxprocs_threads,runtime,gauge,application,count,"The cu
 huatuo_bamai_go_threads,runtime,gauge,application,count,Number of OS threads created.,当前创建的操作系统线程数。,,
 huatuo_bamai_hungtask_container_total,fixed,counter,container,count,cumulative hung-task events attributed to this container by this process.,已归属容器的阻塞任务事件计数,,
 huatuo_bamai_hungtask_total,fixed,counter,host,Count,cumulative host hung-task events observed by this process.,系统 hungtask 事件计数,,
-huatuo_bamai_iotracing_average_queue_size,fixed,gauge,host,requests,average disk I/O queue size between consecutive metric reads.,相邻指标读取之间的磁盘 I/O 平均队列长度。,,
-huatuo_bamai_iotracing_io_util_percent,fixed,gauge,host,percent,percentage of time spent doing I/O between consecutive metric reads.,相邻指标读取之间设备忙于 I/O 的时间百分比。,,
-huatuo_bamai_iotracing_read_await_ms,fixed,gauge,host,milliseconds,average read completion time between consecutive metric reads in milliseconds.,相邻指标读取之间已完成读操作的平均完成耗时。,,
-huatuo_bamai_iotracing_read_bps,fixed,gauge,host,bytes/second,disk read throughput between consecutive metric reads in bytes per second.,相邻指标读取之间的磁盘读吞吐量。,,
-huatuo_bamai_iotracing_read_iops,fixed,gauge,host,operations/second,disk read operations per second between consecutive metric reads.,相邻指标读取之间每秒完成的读操作数。,,
-huatuo_bamai_iotracing_write_await_ms,fixed,gauge,host,milliseconds,average write completion time between consecutive metric reads in milliseconds.,相邻指标读取之间已完成写操作的平均完成耗时。,,
-huatuo_bamai_iotracing_write_bps,fixed,gauge,host,bytes/second,disk write throughput between consecutive metric reads in bytes per second.,相邻指标读取之间的磁盘写吞吐量。,,
-huatuo_bamai_iotracing_write_iops,fixed,gauge,host,operations/second,disk write operations per second between consecutive metric reads.,相邻指标读取之间每秒完成的写操作数。,,
 huatuo_bamai_loadavg_container_nr_running,fixed,gauge,container,Count,"current runnable tasks in the container, including tasks executing on a CPU.",当前可运行任务数（含正在运行和等待 CPU 的任务）,,
 huatuo_bamai_loadavg_container_nr_uninterruptible,fixed,gauge,container,Count,current container tasks in uninterruptible sleep.,容器中不可中断任务的数量,,
 huatuo_bamai_loadavg_load1,fixed,gauge,host,Tasks,host exponentially averaged runnable and uninterruptible tasks; 1-minute time constant.,可运行与不可中断睡眠任务数的指数平均，时间常数为 1 分钟。,/proc/loadavg,https://www.kernel.org/doc/html/v6.6/filesystems/proc.html; https://github.com/torvalds/linux/blob/v6.6/fs/proc/loadavg.c

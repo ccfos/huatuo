@@ -14,8 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Control diskstats at actual read boundaries and assert public capture,
-# metrics and event behavior without inferring internal sampling times.
+# Control diskstats at read boundaries and verify automatic captures and events.
 
 set -euo pipefail
 
@@ -43,6 +42,7 @@ window_closed_count=0
 window_has_supplied=false
 window_published_ns=0
 window_deadline_ms=0
+window_iostat_reads=0
 
 cleanup_windows() {
 	local status=$? executable pid
@@ -86,8 +86,7 @@ HUATUO_BAMAI_BIN="${WINDOW_ROOT}/bin/huatuo-bamai"
 
 write_config_bamai_iotracing_windows() {
 	write_config_bamai_iotracing_autotracing \
-		| sed -e 's/BlackList = \[/BlackList = ["blk_iostat", /' \
-			-e 's/RunTracingToolTimeout = 1$/RunTracingToolTimeout = 25/'
+		| sed 's/RunTracingToolTimeout = 1$/RunTracingToolTimeout = 25/'
 }
 
 window_clock() {
@@ -227,20 +226,32 @@ window_capture_complete() {
 	if ((ordinal == 2)); then [[ -n ${window_second_capture} ]]; else [[ -n ${window_first_capture} ]]; fi
 }
 
-assert_window_metrics() {
-	local step=$1 expected=$2 file="${HUATUO_BAMAI_TEST_TMPDIR}/capture-metrics-${1}.txt"
+assert_window_iostat_counter() {
+	local file=$1
 	assert_window_first_capture_active
-	huatuo_bamai_metrics > "${file}" || fatal "capture-time metrics request failed: step=${step}"
+	huatuo_bamai_metrics > "${file}" || fatal "capture-time metrics request failed; inspect ${file}"
 	assert_window_first_capture_active
-	awk -v expected="${expected}" -v step="${step}" '
-	/^huatuo_bamai_iotracing_read_await_ms\{/ && /disk="vdb"/ {
-		count++
-		if ($NF !~ /^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) invalid=1
-		if (step == 4) { if ($NF < 0 || $NF > 2000) invalid=1 }
-		else if ($NF != expected) invalid=1
-	}
-	END { exit count != 1 || invalid }
-	' "${file}" || fatal "vdb capture-time read await mismatch: step=${step}, expected=${expected}; inspect ${file}"
+	if grep -Eq '^huatuo_bamai_iotracing_|^huatuo_bamai_scrape_collector_success\{.*collector="iotracing"' "${file}"; then
+		fatal "iotracing registered a metrics collector; inspect ${file}"
+	fi
+	window_iostat_reads=$(awk '
+		/^huatuo_bamai_blk_iostat_read_requests_total\{/ && /[{,]disk="vdb"/ {
+			count++
+			if ($2 !~ /^[0-9]+$/ || $2 == 0) invalid = 1
+			value = $2
+		}
+		END {
+			if (count != 1 || invalid) exit 1
+			print value
+		}
+	' "${file}") || fatal "missing or invalid vdb read counter during capture; inspect ${file}"
+}
+
+window_iostat_counter_increased() {
+	local initial_reads=$1
+	assert_window_iostat_counter "${HUATUO_BAMAI_TEST_TMPDIR}/capture-metrics-after.txt"
+	((window_iostat_reads >= initial_reads)) || fatal "vdb read counter fell from ${initial_reads} to ${window_iostat_reads}"
+	((window_iostat_reads > initial_reads))
 }
 
 assert_window_events() {
@@ -274,15 +285,16 @@ if grep -qw xfs /proc/filesystems; then
 	((window_xfs_status == 0)) || fatal "XFS CLI startup failed; inspect xfs-qualification/xfs-cli.err"
 fi
 
-window_input startup fifo 0 0 0 true
+# The daemon readiness check scrapes diskstats before the FIFO controls diagnostic reads.
+window_input startup regular 0 0 0
 python3 "${ROOT_DIR}/integration/testdata/test_iotracing_windows.py" \
 	--root "${WINDOW_ROOT}" --workspace "${HUATUO_BAMAI_TEST_TMPDIR}" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/iotracing-windows.log" 2>&1 &
 window_supplier_pid=$!
 printf 'supplier_pid=%s fixture=%s\n' "${window_supplier_pid}" "${WINDOW_ROOT}" \
 	>> "${HUATUO_BAMAI_TEST_TMPDIR}/iotracing-windows.resources"
-wait_until 5 0.1 test -f "${WINDOW_ROOT}/supplier.ready" \
-	|| fatal "diskstats supplier did not create its FIFO; inspect iotracing-windows.log"
+wait_until 5 0.1 test -f "${WINDOW_ROOT}/proc/diskstats" \
+	|| fatal "diskstats supplier did not publish a startup snapshot; inspect iotracing-windows.log"
 
 io_test_start_bamai write_config_bamai_iotracing_windows \
 	--region dev --procfs-prefix "${WINDOW_ROOT}" --disable-kubelet \
@@ -303,34 +315,21 @@ done
 window_wait_until window_first_capture_ready
 log_info "PASS: consecutive high input started the first real capture"
 
-window_input capture_metrics_0 regular 0 0 0
-window_wait_delivery published 1 assert_window_first_capture_active
-assert_window_metrics 0 0
-# Keep the anomaly across two complete five-second diagnostic periods while
-# the first capture remains active. Manual scrapes alone cannot prove this.
+# Keep the anomaly across two complete diagnostic periods during the first capture.
 window_input sustained_anomaly regular 0 0 2000
 window_wait_delivery published 1 assert_window_first_capture_active
 window_clock
 window_high_started_ms=${window_now_ms}
-window_wait_time $((window_high_started_ms + 1100))
-assert_window_metrics 1 2000
-window_wait_time $((window_high_started_ms + 8000))
-assert_window_metrics 2 2000
+assert_window_iostat_counter "${HUATUO_BAMAI_TEST_TMPDIR}/capture-metrics-before.txt"
+window_wait_until window_iostat_counter_increased "${window_iostat_reads}"
+log_info "blk_iostat read counter advanced during the same iotracing capture"
 window_wait_time $((window_high_started_ms + 17000))
-assert_window_metrics 3 2000
 window_clock
 assert_window_anomaly_duration
 printf 'sustained_anomaly_ms=%s first_capture=%s\n' "$((window_now_ms - window_high_started_ms))" "${window_first_capture}" \
 	>> "${HUATUO_BAMAI_TEST_TMPDIR}/iotracing-windows.resources"
 window_input capture_normal regular 0 0 0
 window_wait_delivery published 1 assert_window_first_capture_active
-window_clock
-window_wait_time $((window_now_ms + 1100))
-# The first normal scrape drains the final partial anomaly interval.
-assert_window_metrics 4 0
-window_clock
-window_wait_time $((window_now_ms + 1100))
-assert_window_metrics 5 0
 window_wait_until window_capture_complete 1
 
 window_input post_capture regular 0 0 0

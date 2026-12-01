@@ -31,7 +31,7 @@ You do not need to uncomment a field to use its built-in default. Restart after 
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "blk_iostat", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | Field | Description |
@@ -49,7 +49,6 @@ The configuration file explicitly disables these modules:
 | `net_conntrack` | Connection tracking statistics |
 | `metax_gpu` | Metax GPU metrics |
 | `ascend_npu` | Ascend NPU metrics |
-| `blk_iostat` | Disk I/O metrics |
 | `tcp_retransmit` | TCP retransmission tracing |
 | `mthreads_gpu` | Moore Threads GPU metrics |
 | `mthreads_xid` | Moore Threads GPU XID events |

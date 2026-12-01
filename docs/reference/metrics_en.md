@@ -482,27 +482,9 @@ A container prefix identifies the collection context; TCP `orphan`, `alloc` and 
 
 ### Configuration
 
-`iotracing`, `blk_iotrace`, `blk_throtl`, `blk_iocost`, and `blk_device_health` are enabled
+`blk_iostat`, `iotracing`, `blk_iotrace`, `blk_throtl`, `blk_iocost`, and `blk_device_health` are enabled
 by default. Add a feature name to the global `BlackList` and restart Huatuo
-to disable it. Disabling `iotracing` stops both its disk metrics and automatic
-diagnosis. Disabling `blk_device_health` stops health events, evidence collection,
-and its metrics independently of `iotracing`.
-
-### Disk performance
-
-The following metrics describe disk performance. They use the
-`huatuo_bamai_iotracing_` prefix and are interval Gauges with a `disk` label:
-
-|Metric suffix|Description|
-|---|---|
-|`read_bps`, `write_bps`|Read/write throughput in bytes per second|
-|`read_iops`, `write_iops`|Read/write operations per second|
-|`read_await_ms`, `write_await_ms`|Mean read/write completion time in milliseconds|
-|`io_util_percent`|Percentage of time the disk is busy|
-|`average_queue_size`|Average IO queue length|
-
-Metrics cover whole disks and supported logical devices, excluding partitions
-and pseudo devices such as loop, ram, zram, and fd.
+to disable it. `blk_iostat` provides disk metrics. `iotracing` runs automatic diagnostics independently. Disabling `blk_device_health` stops health events, evidence collection, and related metrics.
 
 ### Latency and IO size distributions
 
@@ -735,15 +717,17 @@ counts, and pending-defect counts with up to eight sample LBAs.
 
 ### Disk Statistics
 
-`blk_iostat` reads `/proc/diskstats` and `/proc/stat` for per-device request counts, throughput, cumulative durations, and host CPU iowait.
+`blk_iostat` reads `/proc/diskstats` and publishes cumulative request counts, byte counts, and I/O durations for each host block device. When aggregating by host, select non-overlapping devices for the workload you want to observe. Avoid summing whole disks with their partitions or logical volumes with their underlying devices.
 
 The former `diskio_` metric prefix changes to `blk_iostat_`, and the disk-name
 label changes from `device` to `disk`. Update custom queries and legends;
 metric types and cumulative accounting are unchanged.
 
-The repository configuration disables `blk_iostat` through `BlackList` by default. Remove it and restart `huatuo-bamai` to enable it.
+Use `rate()` to calculate IOPS, throughput, and average queue length. For mean read or write latency in milliseconds, divide the corresponding duration rate by the completed request rate and multiply by 1000. Leave intervals with no completed requests empty.
 
-Request counts, bytes, and I/O durations are cumulative Counters. Use `rate()` to calculate IOPS, throughput, and duration growth rates. Mean request duration is the duration growth rate divided by request rate; exclude intervals with zero requests. `io_in_progress` and `disk_iowait_percent` are Gauges.
+When upgrading, remove any `diskio` and `blk_iostat` entries from both `BlackList` and the `--disable-tracing` startup option. Restart and confirm that `/metrics` includes `huatuo_bamai_blk_iostat_read_requests_total`.
+
+Migrate queries for the old `iotracing_*` disk metrics to the corresponding counters below. The former `blk_iostat_io_in_progress` reported the instantaneous number of in-flight requests. Reassess alert thresholds when switching to average queue length. Retire alerts based on disk utilization or CPU iowait from these collectors.
 
 | Metric | Description | Unit | Scope | Additional Labels |
 | --- | --- | --- | --- | --- |
@@ -753,8 +737,7 @@ Request counts, bytes, and I/O durations are cumulative Counters. Use `rate()` t
 | `blk_iostat_written_bytes_total` | cumulative bytes written to the block device. | Bytes | Host | disk |
 | `blk_iostat_read_time_seconds_total` | cumulative time spent on completed block-device reads in seconds. | seconds | Host | disk |
 | `blk_iostat_write_time_seconds_total` | cumulative time spent on completed block-device writes in seconds. | seconds | Host | disk |
-| `blk_iostat_io_in_progress` | current block-device I/O requests in flight. | Count | Host | disk |
-| `blk_iostat_disk_iowait_percent` | host CPU iowait accounting over the sampling interval, as a percentage of total CPU time (0-100). | percent | Host | — |
+| `blk_iostat_weighted_io_time_seconds_total` | Cumulative weighted I/O time. Use `rate()` for the mean number of requests in flight. | seconds | Host | disk |
 
 ### XFS
 

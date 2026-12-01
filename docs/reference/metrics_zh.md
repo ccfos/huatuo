@@ -479,25 +479,9 @@ netlink 还提供细分错误指标和 `receive_nohandler`，细分错误可能�
 
 ### 配置
 
-`iotracing`、`blk_iotrace`、`blk_throtl`、`blk_iocost` 和 `blk_device_health` 默认启用。
+`blk_iostat`、`iotracing`、`blk_iotrace`、`blk_throtl`、`blk_iocost` 和 `blk_device_health` 默认启用。
 向全局 `BlackList` 添加对应名称并重启 Huatuo 可关闭该功能。
-关闭 `iotracing` 会同时停止磁盘指标和自动诊断；关闭 `blk_device_health` 会停止
-健康事件、取证及其指标，不影响 `iotracing`。
-
-### 磁盘性能
-
-通过以下指标观测磁盘性能。指标使用 `huatuo_bamai_iotracing_` 前缀，
-均为区间 Gauge，带 `disk` 标签。
-
-|指标后缀|含义|
-|---|---|
-|`read_bps`、`write_bps`|读写吞吐量，单位字节/秒|
-|`read_iops`、`write_iops`|每秒读写操作数|
-|`read_await_ms`、`write_await_ms`|读写平均完成时间，单位毫秒|
-|`io_util_percent`|磁盘忙碌时间占比|
-|`average_queue_size`|平均 IO 队列长度|
-
-指标覆盖整盘和支持的逻辑设备，不包含分区及 loop、ram、zram、fd 等伪设备。
+`blk_iostat` 提供磁盘指标。自动诊断由 `iotracing` 独立运行。关闭 `blk_device_health` 会停止健康事件、取证及相关指标。
 
 ### 延时与 IO 大小分布
 
@@ -703,14 +687,16 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 ### 磁盘统计
 
-`blk_iostat` 读取 `/proc/diskstats` 和 `/proc/stat`，提供设备级请求数、吞吐量、累计耗时和宿主机 CPU iowait。
+`blk_iostat` 读取 `/proc/diskstats`，按宿主机块设备上报累计请求数、字节数和 I/O 耗时。按宿主机汇总时，应按观测目标选择互不重叠的设备，避免同时累加整盘与其分区、逻辑卷与其底层盘。
 
 原 `diskio_` 指标前缀改为 `blk_iostat_`，磁盘名标签由 `device` 改为 `disk`，
 自定义查询和图例需同步更新；指标类型和累计统计口径不变。
 
-仓库配置默认通过 `BlackList` 禁用 `blk_iostat`。从黑名单移除并重启 `huatuo-bamai` 服务后启用。
+用 `rate()` 计算 IOPS、吞吐量和平均队列长度。读写平均延时分别用累计耗时的增长速率除以完成请求速率，再乘 1000 转为毫秒。没有完成请求的区间留空。
 
-请求数、字节数和 I/O 耗时为累计 Counter，可用 `rate()` 计算 IOPS、吞吐量和耗时增长速率。平均请求耗时为耗时增长速率除以请求速率，计算时需排除请求速率为零的区间。`io_in_progress` 和 `disk_iowait_percent` 为 Gauge。
+升级时，检查配置文件的 `BlackList` 和启动参数 `--disable-tracing`，从两处移除 `diskio` 和 `blk_iostat` 禁用项。重启后确认 `/metrics` 中出现 `huatuo_bamai_blk_iostat_read_requests_total`。
+
+将旧 `iotracing_*` 磁盘指标查询切换到下表对应的 Counter。原 `blk_iostat_io_in_progress` 表示瞬时在途请求数，迁移到平均队列长度时需重新评估告警阈值。磁盘利用率和 CPU iowait 的旧告警应移除。
 
 | 指标 | 说明 | 单位 | 范围 | 附加标签 |
 | --- | --- | --- | --- | --- |
@@ -720,8 +706,7 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 | `blk_iostat_written_bytes_total` | 累积写入字节数，使用 `rate()` 计算写吞吐量 | Bytes | 宿主机 | disk |
 | `blk_iostat_read_time_seconds_total` | 已完成读请求的累积耗时 | seconds | 宿主机 | disk |
 | `blk_iostat_write_time_seconds_total` | 已完成写请求的累积耗时 | seconds | 宿主机 | disk |
-| `blk_iostat_io_in_progress` | 当前正在进行的 I/O 请求数，即队列深度 | Count | 宿主机 | disk |
-| `blk_iostat_disk_iowait_percent` | 采集区间内 CPU 等待 I/O 完成的时间占比 | percent | 宿主机 | — |
+| `blk_iostat_weighted_io_time_seconds_total` | 累计加权 I/O 时间，使用 `rate()` 计算平均在途请求数 | seconds | 宿主机 | disk |
 
 ### XFS
 
