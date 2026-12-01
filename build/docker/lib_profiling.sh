@@ -176,11 +176,13 @@ node_container_wait_discovered() {
 		if status=$(curl --noproxy 127.0.0.1,localhost -sS --connect-timeout 2 --max-time 5 \
 			-H "Authorization: Bearer ${token}" "${node_base}/v1/containers/${container_id}" \
 			-o "${output_dir}/container.response.json" -w '%{http_code}' 2> "${output_dir}/container.log") \
-			&& [[ $status =~ ^[123][0-9]{2}$ ]]; then
+			&& [[ $status == 200 ]] \
+			&& jq -e --arg id "$container_id" '.data.id == $id' "${output_dir}/container.response.json" > /dev/null; then
 			return 0
 		fi
 		if ((SECONDS >= deadline)); then
-			printf 'Agent did not discover container %s.\n' "$container_id" >&2
+			printf 'Agent did not discover container %s (HTTP %s); inspect %s/container.response.json and container.log.\n' \
+				"$container_id" "$status" "$output_dir" >&2
 			return 1
 		fi
 		sleep 2 || return 1

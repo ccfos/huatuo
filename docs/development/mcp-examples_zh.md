@@ -11,17 +11,17 @@ weight: 6
 
 ## 运行示例
 
-需要 Bash、curl、jq。先按[全组件联调](/docs/development/debugging_zh.md#全组件联调)准备 Linux 开发环境。以下命令均在仓库根目录执行。
+需要 Bash、curl、jq、tee、kubectl、ip 和 crictl，以及本机可用的 Kubernetes 节点。先按[全组件联调](/docs/development/debugging_zh.md#全组件联调)准备 Linux 开发环境。以下命令均在仓库根目录执行。
 
 运行 `make compose-dev-up` 启动开发栈。首次启动后，等待 Prometheus 完成一次采集（间隔 15 秒），再另开终端执行：
 
 ```bash
-bash build/docker/run_test_mcp.sh
+bash build/docker/run_test_mcp_cpuidle.sh
 ```
 
-脚本默认查询最近 10 分钟，使用开发环境的地址 `http://127.0.0.1:12740/v1/mcp`、Token `huatuo-dev-api-token`、region `pre-test` 和节点 `huatuo-dev-node`。
+脚本启动临时 Elasticsearch 和 Rally 负载。Elasticsearch 容器保持低 CPU 占用 30 秒后，Rally 开始施压。脚本用本次负载的时间窗、节点和 Elasticsearch 容器 ID 查询 `cpuidle`，并检查返回记录的火焰图链接。
 
-脚本依次执行初始化、获取工具列表和七个工具的查询，覆盖指标的四种模式。每次调用打印请求 JSON、HTTP 状态和完整响应，原始文件保存在输出中的 `/tmp/huatuo-mcp.*` 目录。所有查询只读取已有数据。
+脚本还运行其余 MCP 工具的查询，覆盖指标的四种模式。运行时实时打印日志，并在同一个 `/tmp/huatuo-mcp.*` 目录保存 `mcp.log`、请求和响应 JSON。`workload.json` 指向负载日志，`query_traces.response.json` 保存最近一次查询的响应。如果该次请求未收到响应体，文件为空。若负载失败或未查到有效的 `cpuidle` 记录，脚本退出非零，保留已产生的文件。
 
 开发配置已声明 MCP 的 Prometheus 和 Elasticsearch 来源。修改存储配置后，重启 apiserver：
 
@@ -31,14 +31,15 @@ docker compose --project-directory build/docker \
   -f build/docker/docker-compose.dev.yml restart huatuo-apiserver
 ```
 
-可指定已有数据的时间范围：
+可单独运行负载。若要在负载期间主动采集 JVM profile，先运行 `make install-tools`。
 
 ```bash
-MCP_START=2026-11-27T09:00:00Z MCP_END=2026-11-27T09:10:00Z \
-  bash build/docker/run_test_mcp.sh
+bash build/docker/run_test_elasticsearch_profiling.sh --load-only --with-idle-time 30
+bash build/docker/run_test_elasticsearch_profiling.sh --profiling-mode oncpu
 ```
 
-时间使用 UTC 整秒格式，窗口为 `[start,end)`。`MCP_API_URL`、`MCP_API_TOKEN`、`MCP_REGION`、`MCP_HOSTNAME` 可覆盖连接和节点的默认值。通过 `MCP_METRIC_NAME` 选择节点上只有一条时序的指标，默认 `huatuo_bamai_cpu_util_total`。
+`--profiling-mode` 可以重复指定，支持 `oncpu`、`object-alloc` 和 `object-usage`。
+`MCP_API_URL` 和 `MCP_API_TOKEN` 可覆盖 MCP 连接设置。通过 `MCP_METRIC_NAME` 选择节点上只有一条时序的指标，默认 `huatuo_bamai_cpu_util_total`。
 
 ## HTTP 调用
 
