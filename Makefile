@@ -174,7 +174,7 @@ build: gen-build $(GO_SRCS)
 	@cp *.conf $(APP_CMD_OUTPUT)/conf/
 
 install-tools:
-	@build/install-tools.sh
+	@build/tools-deps/install-tools.sh
 
 $(APP_CMD_BIN_TARGETS): gen-build $(GO_SRCS)
 $(APP_CMD_OUTPUT)/bin/%:

@@ -17,7 +17,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOLS_DIR="$ROOT_DIR/_output/tools"
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -89,6 +89,8 @@ chmod 0755 "$WORK_DIR/tools/py-spy"
 		echo "async-profiler archive has no lib/libasyncProfiler.so" >&2
 		exit 1
 	}
+
+bash "$ROOT_DIR/build/tools-deps/install-prom2json.sh" "$WORK_DIR/tools/prom2json"
 
 rm -rf "$TOOLS_DIR"
 mv "$WORK_DIR/tools" "$TOOLS_DIR"
