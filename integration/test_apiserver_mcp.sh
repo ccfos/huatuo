@@ -253,6 +253,20 @@ jq -nc '
  uploaded_timestamp:"2025-01-02T00:00:00Z",
  tracer_data:{counter:7,future_field:{value:true},sources:["device-a"],completeness:{status:"observed"}}
  } + { (if .run_type=="event" then "observed_timestamp" else "started_timestamp" end):.time})
+ | if .tracer_id=="trace-cpusys" then .tracer_data.flamedata=[{level:0,label:"legacy",value:1,self:1}] else . end
+' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
+# Identical trigger names exercise all links without any associated Profile windows.
+jq -nc '
+ [
+   {id:"trace-cpuidle-perf",tool:"perf",start:"2025-01-01T00:31:00Z",frames:[{level:0,label:"perf",value:1,self:1}]},
+   {id:"trace-cpuidle-profiler",tool:"profiler",start:"2025-01-01T00:31:01.123456789Z",frames:null},
+   {id:"trace-cpuidle-empty-perf",tool:"perf",start:"2025-01-01T00:31:02Z",frames:null},
+   {id:"trace-cpuidle-invalid-time",tool:"profiler",start:"2025-01-01T00:32:00Z",frames:[{level:0,label:"discard",value:1,self:1}]}
+ ][] | {index:{_id:.id}}, {
+   region:"test",hostname:"node-a",container_id:"container-cpu",tracer_id:.id,tracer_type:"autotracing",tracer_name:"cpuidle",
+   started_timestamp:.start,uploaded_timestamp:"2025-01-01T00:31:05.222123456Z",
+   tracer_data:{profile_tool:.tool,flamedata:.frames,counter:7,future_field:{value:true}}
+ }
 ' >> "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
 sed -i 's/"counter":7/"counter":9007199254740993/g' "${HUATUO_BAMAI_TEST_TMPDIR}/observations.ndjson"
 storage_curl --fail -X POST "${STORAGE_ADDR}/${MCP_INDEX}/_bulk?refresh=true" \
@@ -268,6 +282,10 @@ assert_mcp_http 200 "${MCP_READER_TOKEN}" '{"jsonrpc":"2.0","id":1,"method":"too
 jq -e '([.result.tools[].name]|sort) == ["compare_profiles","query_events","query_metrics","query_profiles","query_traces","search_objects","search_observations"]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP advertised unsupported tools or omitted supported tools"
 jq -e '.result.tools | map(select(.name=="query_events" or .name=="query_traces")) | length==2 and all(.[]; .outputSchema.properties.documents.items.properties | has("ref") and has("timestamp") and (has("sources") | not) and (has("completeness") | not))' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing output schema retained redundant record metadata"
 jq -e '.result.tools | map(select(.name=="query_events" or .name=="query_traces")) | length==2 and all(.[]; .outputSchema.properties.documents.items.properties.tracer_data == {not:{type:"null"}})' "${MCP_RESPONSE}" > /dev/null || fatal "MCP tracing schema must accept arbitrary non-null JSON"
+jq -e '
+ .result.tools[] | select(.name=="query_traces") | .outputSchema.properties.documents.items |
+ .properties.view_url.type=="string" and ((.required // []) | index("view_url")==null)
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP query_traces must advertise an optional view_url"
 jq -e '
  [.result.tools[] | select(.name|IN("query_metrics","query_events","query_traces","query_profiles","compare_profiles")) |
  [.inputSchema | .. | objects | select(.properties? | has("name") and has("operator") and has("values"))]] |
@@ -358,11 +376,68 @@ for mcp_json_id in trace-cpusys trace-memburst event-oom event-future; do
  .result.structuredContent | (.documents|length)==1 and .documents[0].tracer_id==$id and
  (.documents[0].tracer_data | .future_field=={value:true} and
  .sources==["device-a"] and .completeness=={status:"observed"}) and
+ (if $id=="trace-cpusys" then
+    (.documents[0] | .view_url==null and .tracer_data.flamedata[0].label=="legacy")
+  else true end) and
  .meta.status=="ok" and ((.next_cursor!=null)==($id!="event-future"))
  ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP changed a stored payload or its continuation"
 	assert_mcp_payload_integer counter 9007199254740993
 	mcp_json_request=$(jq -c --argjson request "${mcp_json_request}" '.result.structuredContent.next_cursor as $cursor | $request | .page.cursor=($cursor // "")' "${MCP_RESPONSE}")
 done
+
+mcp_cpu_request=$(jq -nc --argjson object "${mcp_object}" '
+ {object:$object,tracer_names:["cpuidle"],window:{start:"2025-01-01T00:31:00Z",end:"2025-01-01T00:32:00Z"},page:{limit:1}}
+')
+for mcp_cpu_id in trace-cpuidle-perf trace-cpuidle-profiler trace-cpuidle-empty-perf; do
+	assert_mcp_tool query_traces "${mcp_cpu_request}" "${MCP_RESPONSE}" || fatal "MCP CPU trace query failed"
+	jq -e --arg id "${mcp_cpu_id}" '
+ .result.structuredContent |
+ (.documents | length)==1 and .meta.status=="ok" and ((.next_cursor!=null)==($id!="trace-cpuidle-empty-perf")) and
+ (.documents[0] |
+    .tracer_id==$id and .tracer_name=="cpuidle" and .tracer_type=="autotracing" and
+    (.tracer_data | (has("flamedata")|not) and .future_field=={value:true} and
+      .profile_tool==(if $id=="trace-cpuidle-profiler" then "profiler" else "perf" end)))
+ ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP CPU trace metadata or pagination is incorrect for ${mcp_cpu_id}"
+	mcp_cpu_view=$(python3 -c '
+import json, sys
+from urllib.parse import parse_qs, urlsplit
+
+with open(sys.argv[1]) as response:
+    document = json.load(response)["result"]["structuredContent"]["documents"][0]
+url = urlsplit(document["view_url"])
+print(json.dumps({
+    "base": f"{url.scheme}://{url.netloc}", "path": url.path,
+    "query": parse_qs(url.query, keep_blank_values=True),
+    "counter": str(document["tracer_data"]["counter"]),
+}))
+' "${MCP_RESPONSE}") || fatal "MCP returned an invalid CPU trace URL"
+	jq -e --arg id "${mcp_cpu_id}" '
+ .base=="https://profiles.example" and .counter=="9007199254740993" and
+ if $id=="trace-cpuidle-profiler" then
+   .path=="/d/continuous-profiling" and .query=={
+     orgId:["1"],from:["1735691461123"],to:["1735691465223"],
+     "var-task_id":[$id],"var-region":["test"],"var-hostname":["node-a"],
+     "var-container_id":["container-cpu"],"var-scope":["_exists_:container_id"],
+     "var-type":["process_cpu:cpu:nanoseconds:cpu:nanoseconds"]
+   }
+ else
+   .path=="/d/autotracing-flame-redirect" and .query=={"var-id":[$id]}
+ end
+ ' <<< "${mcp_cpu_view}" > /dev/null || fatal "MCP CPU trace URL or integer is incorrect for ${mcp_cpu_id}"
+	mcp_cpu_request=$(jq -c --argjson request "${mcp_cpu_request}" '.result.structuredContent.next_cursor as $cursor | $request | .page.cursor=($cursor // "")' "${MCP_RESPONSE}")
+done
+mcp_perf_request=$(jq -c '.tracer_ids=["trace-cpuidle-perf"] | del(.page.cursor)' <<< "${mcp_cpu_request}")
+mcp_invalid_time_request=$(jq -c '.tracer_ids=["trace-cpuidle-invalid-time"] | .window.end="2025-01-01T00:33:00Z"' <<< "${mcp_perf_request}")
+assert_mcp_tool query_traces "${mcp_invalid_time_request}" "${MCP_RESPONSE}" || fatal "MCP rejected a trace with invalid link timestamps"
+jq -e '
+ .result.structuredContent | .meta.status=="partial" and (.documents|length)==1 and
+ any(.meta.issues[]; .path=="/documents/0/view_url" and .reason=="execution_failed") and
+ (.documents[0] | .tracer_id=="trace-cpuidle-invalid-time" and (has("view_url")|not) and
+   (.tracer_data | (has("flamedata")|not) and .profile_tool=="profiler" and .future_field=={value:true}))
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP failed to keep the reduced trace and report its link error"
+assert_mcp_tool query_events "$(jq -c '.tracer_types=["autotracing"]' <<< "${mcp_perf_request}")" "${MCP_RESPONSE}" || fatal "MCP event query failed for a stored CPU trace"
+jq -e '.result.structuredContent.documents[0] | .view_url==null and .tracer_data.flamedata[0].label=="perf"' "${MCP_RESPONSE}" > /dev/null || fatal "MCP event query changed the stored CPU trace"
+
 assert_mcp_tool query_events "$(jq -c 'del(.page.cursor,.tracer_types)|.tracer_names=["future_tracer"]' <<< "${mcp_json_request}")" "${MCP_RESPONSE}" || fatal "MCP rejected an explicit historical tracer name"
 jq -e '.result.structuredContent | (.documents|length)==1 and .documents[0].tracer_name=="future_tracer" and .documents[0].tracer_type=="event"' "${MCP_RESPONSE}" > /dev/null || fatal "MCP historical tracer selection failed"
 
@@ -489,7 +564,15 @@ storage_curl --fail -X POST "${STORAGE_ADDR}/${MCP_INDEX}/_bulk?refresh=true" \
 jq -e '.errors == false' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-large.json" > /dev/null || fatal "MCP large fixture writes failed"
 huatuo_apiserver_stop
 mcp_output_limit=${MCP_OUTPUT_LIMIT}
+mcp_dashboard_base_url=""
 integration_huatuo_apiserver_start write_config_apiserver_mcp
+unset mcp_dashboard_base_url
+assert_mcp_tool query_traces "${mcp_perf_request}" "${MCP_RESPONSE}" || fatal "MCP CPU trace query failed without a Grafana URL"
+jq -e '
+ .result.structuredContent | .meta.status=="ok" and (.documents|length)==1 and
+ (.documents[0] | .tracer_id=="trace-cpuidle-perf" and (has("view_url")|not) and
+   (.tracer_data | (has("flamedata")|not) and .profile_tool=="perf" and .future_field=={value:true}))
+' "${MCP_RESPONSE}" > /dev/null || fatal "MCP failed to reduce a CPU trace without a Grafana URL"
 mcp_large_request=$(jq -c '.tracer_ids=["large-a","large-b"]|.page={limit:2}' <<< "${mcp_event_request}")
 for mcp_large_id in large-a large-b; do
 	assert_mcp_tool query_events "${mcp_large_request}" "${MCP_RESPONSE}" || fatal "MCP rejected a single-copy payload below the output limit"

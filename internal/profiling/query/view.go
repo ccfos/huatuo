@@ -25,19 +25,17 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 )
 
-// BuildViewURL encodes the same bounded selection into the configured result page.
+type ViewPanel string
+
+const (
+	ViewPanelPerf                ViewPanel = "autotracing-flame-redirect"
+	ViewPanelContinuousProfiling ViewPanel = "continuous-profiling"
+)
+
+// BuildViewURL encodes a selection for the given Grafana dashboard.
 // Empty output means that no page or exact representation is available.
-func BuildViewURL(baseURL string, selector *Selector) (string, error) {
+func BuildViewURL(baseURL string, panel ViewPanel, selector *Selector) (string, error) {
 	if baseURL == "" || selector == nil {
-		return "", nil
-	}
-	filter := &selector.DocumentFilter
-	if filter.Region == "" || filter.Hostname == "" || filter.ProfileType == "" {
-		return "", nil
-	}
-	// The current page reads an inclusive upload-time range. Observation
-	// windows are half-open and cannot be represented by that page contract.
-	if filter.Window != nil || !filter.StartTime.Before(filter.EndTime) {
 		return "", nil
 	}
 	parsed, err := url.Parse(baseURL)
@@ -47,11 +45,40 @@ func BuildViewURL(baseURL string, selector *Selector) (string, error) {
 	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return "", fmt.Errorf("profile view URL requires an HTTP or HTTPS host")
 	}
-	// The current page exposes these identity fields and sample filters.
-	if filter.ContainerName != "" || filter.ContainerHostname != "" || filter.ContainerNamespace != "" || filter.ContainerType != "" || filter.ContainerQoS != "" {
-		return "", nil
+	if parsed.Path == "" || parsed.Path == "/" {
+		parsed = parsed.JoinPath("d")
 	}
 	values := parsed.Query()
+	switch panel {
+	case ViewPanelPerf:
+		if selector.DocumentFilter.TracerID == "" {
+			return "", nil
+		}
+		values.Set("var-id", selector.DocumentFilter.TracerID)
+	case ViewPanelContinuousProfiling:
+		if !setContinuousProfilingViewParams(values, selector) {
+			return "", nil
+		}
+	default:
+		return "", fmt.Errorf("unknown profile view panel %q", panel)
+	}
+	view := parsed.JoinPath(string(panel))
+	view.RawQuery = values.Encode()
+	return view.String(), nil
+}
+
+func setContinuousProfilingViewParams(values url.Values, selector *Selector) bool {
+	filter := &selector.DocumentFilter
+	if filter.Region == "" || filter.Hostname == "" || filter.ProfileType == "" {
+		return false
+	}
+	// The dashboard reads an inclusive upload-time range. Observation windows are half-open.
+	if filter.Window != nil || !filter.StartTime.Before(filter.EndTime) {
+		return false
+	}
+	if filter.ContainerName != "" || filter.ContainerHostname != "" || filter.ContainerNamespace != "" || filter.ContainerType != "" || filter.ContainerQoS != "" {
+		return false
+	}
 	values.Del("var-sample_filters")
 	values.Set("orgId", "1")
 	values.Set("from", strconv.FormatInt(filter.StartTime.UnixMilli(), 10))
@@ -73,17 +100,17 @@ func BuildViewURL(baseURL string, selector *Selector) (string, error) {
 		values.Set("var-container_id", "$__all")
 	case observation.ScopeTypeContainer:
 		if filter.ContainerID == "" {
-			return "", nil
+			return false
 		}
 		values.Set("var-scope", "_exists_:container_id")
 		values.Set("var-container_id", filter.ContainerID)
 	default:
-		return "", nil
+		return false
 	}
 	var sampleFilters strings.Builder
 	for _, matcher := range selector.SampleMatchers {
 		if matcher == nil || (matcher.Type != labels.MatchEqual && matcher.Type != labels.MatchRegexp) {
-			return "", nil
+			return false
 		}
 		sampleFilters.WriteByte(',')
 		sampleFilters.WriteString(matcher.String())
@@ -91,7 +118,5 @@ func BuildViewURL(baseURL string, selector *Selector) (string, error) {
 	if sampleFilters.Len() > 0 {
 		values.Set("var-sample_filters", sampleFilters.String())
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/continuous-profiling"
-	parsed.RawQuery = values.Encode()
-	return parsed.String(), nil
+	return true
 }

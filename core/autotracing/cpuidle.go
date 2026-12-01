@@ -108,6 +108,7 @@ type cpuIdleTracingData struct {
 	TotalPercentDelta           int64                  `json:"total_percent_delta"`
 	TotalPercentDeltaThreshold  int64                  `json:"total_percent_delta_threshold"`
 	FlameData                   []flamegraph.FrameData `json:"flamedata"`
+	ProfileTool                 string                 `json:"profile_tool,omitempty"`
 }
 
 func newCPUIdleTracing(
@@ -397,6 +398,7 @@ func (c *cpuIdleTracing) selectTraceTarget(sampledAt time.Time) *containerCPUSta
 func (c *cpuIdleTracing) saveCPUIdleTrace(
 	state *containerCPUState,
 	traceTime timeutil.Timestamp,
+	tool string,
 	result profileResult,
 ) error {
 	tracerData := cpuIdleTracingData{
@@ -413,6 +415,7 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 		TotalPercentDelta:           state.percentDelta.total,
 		TotalPercentDeltaThreshold:  c.threshold.delta.total,
 		FlameData:                   result.flameData,
+		ProfileTool:                 tool,
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
@@ -470,7 +473,7 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := c.saveCPUIdleTrace(traceTarget, traceTime, result); err != nil {
+			if err := c.saveCPUIdleTrace(traceTarget, traceTime, tool, result); err != nil {
 				return err
 			}
 			traceTarget.lastTraceAt = traceTime.Time

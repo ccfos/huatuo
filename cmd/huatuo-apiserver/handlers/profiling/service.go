@@ -358,7 +358,7 @@ func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType s
 		StartTime:   resultJob.CreatedAt,
 		EndTime:     resultJob.EndedAt.Add(time.Second),
 	}}
-	viewURL, err := profilequery.BuildViewURL(baseURL, selection)
+	viewURL, err := profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, selection)
 	if err != nil || viewURL == "" {
 		return nil
 	}

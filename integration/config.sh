@@ -721,7 +721,7 @@ write_config_apiserver_mcp() {
 	cat << EOF
 
 [Profiling]
-    DashboardBaseURL = "https://profiles.example/d"
+    DashboardBaseURL = "${mcp_dashboard_base_url-https://profiles.example}"
 
 [MCP]
     ToolTimeout = "60s"

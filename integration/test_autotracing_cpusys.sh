@@ -68,6 +68,7 @@ cpusys_event_is_valid() {
 		and .tracer_data.system_percent_threshold == 45
 		and .tracer_data.system_percent_delta == 70
 		and .tracer_data.system_percent_delta_threshold == 20
+		and .tracer_data.profile_tool == "perf"
 		and .tracer_data.flamedata == [{
 			"level": 0,
 			"value": 1,

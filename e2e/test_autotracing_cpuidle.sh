@@ -290,7 +290,8 @@ assert_cpuidle_events() {
 			and (.started_timestamp | timestamp) and (.uploaded_timestamp | timestamp)
 			and .uploaded_timestamp >= .started_timestamp
 			and (.tracer_data |
-				([.user_percent, .system_percent, .total_percent] | all(.[]; integer and . >= 0))
+				.profile_tool == "perf"
+				and ([.user_percent, .system_percent, .total_percent] | all(.[]; integer and . >= 0))
 				and ([.user_percent_delta, .system_percent_delta, .total_percent_delta] | all(.[]; integer))
 				and .total_percent <= 85 and .user_percent <= 85 and .system_percent <= 85
 				and .user_percent_delta <= .user_percent
@@ -300,7 +301,8 @@ assert_cpuidle_events() {
 					.user_percent_delta_threshold, .system_percent_delta_threshold, .total_percent_delta_threshold] == $thresholds
 				and .[$channel + "_percent"] > .[$channel + "_percent_threshold"]
 				and .[$channel + "_percent_delta"] > .[$channel + "_percent_delta_threshold"]))
-	' "${HUATUO_BAMAI_TEST_TMPDIR}/${suffix}.events.json" > /dev/null || fatal "${cpuidle_phase}: invalid metadata, thresholds or trigger data"
+	' "${HUATUO_BAMAI_TEST_TMPDIR}/${suffix}.events.json" > /dev/null \
+		|| fatal "${cpuidle_phase}: cpuidle event failed metadata, profile_tool=perf or threshold validation. Inspect ${HUATUO_BAMAI_TEST_TMPDIR}/${suffix}.events.json"
 	jq -e --arg comm "cpuidle-${suffix}" --arg forbid "cpuidle-${forbid}" --argjson kernel "${kernel}" '
 		all(.[]; .tracer_data.flamedata |
 			length >= 2 and .[0].level == 0 and .[0].value > 0

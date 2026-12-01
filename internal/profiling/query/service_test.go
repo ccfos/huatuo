@@ -1863,7 +1863,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 	}
 	selection.DocumentFilter.StartTime = time.UnixMilli(1000)
 	selection.DocumentFilter.EndTime = time.UnixMilli(2000)
-	raw, err := BuildViewURL("https://profiles.example/d", selection)
+	raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1875,11 +1875,8 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
-	if raw, err := BuildViewURL("", selection); err != nil || raw != "" {
-		t.Fatalf("unconfigured view = %q, %v", raw, err)
-	}
 	selection.SampleMatchers = nil
-	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-task_id=old", selection)
+	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-task_id=old", ViewPanelContinuousProfiling, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1891,13 +1888,59 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		Start: time.UnixMilli(1000),
 		End:   time.UnixMilli(2000),
 	}
-	if raw, err := BuildViewURL("https://profiles.example/d", selection); err != nil || raw != "" {
+	if raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection); err != nil || raw != "" {
 		t.Fatalf("observation window returned a link with upload-time semantics = %q, %v", raw, err)
 	}
 	selection.DocumentFilter.Window = nil
 	selection.DocumentFilter.ContainerNamespace = "cannot-express"
-	if raw, err := BuildViewURL("https://profiles.example/d", selection); err != nil || raw != "" {
+	if raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection); err != nil || raw != "" {
 		t.Fatalf("unrepresentable selection returned a broader link = %q, %v", raw, err)
+	}
+}
+
+func TestBuildViewURLDashboardBases(t *testing.T) {
+	selection, err := ParseSelector(`{region="test",hostname="node-a",scope="host"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tracerID = "trace a&b"
+	selection.DocumentFilter.TracerID = tracerID
+	selection.DocumentFilter.StartTime = time.UnixMilli(1000)
+	selection.DocumentFilter.EndTime = time.UnixMilli(2000)
+	for _, panel := range []struct {
+		kind    ViewPanel
+		path    string
+		idParam string
+	}{
+		{ViewPanelPerf, "/autotracing-flame-redirect", "var-id"},
+		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-task_id"},
+	} {
+		t.Run(string(panel.kind), func(t *testing.T) {
+			for _, base := range []struct {
+				input  string
+				prefix string
+			}{
+				{"https://profiles.example", "/d"},
+				{"https://profiles.example/", "/d"},
+				{"https://profiles.example/d", "/d"},
+				{"https://profiles.example/grafana/d/", "/grafana/d"},
+			} {
+				raw, err := BuildViewURL(base.input, panel.kind, selection)
+				if err != nil {
+					t.Fatalf("base %q: %v", base.input, err)
+				}
+				parsed, err := url.Parse(raw)
+				if err != nil || parsed.Path != base.prefix+panel.path || parsed.Query().Get(panel.idParam) != tracerID {
+					t.Fatalf("base %q: dashboard URL = %q, %v", base.input, raw, err)
+				}
+			}
+			if raw, err := BuildViewURL("", panel.kind, selection); err != nil || raw != "" {
+				t.Fatalf("unconfigured view = %q, %v", raw, err)
+			}
+			if raw, err := BuildViewURL("ftp://profiles.example", panel.kind, selection); err == nil || raw != "" {
+				t.Fatalf("invalid base returned %q, %v", raw, err)
+			}
+		})
 	}
 }
 

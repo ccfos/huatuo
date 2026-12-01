@@ -360,6 +360,7 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 		SystemPercentThreshold:      45,
 		SystemPercentDelta:          25,
 		SystemPercentDeltaThreshold: 20,
+		ProfileTool:                 cpuToolPerf,
 	})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
@@ -375,6 +376,7 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 		"system_percent_delta":           "25",
 		"system_percent_delta_threshold": "20",
 		"flamedata":                      "null",
+		"profile_tool":                   `"perf"`,
 	}
 	if len(actual) != len(expected) {
 		t.Fatalf("JSON fields = %v, want %v", actual, expected)

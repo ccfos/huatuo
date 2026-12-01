@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -179,9 +180,18 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 				if err != nil {
 					return err
 				}
+				documentIssues := issues
+				if toolName == "query_traces" && runType == types.TracerRunTypeAutotracing {
+					if err := addCPUTraceView(s.profileViewBaseURL, &mapped); err != nil {
+						log.WithError(err).WithField("tracer_id", document.TracerID).Warn("build CPU trace view")
+						path := fmt.Sprintf("/documents/%d/view_url", len(response.Documents))
+						documentIssues = append(documentIssues, queryIssueForError(path, err))
+					}
+				}
+
 				response.Documents = append(response.Documents, mapped)
 				// Reserve space for the signed cursor and issue metadata after stopping.
-				response.Meta = responseMeta(issues)
+				response.Meta = responseMeta(documentIssues)
 				size, err := outputSize(response)
 				if err != nil {
 					return err
@@ -194,6 +204,7 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 					hasMore = true
 					return errPageFull
 				}
+				issues = documentIssues
 				delivered++
 			}
 			return nil

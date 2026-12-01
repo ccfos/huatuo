@@ -76,12 +76,13 @@ cpusys_trigger_ready() {
 	local event_file=$1
 	[[ -s $event_file ]] || return 1
 	jq -e '
-        .tracer_name == "cpusys" and .tracer_type == "autotracing" and
-        .tracer_data.system_percent == 80 and
-        .tracer_data.system_percent_delta == 70 and
-        .tracer_data.flamedata == null and
-        (.tracer_id | length > 0)
-    ' "$event_file" > /dev/null || return 1
+	.tracer_data.profile_tool == "profiler" and
+	.tracer_name == "cpusys" and .tracer_type == "autotracing" and
+	.tracer_data.system_percent == 80 and
+	.tracer_data.system_percent_delta == 70 and
+	.tracer_data.flamedata == null and
+	(.tracer_id | length > 0)
+	' "$event_file" > /dev/null || return 1
 }
 
 mkdir -p "${CPU_PROFILER_FIXTURE}/proc" "${CPU_PROFILER_FIXTURE}/sys"

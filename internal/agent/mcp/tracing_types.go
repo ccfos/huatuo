@@ -44,6 +44,7 @@ type TracingDocument struct {
 	Timestamp  time.Time           `json:"timestamp"`
 	Objects    []ObjectAssociation `json:"objects"`
 	Unresolved []ObjectResolution  `json:"unresolved,omitempty"`
+	ViewURL    string              `json:"view_url,omitempty"`
 }
 
 type TracingRecordRef struct {

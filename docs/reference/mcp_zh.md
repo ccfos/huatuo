@@ -27,7 +27,11 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 事件和 AutoTracing 支持读取所有已存储的非 `null` JSON 载荷。`search_observations` 声明现有追踪器及其类型，不表示实际采集覆盖；目录之外的历史名称也可通过 `tracer_names` 查询。载荷字段及类型由生产者定义，查询保留扩展字段和整数精度；缺失或为 `null` 的载荷返回错误。`search_relations`、Pod 身份、生命周期和状态历史、分布式请求 Trace、原始 Profile 产物精确引用及容器 Profile 选择尚不支持。
 
-`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识及上传、开始、事件观测和内核观测时间（存在时），并提供统一观测时间 `timestamp`。`ref.region / ref.id` 标识原始记录。MCP 元信息不包含 `sources`、记录级或目录项级 `completeness`；查询问题统一通过 `meta.issues` 表达。这些名称不限制 `tracer_data` 中由生产者定义的业务字段。`tracer_data` 直接保存事件详情、触发指标、现场快照及调用栈等已存储数据。独立指标时序和统计通过 `query_metrics` 查询。
+`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识及上传、开始、事件观测和内核观测时间（存在时），并提供统一观测时间 `timestamp`。`ref.region / ref.id` 标识原始记录。MCP 元信息不包含 `sources`、记录级或目录项级 `completeness`；查询问题统一通过 `meta.issues` 表达。这些名称不限制 `tracer_data` 中由生产者定义的业务字段。独立指标时序和统计通过 `query_metrics` 查询。
+
+`query_traces` 每次 CPU 自动追踪触发返回一条记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Profiling.DashboardBaseURL` 且能够构造链接时，响应包含 `view_url`。链接构造报错记录在 `meta.issues` 中。缺少工具名或工具名未知的历史记录保留原始载荷。
+
+两种链接共用 Grafana 基址。仅配置主机时自动补上 `/d`，也可指定 `/grafana/d` 等面板前缀。`perf` 面板的数据源须能读取触发记录所在的 Elasticsearch 索引，`profiler` 面板的数据源须能读取关联的 Profile 窗口。
 
 所有查询的标签条件统一使用 `filters`，例如：
 

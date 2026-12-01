@@ -29,11 +29,12 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
 	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
-	cpuToolPerf                  = "perf"
-	cpuToolProfiler              = "profiler"
+	cpuToolPerf                  = types.ProfileToolPerf
+	cpuToolProfiler              = types.ProfileToolProfiler
 	profileCompletionGracePeriod = 30 * time.Second
 	maxTimerDurationSeconds      = int64(time.Duration(1<<63-1) / time.Second)
 	maxProfileDurationSeconds    = int64(

@@ -56,6 +56,7 @@ func NewHandler(queries *Queries) http.Handler {
 			toolNames[5],
 			"Read stored event/autotracing documents, including actual tracing data in tracer_data. "+
 				"Default tracer_types is autotracing. "+
+				"CPU autotracing records with profile_tool use an optional view_url for the flame graph. "+
 				"This does not collect new data or query distributed request traces. "+
 				"search_observations lists declared tracer names; valid stored JSON from other names can also be read.",
 			queries.QueryTraces,
