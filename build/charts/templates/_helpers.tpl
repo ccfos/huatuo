@@ -44,5 +44,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
 {{- define "huatuo.rbacName" -}}
-{{- printf "%s-%s-kubelet" (include "huatuo.fullname" .) .Release.Namespace | trunc 63 | trimSuffix "-" -}}
+{{- $releaseID := printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 12 -}}
+{{- $prefix := include "huatuo.fullname" . | trunc 42 | trimSuffix "-" -}}
+{{- printf "%s-kubelet-%s" $prefix $releaseID -}}
 {{- end -}}

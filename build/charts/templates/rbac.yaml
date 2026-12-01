@@ -1,6 +1,7 @@
 {{- if .Values.rbac.create -}}
-{{- if and (not .Values.serviceAccount.create) (not .Values.serviceAccount.name) -}}
-{{- fail "rbac.create requires a dedicated ServiceAccount: set serviceAccount.create=true or serviceAccount.name" -}}
+{{- $serviceAccount := include "huatuo.serviceAccountName" . -}}
+{{- if eq $serviceAccount "default" -}}
+{{- fail "rbac.create requires a dedicated ServiceAccount: set serviceAccount.create=true or supply a non-default serviceAccount.name" -}}
 {{- end -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -31,6 +32,6 @@ roleRef:
   name: {{ include "huatuo.rbacName" . }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "huatuo.serviceAccountName" . }}
+    name: {{ $serviceAccount }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
