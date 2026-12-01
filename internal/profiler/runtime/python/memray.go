@@ -92,7 +92,7 @@ func pythonVersionFromMatch(match []string) (PythonVersion, bool, error) {
 	return PythonVersion{Major: major, Minor: minor}, true, nil
 }
 
-func DetectTargetPythonVersion(pid int) (PythonVersion, bool, error) {
+func DetectPythonVersion(pid int) (PythonVersion, bool, error) {
 	maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
 	if err != nil {
 		return PythonVersion{}, false, err
@@ -203,7 +203,7 @@ func ResolveMemrayPythonPath(pid int, hostBundlePath string) (string, PythonVers
 	if err != nil {
 		return "", PythonVersion{}, false, fmt.Errorf("resolve memray bundle path: %w", err)
 	}
-	version, known, err := DetectTargetPythonVersion(pid)
+	version, known, err := DetectPythonVersion(pid)
 	if err != nil {
 		return "", PythonVersion{}, false, err
 	}

@@ -359,11 +359,19 @@ func (d *StreamDecoder) removeRangedOverlaps(remStart, remEnd uint64) bool {
 
 		newCount := 0
 		if overlapStart > iv.start {
-			out = append(out, interval{start: iv.start, end: overlapStart, alloc: iv.alloc})
+			out = append(out, interval{
+				start: iv.start,
+				end:   overlapStart,
+				alloc: iv.alloc,
+			})
 			newCount++
 		}
 		if overlapEnd < iv.end {
-			out = append(out, interval{start: overlapEnd, end: iv.end, alloc: iv.alloc})
+			out = append(out, interval{
+				start: overlapEnd,
+				end:   iv.end,
+				alloc: iv.alloc,
+			})
 			newCount++
 		}
 

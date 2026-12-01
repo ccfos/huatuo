@@ -8,12 +8,12 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_profiler_python_memory.sh"
 
-readonly PYTHON_BIN="${PYTHON_MEMORY_BIN:-python3}"
-readonly PROFILER_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/memory-profiler.log"
-readonly PROFILE_SVG="${HUATUO_BAMAI_TEST_TMPDIR}/memory.svg"
-readonly STARTUP_CONTROL="${HUATUO_BAMAI_TEST_TMPDIR}/memory-startup-control"
-require_commands "${PYTHON_BIN}" python3 jq timeout gdb ss awk
-memory_require_runtime "$("${PYTHON_BIN}" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+readonly MEMORY_PYTHON_BIN="${PYTHON_MEMORY_BIN:-python3}"
+readonly MEMORY_PROFILER_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/memory-profiler.log"
+readonly MEMORY_PROFILE_SVG="${HUATUO_BAMAI_TEST_TMPDIR}/memory.svg"
+readonly MEMORY_STARTUP_CONTROL="${HUATUO_BAMAI_TEST_TMPDIR}/memory-startup-control"
+require_commands "${MEMORY_PYTHON_BIN}" python3 jq timeout gdb ss awk
+memory_require_runtime "$("${MEMORY_PYTHON_BIN}" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 
 MEMORY_TARGET_PID=""
 profiler_pid=""
@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 memory_compile_fixture
-"${PYTHON_BIN}" -u "${MEMORY_FIXTURE}" "${MEMORY_LIBRARY}" "${STARTUP_CONTROL}" \
+"${MEMORY_PYTHON_BIN}" -u "${MEMORY_FIXTURE}" "${MEMORY_LIBRARY}" "${MEMORY_STARTUP_CONTROL}" \
 	> "${MEMORY_FIXTURE_LOG}" 2> "${MEMORY_FIXTURE_ERR}" &
 MEMORY_TARGET_PID=$!
 memory_wait_for_ack ready
@@ -40,8 +40,8 @@ memory_require_gdb_relr_support "${MEMORY_TARGET_PID}"
 	--type memory --language python --pid "${MEMORY_TARGET_PID}" \
 	--tool-path "${MEMORY_BUNDLE}" --duration 30 --aggr-interval 1 \
 	--python-memory-stack hybrid --python-memory-merge-threads \
-	--output-format flamegraph --output-path "${PROFILE_SVG}" --verbose \
-	> "${PROFILER_LOG}" 2>&1 &
+	--output-format flamegraph --output-path "${MEMORY_PROFILE_SVG}" --verbose \
+	> "${MEMORY_PROFILER_LOG}" 2>&1 &
 profiler_pid=$!
 memory_wait_for_ack tracking
 # Another profiler process must fail without ending the first capture.
@@ -54,30 +54,30 @@ timeout 5 "${ROOT_DIR}/_output/bin/profiler" \
 	> "${duplicate_log}" 2>&1 || duplicate_status=$?
 assert_memory_duplicate_rejected "${duplicate_status}" "${duplicate_log}" \
 	|| fatal "expected duplicate profiler to report an active session (exit ${duplicate_status}): $(cat "${duplicate_log}")"
-allocated_before=$(memory_delivered_bytes "${PROFILER_LOG}" allocated_bytes)
+allocated_before=$(memory_delivered_bytes "${MEMORY_PROFILER_LOG}" allocated_bytes)
 memory_request_phase allocated
 
 # The fixture allocates 16 + 8 + 16 MiB. Wait for its bytes to reach the
 # pipeline before releasing 8 MiB plus the middle 8 MiB of the mapping.
-assert_memory_delta_delivery "${profiler_pid}" "${PROFILER_LOG}" allocated_bytes "$((allocated_before + 40 * 1024 * 1024))" \
-	|| fatal "profiler did not deliver the expected allocation delta: $(cat "${PROFILER_LOG}")"
-freed_before=$(memory_delivered_bytes "${PROFILER_LOG}" freed_bytes)
+assert_memory_delta_delivery "${profiler_pid}" "${MEMORY_PROFILER_LOG}" allocated_bytes "$((allocated_before + 40 * 1024 * 1024))" \
+	|| fatal "profiler did not deliver the expected allocation delta: $(cat "${MEMORY_PROFILER_LOG}")"
+freed_before=$(memory_delivered_bytes "${MEMORY_PROFILER_LOG}" freed_bytes)
 memory_request_phase released
-assert_memory_delta_delivery "${profiler_pid}" "${PROFILER_LOG}" freed_bytes "$((freed_before + 16 * 1024 * 1024))" \
-	|| fatal "profiler did not deliver the expected free delta: $(cat "${PROFILER_LOG}")"
+assert_memory_delta_delivery "${profiler_pid}" "${MEMORY_PROFILER_LOG}" freed_bytes "$((freed_before + 16 * 1024 * 1024))" \
+	|| fatal "profiler did not deliver the expected free delta: $(cat "${MEMORY_PROFILER_LOG}")"
 
 # SIGINT is normal completion. The large duration is only a failure ceiling.
 kill -INT "${profiler_pid}"
 profiler_finished() { ! kill -0 "${profiler_pid}" 2> /dev/null; }
 wait_until 8 0.1 profiler_finished || fatal "profiler did not stop after SIGINT"
-wait "${profiler_pid}" || fatal "profiler failed: $(cat "${PROFILER_LOG}")"
+wait "${profiler_pid}" || fatal "profiler failed: $(cat "${MEMORY_PROFILER_LOG}")"
 profiler_pid=""
 memory_wait_for_ack deactivated
 assert_memory_import_paths_restored \
 	|| fatal "Memray did not restore the target import path: $(cat "${MEMORY_FIXTURE_LOG}")"
 svg_frames="${HUATUO_BAMAI_TEST_TMPDIR}/memory-frames.json"
 # Extract XML attributes only. Shell owns all profile and geometry assertions.
-python3 - "${PROFILE_SVG}" > "${svg_frames}" << 'PY'
+python3 - "${MEMORY_PROFILE_SVG}" > "${svg_frames}" << 'PY'
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -130,7 +130,7 @@ for pair in retain_memory:memray_test_retain mapped_memory:memray_test_map; do
 				(.x + .width + 0.2) >= ($child.x + $child.width)))' "${normalized_frames}")" \
 		true "native frame must be below its Python caller: ${pair}"
 done
-assert_log_has_no_failure "${PROFILER_LOG}" profiler
+assert_log_has_no_failure "${MEMORY_PROFILER_LOG}" profiler
 
 # Cancel after the real pinned runtime starts accept(), before its data reader
 # can connect. No production flags or replacement Memray implementation.
@@ -140,7 +140,7 @@ target_threads_before=$(find "/proc/${MEMORY_TARGET_PID}/task" -mindepth 1 -maxd
 kill -USR2 "${MEMORY_TARGET_PID}"
 memory_wait_for_ack startup-cancel-armed
 (
-	printf '%s\n' "${BASHPID}" > "${STARTUP_CONTROL}"
+	printf '%s\n' "${BASHPID}" > "${MEMORY_STARTUP_CONTROL}"
 	exec "${ROOT_DIR}/_output/bin/profiler" \
 		--type memory --language python --pid "${MEMORY_TARGET_PID}" \
 		--tool-path "${MEMORY_BUNDLE}" --duration 30 --aggr-interval 1 \
@@ -148,8 +148,8 @@ memory_wait_for_ack startup-cancel-armed
 ) > "${startup_log}" 2>&1 &
 profiler_pid=$!
 memory_wait_for_ack startup-waiting
-startup_port=$(jq -er '.port' "${STARTUP_CONTROL}.waiting")
-cancel_path=$(jq -er '.cancel_path' "${STARTUP_CONTROL}.waiting")
+startup_port=$(jq -er '.port' "${MEMORY_STARTUP_CONTROL}.waiting")
+cancel_path=$(jq -er '.cancel_path' "${MEMORY_STARTUP_CONTROL}.waiting")
 [[ "${cancel_path}" == /tmp/.huatuo-memray-cancel-"${MEMORY_TARGET_PID}"-* ]] \
 	|| fatal "unexpected cancellation path: ${cancel_path}"
 startup_listening() { [[ -n "$(ss -H -lnt "sport = :${startup_port}")" ]]; }

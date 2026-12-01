@@ -521,7 +521,7 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 	t.Setenv("HUATUO_MEMRAY_INJECTION_HELPER", outcome)
 	t.Setenv("HUATUO_MEMRAY_TEST_BINARY", testBinary)
 	t.Setenv("HUATUO_MEMRAY_TEST_CONTROL", controlPath)
-	identity, err := captureMemrayProcessIdentity(os.Getpid())
+	identity, err := openMemrayProcessIdentity(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +681,7 @@ func TestMemrayControlConnectionOwnership(t *testing.T) {
 		return
 	}
 
-	identity, err := captureMemrayProcessIdentity(os.Getpid())
+	identity, err := openMemrayProcessIdentity(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +770,7 @@ func TestMemraySocketOwnership(t *testing.T) {
 		return
 	}
 
-	identity, err := captureMemrayProcessIdentity(os.Getpid())
+	identity, err := openMemrayProcessIdentity(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -819,7 +819,7 @@ func TestMemraySocketOwnership(t *testing.T) {
 	if owned, err := identity.ownsSocket(address, nil); owned || err != nil {
 		t.Fatalf("foreign listener ownership = %t, %v", owned, err)
 	}
-	peer, err := captureMemrayProcessIdentity(command.Process.Pid)
+	peer, err := openMemrayProcessIdentity(command.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -854,7 +854,7 @@ func TestMemraySocketOwnership(t *testing.T) {
 }
 
 func TestMemrayStreamHeaderUsesNamespacePID(t *testing.T) {
-	identity, err := captureMemrayProcessIdentity(os.Getpid())
+	identity, err := openMemrayProcessIdentity(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -911,7 +911,7 @@ func TestCheckMemrayCancellationPath(t *testing.T) {
 }
 
 func TestMemraySessionOwnership(t *testing.T) {
-	identity, err := captureMemrayProcessIdentity(os.Getpid())
+	identity, err := openMemrayProcessIdentity(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -980,12 +980,12 @@ func TestCollectMemrayProcesses(t *testing.T) {
 			defer stopDeadline()
 			ctx, cancel := context.WithCancelCause(deadline)
 			defer cancel(nil)
-			processes := []pythonMemoryTarget{{pid: 10}, {pid: 20}}
+			processes := []pythonMemoryProcess{{pid: 10}, {pid: 20}}
 			started := make(chan int, len(processes))
 			release := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
-				done <- collectMemrayProcesses(ctx, processes, func(ctx context.Context, process pythonMemoryTarget) error {
+				done <- collectMemrayProcesses(ctx, processes, func(ctx context.Context, process pythonMemoryProcess) error {
 					started <- process.pid
 					if process.pid == 10 {
 						if test.stop {
@@ -1051,12 +1051,12 @@ func TestPythonMemoryFinalize(t *testing.T) {
 func TestPythonMemoryRejectsUnstartedCapture(t *testing.T) {
 	for _, cause := range []error{profile.ErrCollectionDurationElapsed, profile.ErrStopRequested} {
 		t.Run(cause.Error(), func(t *testing.T) {
-			identity, err := captureMemrayProcessIdentity(os.Getpid())
+			identity, err := openMemrayProcessIdentity(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer identity.close()
-			profiler := &pythonMemoryProfiler{targets: []pythonMemoryTarget{{pid: os.Getpid(), identity: identity}}}
+			profiler := &pythonMemoryProfiler{targets: []pythonMemoryProcess{{pid: os.Getpid(), identity: identity}}}
 			ctx, cancel := context.WithCancelCause(t.Context())
 			cancel(cause)
 			err = profiler.ReadDataLoop(ctx, func(*pipeline.SampleBatch) error {
@@ -1243,7 +1243,7 @@ func TestMemrayUnknownVersionDoesNotInvokeGDB(t *testing.T) {
 		_ = target.Process.Kill()
 		_ = target.Wait()
 	})
-	identity, err := captureMemrayProcessIdentity(target.Process.Pid)
+	identity, err := openMemrayProcessIdentity(target.Process.Pid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1284,14 +1284,14 @@ func TestMemrayUnknownVersionDoesNotInvokeGDB(t *testing.T) {
 			profiler := &pythonMemoryProfiler{config: Config{Duration: time.Second}}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			err := profiler.runMemrayTarget(ctx, pythonMemoryTarget{
+			err := profiler.runMemrayProcess(ctx, pythonMemoryProcess{
 				pid: identity.pid, identity: identity, bundlePath: bundle,
 			}, func([]memray.StackDelta) error {
 				t.Fatal("unidentified target produced allocation data")
 				return nil
 			})
 			if err == nil || !strings.Contains(err.Error(), "cannot detect target Python version") {
-				t.Fatalf("runMemrayTarget() = %v, want unknown-version rejection", err)
+				t.Fatalf("runMemrayProcess() = %v, want unknown-version rejection", err)
 			}
 			if _, err := os.Stat(marker); !os.IsNotExist(err) {
 				t.Fatalf("GDB was started for an unidentified target: %v", err)

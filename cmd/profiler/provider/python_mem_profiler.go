@@ -46,7 +46,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-type pythonMemoryTarget struct {
+type pythonMemoryProcess struct {
 	pid        int
 	bundlePath string
 	identity   *memrayProcessIdentity
@@ -55,7 +55,7 @@ type pythonMemoryTarget struct {
 
 type pythonMemoryProfiler struct {
 	config       Config
-	targets      []pythonMemoryTarget
+	targets      []pythonMemoryProcess
 	stackMode    memray.StackMode
 	mergeThreads bool
 }
@@ -86,7 +86,7 @@ func readMemrayProcessStartTime(pid int) (uint64, error) {
 	return stat.Starttime, nil
 }
 
-func captureMemrayProcessIdentity(pid int) (*memrayProcessIdentity, error) {
+func openMemrayProcessIdentity(pid int) (*memrayProcessIdentity, error) {
 	identity := &memrayProcessIdentity{pid: pid, pidfd: -1}
 	if pidfd, err := unix.PidfdOpen(pid, 0); err == nil {
 		identity.pidfd = pidfd
@@ -500,7 +500,7 @@ func invokeInjector(
 	targetInjector := injectorPath
 	scriptPath := filepath.Join(hostPythonDir, "memray", "commands", "_attach.gdb")
 	useScheduleDirect := false
-	if version, ok, err := pythonruntime.DetectTargetPythonVersion(pid); err != nil {
+	if version, ok, err := pythonruntime.DetectPythonVersion(pid); err != nil {
 		return "", "", fmt.Errorf("detect target python version: %w", err)
 	} else if !ok || (version.Major == 3 && version.Minor <= 6) {
 		useScheduleDirect = true
@@ -1327,16 +1327,16 @@ session = AttachSession()
 session.activate(%s)
 `
 
-func (p *pythonMemoryProfiler) closeTargetIdentities() {
+func (p *pythonMemoryProfiler) closeProcessIdentities() {
 	for _, target := range p.targets {
 		target.identity.close()
 	}
 	p.targets = nil
 }
 
-func (p *pythonMemoryProfiler) runMemrayTarget(
+func (p *pythonMemoryProfiler) runMemrayProcess(
 	ctx context.Context,
-	target pythonMemoryTarget,
+	target pythonMemoryProcess,
 	recordFn func([]memray.StackDelta) error,
 ) error {
 	if err := target.identity.validate(); err != nil {
@@ -1400,7 +1400,7 @@ func (p *pythonMemoryProfiler) Start(ctx context.Context) error {
 	if p.config.Duration <= 0 || p.config.Duration%time.Second != 0 {
 		return fmt.Errorf("Python memory profiling duration must be positive whole seconds: %s", p.config.Duration)
 	}
-	p.closeTargetIdentities()
+	p.closeProcessIdentities()
 	p.mergeThreads = p.config.PythonMemoryMergeThreads
 	stackMode, err := parsePythonMemoryStackMode(p.config.PythonMemoryStackMode)
 	if err != nil {
@@ -1433,12 +1433,12 @@ func (p *pythonMemoryProfiler) Start(ctx context.Context) error {
 	}
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
-			p.closeTargetIdentities()
+			p.closeProcessIdentities()
 			return err
 		}
-		identity, err := captureMemrayProcessIdentity(pid)
+		identity, err := openMemrayProcessIdentity(pid)
 		if err != nil {
-			p.closeTargetIdentities()
+			p.closeProcessIdentities()
 			return err
 		}
 		labels, err := readProcessLabels(pid)
@@ -1448,10 +1448,10 @@ func (p *pythonMemoryProfiler) Start(ctx context.Context) error {
 		}
 		if err != nil {
 			identity.close()
-			p.closeTargetIdentities()
+			p.closeProcessIdentities()
 			return fmt.Errorf("read Python memory process %d metadata: %w", pid, err)
 		}
-		p.targets = append(p.targets, pythonMemoryTarget{
+		p.targets = append(p.targets, pythonMemoryProcess{
 			pid:        pid,
 			bundlePath: bundlePath,
 			identity:   identity,
@@ -1468,9 +1468,9 @@ func (p *pythonMemoryProfiler) ReadDataLoop(
 	if len(p.targets) == 0 {
 		return errors.New("read Python memory profile: profiler is not started")
 	}
-	defer p.closeTargetIdentities()
-	return collectMemrayProcesses(ctx, p.targets, func(ctx context.Context, process pythonMemoryTarget) error {
-		return p.runMemrayTarget(ctx, process, func(deltas []memray.StackDelta) error {
+	defer p.closeProcessIdentities()
+	return collectMemrayProcesses(ctx, p.targets, func(ctx context.Context, process pythonMemoryProcess) error {
+		return p.runMemrayProcess(ctx, process, func(deltas []memray.StackDelta) error {
 			return enqueueMemrayDeltas(deltas, process.labels, enqueue)
 		})
 	})
@@ -1478,7 +1478,7 @@ func (p *pythonMemoryProfiler) ReadDataLoop(
 
 // Start already enforces the PID limit. Every admitted process shares the
 // collection window, and all must finish before the final result can publish.
-func collectMemrayProcesses(ctx context.Context, processes []pythonMemoryTarget, collect func(context.Context, pythonMemoryTarget) error) error {
+func collectMemrayProcesses(ctx context.Context, processes []pythonMemoryProcess, collect func(context.Context, pythonMemoryProcess) error) error {
 	errs := make([]error, len(processes))
 	var sessions sync.WaitGroup
 	for index, process := range processes {
@@ -1506,7 +1506,7 @@ func (*pythonMemoryProfiler) Finalize(ctx context.Context, _ func(*pipeline.Samp
 }
 
 func (p *pythonMemoryProfiler) Stop() error {
-	p.closeTargetIdentities()
+	p.closeProcessIdentities()
 	return nil
 }
 

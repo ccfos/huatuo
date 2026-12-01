@@ -959,6 +959,39 @@ func TestFlushDeltaTrimsBeforeMergingThreads(t *testing.T) {
 	}
 }
 
+func TestStreamDecoderRetainsAllocationWithZeroNativeIP(t *testing.T) {
+	records := []byte{
+		recordTypeNativeTraceIndex, 0, 0, // IP zero, no parent
+		recordTypeAllocation | (15 << 3) | 2, 2, 2, 64, // malloc(addr=8, native ID=1, size=64)
+	}
+	for _, mode := range []StackMode{StackModeNative, StackModeHybrid} {
+		t.Run(fmt.Sprintf("mode=%d", mode), func(t *testing.T) {
+			decoder := &StreamDecoder{
+				rd: &reader{
+					r:            bytes.NewReader(records),
+					header:       Header{NativeTraces: true},
+					opt:          Options{StackMode: mode, MergeThreads: true},
+					simpleAllocs: make(map[uint64]liveAlloc),
+					nativeSymbolize: &nativeSymbolizer{
+						usym:  &symbol.UsymResolver{},
+						cache: make(map[uint64]string),
+					},
+				},
+				deltaAgg: make(map[locationKey]deltaValue),
+			}
+			for _, record := range []string{"native frame", "allocation"} {
+				if ok, err := decoder.NextRecord(); !ok || err != nil {
+					t.Fatalf("decode %s: ok=%v err=%v", record, ok, err)
+				}
+			}
+			const want = "process;0x0 64"
+			if got := flushDeltaLines(decoder, "process"); len(got) != 1 || got[0] != want {
+				t.Fatalf("FlushDelta() = %v, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestStreamDecoderNativeModeKeepsNativeStacks(t *testing.T) {
 	for _, test := range []struct {
 		name          string

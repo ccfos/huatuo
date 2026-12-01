@@ -16,12 +16,12 @@ readonly API_TOKEN="integration-admin"
 readonly OTHER_API_TOKEN="integration-other"
 readonly PROFILE_DURATION=6
 readonly PROFILE_INTERVAL=1
-readonly PYTHON_IMAGE="${PYTHON_MEMORY_CONTAINER_IMAGE:-python:3.12-slim}"
+readonly MEMORY_PYTHON_IMAGE="${PYTHON_MEMORY_CONTAINER_IMAGE:-python:3.12-slim}"
 require_commands docker kubectl crictl gdb python3 jq ss curl ip cp ln timeout
 docker info > /dev/null 2>&1 || skip "docker daemon is unavailable"
 kubectl --request-timeout=5s get nodes > /dev/null 2>&1 || skip "Kubernetes is unavailable"
-crictl inspecti "${PYTHON_IMAGE}" > /dev/null 2>&1 \
-	|| skip "preload ${PYTHON_IMAGE} in the Kubernetes container runtime"
+crictl inspecti "${MEMORY_PYTHON_IMAGE}" > /dev/null 2>&1 \
+	|| skip "preload ${MEMORY_PYTHON_IMAGE} in the Kubernetes container runtime"
 require_readable "${KUBELET_CERT}" "${KUBELET_KEY}"
 readonly MEMORY_POD="memray-$(basename "${HUATUO_BAMAI_TEST_TMPDIR}" | tr '[:upper:]' '[:lower:]' | tr '._' '-')"
 readonly MEMORY_NAMESPACE=default
@@ -60,7 +60,7 @@ memory_node=$(memory_node_for_local_addresses \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/memory-addresses.json") \
 	|| skip "a single unambiguous local Kubernetes node is required for hostPath and PID signalling"
 jq -n --arg name "${MEMORY_POD}" --arg namespace "${MEMORY_NAMESPACE}" \
-	--arg node "${memory_node}" --arg image "${PYTHON_IMAGE}" \
+	--arg node "${memory_node}" --arg image "${MEMORY_PYTHON_IMAGE}" \
 	--arg work "${HUATUO_BAMAI_TEST_TMPDIR}" '{
 	apiVersion: "v1", kind: "Pod", metadata: {name: $name, namespace: $namespace},
 	spec: {nodeName: $node, restartPolicy: "Never",

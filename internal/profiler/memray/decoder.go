@@ -545,9 +545,15 @@ func (ft *frameTree) getTraceIndex(parent, frameID uint64) uint64 {
 	newIdx := uint64(len(ft.nodes))
 	edges = append(edges, childEdge{})
 	copy(edges[i+1:], edges[i:])
-	edges[i] = childEdge{FrameID: frameID, ChildIdx: newIdx}
+	edges[i] = childEdge{
+		FrameID:  frameID,
+		ChildIdx: newIdx,
+	}
 	ft.nodes[parent].Children = edges
-	ft.nodes = append(ft.nodes, frameNode{FrameID: frameID, Parent: parent})
+	ft.nodes = append(ft.nodes, frameNode{
+		FrameID: frameID,
+		Parent:  parent,
+	})
 	return newIdx
 }
 
@@ -737,15 +743,19 @@ func (rd *reader) symbolizeNative(ip uint64) string {
 	if rd.nativeSymbolize == nil || rd.nativeSymbolize.usym == nil {
 		return fmt.Sprintf("0x%x", ip)
 	}
-	if name, ok := rd.nativeSymbolize.cache[ip]; ok {
-		return name
+	if cached, ok := rd.nativeSymbolize.cache[ip]; ok {
+		return cached
 	}
-	name := rd.nativeSymbolize.usym.UsymStackStrsReversed(uint32(rd.nativeSymbolize.pid), []uint64{ip}, 1)
-	if name[0] == "" {
-		name[0] = fmt.Sprintf("0x%x", ip)
+	names := rd.nativeSymbolize.usym.UsymStackStrsReversed(uint32(rd.nativeSymbolize.pid), []uint64{ip}, 1)
+	var name string
+	if len(names) != 0 {
+		name = names[0]
 	}
-	rd.nativeSymbolize.cache[ip] = name[0]
-	return name[0]
+	if name == "" {
+		name = fmt.Sprintf("0x%x", ip)
+	}
+	rd.nativeSymbolize.cache[ip] = name
+	return name
 }
 
 func reverseStrings(vals []string) {
