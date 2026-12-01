@@ -25,15 +25,15 @@
 # Parameters:
 # - VM_ENV_FILE: Optional runner-generated environment file; overrides the variable of the same name.
 # Examples:
-# - cleanup-vm-run.sh /tmp/run/vm.env  # clean using an explicit environment file
+# - qemu-cleanup-guest.sh /tmp/run/vm.env  # clean using an explicit environment file
 
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$SCRIPT_DIR/logging.sh"
+source "$SCRIPT_DIR/lib_logging.sh"
 
 env_file=${1:-${VM_ENV_FILE:-}}
 [[ -n "$env_file" ]] || {
-	vm_log_error 'usage: cleanup-vm-run.sh VM_ENV_FILE'
+	vm_log_error 'usage: qemu-cleanup-guest.sh VM_ENV_FILE'
 	exit 2
 }
 

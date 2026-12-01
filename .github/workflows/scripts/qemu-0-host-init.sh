@@ -31,7 +31,7 @@ set -euo pipefail
 ARCH=${1:-amd64}
 LIBVIRT_URI=${LIBVIRT_URI:-qemu:///system}
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$SCRIPT_DIR/vm-test/logging.sh"
+source "$SCRIPT_DIR/vm-test/lib_logging.sh"
 trap 'vm_phase_result qemu-0 "$?"' EXIT
 
 case "$ARCH" in

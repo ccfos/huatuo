@@ -24,16 +24,16 @@
 # Parameters:
 # - VM_ENV_FILE: Optional runner-generated environment file; overrides the variable of the same name.
 # Examples:
-# - sync-source-to-vm.sh /tmp/run/vm.env  # sync using an explicit environment file
+# - qemu-sync-source.sh /tmp/run/vm.env  # sync using an explicit environment file
 
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd -P)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$SCRIPT_DIR/logging.sh"
+source "$SCRIPT_DIR/lib_logging.sh"
 env_file=${1:-${VM_ENV_FILE:-}}
 [[ -n "$env_file" ]] || {
-	vm_log_error 'usage: sync-source-to-vm.sh VM_ENV_FILE'
+	vm_log_error 'usage: qemu-sync-source.sh VM_ENV_FILE'
 	exit 2
 }
 [[ -f "$env_file" && ! -L "$env_file" ]] || {

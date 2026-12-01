@@ -15,15 +15,16 @@
 # limitations under the License.
 #
 
-# Purpose: Prepare the guest test environment and run Huatuo e2e tests in /mnt/host.
+# Purpose: Prepare the guest environment and run the selected tests in /mnt/host.
 # Caller: qemu-2-run-in-vm.sh streams this helper to the guest over SSH.
 # Environment:
 # - HOME: Used to add the user's Go binary directory to PATH.
 # - PATH: Extended with system and user Go binary directories.
 # Parameters:
-# - Optional --prepare-only or --test-only; omitted runs both phases.
+# - Optional --prepare-only, --test-only, or --integration-e2e. The last option
+#   runs the integration and E2E targets in an already prepared guest.
 # Examples:
-# - run-in-vm.sh  # prepare the guest and run make test
+# - run-guest-tests.sh  # prepare the guest and run make test
 
 set -euo pipefail
 
@@ -395,7 +396,7 @@ run_guest_tests() {
 	export PYTHONPATH="/usr/local/lib/huatuo-test-python${PYTHONPATH:+:$PYTHONPATH}"
 	export GOCACHE=/root/.cache/go-build
 	quiesce_apt_updates
-	if [[ ${1:-} != --test-only ]]; then
+	if [[ ${1:-} != --test-only && ${1:-} != --integration-e2e ]]; then
 		grow_root_filesystem
 		print_sys_info
 		install_test_dependencies
@@ -437,11 +438,15 @@ run_guest_tests() {
 	trap stop_test_image_prefetch EXIT
 	prefetch_test_images
 	make install-tools
-	if [[ -f _output/portable-generated.commit ]]; then
-		make test SKIP_PORTABLE_GENERATION=1
-	else
-		make test
+	local -a make_args=(test)
+	if [[ ${1:-} == --integration-e2e ]]; then
+		# Give E2E its own result even when integration stops at its first failure.
+		make_args=(-k -j1 integration e2e VERIFY_PORTABLE_GENERATED_TREE=0)
 	fi
+	if [[ -f _output/portable-generated.commit ]]; then
+		make_args+=(SKIP_PORTABLE_GENERATION=1)
+	fi
+	make "${make_args[@]}"
 
 	vm_log '✅✅✅ Tests passed.'
 }

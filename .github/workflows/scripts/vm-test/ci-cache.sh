@@ -53,7 +53,7 @@ restore | save)
 	du -sh "$cache_dir"
 	;;
 *)
-	echo 'usage: go-cache.sh key|restore|save' >&2
+	echo 'usage: ci-cache.sh key|restore|save' >&2
 	exit 2
 	;;
 esac

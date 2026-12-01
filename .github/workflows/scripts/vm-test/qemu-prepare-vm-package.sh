@@ -28,20 +28,20 @@
 # - --verify-only: Validate an existing extracted package.
 # - -h, --help: Print usage information.
 # Examples:
-# - extract-and-verify-package.sh --image repo/vm:ubuntu.amd64 --package-dir /tmp/package --distro ubuntu --arch amd64 --pull never  # extract a local image
+# - qemu-prepare-vm-package.sh --image repo/vm:ubuntu.amd64 --package-dir /tmp/package --distro ubuntu --arch amd64 --pull never  # extract a local image
 
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$SCRIPT_DIR/logging.sh"
+source "$SCRIPT_DIR/lib_logging.sh"
 
 usage() {
 	cat << 'EOF'
-Usage: extract-and-verify-package.sh --image IMAGE --package-dir DIR --distro NAME --arch ARCH [--pull always|never | --verify-only]
+Usage: qemu-prepare-vm-package.sh --image IMAGE --package-dir DIR --distro NAME --arch ARCH [--pull always|never | --verify-only]
 EOF
 }
 
 fail() {
-	vm_log_error "extract-and-verify-package: $*"
+	vm_log_error "qemu-prepare-vm-package: $*"
 	exit 1
 }
 

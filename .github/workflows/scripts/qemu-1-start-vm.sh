@@ -38,7 +38,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-source "$ROOT_DIR/.github/workflows/scripts/vm-test/logging.sh"
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_logging.sh"
 trap 'vm_phase_result qemu-1 "$?"' EXIT
 ARCH=${1:-amd64}
 OS_DISTRO=${2:-ubuntu24.04}
@@ -65,7 +65,7 @@ write_context() {
 write_context
 
 package_command=(
-	"$ROOT_DIR/.github/workflows/scripts/vm-test/extract-and-verify-package.sh"
+	"$ROOT_DIR/.github/workflows/scripts/vm-test/qemu-prepare-vm-package.sh"
 	--image "$VM_IMAGE_REF" --package-dir "$package_dir"
 	--distro "$OS_DISTRO" --arch "$ARCH"
 )
@@ -148,5 +148,5 @@ if [[ -n "$context_output" ]]; then
 	printf 'VM_IP=%s\nVM_NAME=%s\nVM_MAC=%s\nVM_SSH_KEY=%s\n' \
 		"$VM_IP" "$VM_NAME" "$VM_MAC" "$VM_SSH_KEY" >> "$context_output"
 fi
-"$ROOT_DIR/.github/workflows/scripts/vm-test/sync-source-to-vm.sh" "$env_file"
+"$ROOT_DIR/.github/workflows/scripts/vm-test/qemu-sync-source.sh" "$env_file"
 vm_log "VM environment: $env_file"
