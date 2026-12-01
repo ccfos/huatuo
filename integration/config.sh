@@ -63,10 +63,10 @@ write_config_bamai_kubelet() {
 	local port=$1 certificate=$2 key=$3
 	cat << EOF
 
-[Pod]
-    KubeletReadOnlyPort = 0
-    KubeletAuthorizedPort = ${port}
-    KubeletClientCertPath = "${certificate},${key}"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    KubeletAddress = "127.0.0.1:${port}"
+    CredentialFile = "${certificate},${key}"
 EOF
 }
 

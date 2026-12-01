@@ -16,13 +16,23 @@ package pod
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func useContainerdForTest(t *testing.T) {
@@ -35,7 +45,7 @@ func useContainerdForTest(t *testing.T) {
 }
 
 func runningPodListForTest(ids ...string) corev1.PodList {
-	p := corev1.Pod{}
+	p := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "workload", Namespace: "default", UID: "workload-uid"}}
 	for _, id := range ids {
 		p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: id})
 		p.Status.ContainerStatuses = append(p.Status.ContainerStatuses, corev1.ContainerStatus{
@@ -46,10 +56,282 @@ func runningPodListForTest(ids ...string) corev1.PodList {
 	return corev1.PodList{Items: []corev1.Pod{p}}
 }
 
+func TestContainerControllerRetriesRuntimeOncePerRefresh(t *testing.T) {
+	var calls atomic.Int32
+	var available atomic.Bool
+	endpoint := startCRIProbeServer(t, &criProbeServer{
+		config: `{"stateDir":"/run/containerd/io.containerd.grpc.v1.cri"}`,
+	}, grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		calls.Add(1)
+		if !available.Load() {
+			return nil, status.Error(codes.Unavailable, "runtime unavailable")
+		}
+		return handler(ctx, req)
+	}))
+
+	initMu.Lock()
+	previousProvider, previousEndpoint, previousStateDir := currContainerProvider, kubeletRuntimeEndpoint, containerdStateDir
+	currContainerProvider, kubeletRuntimeEndpoint = containerProviderNoop, endpoint
+	initMu.Unlock()
+	t.Cleanup(func() {
+		initMu.Lock()
+		currContainerProvider, kubeletRuntimeEndpoint, containerdStateDir = previousProvider, previousEndpoint, previousStateDir
+		initMu.Unlock()
+	})
+
+	controller := newContainerController(newTestContainerStore(), nil)
+	controller.fetch = func(context.Context) (corev1.PodList, error) {
+		return runningPodListForTest(strings.Repeat("a", 64), strings.Repeat("b", 64)), nil
+	}
+	controller.resolve = func(id string, _ *corev1.Container, _ *corev1.ContainerStatus, _ *corev1.Pod) (*containerRecord, error) {
+		return containerRecordForTest(id), nil
+	}
+
+	snapshot, err, retry := controller.refresh(t.Context(), nil, true)
+	if status.Code(err) != codes.Unavailable || !retry || snapshot.isComplete || calls.Load() != 1 {
+		t.Fatalf("failed refresh: complete=%t, retry=%t, probes=%d, err=%v",
+			snapshot.isComplete, retry, calls.Load(), err)
+	}
+
+	available.Store(true)
+	snapshot, err, retry = controller.refresh(t.Context(), nil, false)
+	if err != nil || retry || !snapshot.isComplete || len(snapshot.records) != 2 || calls.Load() != 2 {
+		t.Fatalf("recovered refresh: complete=%t, retry=%t, containers=%d, probes=%d, err=%v",
+			snapshot.isComplete, retry, len(snapshot.records), calls.Load(), err)
+	}
+}
+
+func TestContainerControllerReloadsFallbackConfigurationOnRuntimeFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		fallbackWorks bool
+		wantRequests  int32
+	}{
+		{name: "recover using configz", wantRequests: 2},
+		{name: "working file fallback", fallbackWorks: true, wantRequests: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := startCRIProbeServer(t, &criProbeServer{
+				config: `{"stateDir":"/run/containerd/io.containerd.grpc.v1.cri"}`,
+			})
+			dir := t.TempDir()
+			fallbackEndpoint := "unix://" + filepath.Join(dir, "missing.sock")
+			if tc.fallbackWorks {
+				fallbackEndpoint = endpoint
+			}
+			path := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(path, []byte("cgroupDriver: systemd\ncontainerRuntimeEndpoint: "+fallbackEndpoint+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			paths, driver := kubeletDefaultConfigPath, kubeletPodCgroupDriver
+			kubeletDefaultConfigPath = []string{path}
+			t.Cleanup(func() {
+				kubeletDefaultConfigPath, kubeletPodCgroupDriver = paths, driver
+			})
+
+			initMu.Lock()
+			provider, runtimeEndpoint, stateDir := currContainerProvider, kubeletRuntimeEndpoint, containerdStateDir
+			currContainerProvider = containerProviderNoop
+			initMu.Unlock()
+			t.Cleanup(func() {
+				initMu.Lock()
+				currContainerProvider, kubeletRuntimeEndpoint, containerdStateDir = provider, runtimeEndpoint, stateDir
+				initMu.Unlock()
+			})
+
+			// The test exercises controller startup without starting kernel listeners.
+			cgroupPodLifecycleMu.Lock()
+			lifecycleOwned := cgroupPodLifecycleOwned
+			cgroupPodLifecycleOwned = true
+			cgroupPodLifecycleMu.Unlock()
+			running := kubeletPodListRunningEnabled.Load()
+			t.Cleanup(func() {
+				cgroupPodLifecycleMu.Lock()
+				cgroupPodLifecycleOwned = lifecycleOwned
+				cgroupPodLifecycleMu.Unlock()
+				kubeletPodListRunningEnabled.Store(running)
+			})
+
+			var configReady atomic.Bool
+			var configRequests atomic.Int32
+			list := runningPodListForTest(strings.Repeat("a", 64), strings.Repeat("b", 64))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/pods":
+					_ = json.NewEncoder(w).Encode(list)
+				case "/configz":
+					configRequests.Add(1)
+					if !configReady.Load() {
+						http.Error(w, "configuration unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(kubeletConfigz{KubeletConfig: &kubeletConfiguration{
+						ContainerRuntimeEndpoint: endpoint,
+					}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			controller := newContainerController(newTestContainerStore(), &kubeletSyncClient{
+				mode: KubeletSyncServiceAccount, baseURL: server.URL, client: server.Client(),
+			})
+			controller.resolve = func(id string, _ *corev1.Container, _ *corev1.ContainerStatus, _ *corev1.Pod) (*containerRecord, error) {
+				return containerRecordForTest(id), nil
+			}
+			snapshot, err, retry := controller.refresh(t.Context(), nil, true)
+			if (err == nil) != tc.fallbackWorks || snapshot.isComplete != tc.fallbackWorks ||
+				retry == tc.fallbackWorks || configRequests.Load() != 1 {
+				t.Fatalf("first refresh: complete=%t, retry=%t, configz requests=%d, err=%v",
+					snapshot.isComplete, retry, configRequests.Load(), err)
+			}
+
+			configReady.Store(true)
+			for range 2 {
+				snapshot, err, retry := controller.refresh(t.Context(), nil, false)
+				if err != nil || retry || !snapshot.isComplete || len(snapshot.records) != 2 || configRequests.Load() != tc.wantRequests {
+					t.Fatalf("refresh after configz recovered: complete=%t, retry=%t, records=%d, configz requests=%d, err=%v",
+						snapshot.isComplete, retry, len(snapshot.records), configRequests.Load(), err)
+				}
+				controller.store.commit(snapshot, err)
+			}
+			if !tc.fallbackWorks && kubeletPodCgroupDriver != defaultKubeletCgroupDriver {
+				t.Fatalf("recovered cgroup driver = %q, want default %q", kubeletPodCgroupDriver, defaultKubeletCgroupDriver)
+			}
+		})
+	}
+}
+
+func TestContainerControllerKubeletSnapshotCompleteness(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		body         string
+		wantComplete bool
+	}{
+		{
+			name: "missing items",
+			body: `{}`,
+		},
+		{
+			name: "null response",
+			body: `null`,
+		},
+		{
+			name: "wrong items type",
+			body: `{"items":{}}`,
+		},
+		{
+			name: "null Pod",
+			body: `{"items":[null]}`,
+		},
+		{
+			name: "empty Pod",
+			body: `{"items":[{}]}`,
+		},
+		{
+			name: "invalid Pod following a valid Pod",
+			body: `{"items":[{"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"}},{"metadata":{"name":"other","namespace":"default"}}]}`,
+		},
+		{
+			name: "null container status",
+			body: `{"items":[{
+				"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"},
+				"status":{"phase":"Running","containerStatuses":[null]}
+			}]}`,
+		},
+		{
+			name: "empty container status",
+			body: `{"items":[{
+				"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"},
+				"status":{"phase":"Running","containerStatuses":[{}]}
+			}]}`,
+		},
+		{
+			name: "empty init container status",
+			body: `{"items":[{
+				"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"},
+				"status":{"phase":"Pending","initContainerStatuses":[{}]}
+			}]}`,
+		},
+		{
+			name: "valid Pending Pod with a waiting container",
+			body: `{"items":[{
+				"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"},
+				"status":{"phase":"Pending","containerStatuses":[{"name":"app","state":{"waiting":{}}}]}
+			}]}`,
+			wantComplete: true,
+		},
+		{
+			name: "valid Pod with a terminated container",
+			body: `{"items":[{
+				"metadata":{"name":"workload","namespace":"default","uid":"workload-uid"},
+				"status":{"phase":"Failed","containerStatuses":[{"name":"app","state":{"terminated":{"exitCode":1}}}]}
+			}]}`,
+			wantComplete: true,
+		},
+		{
+			name:         "empty items",
+			body:         `{"items":[]}`,
+			wantComplete: true,
+		},
+		{
+			name:         "null items",
+			body:         `{"items":null}`,
+			wantComplete: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var recovered atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if recovered.Load() {
+					_, _ = w.Write([]byte(`{"items":[]}`))
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			id := strings.Repeat("a", 64)
+			store := newTestContainerStore()
+			store.commit(containerSnapshot{
+				records:    map[string]*containerRecord{id: containerRecordForTest(id)},
+				isComplete: true,
+			}, nil)
+			controller := newContainerController(store, nil)
+			controller.fetch = func(ctx context.Context) (corev1.PodList, error) {
+				return kubeletFetchPodList(ctx, server.Client(), server.URL)
+			}
+
+			snapshot, err, retry := controller.refresh(t.Context(), nil, true)
+			if (err == nil) != tc.wantComplete || snapshot.isComplete != tc.wantComplete || retry == tc.wantComplete {
+				t.Fatalf("refresh complete=%t, retry=%t, error=%v", snapshot.isComplete, retry, err)
+			}
+			store.commit(snapshot, err)
+			if present := store.records[id] != nil; present != !tc.wantComplete {
+				t.Fatalf("record retained = %t, want %t", present, !tc.wantComplete)
+			}
+			if tc.wantComplete {
+				return
+			}
+
+			recovered.Store(true)
+			snapshot, err, retry = controller.refresh(t.Context(), nil, false)
+			if err != nil || !snapshot.isComplete || retry {
+				t.Fatalf("recovered refresh complete=%t, retry=%t, error=%v", snapshot.isComplete, retry, err)
+			}
+			store.commit(snapshot, err)
+			if store.records[id] != nil {
+				t.Fatal("complete snapshot did not delete the absent container")
+			}
+		})
+	}
+}
+
 func TestContainerControllerIndependentOfGetters(t *testing.T) {
 	useContainerdForTest(t)
 	store := newContainerStore()
-	controller := newContainerController(store)
+	controller := newContainerController(store, nil)
 	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	var mu sync.Mutex
 	list := runningPodListForTest(first)
@@ -137,7 +419,7 @@ func TestContainerControllerScopeAndPartialFailure(t *testing.T) {
 	list.Items[0].Spec.InitContainers = []corev1.Container{{Name: sidecar, RestartPolicy: &always}, {Name: initID}}
 	list.Items[0].Status.InitContainerStatuses = runningPodListForTest(sidecar, initID).Items[0].Status.ContainerStatuses
 	store := newTestContainerStore()
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	c.fetch = func(context.Context) (corev1.PodList, error) { return list, nil }
 	counts := make(map[string]int)
 	c.resolve = func(id string, _ *corev1.Container, _ *corev1.ContainerStatus, _ *corev1.Pod) (*containerRecord, error) {
@@ -166,7 +448,7 @@ func TestContainerControllerReadinessRetriesAreBounded(t *testing.T) {
 	useContainerdForTest(t)
 	id := strings.Repeat("a", 64)
 	store := newTestContainerStore()
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	c.fetch = func(context.Context) (corev1.PodList, error) { return runningPodListForTest(id), nil }
 	attempts := 0
 	c.resolve = func(string, *corev1.Container, *corev1.ContainerStatus, *corev1.Pod) (*containerRecord, error) {
@@ -194,7 +476,7 @@ func TestContainerControllerReadinessRetriesAreBounded(t *testing.T) {
 
 func TestContainerControllerShutdownCancelsFetch(t *testing.T) {
 	store := newContainerStore()
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	entered := make(chan struct{})
 	c.fetch = func(ctx context.Context) (corev1.PodList, error) {
 		close(entered)
@@ -221,7 +503,7 @@ func TestContainerControllerDeletionBeforeKubeletUpdate(t *testing.T) {
 			useContainerdForTest(t)
 			id := strings.Repeat("a", 64)
 			store := newTestContainerStore()
-			c := newContainerController(store)
+			c := newContainerController(store, nil)
 			list := runningPodListForTest(id)
 			c.fetch = func(context.Context) (corev1.PodList, error) { return list, nil }
 			c.resolve = func(string, *corev1.Container, *corev1.ContainerStatus, *corev1.Pod) (*containerRecord, error) {
@@ -273,7 +555,7 @@ func TestContainerControllerUnmatchedCreationHintExpires(t *testing.T) {
 	if _, err := sub.DrainEvents(); err != nil {
 		t.Fatal(err)
 	}
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	c.fetch = func(context.Context) (corev1.PodList, error) { return corev1.PodList{}, nil }
 	hints := map[string]bool{unmatched: false}
 	for attempt := range 4 {
@@ -307,7 +589,7 @@ func TestContainerControllerMetadataFailureDoesNotPreventDeletion(t *testing.T) 
 	if _, err := sub.DrainEvents(); err != nil {
 		t.Fatal(err)
 	}
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	c.fetch = func(context.Context) (corev1.PodList, error) { return runningPodListForTest(healthy, unresolved), nil }
 	c.resolve = func(string, *corev1.Container, *corev1.ContainerStatus, *corev1.Pod) (*containerRecord, error) {
 		return nil, errors.New("init pid not ready")
@@ -349,7 +631,7 @@ func TestContainerControllerIncompleteListPreservesMetadata(t *testing.T) {
 			id, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
 			store := newTestContainerStore()
 			store.commit(containerSnapshot{records: map[string]*containerRecord{id: containerRecordForTest(id)}, isComplete: true}, nil)
-			c := newContainerController(store)
+			c := newContainerController(store, nil)
 			list := runningPodListForTest(other)
 			switch name {
 			case "missing spec":
@@ -379,7 +661,7 @@ func TestContainerControllerReconcilesWithoutHint(t *testing.T) {
 	useContainerdForTest(t)
 	id := strings.Repeat("a", 64)
 	store := newContainerStore()
-	c := newContainerController(store)
+	c := newContainerController(store, nil)
 	c.resyncInterval = 25 * time.Millisecond
 	var mu sync.Mutex
 	list := runningPodListForTest(id)

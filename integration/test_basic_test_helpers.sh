@@ -163,9 +163,9 @@ exercise_helper_config_fragments() (
 	assert_toml_values "${config}" '{
 		"HTTPServer.ListenAddress":"127.0.0.1:12345",
 		"HTTPServer.Auth.BearerToken":"test-token",
-		"Pod.KubeletReadOnlyPort":0,
-		"Pod.KubeletAuthorizedPort":10251,
-		"Pod.KubeletClientCertPath":"/tmp/client cert,/tmp/client key",
+		"Pod.KubeletSync.Mode":"ClientCertificate",
+		"Pod.KubeletSync.KubeletAddress":"127.0.0.1:10251",
+		"Pod.KubeletSync.CredentialFile":"/tmp/client cert,/tmp/client key",
 		"Storage.LocalFile.Path":"/tmp/test events"
 	}'
 
@@ -182,8 +182,8 @@ exercise_helper_config_fragments() (
 		assert_toml_values "${config}" '{
 			"HTTPServer.ListenAddress":"127.0.0.1:12345",
 			"HTTPServer.Auth.BearerToken":"integration-node-token",
-			"Pod.KubeletAuthorizedPort":10251,
-			"Pod.KubeletClientCertPath":"/tmp/client cert,/tmp/client key"
+			"Pod.KubeletSync.KubeletAddress":"127.0.0.1:10251",
+			"Pod.KubeletSync.CredentialFile":"/tmp/client cert,/tmp/client key"
 		}'
 	done
 )

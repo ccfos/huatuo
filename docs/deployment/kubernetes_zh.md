@@ -21,19 +21,29 @@ curl -L -o huatuo-bamai.conf https://github.com/ccfos/huatuo/raw/main/huatuo-bam
 
 根据实际部署环境修改配置文件，例如调整存储后端、Pod 信息获取方式等配置项，详见[配置指南](/docs/configuration/huatuo-bamai-configuration_zh.md)。
 
-**可选：使用 Pod ServiceAccount Token 认证（未挂载宿主机 kubelet 客户端证书时）**
+**可选的 ServiceAccount Token 认证**
 
-`huatuo-bamai.conf` 默认显式配置了 `KubeletClientCertPath` 以保持既有客户端证书模式。若需改用 ServiceAccount token 模式（如托管 Kubernetes 或开启 `serverTLSBootstrap: true` 的集群）：
+Pod 没有 kubelet 客户端证书时可使用此模式。kubelet 需启用 Token Webhook 认证和 Webhook 授权。保持 ServiceAccount 凭证自动挂载开启，使 Pod 获得 Token 和集群 CA。 [kubelet 认证与授权](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/)
 
-1. 修改 `huatuo-bamai.conf` 的 `[Pod]` 配置：
+1. 将 `huatuo-bamai.conf` 的 `[Pod.KubeletSync]` 替换为以下配置，删除原先设置的客户端证书和私钥路径。
+
    ```toml
-   [Pod]
-       KubeletReadOnlyPort = 0
-       KubeletClientCertPath = ""
-       # 可选：若 kubelet 服务端证书并非由 /var/run/secrets/kubernetes.io/serviceaccount/ca.crt 签发，请显式指定 kubelet CA 路径
-       # KubeletCAPath = "/etc/kubernetes/pki/ca.crt"
+   [Pod.KubeletSync]
+       Mode = "ServiceAccount"
+       # CredentialFile = "/etc/kubernetes/pki/kubelet-ca.crt"
    ```
-   此时 `huatuo-bamai` 每次请求都会重读 `/var/run/secrets/kubernetes.io/serviceaccount/token`（兼容 token 轮转），并使用 `KubeletCAPath`（未配置时默认 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`）校验 kubelet 服务端证书。`build/huatuo-daemonset.minimal.yaml` 与 Helm Chart 均已通过 Downward API 注入 `KUBELET_HOST`（`status.hostIP`），使请求地址与节点证书 SAN 一致。部署前建议在节点上用 `openssl s_client -connect <node-ip>:10250 -CAfile <ca-path> </dev/null` 核对 kubelet 服务端证书的签发 CA 与 SAN。
+
+   DaemonSet 默认从 `status.hostIP` 注入 `KUBELET_HOST`。共用配置的多节点 DaemonSet 应留空 `KubeletAddress`，让每个 Pod 使用所在节点的地址。如果 kubelet 证书使用 DNS SAN，且每个节点的名称都可解析并匹配其证书，可在 DaemonSet 清单中把 `KUBELET_HOST` 的 `fieldRef.fieldPath` 改为 `spec.nodeName`。使用 Helm 时可修改模板或用 post-renderer 应用此变更。
+
+   kubelet 证书由独立 CA 签发时，将 CA 挂载到 Pod，并将 `CredentialFile` 设为容器内的路径。部署前用同一份 CA 校验证书。将 `KUBELET_ADDRESS` 设为 `host:port`，例如 `192.0.2.10:10250` 或 `[2001:db8::10]:10250`。`NODE_IP` 只填 IP，`CA_FILE` 填 CA 文件路径。
+
+   ```bash
+   openssl s_client -connect "${KUBELET_ADDRESS}" -CAfile "${CA_FILE}" \
+     -verify_ip "${NODE_IP}" -verify_return_error </dev/null
+   ```
+
+   使用 DNS 时，将 `KUBELET_ADDRESS` 设为节点主机名加端口，并改用 `-verify_hostname "${NODE_HOSTNAME}"`。
+
 2. 授予访问 kubelet `/pods` 与 `/configz` 的 RBAC 权限：
    - **推荐（Kubernetes 1.33+，启用 `KubeletFineGrainedAuthz`）**：授予最小只读权限 `nodes/pods` 与 `nodes/configz` 的 `get`。
      - **Helm 部署**：在 2.5 节追加 `--set serviceAccount.create=true --set rbac.create=true`。
@@ -101,6 +111,8 @@ kubectl get daemonset huatuo \
   --namespace default \
   --output jsonpath='{.spec.template.spec.containers[?(@.name=="huatuo")].resources}'
 ```
+
+启用 kubelet 同步后，选取与华佗 Pod 同节点的一个运行中容器。从其 Pod 的 `.status.containerStatuses[].containerID` 取出 ID，去掉 `containerd://` 等运行时前缀。在该节点的华佗 HTTP 接口调用 `GET /v1/containers/{container_id}`，确认返回 HTTP 200 且 `.data.id` 与该 ID 一致。
 
 更新 `huatuo-bamai.conf` 后，重新执行 1.3 节更新 ConfigMap，并手工触发滚动更新：
 
@@ -205,6 +217,8 @@ kubectl --context "${TARGET_CONTEXT}" \
   rollout status daemonset/huatuo \
   --timeout=10m
 ```
+
+启用 kubelet 同步时，按 1.5 节查询同节点的容器元数据，确认同步已生效。
 
 查看采集器日志：
 

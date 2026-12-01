@@ -46,13 +46,12 @@ sudo ./_output/bin/sched-blame \
 
 The command reads `Log`, `Pod`, and `AutoTracing` from the normal Huatuo TOML
 configuration and ignores unrelated sections. `Pod` settings control kubelet
-ports and client certificates exactly as for the daemon. For example:
+synchronization exactly as for the daemon.
 
 ```toml
-[Pod]
-    KubeletReadOnlyPort = 10255
-    KubeletAuthorizedPort = 10250
-    KubeletClientCertPath = "/path/client.pem,/path/client-key.pem"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/path/client.pem,/path/client-key.pem"
 
 [AutoTracing.SchedBlame]
     TargetContainerScope = "normal"

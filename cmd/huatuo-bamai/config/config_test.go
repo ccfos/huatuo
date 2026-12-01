@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/pod"
 	testutils "github.com/ccfos/huatuo/internal/testing"
 )
 
@@ -67,6 +68,11 @@ MaxConcurrent = 7
 
 [Profiling]
 ToolDir = "/opt/huatuo/tools"
+
+[Pod.KubeletSync]
+Mode = "ServiceAccount"
+KubeletAddress = "node:10250"
+CredentialFile = "/etc/kubernetes/kubelet-ca.pem"
 
 [Storage.LocalFile]
 Path = "records"
@@ -138,6 +144,10 @@ ExcludedOnContainer = "writeback"
 	if Get().Operations.MaxConcurrent != 7 {
 		t.Errorf("Operations.MaxConcurrent = %d, want 7", Get().Operations.MaxConcurrent)
 	}
+	if got := Get().Pod.KubeletSync; got.Mode != pod.KubeletSyncServiceAccount || got.KubeletAddress != "node:10250" || got.CredentialFile != "/etc/kubernetes/kubelet-ca.pem" {
+		t.Fatalf("kubelet sync settings = %+v", got)
+	}
+
 	if Get().Storage.LocalFile != (LocalFileConfig{
 		Path:            "records",
 		RotationSizeMiB: 64,
@@ -458,18 +468,18 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "local file rotation size",
 		},
 		{
-			name: "invalid kubelet host",
+			name: "invalid kubelet address",
 			mutate: func(cfg *Config) {
-				cfg.Pod.KubeletHost = "https://10.0.0.1:10250"
+				cfg.Pod.KubeletSync.KubeletAddress = "https://10.0.0.1:10250"
 			},
-			wantErr: "invalid kubelet host",
+			wantErr: "invalid KubeletAddress",
 		},
 		{
 			name: "invalid kubelet port",
 			mutate: func(cfg *Config) {
-				cfg.Pod.KubeletReadOnlyPort = 65536
+				cfg.Pod.KubeletSync.KubeletAddress = "node:65536"
 			},
-			wantErr: "kubelet read-only port",
+			wantErr: "invalid KubeletAddress port",
 		},
 		{
 			name: "invalid autotracing issue expression",

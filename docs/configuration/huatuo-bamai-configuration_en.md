@@ -1282,46 +1282,21 @@ These switches read the latest configuration on each collection. Changes made th
 
 ### 10. Pod and container information
 
-This section configures the ports and credentials used to retrieve Pod information from kubelet and associate container and Pod labels.
+Use this section to select how HuaTuo retrieves Pod metadata from kubelet and associates it with containers.
 
 ```toml
-# Pod Configuration
-#
-# Configure these parameters for fetching pods from kubelet.
-#
-# - KubeletReadOnlyPort
-# The KubeletReadOnlyPort is kubelet read-only port for the Kubelet to serve on with
-# no authentication/authorization. The port number must be between 1 and 65535, inclusive.
-# Setting this field to 0 disables fetching pods from kubelet read-only service.
-# Default: 10255
-#
-# - KubeletAuthorizedPort
-# The port is the HTTPs port of the kubelet. The port number must be between 1 and 65535,
-# inclusive. Setting this field to 0 disables fetching pods from kubelet HTTPS port.
-# Default: 10250
-#
-# - KubeletClientCertPath
-# https://kubernetes.io/docs/setup/best-practices/certificates/
-#
-# Client certificate and private key file name. One file or two files:
-# "/path/to/xxx-kubelet-client.crt,/path/to/xxx-kubelet-client.key",
-# "/path/to/kubelet-client-current.pem"
-# Default: "". The assignment below supplies explicit deployment paths.
-#
-# You can disable this kubelet fetching pods, for bare metal service, by
-# KubeletReadOnlyPort = 0, and KubeletAuthorizedPort = 0.
-#
-[Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
-| Field | Description |
+| Field | Meaning |
 | --- | --- |
-| `KubeletHost` | Hostname or IP address used for the kubelet HTTPS port (`KubeletAuthorizedPort`). Default: `""` (falls back to `KUBELET_HOST` env var, then `127.0.0.1`). Set via Kubernetes Downward API (`status.hostIP` or `spec.nodeName`) when using ServiceAccount token authentication so TLS verification matches the kubelet serving certificate SAN. |
-| `KubeletReadOnlyPort` | Kubelet read-only port for retrieving the Pod list without authentication. Default: `10255`; port range: `1–65535`. Set to `0` to disable this method. |
-| `KubeletAuthorizedPort` | Kubelet HTTPS port for retrieving Pod information using client certificate or Pod ServiceAccount token authentication. Default: `10250`; port range: `1–65535`. Set to `0` to disable this method. Recommended for production. |
-| `KubeletClientCertPath` | Kubelet client certificate and private key paths. The built-in default is `""`. Accepts two comma-separated paths or one PEM file containing both. When left empty, `huatuo-bamai` authenticates with `/var/run/secrets/kubernetes.io/serviceaccount/token` and verifies the kubelet serving certificate against `KubeletCAPath` (falling back to `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`). In non-Kubernetes environments, set both kubelet ports to `0` to disable Pod discovery. |
-| `KubeletCAPath` | Path to the PEM CA bundle used to verify the kubelet serving certificate in ServiceAccount token mode. Default: `""` (falls back to `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`). Configure this when kubelet serving certificates are issued by a CA separate from the API server CA. |
+| `Mode` | `ReadOnly` reads the kubelet HTTP Pod list and loads kubelet configuration from the node. `ClientCertificate` and `ServiceAccount` use HTTPS. `Disabled` turns off synchronization and is the built-in default. The shipped configuration explicitly selects `ClientCertificate`. |
+| `KubeletAddress` | Kubelet address in `host:port` format. Use a hostname or IP address, brackets around IPv6 addresses, and a port from `1–65535`. An explicit address takes precedence over `KUBELET_HOST` and the defaults. When omitted, `ReadOnly` uses `127.0.0.1:10255`, `ClientCertificate` uses `127.0.0.1:10250`, and `ServiceAccount` uses `KUBELET_HOST` or `127.0.0.1` on port `10250`. |
+| `CredentialFile` | For `ClientCertificate`, specify a combined PEM or comma-separated certificate and key paths. This mode skips serving certificate verification. For `ServiceAccount`, specify the kubelet serving CA file. The default is the mounted `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`. The token is read from `/var/run/secrets/kubernetes.io/serviceaccount/token` for every request. Leave this field empty for `ReadOnly` and `Disabled`. |
+
+Set `DockerAPIVersion` under `[Pod]` to configure Docker runtime access. The default is `1.24`. Restart the agent after changing kubelet synchronization settings.
 
 ### 11. Command-line options
 

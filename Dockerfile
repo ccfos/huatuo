@@ -39,8 +39,10 @@ RUN set -x; \
     mkdir -p ${RUN_PATH} &&\
     cp -rf ${BUILD_PATH}/_output/* ${RUN_PATH}/ &&\
     sed -i -e 's/# Address.*/Address=""/g' \
-    -e '$a\    KubeletReadOnlyPort=0' \
-    -e '$a\    KubeletAuthorizedPort=0' ${RUN_PATH}/conf/huatuo-bamai.conf
+    -e '/^[[:space:]]*\[Pod\.KubeletSync\]$/,/^[[:space:]]*\[/ {' \
+    -e 's/Mode = "ClientCertificate"/Mode = "Disabled"/' \
+    -e '/^[[:space:]]*CredentialFile =/d' \
+    -e '}' ${RUN_PATH}/conf/huatuo-bamai.conf
 
 # Release static docker image
 #

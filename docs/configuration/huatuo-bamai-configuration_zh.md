@@ -1281,46 +1281,21 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 
 ### 10. Pod 容器信息
 
-本节配置从 kubelet 获取 Pod 信息的端口和凭证，用于关联容器与 Pod 标签。
+在本节选择华佗如何从 kubelet 获取 Pod 元数据，并将其与容器关联。
 
 ```toml
-# Pod Configuration
-#
-# Configure these parameters for fetching pods from kubelet.
-#
-# - KubeletReadOnlyPort
-# The KubeletReadOnlyPort is kubelet read-only port for the Kubelet to serve on with
-# no authentication/authorization. The port number must be between 1 and 65535, inclusive.
-# Setting this field to 0 disables fetching pods from kubelet read-only service.
-# Default: 10255
-#
-# - KubeletAuthorizedPort
-# The port is the HTTPs port of the kubelet. The port number must be between 1 and 65535,
-# inclusive. Setting this field to 0 disables fetching pods from kubelet HTTPS port.
-# Default: 10250
-#
-# - KubeletClientCertPath
-# https://kubernetes.io/docs/setup/best-practices/certificates/
-#
-# Client certificate and private key file name. One file or two files:
-# "/path/to/xxx-kubelet-client.crt,/path/to/xxx-kubelet-client.key",
-# "/path/to/kubelet-client-current.pem"
-# Default: "". The assignment below supplies explicit deployment paths.
-#
-# You can disable this kubelet fetching pods, for bare metal service, by
-# KubeletReadOnlyPort = 0, and KubeletAuthorizedPort = 0.
-#
-[Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `KubeletHost` | 访问 kubelet HTTPS 端口（`KubeletAuthorizedPort`）的主机名或 IP。内置默认值为 `""`（依次回退读取环境变量 `KUBELET_HOST`，最终默认 `127.0.0.1`）。使用 ServiceAccount token 认证时，建议通过 Downward API 注入 `KUBELET_HOST`（`status.hostIP` 或 `spec.nodeName`），使请求主机与 kubelet 服务端证书 SAN 一致。 |
-| `KubeletReadOnlyPort` | kubelet 只读端口，默认 `10255`，通过无认证方式获取 Pod 列表。端口范围为 `1–65535`，设为 `0` 时禁用该方式。 |
-| `KubeletAuthorizedPort` | kubelet HTTPS 端口，默认 `10250`，支持客户端证书或 Pod ServiceAccount token 认证获取 Pod 信息。端口范围为 `1–65535`，设为 `0` 时禁用该方式。生产环境建议使用此方式。 |
-| `KubeletClientCertPath` | kubelet 客户端证书及私钥路径，内置默认值为 `""`。支持逗号分隔的证书、私钥两条路径，或包含两者的单个 PEM 文件。留空时 `huatuo-bamai` 使用 `/var/run/secrets/kubernetes.io/serviceaccount/token` 认证，并使用 `KubeletCAPath`（未配置时回退至 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`）校验 kubelet 服务端证书。非 Kubernetes 环境可将两个 kubelet 端口都设为 `0`，禁用 Pod 获取。 |
-| `KubeletCAPath` | ServiceAccount token 模式下用于校验 kubelet 服务端证书的 PEM CA 路径，默认为空（回退使用 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`）。当集群中 kubelet 服务端证书由独立于 API Server CA 的 CA 签发时，显式指定该路径。 |
+| `Mode` | `ReadOnly` 通过 HTTP 读取 Pod 列表，从节点文件读取 kubelet 配置。 `ClientCertificate` 和 `ServiceAccount` 使用 HTTPS。 `Disabled` 关闭同步，也是内置默认值。随附配置显式选择 `ClientCertificate`。 |
+| `KubeletAddress` | kubelet 的 `host:port` 地址。主机可用域名或 IP，IPv6 地址用方括号包裹，端口范围为 `1–65535`。显式地址优先于 `KUBELET_HOST` 和默认值。留空时，`ReadOnly` 使用 `127.0.0.1:10255`，`ClientCertificate` 使用 `127.0.0.1:10250`，`ServiceAccount` 使用 `KUBELET_HOST` 或 `127.0.0.1`，端口为 `10250`。 |
+| `CredentialFile` | `ClientCertificate` 模式下指定包含证书和私钥的 PEM，或用逗号分隔证书和私钥路径。此模式跳过服务端证书校验。 `ServiceAccount` 模式下指定 kubelet 服务端 CA，默认使用 Pod 挂载的 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`。每次请求都从 `/var/run/secrets/kubernetes.io/serviceaccount/token` 读取 Token。 `ReadOnly` 和 `Disabled` 模式留空。 |
+
+Docker 运行时 API 版本在 `[Pod]` 下通过 `DockerAPIVersion` 配置，默认值为 `1.24`。修改 kubelet 同步配置后需重启采集器。
 
 ### 11. 命令行参数
 

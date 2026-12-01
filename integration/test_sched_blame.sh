@@ -147,10 +147,9 @@ start_workload "${COMPETITOR_POD}" competitor
 cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
 [Log]
     Level = "debug"
-[Pod]
-    KubeletReadOnlyPort = 0
-    KubeletAuthorizedPort = 10250
-    KubeletClientCertPath = "${KUBELET_CERT},${KUBELET_KEY}"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "${KUBELET_CERT},${KUBELET_KEY}"
 [AutoTracing.SchedBlame]
     TargetContainerScope = "normal"
     SliceDropPercent = 0

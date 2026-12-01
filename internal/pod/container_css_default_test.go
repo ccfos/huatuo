@@ -276,7 +276,7 @@ func (r *lifecycleReaderTest) Close() error {
 }
 
 func TestCgroupReaderRecoversAndStops(t *testing.T) {
-	controller := newContainerController(newTestContainerStore())
+	controller := newContainerController(newTestContainerStore(), nil)
 	containerManagerMu.Lock()
 	previous := containerManager
 	containerManager = controller
