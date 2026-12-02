@@ -99,7 +99,7 @@ func TestMemrayRelativePathsUseProfilerWorkingDirectory(t *testing.T) {
 	if err != nil || bundle != filepath.Dir(want) {
 		t.Fatalf("ResolveMemrayBundlePath() = %q, %v, want %q", bundle, err, filepath.Dir(want))
 	}
-	targetPath, err := EnsureMemrayPython(os.Getpid(), "bundle/python", "", "", PythonVersion{}, false)
+	targetPath, err := EnsureMemrayPython(t.Context(), os.Getpid(), "bundle/python", "", "", PythonVersion{}, false)
 	if err != nil || targetPath != want {
 		t.Fatalf("EnsureMemrayPython() = %q, %v, want %q", targetPath, err, want)
 	}
@@ -117,10 +117,12 @@ func TestMemrayRuntimeVisibilityUsesTargetRoot(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		root    string
+		uid     uint64
 		visible bool
 	}{
-		{name: "shared root", root: "/", visible: true},
-		{name: "different root", root: t.TempDir()},
+		{name: "shared root", root: "/", uid: uint64(os.Geteuid()), visible: true},
+		{name: "private runtime in shared root", root: "/", uid: uint64(os.Geteuid()) + 1},
+		{name: "different root", root: t.TempDir(), uid: uint64(os.Geteuid())},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root, err := os.OpenRoot(test.root)
@@ -128,12 +130,53 @@ func TestMemrayRuntimeVisibilityUsesTargetRoot(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			visible, err := memrayRuntimeVisible(source, root)
+			visible, err := memrayRuntimeVisible(source, root, test.uid)
 			if err != nil || visible != test.visible {
 				t.Fatalf("memrayRuntimeVisible() = %v, %v, want %v", visible, err, test.visible)
 			}
 		})
 	}
+}
+
+func TestMemrayRuntimeVisibilityChecksTargetReadAccess(t *testing.T) {
+	bundle, err := os.MkdirTemp("/tmp", "huatuo-memray-visible-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(bundle)
+	source := filepath.Join(bundle, "python")
+	if err := os.Mkdir(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(source, 0o755); err != nil { // #nosec G302 -- publish the test directory.
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(source, "runtime.py")
+	if err := os.WriteFile(filePath, []byte("# runtime"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot("/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	otherUID := uint64(os.Geteuid()) + 1
+	check := func(want bool) {
+		t.Helper()
+		visible, err := memrayRuntimeVisible(source, root, otherUID)
+		if err != nil || visible != want {
+			t.Fatalf("runtime access for another UID: %t, %v; want %t", visible, err, want)
+		}
+	}
+	check(false)                                    // The private bundle ancestor prevents traversal.
+	if err := os.Chmod(bundle, 0o755); err != nil { // #nosec G302 -- allow test traversal.
+		t.Fatal(err)
+	}
+	check(false)                                      // The runtime file itself is still private.
+	if err := os.Chmod(filePath, 0o644); err != nil { // #nosec G302 -- model a readable bundle file.
+		t.Fatal(err)
+	}
+	check(true)
 }
 
 func TestEnsureMemrayPythonChroot(t *testing.T) {
@@ -208,7 +251,7 @@ func TestEnsureMemrayPythonChroot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pythonPath, err := EnsureMemrayPython(child.Process.Pid, source, "", "_inject.abi3.so", PythonVersion{3, 12}, true)
+	pythonPath, err := EnsureMemrayPython(t.Context(), child.Process.Pid, source, "", "_inject.abi3.so", PythonVersion{3, 12}, true)
 	if err != nil || !strings.HasPrefix(pythonPath, "/tmp/memray/py3.12/") {
 		t.Fatalf("EnsureMemrayPython() = %q, %v, want a staged target-visible path", pythonPath, err)
 	}
@@ -216,7 +259,7 @@ func TestEnsureMemrayPythonChroot(t *testing.T) {
 	if err != nil || string(data) != "extension" {
 		t.Fatalf("runtime inside the chroot = %q, %v", data, err)
 	}
-	reusedPath, err := EnsureMemrayPython(child.Process.Pid, source, "", "_inject.abi3.so", PythonVersion{3, 12}, true)
+	reusedPath, err := EnsureMemrayPython(t.Context(), child.Process.Pid, source, "", "_inject.abi3.so", PythonVersion{3, 12}, true)
 	if err != nil || reusedPath != pythonPath {
 		t.Fatalf("chroot runtime reuse = %q, %v, want %q", reusedPath, err, pythonPath)
 	}
@@ -259,7 +302,7 @@ func TestMemrayRuntimeRejectsSourceLinks(t *testing.T) {
 			if name == "runtime root" {
 				source = link
 			}
-			if _, err := EnsureMemrayPython(os.Getpid(), source, "", "", PythonVersion{}, false); err == nil {
+			if _, err := EnsureMemrayPython(t.Context(), os.Getpid(), source, "", "", PythonVersion{}, false); err == nil {
 				t.Fatal("host runtime accepted a source link")
 			}
 			if name == "runtime root" {
@@ -408,7 +451,7 @@ func TestStageMemrayRuntimeConfinesPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			err = stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
+			err = stageMemrayRuntime(t.Context(), runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
 			if (err != nil) != test.wantError {
 				t.Fatalf("stageMemrayRuntime() = %v, wantError %v", err, test.wantError)
 			}
@@ -416,7 +459,7 @@ func TestStageMemrayRuntimeConfinesPaths(t *testing.T) {
 				if !stagedMemrayRuntimeValid(root, "tmp/memray/python", "_inject.abi3.so", contentID) {
 					t.Fatal("staged runtime is invalid")
 				}
-				if err := stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
+				if err := stageMemrayRuntime(t.Context(), runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
 					t.Fatalf("reuse runtime: %v", err)
 				}
 			}
@@ -479,7 +522,7 @@ func TestStageMemrayRuntimeVerifiesCachedContents(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			if err := stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
+			if err := stageMemrayRuntime(t.Context(), runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
 				t.Fatal(err)
 			}
 			if test.path != "" {
@@ -506,7 +549,7 @@ func TestStageMemrayRuntimeVerifiesCachedContents(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err = stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
+			err = stageMemrayRuntime(t.Context(), runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
 			if (err != nil) != test.wantError {
 				t.Fatalf("cache reuse = %v, wantError %v", err, test.wantError)
 			}
@@ -573,7 +616,7 @@ func TestStageMemrayRuntimePermissions(t *testing.T) {
 	const cachePath = "tmp/memray"
 	pythonPath := filepath.Join(cachePath, "py3.12", contentID, "python")
 	stage := func() error {
-		return stageMemrayRuntime(runtime, targetRoot, cachePath, pythonPath, "_inject.abi3.so", contentID)
+		return stageMemrayRuntime(t.Context(), runtime, targetRoot, cachePath, pythonPath, "_inject.abi3.so", contentID)
 	}
 	if err := stage(); err != nil {
 		t.Fatal(err)
@@ -657,7 +700,7 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	defer root.Close()
 	cachePath := "tmp/memray"
 	pythonPath := filepath.Join(cachePath, "py3.12", contentID, "python")
-	if err := stageMemrayRuntime(runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
+	if err := stageMemrayRuntime(t.Context(), runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
 		t.Fatal(err)
 	}
 	cache, err := root.OpenRoot(cachePath)
@@ -678,7 +721,7 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	if err := oldRuntime.Truncate(maxMemrayCacheBytes - usedBytes); err != nil {
 		t.Fatal(err)
 	}
-	if err := stageMemrayRuntime(runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
+	if err := stageMemrayRuntime(t.Context(), runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
 		t.Fatalf("reuse at the cache limit: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(source, "memray", "_memray.so"), []byte("new extension"), 0o600); err != nil {
@@ -689,7 +732,7 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	newPythonPath := filepath.Join(cachePath, "py3.12", newContentID, "python")
-	err = stageMemrayRuntime(runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
+	err = stageMemrayRuntime(t.Context(), runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
 	if err == nil || !strings.Contains(err.Error(), "1 GiB") {
 		t.Fatalf("staging over the cache limit: %v", err)
 	}
@@ -707,12 +750,82 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	if err := unix.Flock(int(cacheDir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	err = stageMemrayRuntime(runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
-	if err == nil || !strings.Contains(err.Error(), "cache tmp/memray is busy") {
-		t.Fatalf("concurrent staging did not respect the shared cache lock: %v", err)
+	waitCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err = stageMemrayRuntime(waitCtx, runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "lock Memray runtime cache tmp/memray") {
+		t.Fatalf("staging did not observe the shared cache lock deadline: %v", err)
 	}
 	if err := unix.Flock(int(cacheDir.Fd()), unix.LOCK_UN); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConcurrentStageMemrayRuntimeReusesColdCache(t *testing.T) {
+	source := t.TempDir()
+	packagePath := filepath.Join(source, "memray")
+	if err := os.Mkdir(packagePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"_inject.abi3.so": "memray_schedule_client_direct",
+		"_memray.so":      "extension",
+	} {
+		if err := os.WriteFile(filepath.Join(packagePath, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sourceDir := openTestMemrayRuntime(t, source)
+	contentID, err := memrayRuntimeContentID(sourceDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	const cachePath = "tmp/memray"
+	pythonPath := filepath.Join(cachePath, "py3.12", contentID, "python")
+	if err := ensureMemrayPath(ctx, root, cachePath, true); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := root.Open(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			results <- stageMemrayRuntime(ctx, sourceDir, root, cachePath, pythonPath, "_inject.abi3.so", contentID)
+		}()
+	}
+	select {
+	case err := <-results:
+		t.Fatalf("cold-cache staging completed before lock release: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("stage or reuse shared cold cache: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if !stagedMemrayRuntimeValid(root, pythonPath, "_inject.abi3.so", contentID) {
+		t.Fatal("shared cache did not publish a valid runtime")
 	}
 }
 

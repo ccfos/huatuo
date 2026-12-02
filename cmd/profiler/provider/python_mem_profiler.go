@@ -1358,6 +1358,7 @@ func (p *pythonMemoryProfiler) runMemrayProcess(
 		return err
 	}
 	containerPythonDir, err := pythonruntime.EnsureMemrayPython(
+		ctx,
 		target.pid,
 		hostPythonDir,
 		"",

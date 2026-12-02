@@ -33,6 +33,8 @@ readonly STATUS_RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/memory-status.json"
 readonly RAW_RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/memory-raw.json"
 readonly MEMORY_API_BIN_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/separate-bin"
 readonly MEMORY_API_TOOL_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/configured tools"
+readonly MEMORY_PEER_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/memory-peer.log"
+readonly MEMORY_PEER_ERR="${HUATUO_BAMAI_TEST_TMPDIR}/memory-peer.err"
 
 memory_container_id=""
 MEMORY_TARGET_PID=""
@@ -66,7 +68,7 @@ jq -n --arg name "${MEMORY_POD}" --arg namespace "${MEMORY_NAMESPACE}" \
 	spec: {nodeName: $node, restartPolicy: "Never",
 		tolerations: [{operator: "Exists"}],
 		containers: [{name: "python", image: $image, imagePullPolicy: "Never",
-			command: ["sh", "-c", "exec python3 -u /work/fixture.py /work/memory-fixture.so > /work/memory-fixture.log 2> /work/memory-fixture.err"],
+			command: ["sh", "-c", "python3 -u /work/fixture.py /work/memory-fixture.so > /work/memory-peer.log 2> /work/memory-peer.err & exec python3 -u /work/fixture.py /work/memory-fixture.so > /work/memory-fixture.log 2> /work/memory-fixture.err"],
 			volumeMounts: [{name: "work", mountPath: "/work"}]}],
 		volumes: [{name: "work", hostPath: {path: $work, type: "Directory"}}]}}
 ' | kubectl --request-timeout=10s create -f -
@@ -79,6 +81,10 @@ memory_pod_running() {
 wait_until 20 0.2 memory_pod_running || fatal "Python Pod did not start"
 MEMORY_TARGET_PID=$(crictl inspect "${memory_container_id}" | jq -er '.info.pid | select(. > 0)')
 memory_wait_for_ack ready
+wait_until 10 0.1 grep -qx ready "${MEMORY_PEER_LOG}" || fatal "second Python target did not start"
+memory_peer_pid=$(< "/proc/${MEMORY_TARGET_PID}/task/${MEMORY_TARGET_PID}/children")
+memory_peer_pid=${memory_peer_pid% }
+[[ "${memory_peer_pid}" =~ ^[1-9][0-9]*$ ]] || fatal "expected one Python child, got: ${memory_peer_pid}"
 python_version=$(kubectl --request-timeout=5s -n "${MEMORY_NAMESPACE}" exec "${MEMORY_POD}" -- python3 -c \
 	'import sys; print("%d.%d" % sys.version_info[:2])')
 memory_require_runtime "${python_version}" "${ROOT_DIR}/_output/tools/memray"
@@ -122,17 +128,21 @@ memory_api_tracking() {
 	if jq -e '.data.status == "terminal"' "${STATUS_RESPONSE}" > /dev/null; then
 		fatal "memory job ended before tracking: $(cat "${STATUS_RESPONSE}")"
 	fi
-	memory_fixture_has_ack tracking
+	memory_fixture_has_ack tracking && grep -qx tracking "${MEMORY_PEER_LOG}"
 }
-wait_until 10 0.1 memory_api_tracking || fatal "API job did not activate Memray: $(cat "${STATUS_RESPONSE}")"
+wait_until 10 0.1 memory_api_tracking || fatal "API job did not activate both Memray sessions: $(cat "${STATUS_RESPONSE}")"
 duplicate_response="${HUATUO_BAMAI_TEST_TMPDIR}/memory-duplicate.json"
 duplicate_status="${HUATUO_BAMAI_TEST_TMPDIR}/memory-duplicate-status.json"
 create_memory_job "${duplicate_response}"
 duplicate_id=$(jq -er '.data.request_id' "${duplicate_response}")
 [[ "${PROFILE_ID}" != "${duplicate_id}" ]] || fatal "duplicate request reused the first job ID"
 # Do not spend the first capture's duration waiting for rejection status.
-memory_request_phase allocated
-memory_request_phase released
+for memory_phase in allocated released; do
+	kill -USR1 "${MEMORY_TARGET_PID}" "${memory_peer_pid}"
+	memory_wait_for_ack "${memory_phase}"
+	wait_until 5 0.1 grep -qx "${memory_phase}" "${MEMORY_PEER_LOG}" \
+		|| fatal "second Python target did not acknowledge ${memory_phase}"
+done
 wait_until 5 0.1 continuous_profile_status_is "${duplicate_id}" failed "${duplicate_status}" \
 	|| fatal "concurrent memory job was not rejected: $(cat "${duplicate_status}")"
 assert_eq "$(jq -r '.data.terminal.reason' "${duplicate_status}")" execution_failed \
@@ -143,6 +153,8 @@ wait_until 20 0.2 continuous_profile_status_is \
 	"${PROFILE_ID}" completed "${STATUS_RESPONSE}" \
 	|| fatal "memory job did not complete: $(cat "${STATUS_RESPONSE}")"
 memory_wait_for_ack deactivated
+wait_until 5 0.1 grep -qx deactivated "${MEMORY_PEER_LOG}" \
+	|| fatal "second Python target did not acknowledge deactivation"
 assert_memory_import_paths_restored \
 	|| fatal "Memray did not restore the target import path: $(cat "${MEMORY_FIXTURE_LOG}")"
 
@@ -162,17 +174,21 @@ assert_eq "$(jq -r '.data.items[0].profile_type' "${RAW_RESPONSE}")" \
 assert_eq "$(jq '.data.items[0].profile as $p |
 	$p.string_table[($p.sample_type[0].type | tonumber)] == "inuse_space" and
 	$p.string_table[($p.sample_type[0].unit | tonumber)] == "bytes"' "${RAW_RESPONSE}")" true "stored retained-byte sample type and unit"
-assert_eq "$(jq --arg pid "${MEMORY_TARGET_PID}" '
+assert_eq "$(jq --arg pid "${MEMORY_TARGET_PID}" --arg peer "${memory_peer_pid}" '
 	.data.items[0].profile as $p |
-	($p.sample | length) > 0 and
+	def pids: [.label[]? | select($p.string_table[(.key | tonumber)] == "pid")
+		| $p.string_table[((.str // 0) | tonumber)]];
 	all($p.sample[]; (.value[0] | tonumber) >= 0 and
-		any(.label[]? | select($p.string_table[(.key | tonumber)] == "pid");
-			$p.string_table[((.str // 0) | tonumber)] == $pid)) and
-	any($p.sample[]; (.value[0] | tonumber) > 0)' "${RAW_RESPONSE}")" \
-	true "stored samples must have nonnegative bytes and the target host PID"
+		(pids == [$pid] or pids == [$peer])) and
+	all([$pid, $peer][]; . as $target |
+		any($p.sample[]; (.value[0] | tonumber) > 0 and pids == [$target]))' "${RAW_RESPONSE}")" \
+	true "both Python host PIDs must have positive retained bytes"
 # The duplicate operation is expected to log a failure; reject other failures.
 grep -v 'Memray session already active' "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-unexpected.log" || true
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-unexpected.log" huatuo-bamai
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" huatuo-apiserver
 assert_memory_no_tracking_errors || fatal "target tracking failed: $(cat "${MEMORY_FIXTURE_ERR}")"
+if grep -qE 'Traceback|Failed to write output' "${MEMORY_PEER_ERR}"; then
+	fatal "second Python target tracking failed: $(cat "${MEMORY_PEER_ERR}")"
+fi
