@@ -90,6 +90,7 @@ Python 内存任务使用节点上安装的 Memray 运行时，需要 `gdb` 和 
 `"mode": "object_usage"` 和 `"scope": "container"`。选中的 Python 进程数
 超过节点配置的正数 `Profiling.MaxConcurrentProcesses` 上限时，任务会在
 附加前失败。同一个 Python 进程的并发内存任务会被拒绝，不会中断已有采集。
+同一任务中任一进程采集失败时，profiler 会停止其他进程的采集并报告失败的 PID。
 
 Python 内存结果的 `profile_type` 为 `memory:inuse_space:bytes:space:bytes`，
 pprof 样本类型为 `inuse_space`，单位为字节。查询存活内存结果时应使用此类型，
@@ -97,8 +98,8 @@ pprof 样本类型为 `inuse_space`，单位为字节。查询存活内存结果
 请求中的 `"type": "memory"` 不变，已有 Java 和原生内存结果类型也不变。
 
 成功的 Python 内存任务保存一条以采集完成时间为时间戳、持续时间为零的快照。
-没有样本时仍保存空 Profile 表示零字节，而不是缺失结果。未收到有效 Memray
-trailer 的采集会失败，不会发布完整结果。
+没有样本时仍保存空 Profile 表示零字节，而不是缺失结果。只有同时收到成功的
+Memray 控制响应和有效的数据 trailer，才会发布完整结果。
 
 Python 内存任务使用节点的 `Profiling.ToolDir` 作为共享工具根目录，Memray 包应
 安装在 `<ToolDir>/memray`。未设置时，使用 profiler 实际可执行文件旁的

@@ -63,6 +63,7 @@ type pythonMemoryProfiler struct {
 const (
 	memrayHeaderReadTimeout           = 10 * time.Second
 	memrayShutdownGracePeriod         = 2 * time.Second
+	memrayControlResponseTimeout      = 12 * time.Second
 	maxMemrayControlResponseSizeBytes = 1 << 20
 )
 
@@ -834,9 +835,7 @@ func (p *pythonMemoryProfiler) runMemraySession(
 			_ = conn.Close()
 		}
 	}
-	stopControlClose := context.AfterFunc(ctx, closeControlChannel)
 	defer func() {
-		stopControlClose()
 		closeControlChannel()
 		<-ctrlDoneCh
 	}()
@@ -864,6 +863,10 @@ func (p *pythonMemoryProfiler) runMemraySession(
 			}
 			ctrlConnMu.Unlock()
 		}()
+		if err := conn.SetDeadline(time.Now().Add(memrayControlResponseTimeout)); err != nil {
+			ctrlErr = err
+			return
+		}
 		log.Debugf("memray control channel connected pid=%d", pid)
 		if _, err := conn.Write([]byte(payload)); err != nil {
 			ctrlErr = err
@@ -948,16 +951,6 @@ func (p *pythonMemoryProfiler) runMemraySession(
 	defer dataConn.Close()
 	if err := identity.validateDataConnection(ctx, dataConn); err != nil {
 		return err
-	}
-
-	select {
-	case <-ctrlDoneCh:
-		if ctrlErr != nil {
-			return fmt.Errorf("control channel error: %w", ctrlErr)
-		}
-	case <-time.After(2 * time.Second):
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 
 	reader := bufio.NewReader(dataConn)
@@ -1046,32 +1039,40 @@ func (p *pythonMemoryProfiler) runMemraySession(
 	}
 
 	ctxDone := ctx.Done()
-	for {
+	// The payload can fail after opening the data socket and writing a trailer.
+	// A retained profile is complete only after both channels succeed.
+	controlDone := ctrlDoneCh
+	streamResult := errCh
+	var controlWait <-chan time.Time
+	for controlDone != nil || streamResult != nil {
+		if controlDone != nil && controlWait == nil && (streamResult == nil || ctx.Err() != nil) {
+			// After the trailer or cancellation, do not wait out the full
+			// startup deadline for the peer's final control response.
+			controlWait = time.After(memrayShutdownGracePeriod)
+		}
 		select {
+		case <-controlDone:
+			if ctrlErr != nil {
+				return fmt.Errorf("control channel error: %w", ctrlErr)
+			}
+			controlDone = nil
+			controlWait = nil
+		case <-controlWait:
+			return errors.New("timed out waiting for Memray control response")
 		case <-ticker.C:
+			if streamResult == nil {
+				continue
+			}
 			if err := flush(); err != nil {
 				return err
 			}
-		case err := <-errCh:
+		case err := <-streamResult:
 			// The trailer confirms that pending frees were drained. A watchdog
 			// close bounds shutdown, but cannot certify a retained-memory result.
 			if err != nil {
 				return fmt.Errorf("incomplete Memray capture before trailer: %w", err)
 			}
-			if ctx.Err() != nil && !profile.IsNormalStop(ctx) {
-				return ctx.Err()
-			}
-			if err := flush(); err != nil {
-				return err
-			}
-			ra, rf := dec.SkippedRanged()
-			if bad := dec.BadParents(); bad > 0 {
-				log.Debugf("memray malformed parent frames=%d pid=%d", bad, pid)
-			}
-			if ra > 0 || rf > 0 {
-				log.Debugf("memray skipped ranged allocs=%d frees=%d pid=%d", ra, rf, pid)
-			}
-			return nil
+			streamResult = nil
 		case <-ctxDone:
 			removeSessionFile()
 			// Drain through the same completion path; the independent watchdog
@@ -1079,6 +1080,20 @@ func (p *pythonMemoryProfiler) runMemraySession(
 			ctxDone = nil
 		}
 	}
+	if ctx.Err() != nil && !profile.IsNormalStop(ctx) {
+		return ctx.Err()
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	ra, rf := dec.SkippedRanged()
+	if bad := dec.BadParents(); bad > 0 {
+		log.Debugf("memray malformed parent frames=%d pid=%d", bad, pid)
+	}
+	if ra > 0 || rf > 0 {
+		log.Debugf("memray skipped ranged allocs=%d frees=%d pid=%d", ra, rf, pid)
+	}
+	return nil
 }
 
 // buildAttachPayload renders the Python payload executed inside the target.
@@ -1429,25 +1444,34 @@ func (p *pythonMemoryProfiler) ReadDataLoop(
 // Start already enforces the PID limit. Every admitted process shares the
 // collection window, and all must finish before the final result can publish.
 func collectMemrayProcesses(ctx context.Context, processes []pythonMemoryProcess, collect func(context.Context, pythonMemoryProcess) error) error {
-	errs := make([]error, len(processes))
+	collectionCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var firstFailure error
+	var failOnce sync.Once
+	fail := func(pid int, err error) {
+		failOnce.Do(func() {
+			firstFailure = fmt.Errorf("PID %d: %w", pid, err)
+			cancel(firstFailure)
+		})
+	}
+
 	var sessions sync.WaitGroup
-	for index, process := range processes {
+	for _, process := range processes {
 		sessions.Go(func() {
-			if err := ctx.Err(); err != nil {
-				errs[index] = fmt.Errorf("PID %d: incomplete Memray capture: session did not start: %w", process.pid, err)
+			if err := collectionCtx.Err(); err != nil {
+				fail(process.pid, fmt.Errorf("incomplete Memray capture: session did not start: %w", err))
 				return
 			}
-			if err := collect(ctx, process); err != nil {
-				errs[index] = fmt.Errorf("PID %d: %w", process.pid, err)
+			if err := collect(collectionCtx, process); err != nil {
+				fail(process.pid, err)
 			}
 		})
 	}
 	sessions.Wait()
-	err := errors.Join(errs...)
 	if ctx.Err() != nil && !profile.IsNormalStop(ctx) {
-		return errors.Join(err, context.Cause(ctx))
+		return errors.Join(firstFailure, context.Cause(ctx))
 	}
-	return err
+	return firstFailure
 }
 
 func (*pythonMemoryProfiler) Finalize(ctx context.Context, _ func(*pipeline.SampleBatch) error) error {

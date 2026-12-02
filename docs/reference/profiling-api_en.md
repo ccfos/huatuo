@@ -86,7 +86,8 @@ Python-only stacks. To collect one, use the Java memory request below with
 `"scope": "container"`. A job fails before attachment if its selected Python
 processes exceed the node's positive `Profiling.MaxConcurrentProcesses` limit.
 Concurrent memory jobs against the same Python process are rejected without
-interrupting the active capture.
+interrupting the active capture. If one process in a job fails, the profiler
+stops the other captures and reports the failed PID.
 
 Python memory results use `profile_type=memory:inuse_space:bytes:space:bytes`
 and the pprof sample type `inuse_space`, in bytes. Use this result type when
@@ -96,8 +97,9 @@ Only allocations observed after attachment are included. The request still uses
 
 A successful Python memory job stores one snapshot timestamped at collection
 completion, with zero duration. If no samples were delivered, it still stores
-an empty profile representing zero bytes, not a missing result. A capture
-without a valid Memray trailer fails and does not publish a completed result.
+an empty profile representing zero bytes, not a missing result. A capture needs
+both a successful Memray control reply and a valid data trailer before it can
+publish a completed result.
 
 For Python memory jobs, `Profiling.ToolDir` on the node is the shared tools
 root: install the bundle at `<ToolDir>/memray`. When unset, the profiler uses

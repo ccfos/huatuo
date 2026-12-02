@@ -488,7 +488,7 @@ func TestMemrayAttachControlResult(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = conn.Close()
-		if outcome == "success" {
+		if outcome != "failure" {
 			fmt.Fprintln(os.Stdout, "MEMRAY: Attached to process.")
 			fmt.Fprintln(os.Stdout, "SUCCESS")
 			return
@@ -503,6 +503,9 @@ func TestMemrayAttachControlResult(t *testing.T) {
 	})
 	t.Run("early control success drains short capture", func(t *testing.T) {
 		testMemrayAttachControlResult(t, "success")
+	})
+	t.Run("late control error", func(t *testing.T) {
+		testMemrayAttachControlResult(t, "late-control-error")
 	})
 }
 
@@ -548,8 +551,10 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 	timeout := 5 * time.Second
 	if outcome == "success" {
 		timeout = time.Second
-		// Do not spend the one-second capture budget on the race runtime's
-		// exit delay in the fake GDB child.
+	}
+	if outcome != "failure" {
+		// Leave the capture budget to the control and data exchange,
+		// not the race runtime's exit delay in the fake GDB child.
 		t.Setenv("GORACE", os.Getenv("GORACE")+" atexit_sleep_ms=0")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
@@ -585,15 +590,15 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 			if err != nil {
 				return err
 			}
-			if outcome != "success" {
+			if outcome == "failure" {
 				return os.WriteFile(payloadPath, payload, 0o600)
 			}
 
-			// Send the empty success reply before making the live socket
-			// available. Keep the accepted live socket open until the
-			// profiler has checked ownership and consumed the trailer.
-			if err := conn.Close(); err != nil {
-				return err
+			if outcome == "success" {
+				// Send the empty success reply before exposing the live socket.
+				if err := conn.Close(); err != nil {
+					return err
+				}
 			}
 			_, portLine, ok := strings.Cut(string(payload), "\nLIVE_PORT = ")
 			if !ok {
@@ -618,7 +623,25 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 			if err := liveConn.SetDeadline(deadline); err != nil {
 				return err
 			}
+			if outcome == "late-control-error" {
+				// Deliver a valid trailer after the old two-second startup
+				// wait, but before reporting the failed payload.
+				select {
+				case <-time.After(2500 * time.Millisecond):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 			if _, err := liveConn.Write(memrayTestStream(identity.namespacePID)); err != nil {
+				return err
+			}
+			if outcome == "late-control-error" {
+				select {
+				case <-time.After(200 * time.Millisecond):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				_, err := io.WriteString(conn, "late payload failure")
 				return err
 			}
 			_, err = io.Copy(io.Discard, liveConn)
@@ -631,6 +654,15 @@ func testMemrayAttachControlResult(t *testing.T, outcome string) {
 		return nil
 	})
 	_ = controlListener.Close()
+	if outcome == "late-control-error" {
+		if receiveErr := <-controlErr; receiveErr != nil {
+			t.Fatalf("target failed to send trailer and control error: %v", receiveErr)
+		}
+		if err == nil || !strings.Contains(err.Error(), "control channel error: memray control response: late payload failure") {
+			t.Fatalf("session error = %v, want late control failure despite a valid trailer", err)
+		}
+		return
+	}
 	if outcome == "success" {
 		// A nil result requires reading a valid trailer, not just socket EOF.
 		// Cancel on failure so an unconnected live listener cannot linger.
@@ -1072,6 +1104,7 @@ func TestCollectMemrayProcesses(t *testing.T) {
 	}{
 		{name: "both processes complete"},
 		{name: "one process fails", firstError: attachErr, wantError: attachErr},
+		{name: "normal stop with complete sessions", stop: true},
 		{name: "normal stop with an incomplete process", stop: true, wantError: context.Canceled},
 		{name: "normal stop preserves joined failure", firstError: errors.Join(context.Canceled, attachErr), stop: true, wantError: attachErr},
 	} {
@@ -1083,21 +1116,37 @@ func TestCollectMemrayProcesses(t *testing.T) {
 			processes := []pythonMemoryProcess{{pid: 10}, {pid: 20}}
 			started := make(chan int, len(processes))
 			release := make(chan struct{})
+			bothStarted := make(chan struct{})
+			siblingCanceled := make(chan error, 1)
 			done := make(chan error, 1)
 			go func() {
 				done <- collectMemrayProcesses(ctx, processes, func(ctx context.Context, process pythonMemoryProcess) error {
 					started <- process.pid
 					if process.pid == 10 {
+						select {
+						case <-bothStarted:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
 						if test.stop {
 							<-ctx.Done()
-							return errors.Join(ctx.Err(), test.firstError)
+							if test.wantError != nil {
+								return errors.Join(ctx.Err(), test.firstError)
+							}
 						}
 						return test.firstError
 					}
-					// A sibling's failure or normal stop must not prevent
-					// this process from draining its own stream.
+					if !test.stop && test.firstError != nil {
+						<-ctx.Done()
+						siblingCanceled <- context.Cause(ctx)
+						return ctx.Err()
+					}
+					// A normal stop allows this process to drain on its own.
 					select {
 					case <-release:
+						if test.stop && !profile.IsNormalStop(ctx) {
+							return errors.New("sibling lost the normal stop cause")
+						}
 						return nil
 					case <-deadline.Done():
 						return deadline.Err()
@@ -1112,8 +1161,14 @@ func TestCollectMemrayProcesses(t *testing.T) {
 					t.Fatal("admitted processes did not start concurrently")
 				}
 			}
+			close(bothStarted)
 			if test.stop {
 				cancel(profile.ErrStopRequested)
+				select {
+				case err := <-done:
+					t.Fatalf("collection finished before the sibling drained: %v", err)
+				default:
+				}
 			}
 			close(release)
 			select {
@@ -1123,6 +1178,16 @@ func TestCollectMemrayProcesses(t *testing.T) {
 				}
 				if err != nil && !strings.Contains(err.Error(), "PID 10") {
 					t.Fatalf("collection error lacks the failed PID: %v", err)
+				}
+				if !test.stop && test.firstError != nil {
+					select {
+					case cause := <-siblingCanceled:
+						if !errors.Is(cause, test.firstError) || !strings.Contains(cause.Error(), "PID 10") {
+							t.Fatalf("sibling cancellation cause = %v, want PID 10's original failure", cause)
+						}
+					default:
+						t.Fatal("collection returned before the sibling observed cancellation")
+					}
 				}
 			case <-deadline.Done():
 				t.Fatal("collection did not finish")
