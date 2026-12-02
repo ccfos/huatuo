@@ -38,6 +38,8 @@ const (
 	defaultMemrayBundleDir = "/tmp/memray"
 	maxMemrayCacheBytes    = int64(1 << 30)
 	maxMemrayInventorySize = 1 << 20
+	memrayRuntimeDirMode   = 0o755
+	memrayRuntimeFileMode  = 0o644
 )
 
 var (
@@ -383,11 +385,26 @@ func walkMemrayRuntimeDir(directory *os.File, path string, visit func(string, *o
 	return nil
 }
 
-func memrayRuntimeContentID(root *os.File) (string, error) {
+func memrayRuntimeContentID(root *os.File, checkTargetAccess bool) (string, error) {
+	if checkTargetAccess {
+		info, err := root.Stat()
+		if err != nil {
+			return "", err
+		}
+		if info.Mode().Perm()&0o005 != 0o005 {
+			return "", errors.New("staged Memray runtime directory is not readable and searchable by other UIDs")
+		}
+	}
 	digest := sha256.New()
 	err := walkMemrayRuntimeDir(root, ".", func(path string, file *os.File, info fs.FileInfo) error {
 		if info.IsDir() {
+			if checkTargetAccess && info.Mode().Perm()&0o005 != 0o005 {
+				return fmt.Errorf("staged Memray runtime directory %s is not readable and searchable by other UIDs", path)
+			}
 			return nil
+		}
+		if checkTargetAccess && info.Mode().Perm()&0o004 == 0 {
+			return fmt.Errorf("staged Memray runtime file %s is not readable by other UIDs", path)
 		}
 		_, _ = io.WriteString(digest, path)
 		_, _ = digest.Write([]byte{0})
@@ -408,7 +425,7 @@ func memrayRuntimeContentID(root *os.File) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-// Revalidate cached contents, not just their content-addressed directory name.
+// Revalidate cached contents and access, not just the content-addressed name.
 // This detects stale copies but cannot make target-writable files immutable.
 func stagedMemrayRuntimeValid(root *os.Root, pythonPath, injectorName, expectedContentID string) bool {
 	runtimeRoot, err := root.OpenRoot(pythonPath)
@@ -421,7 +438,7 @@ func stagedMemrayRuntimeValid(root *os.Root, pythonPath, injectorName, expectedC
 		return false
 	}
 	defer directory.Close()
-	contentID, err := memrayRuntimeContentID(directory)
+	contentID, err := memrayRuntimeContentID(directory, true)
 	if err != nil || contentID != expectedContentID {
 		return false
 	}
@@ -442,31 +459,67 @@ func stagedMemrayRuntimeValid(root *os.Root, pythonPath, injectorName, expectedC
 	return err == nil && len(extensions) != 0
 }
 
-// os.Root confines every lookup, including symlinks, to the opened directory.
-// Only Go 1.24 methods are used; Rename and MkdirAll require newer Go versions.
-func mkdirMemrayPath(root *os.Root, path string) error {
+// Set public permissions only on a newly created runtime directory, through a
+// pinned descriptor. In particular, never change the mode of an existing /tmp.
+func mkdirMemrayRuntimeDir(root *os.Root, path string) error {
+	parent, err := root.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := filepath.Base(path)
+	if err := unix.Mkdirat(int(parent.Fd()), name, 0o700); err != nil {
+		return &os.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open new Memray runtime directory %s: %w", path, err)
+	}
+	directory := os.NewFile(uintptr(fd), path)
+	defer directory.Close()
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return fmt.Errorf("stat new Memray runtime directory %s: %w", path, err)
+	}
+	if int(stat.Uid) != os.Geteuid() || stat.Mode&0o077 != 0 {
+		return fmt.Errorf("new Memray runtime directory %s changed before setting permissions", path)
+	}
+	return directory.Chmod(memrayRuntimeDirMode) // #nosec G302 -- other target UIDs must traverse runtime directories.
+}
+
+// Ancestors need search permission. Check existing modes without changing
+// them; relative symlinks still resolve within the target's opened root.
+func ensureMemrayPath(root *os.Root, path string, createMissing bool) error {
 	dir := ""
 	for _, component := range strings.Split(filepath.Clean(path), string(filepath.Separator)) {
 		dir = filepath.Join(dir, component)
-		if err := root.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
+		if createMissing {
+			if err := mkdirMemrayRuntimeDir(root, dir); err != nil && !os.IsExist(err) {
+				return err
+			}
+		}
+		info, err := root.Stat(dir)
+		if err != nil {
 			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("Memray cache path %s is not a directory", dir)
+		}
+		if info.Mode().Perm()&0o001 == 0 {
+			return fmt.Errorf("Memray cache directory %s is not searchable by other UIDs; check its permissions", dir)
 		}
 	}
 	return nil
 }
 
 func copyMemrayRuntime(source *os.File, destination *os.Root, remainingBytes int64) error {
-	info, err := source.Stat()
-	if err != nil {
-		return err
-	}
-	if err := destination.Mkdir("python", info.Mode().Perm()); err != nil {
+	if err := mkdirMemrayRuntimeDir(destination, "python"); err != nil {
 		return err
 	}
 	return walkMemrayRuntimeDir(source, ".", func(path string, input *os.File, info fs.FileInfo) error {
 		target := filepath.Join("python", path)
 		if info.IsDir() {
-			return destination.Mkdir(target, info.Mode().Perm())
+			return mkdirMemrayRuntimeDir(destination, target)
 		}
 		if info.Size() > remainingBytes {
 			return fmt.Errorf("memray runtime cache would exceed its 1 GiB file-content limit while copying %s", path)
@@ -478,7 +531,7 @@ func copyMemrayRuntime(source *os.File, destination *os.Root, remainingBytes int
 		}
 		// Bound writes even if the pinned source grows after it was opened.
 		_, copyErr := io.CopyN(output, input, info.Size())
-		modeErr := output.Chmod(info.Mode().Perm())
+		modeErr := output.Chmod(memrayRuntimeFileMode | info.Mode().Perm()&0o111) // #nosec G302 -- other target UIDs must read runtime files.
 		closeErr := output.Close()
 		return errors.Join(copyErr, modeErr, closeErr)
 	})
@@ -515,10 +568,11 @@ func memrayTreeBytes(tree fs.FS, limit int64) (int64, error) {
 }
 
 func stageMemrayRuntime(source *os.File, targetRoot *os.Root, cachePath, targetPython, injectorName, expectedContentID string) error {
+	parentPath := filepath.Dir(targetPython)
 	if stagedMemrayRuntimeValid(targetRoot, targetPython, injectorName, expectedContentID) {
-		return nil
+		return ensureMemrayPath(targetRoot, parentPath, false)
 	}
-	if err := mkdirMemrayPath(targetRoot, cachePath); err != nil {
+	if err := ensureMemrayPath(targetRoot, cachePath, true); err != nil {
 		return err
 	}
 	cache, err := targetRoot.OpenRoot(cachePath)
@@ -538,10 +592,10 @@ func stageMemrayRuntime(source *os.File, targetRoot *os.Root, cachePath, targetP
 	}
 	defer func() { _ = unix.Flock(int(cacheDir.Fd()), unix.LOCK_UN) }()
 	if stagedMemrayRuntimeValid(targetRoot, targetPython, injectorName, expectedContentID) {
-		return nil
+		return ensureMemrayPath(targetRoot, parentPath, false)
 	}
 	if _, err := targetRoot.Stat(targetPython); err == nil {
-		return fmt.Errorf("staged memray runtime differs from the source bundle; remove the stale cache before retrying: %s", targetPython)
+		return fmt.Errorf("staged memray runtime differs from the source bundle or is not readable by the target; remove the stale cache before retrying: %s", targetPython)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -554,8 +608,7 @@ func stageMemrayRuntime(source *os.File, targetRoot *os.Root, cachePath, targetP
 	}
 	remainingBytes := maxMemrayCacheBytes - usedBytes
 
-	parentPath := filepath.Dir(targetPython)
-	if err := mkdirMemrayPath(targetRoot, parentPath); err != nil {
+	if err := ensureMemrayPath(targetRoot, parentPath, true); err != nil {
 		return err
 	}
 	parent, err := targetRoot.OpenRoot(parentPath)
@@ -627,7 +680,7 @@ func stageMemrayRuntime(source *os.File, targetRoot *os.Root, cachePath, targetP
 	if !os.SameFile(actualParent, pinnedParent) {
 		return fmt.Errorf("Memray staging directory changed while copying: %s", parentPath)
 	}
-	return nil
+	return ensureMemrayPath(targetRoot, parentPath, false)
 }
 
 func memrayRuntimeVisible(hostPythonPath string, targetRoot *os.Root) (bool, error) {
@@ -694,7 +747,7 @@ func EnsureMemrayPython(
 		return "", err
 	}
 	defer source.Close()
-	contentID, err := memrayRuntimeContentID(source)
+	contentID, err := memrayRuntimeContentID(source, false)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint memray runtime: %w", err)
 	}
