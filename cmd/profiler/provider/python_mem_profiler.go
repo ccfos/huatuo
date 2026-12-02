@@ -1396,6 +1396,9 @@ func (p *pythonMemoryProfiler) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := pythonruntime.ValidateMemrayBundle(bundlePath); err != nil {
+		return fmt.Errorf("validate Memray bundle: %w", err)
+	}
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
 			p.closeProcessIdentities()

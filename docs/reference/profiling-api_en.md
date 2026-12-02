@@ -104,8 +104,9 @@ publish a completed result.
 For Python memory jobs, `Profiling.ToolDir` on the node is the shared tools
 root: install the bundle at `<ToolDir>/memray`. When unset, the profiler uses
 `../tools/memray` relative to its actual executable. The node validates GDB and
-the selected bundle's runtime artifacts before launching the job; the child
-then selects the target's Python version. A configured but missing bundle
+the bundle's required runtime files and any installed file inventory before
+launching the job; the child still checks the target's Python version. The
+file check does not load the runtime. A configured but missing bundle
 fails validation instead of falling back to the default. The CLI's `--tool-path`
 differs: it takes the Memray bundle root itself, not the shared tools root.
 

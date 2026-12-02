@@ -245,6 +245,32 @@ func TestPythonMemoryEnvironmentRequiresGDBInsteadOfPySpy(t *testing.T) {
 	if err := validateEnvironment(request, config); err != nil {
 		t.Fatalf("configured Memray environment: %v", err)
 	}
+	metadataPath := filepath.Join(packagePath, "_metadata.py")
+	if err := os.Remove(metadataPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEnvironment(request, config); !errors.Is(err, ErrEnvironmentUnsupported) || !strings.Contains(err.Error(), "_metadata.py") {
+		t.Fatalf("environment missing a required Memray import: %v", err)
+	}
+	writeTestMemrayRuntime(t, packagePath)
+	const dependencyFile = "runtimes/py3.12/python/memray.libs/libunwind.so"
+	if err := os.WriteFile(filepath.Join(bundlePath, ".bundle-files"),
+		[]byte("./"+dependencyFile+"\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEnvironment(request, config); !errors.Is(err, ErrEnvironmentUnsupported) || !strings.Contains(err.Error(), "libunwind.so") {
+		t.Fatalf("environment missing an inventoried dependency: %v", err)
+	}
+	dependencyPath := filepath.Join(bundlePath, dependencyFile)
+	if err := os.MkdirAll(filepath.Dir(dependencyPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dependencyPath, []byte("runtime dependency fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEnvironment(request, config); err != nil {
+		t.Fatalf("configured Memray environment with complete inventory: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(packagePath, "_memray.so"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +290,10 @@ func TestPythonMemoryEnvironmentRequiresGDBInsteadOfPySpy(t *testing.T) {
 
 func writeTestMemrayRuntime(t *testing.T, packagePath string) {
 	t.Helper()
-	for _, name := range []string{"__init__.py", "commands/_attach.gdb", "_memray.so", "_inject.abi3.so"} {
+	for _, name := range []string{
+		"__init__.py", "_ipython/__init__.py", "_metadata.py", "_version.py",
+		"commands/_attach.gdb", "_memray.so", "_inject.abi3.so",
+	} {
 		path := filepath.Join(packagePath, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)

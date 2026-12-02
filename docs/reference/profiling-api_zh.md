@@ -103,9 +103,10 @@ Memray 控制响应和有效的数据 trailer，才会发布完整结果。
 
 Python 内存任务使用节点的 `Profiling.ToolDir` 作为共享工具根目录，Memray 包应
 安装在 `<ToolDir>/memray`。未设置时，使用 profiler 实际可执行文件旁的
-`../tools/memray`。节点在启动任务前检查 GDB 和所选包的运行时文件，子进程再
-按目标 Python 版本选择运行时。已配置但缺失的包会使校验失败，不会回退到默认
-路径。CLI 的 `--tool-path` 则直接指向 Memray 包根目录，不是共享工具根目录。
+`../tools/memray`。节点在启动任务前检查 GDB、包内必需的运行时文件和已有的
+安装文件清单，但不会加载运行时；子进程仍需检查目标 Python 版本。
+已配置但缺失的包会使校验失败，不会回退到默认路径。CLI 的 `--tool-path`
+则直接指向 Memray 包根目录，不是共享工具根目录。
 
 ## 创建任务
 

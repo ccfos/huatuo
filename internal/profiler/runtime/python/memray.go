@@ -37,6 +37,7 @@ import (
 const (
 	defaultMemrayBundleDir = "/tmp/memray"
 	maxMemrayCacheBytes    = int64(1 << 30)
+	maxMemrayInventorySize = 1 << 20
 )
 
 var (
@@ -151,9 +152,14 @@ func sortedRuntimeKeys(runtimes map[string]string) []string {
 	return keys
 }
 
-// ValidateMemrayBundle checks the available runtime artifacts before target
-// selection. The child profiler still selects a compatible target version.
+// ValidateMemrayBundle checks required import and attach files plus the installed
+// inventory, when present. It does not execute Python or check target ABI compatibility.
 func ValidateMemrayBundle(hostBundlePath string) error {
+	root, err := os.OpenRoot(hostBundlePath)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	runtimes, err := listMemrayRuntimePaths(hostBundlePath)
 	if err != nil {
 		return err
@@ -163,7 +169,13 @@ func ValidateMemrayBundle(hostBundlePath string) error {
 	}
 	for _, key := range sortedRuntimeKeys(runtimes) {
 		packagePath := filepath.Join(runtimes[key], "memray")
-		files := []string{filepath.Join(packagePath, "__init__.py"), filepath.Join(packagePath, "commands", "_attach.gdb")}
+		files := []string{
+			filepath.Join(packagePath, "__init__.py"),
+			filepath.Join(packagePath, "_ipython", "__init__.py"),
+			filepath.Join(packagePath, "_metadata.py"),
+			filepath.Join(packagePath, "_version.py"),
+			filepath.Join(packagePath, "commands", "_attach.gdb"),
+		}
 		for _, pattern := range []string{"_memray*.so", "_inject*.so"} {
 			matches, err := filepath.Glob(filepath.Join(packagePath, pattern))
 			if err != nil {
@@ -175,14 +187,11 @@ func ValidateMemrayBundle(hostBundlePath string) error {
 			files = append(files, matches...)
 		}
 		for _, path := range files {
-			info, err := os.Lstat(path)
+			relativePath, err := filepath.Rel(hostBundlePath, path)
 			if err != nil {
 				return err
 			}
-			if !info.Mode().IsRegular() || info.Size() == 0 {
-				return fmt.Errorf("memray runtime file must be nonempty and regular: %s", path)
-			}
-			file, err := os.Open(path)
+			file, err := openMemrayBundleFile(root, relativePath, true)
 			if err != nil {
 				return err
 			}
@@ -190,6 +199,56 @@ func ValidateMemrayBundle(hostBundlePath string) error {
 				return err
 			}
 		}
+	}
+	return validateMemrayBundleInventory(root)
+}
+
+func openMemrayBundleFile(root *os.Root, path string, nonempty bool) (*os.File, error) {
+	info, err := root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || (nonempty && info.Size() == 0) {
+		return nil, fmt.Errorf("invalid Memray bundle file %q: expected a regular file with required contents", path)
+	}
+	// Do not follow a replacement symlink or block on a replacement FIFO.
+	return root.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+}
+
+func validateMemrayBundleInventory(root *os.Root) error {
+	inventory, err := openMemrayBundleFile(root, ".bundle-files", true)
+	if errors.Is(err, os.ErrNotExist) {
+		// A manually assembled legacy bundle may not have install metadata.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open Memray bundle inventory: %w", err)
+	}
+	defer inventory.Close()
+	entries, err := io.ReadAll(io.LimitReader(inventory, maxMemrayInventorySize+1))
+	if err != nil {
+		return fmt.Errorf("read Memray bundle inventory: %w", err)
+	}
+	if len(entries) > maxMemrayInventorySize {
+		return fmt.Errorf("Memray bundle inventory exceeds %d bytes", maxMemrayInventorySize)
+	}
+	if len(entries) == 0 {
+		return errors.New("empty Memray bundle inventory")
+	}
+	for len(entries) != 0 {
+		entry, rest, ok := bytes.Cut(entries, []byte{0})
+		path := strings.TrimPrefix(string(entry), "./")
+		if !ok || path == "." || !fs.ValidPath(path) {
+			return fmt.Errorf("invalid path in Memray bundle inventory: %q", path)
+		}
+		file, err := openMemrayBundleFile(root, path, false)
+		if err != nil {
+			return fmt.Errorf("check Memray bundle inventory: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return err
+		}
+		entries = rest
 	}
 	return nil
 }
