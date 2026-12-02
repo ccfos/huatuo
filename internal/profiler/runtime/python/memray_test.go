@@ -221,6 +221,16 @@ func TestEnsureMemrayPythonChroot(t *testing.T) {
 	}
 }
 
+func openTestMemrayRuntime(t *testing.T, path string) *os.File {
+	t.Helper()
+	runtime, err := openMemrayRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+	return runtime
+}
+
 func TestMemrayRuntimeRejectsSourceLinks(t *testing.T) {
 	for _, name := range []string{"relative file", "absolute file", "directory", "runtime root"} {
 		t.Run(name, func(t *testing.T) {
@@ -251,7 +261,15 @@ func TestMemrayRuntimeRejectsSourceLinks(t *testing.T) {
 			if _, err := EnsureMemrayPython(os.Getpid(), source, "", "", PythonVersion{}, false); err == nil {
 				t.Fatal("host runtime accepted a source link")
 			}
-			if _, err := memrayRuntimeContentID(source); err == nil {
+			if name == "runtime root" {
+				if runtime, err := openMemrayRuntime(source); err == nil {
+					_ = runtime.Close()
+					t.Fatal("opened a symlink as the source runtime root")
+				}
+				return
+			}
+			runtime := openTestMemrayRuntime(t, source)
+			if _, err := memrayRuntimeContentID(runtime); err == nil {
 				t.Fatal("runtime fingerprint accepted a source link")
 			}
 			destination, err := os.OpenRoot(t.TempDir())
@@ -259,7 +277,7 @@ func TestMemrayRuntimeRejectsSourceLinks(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer destination.Close()
-			if err := copyMemrayRuntime(source, destination, maxMemrayCacheBytes); err == nil {
+			if err := copyMemrayRuntime(runtime, destination, maxMemrayCacheBytes); err == nil {
 				t.Fatal("runtime copy accepted a source link")
 			}
 		})
@@ -341,7 +359,8 @@ func TestStageMemrayRuntimeConfinesPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	contentID, err := memrayRuntimeContentID(source)
+	runtime := openTestMemrayRuntime(t, source)
+	contentID, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +407,7 @@ func TestStageMemrayRuntimeConfinesPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			err = stageMemrayRuntime(source, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
+			err = stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
 			if (err != nil) != test.wantError {
 				t.Fatalf("stageMemrayRuntime() = %v, wantError %v", err, test.wantError)
 			}
@@ -396,7 +415,7 @@ func TestStageMemrayRuntimeConfinesPaths(t *testing.T) {
 				if !stagedMemrayRuntimeValid(root, "tmp/memray/python", "_inject.abi3.so", contentID) {
 					t.Fatal("staged runtime is invalid")
 				}
-				if err := stageMemrayRuntime(source, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
+				if err := stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
 					t.Fatalf("reuse runtime: %v", err)
 				}
 			}
@@ -428,7 +447,8 @@ func TestStageMemrayRuntimeVerifiesCachedContents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	contentID, err := memrayRuntimeContentID(source)
+	runtime := openTestMemrayRuntime(t, source)
+	contentID, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +475,7 @@ func TestStageMemrayRuntimeVerifiesCachedContents(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			if err := stageMemrayRuntime(source, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
+			if err := stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID); err != nil {
 				t.Fatal(err)
 			}
 			if test.path != "" {
@@ -469,7 +489,7 @@ func TestStageMemrayRuntimeVerifiesCachedContents(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err = stageMemrayRuntime(source, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
+			err = stageMemrayRuntime(runtime, root, "tmp/memray", "tmp/memray/python", "_inject.abi3.so", contentID)
 			if (err != nil) != test.wantError {
 				t.Fatalf("cache reuse = %v, wantError %v", err, test.wantError)
 			}
@@ -493,7 +513,8 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	contentID, err := memrayRuntimeContentID(source)
+	runtime := openTestMemrayRuntime(t, source)
+	contentID, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +525,7 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	defer root.Close()
 	cachePath := "tmp/memray"
 	pythonPath := filepath.Join(cachePath, "py3.12", contentID, "python")
-	if err := stageMemrayRuntime(source, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
+	if err := stageMemrayRuntime(runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
 		t.Fatal(err)
 	}
 	cache, err := root.OpenRoot(cachePath)
@@ -525,18 +546,18 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	if err := oldRuntime.Truncate(maxMemrayCacheBytes - usedBytes); err != nil {
 		t.Fatal(err)
 	}
-	if err := stageMemrayRuntime(source, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
+	if err := stageMemrayRuntime(runtime, root, cachePath, pythonPath, "_inject.abi3.so", contentID); err != nil {
 		t.Fatalf("reuse at the cache limit: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(source, "memray", "_memray.so"), []byte("new extension"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	newContentID, err := memrayRuntimeContentID(source)
+	newContentID, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	newPythonPath := filepath.Join(cachePath, "py3.12", newContentID, "python")
-	err = stageMemrayRuntime(source, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
+	err = stageMemrayRuntime(runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
 	if err == nil || !strings.Contains(err.Error(), "1 GiB") {
 		t.Fatalf("staging over the cache limit: %v", err)
 	}
@@ -554,7 +575,7 @@ func TestStageMemrayRuntimeBoundsCache(t *testing.T) {
 	if err := unix.Flock(int(cacheDir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	err = stageMemrayRuntime(source, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
+	err = stageMemrayRuntime(runtime, root, cachePath, newPythonPath, "_inject.abi3.so", newContentID)
 	if err == nil || !strings.Contains(err.Error(), "cache tmp/memray is busy") {
 		t.Fatalf("concurrent staging did not respect the shared cache lock: %v", err)
 	}
@@ -573,7 +594,7 @@ func TestCopyMemrayRuntimeEnforcesBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := copyMemrayRuntime(source, root, 3); err == nil {
+	if err := copyMemrayRuntime(openTestMemrayRuntime(t, source), root, 3); err == nil {
 		t.Fatal("copy exceeded its remaining byte budget")
 	}
 	if _, err := root.Stat("python/runtime.so"); !os.IsNotExist(err) {
@@ -581,9 +602,73 @@ func TestCopyMemrayRuntimeEnforcesBudget(t *testing.T) {
 	}
 }
 
-func TestCopyMemrayRuntimePinsDirectory(t *testing.T) {
-	source, parent, outside := t.TempDir(), t.TempDir(), t.TempDir()
+func TestCopyMemrayRuntimeRejectsReplacedSourceEntries(t *testing.T) {
+	for _, name := range []string{"file", "directory"} {
+		t.Run(name, func(t *testing.T) {
+			source, fixture := t.TempDir(), t.TempDir()
+			entryPath := filepath.Join(source, name)
+			replacement := filepath.Join(fixture, "replacement")
+			for _, path := range []string{entryPath, replacement} {
+				if name == "directory" {
+					if err := os.Mkdir(path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					path = filepath.Join(path, "fixture.py")
+				}
+				if err := os.WriteFile(path, []byte("# fixture"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runtime := openTestMemrayRuntime(t, source)
+			entries, err := os.ReadDir(memrayDescriptorPath(runtime))
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("list source entries: %v, %v", entries, err)
+			}
+			// Retain the type discovered by the walker, then replace the name
+			// before the same opener used by the copy gets to it.
+			if err := os.Rename(entryPath, filepath.Join(fixture, "original")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(replacement, entryPath); err != nil {
+				t.Fatal(err)
+			}
+			if file, _, err := openMemrayRuntimeEntry(runtime, entries[0]); err == nil {
+				_ = file.Close()
+				t.Fatal("opened a link replacing a discovered source entry")
+			}
+			destination, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer destination.Close()
+			if err := copyMemrayRuntime(runtime, destination, maxMemrayCacheBytes); err == nil {
+				t.Fatal("copy accepted a replaced source entry")
+			}
+			if _, err := destination.Lstat(filepath.Join("python", name)); !os.IsNotExist(err) {
+				t.Fatalf("rejected source entry was staged: %v", err)
+			}
+		})
+	}
+}
+
+func TestCopyMemrayRuntimePinsDirectories(t *testing.T) {
+	parent, outside := t.TempDir(), t.TempDir()
+	source := filepath.Join(parent, "source")
+	if err := os.Mkdir(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(source, "runtime.so"), []byte("runtime"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := openTestMemrayRuntime(t, source)
+	contentID, err := memrayRuntimeContentID(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(source, filepath.Join(parent, "moved-source")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, source); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(parent, "stage")
@@ -602,11 +687,15 @@ func TestCopyMemrayRuntimePinsDirectory(t *testing.T) {
 	if err := os.Symlink(outside, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyMemrayRuntime(source, destination, maxMemrayCacheBytes); err != nil {
+	if err := copyMemrayRuntime(runtime, destination, maxMemrayCacheBytes); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(moved, "python", "runtime.so")); err != nil {
 		t.Fatalf("copy did not use the opened directory: %v", err)
+	}
+	copied := openTestMemrayRuntime(t, filepath.Join(moved, "python"))
+	if got, err := memrayRuntimeContentID(copied); err != nil || got != contentID {
+		t.Fatalf("fingerprint of staged runtime = %q, %v; want %q", got, err, contentID)
 	}
 	entries, err := os.ReadDir(outside)
 	if err != nil {
@@ -682,14 +771,15 @@ func TestMemrayRuntimeContentIDChangesWithContent(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("first"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := memrayRuntimeContentID(runtimePath)
+	runtime := openTestMemrayRuntime(t, runtimePath)
+	first, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filePath, []byte("second"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	second, err := memrayRuntimeContentID(runtimePath)
+	second, err := memrayRuntimeContentID(runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,13 +797,20 @@ func TestCopyMemrayRuntime(t *testing.T) {
 	if err := os.WriteFile(sourceFile, []byte("runtime"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	bytecodePath := filepath.Join(filepath.Dir(sourceFile), "__pycache__")
+	if err := os.Mkdir(bytecodePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bytecodePath, "fixture.pyc"), []byte("cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	destinationRoot, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer destinationRoot.Close()
-	if err := copyMemrayRuntime(source, destinationRoot, maxMemrayCacheBytes); err != nil {
+	if err := copyMemrayRuntime(openTestMemrayRuntime(t, source), destinationRoot, maxMemrayCacheBytes); err != nil {
 		t.Fatal(err)
 	}
 	destinationFile := filepath.Join(destinationRoot.Name(), "python", "memray", "runtime.so")
@@ -730,5 +827,8 @@ func TestCopyMemrayRuntime(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf("copied mode = %o, want 600", got)
+	}
+	if _, err := destinationRoot.Lstat("python/memray/__pycache__"); !os.IsNotExist(err) {
+		t.Fatalf("staging copied bytecode excluded from the fingerprint: %v", err)
 	}
 }
