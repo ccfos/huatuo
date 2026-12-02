@@ -69,22 +69,27 @@ assert_irq_profile_window() {
 
 assert_irq_profile_roots() {
 	local result=$1 context=${2:-}
-	jq -e --argjson weights "${irq_profile_weights}" --arg context "${context}" '
+	# Original function frames can share names with the display groups.
+	jq -e --argjson weights "${irq_profile_weights}" --argjson groups "${irq_profile_groups}" --arg context "${context}" '
         .flamegraph as $graph |
         (if $context == "" then $weights else {($context): $weights[$context]} end) as $expected |
         ($graph.levels[1].values |
             [range(0; length; 4) as $i |
                 {key: $graph.names[.[$i + 3]], value: .[$i + 1]}] |
             from_entries) as $roots |
+	($expected | keys | map($groups[.]) | add) as $expected_groups |
+	($graph.levels[2].values |
+	    [range(0; length; 4) as $i |
+		{key: $graph.names[.[$i + 3]], value: .[$i + 1]}] |
+	    from_entries) as $actual_groups |
         $roots == $expected and
         ($graph.levels[1].values | length) == 4 * ($expected | length) and
+	$actual_groups == $expected_groups and
+	($graph.levels[2].values | length) == 4 * ($expected_groups | length) and
         ($graph.total | tonumber) == ($expected | add) and
-        ($graph.levels | length) > 2 and
-        ([$graph.levels[2:][].values |
-            range(0; length; 4) as $i | $graph.names[.[$i + 3]]] |
-            all(. != "source" and . != "victim"))
+	($graph.levels | length) > 3
     ' "${result}" > /dev/null \
-		|| fatal "IRQ flamegraph roots or weights differ from raw samples: context=${context:-all}; inspect ${result} and irq-raw.json"
+		|| fatal "IRQ flamegraph roots, identity groups or weights differ from raw samples: context=${context:-all}; inspect ${result} and irq-raw.json"
 }
 
 write_config_bamai_irq_profiling() {
@@ -150,20 +155,32 @@ cp "${irq_profile_response}" "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json"
 assert_irq_profile_window "${irq_profile_response}" \
 	|| fatal "IRQ window or loss diagnostics are invalid"
 # Raw samples are the independent reference; collection may have no victim samples.
-irq_profile_weights=$(jq -ce '
+irq_profile_groups=$(jq -ce '
     .data.items[0].profile as $profile |
+    def sample_label($sample; $name):
+	$sample.label | map(select($profile.string_table[.key] == $name) |
+	    $profile.string_table[.str]) | .[0];
+    def vector_name:
+	. as $number | tonumber as $index |
+	["HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "IRQ_POLL", "TASKLET", "SCHED", "HRTIMER", "RCU"][$index]
+	    // $number;
     ($profile.sample_type | to_entries[] |
         select($profile.string_table[.value.type] == "irq" and
             $profile.string_table[.value.unit] == "count") | .key) as $index |
     reduce $profile.sample[] as $sample ({};
-        ($sample.label | map(select($profile.string_table[.key] == "irq_context") |
-            $profile.string_table[.str]) | .[0]) as $context |
+	sample_label($sample; "irq_context") as $context |
+	sample_label($sample; "comm") as $comm |
+	sample_label($sample; "pid") as $pid |
+	(sample_label($sample; "irq_vector") | vector_name) as $vector |
         if $context == "source" or $context == "victim" then
-            .[$context] = ((.[$context] // 0) + ($sample.value[$index] | tonumber))
+	    (if $context == "source" then "source[" + $comm + "," + $vector + "]"
+	     else "victim[" + $comm + "(" + $pid + ")," + $vector + "]" end) as $group |
+	    .[$context][$group] = ((.[$context][$group] // 0) + ($sample.value[$index] | tonumber))
         else error("IRQ sample has no valid irq_context") end) |
-    select(.source > 0)
+    select((.source | add) > 0)
 ' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json") \
-	|| fatal "cannot calculate IRQ root weights from raw samples; inspect irq-raw.json"
+	|| fatal "cannot calculate IRQ identity groups from raw samples; inspect irq-raw.json"
+irq_profile_weights=$(jq -c 'with_entries(.value |= add)' <<< "${irq_profile_groups}")
 log_info "IRQ raw sample weights: ${irq_profile_weights}"
 
 irq_profile_selector=$(jq -nr --arg id "${irq_profile_id}" --arg type "${IRQ_PROFILE_TYPE}" \

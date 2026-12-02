@@ -131,7 +131,12 @@ IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`�
 可在 **_source** 中检查原始记录。
 
 火焰图按 `irq_context` 分为 **source** 和 **victim** 两类根节点，分别展示触发来源和
-被直接抢占任务的调用栈。历史 profile 的 `irq` 标签也支持此分组；已有分类根节点不会重复添加。
+被直接抢占任务的调用栈。历史 profile 的 `irq` 标签也支持此分组。
+分类根与函数栈之间保留明细分组：`source[comm,NET_RX]` 和 `victim[comm(pid),NET_RX]`。
+已知软中断向量显示为名称，未知向量保留编号；不同 victim PID 分开聚合。
+历史 `softirq_vector` 标签同样支持。
+元数据不完整时保留分类根，不补造缺失字段。原始栈帧完整保留，即使名称与分类根或明细组相同。
+历史 profile 若已包含展示节点，这些节点也会保留在新增分组下方。
 
 ### 完成条件
 

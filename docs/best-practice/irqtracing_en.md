@@ -135,8 +135,14 @@ collection losses; inspect **_source** for the original record.
 
 The flame graph uses `irq_context` to group stacks under **source** and **victim**
 roots for the triggering context and the directly preempted task. Historical
-profiles using the `irq` label are also grouped; existing category roots are not
-added again.
+profiles using the `irq` label are also grouped.
+Between each category root and its function stacks, detail groups show
+`source[comm,NET_RX]` or `victim[comm(pid),NET_RX]`, keeping different victim PIDs
+separate. Known softirq vectors use names; unknown vectors keep their numbers.
+Legacy `softirq_vector` labels are supported. Incomplete metadata keeps the
+category root without inventing missing fields. Original stack frames are
+preserved even when their names match a category or detail group. Historical
+profiles that already contain display nodes retain them below the new groups.
 
 ### Completion
 
