@@ -1074,7 +1074,11 @@ func TestAttachPayloadNonRootSessionFile(t *testing.T) {
 	if err := createMemraySessionFile(tmp, "retry"); err != nil {
 		t.Fatal(err)
 	}
-	defer tmp.Remove("retry")
+	defer func() {
+		if err := tmp.Remove("retry"); err != nil {
+			t.Errorf("remove test Memray session file: %v", err)
+		}
+	}()
 
 	pythonPath := filepath.Join(work, "runtime")
 	defer os.RemoveAll(pythonPath)
