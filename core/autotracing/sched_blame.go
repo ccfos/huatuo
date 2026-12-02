@@ -344,7 +344,7 @@ type schedBlameTarget struct {
 	cssKnown    bool
 }
 
-func (target schedBlameTarget) active() bool {
+func (target *schedBlameTarget) active() bool {
 	return target.cssAddr != 0 && target.cgroupID != 0 && target.containerID != ""
 }
 
@@ -419,7 +419,7 @@ func (state *schedBlameState) activeTargetCount() int {
 	return state.activeTargetBitmap.count()
 }
 
-func schedBlameSameTargetOwner(left, right schedBlameTarget) bool {
+func schedBlameSameTargetOwner(left, right *schedBlameTarget) bool {
 	if !left.active() || !right.active() {
 		return !left.active() && !right.active()
 	}
@@ -431,7 +431,7 @@ func schedBlameSameTargetAssignments(
 	left, right *[schedBlameMaxTargets]schedBlameTarget,
 ) bool {
 	for targetIndex := range left {
-		if !schedBlameSameTargetOwner(left[targetIndex], right[targetIndex]) {
+		if !schedBlameSameTargetOwner(&left[targetIndex], &right[targetIndex]) {
 			return false
 		}
 	}
@@ -442,8 +442,8 @@ func schedBlameTargetsBitmap(
 	targets *[schedBlameMaxTargets]schedBlameTarget,
 ) schedBlameTargetBitmap {
 	var bitmap schedBlameTargetBitmap
-	for targetIndex, target := range targets {
-		if target.active() {
+	for targetIndex := range targets {
+		if targets[targetIndex].active() {
 			bitmap.set(targetIndex)
 		}
 	}
@@ -499,8 +499,8 @@ func (state *schedBlameState) setTargets(
 ) {
 	for targetIndex := range targets {
 		if !schedBlameSameTargetOwner(
-			state.targets[targetIndex],
-			targets[targetIndex],
+			&state.targets[targetIndex],
+			&targets[targetIndex],
 		) {
 			state.clearReusedTargetSlot(targetIndex)
 		}
@@ -851,9 +851,9 @@ func schedBlameSelectTargets(
 	}
 
 	for targetIndex := firstCandidateIndex; targetIndex < schedBlameMaxTargets; targetIndex++ {
-		oldTarget := oldTargets[targetIndex]
+		oldTarget := &oldTargets[targetIndex]
 		candidate, exists := candidates[oldTarget.containerID]
-		if !exists || !schedBlameSameTargetOwner(oldTarget, candidate) {
+		if !exists || !schedBlameSameTargetOwner(oldTarget, &candidate) {
 			continue
 		}
 		selected[targetIndex] = candidate
@@ -1079,8 +1079,8 @@ func publishSchedBlameTargets(
 	}
 	state.targetCSSIDEpoch = nextEpoch
 	for targetIndex := range targets {
-		oldTarget := oldTargets[targetIndex]
-		target := targets[targetIndex]
+		oldTarget := &oldTargets[targetIndex]
+		target := &targets[targetIndex]
 		if schedBlameSameTargetOwner(oldTarget, target) && target.active() {
 			log.Infof(
 				"sched-blame: retained target dense_id=%d container=%s id=%s",
