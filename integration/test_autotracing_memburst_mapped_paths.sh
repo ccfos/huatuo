@@ -17,7 +17,7 @@
 # Real Go PIE, HotSpot and CPython snapshots from copied paths in private namespaces.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib_memburst.sh"
-require_commands go jq mount umount awk timeout python3 readelf readlink
+require_commands go jq mount umount awk timeout python3 readelf readlink getconf
 # Each detector replaces /proc/meminfo and ranks processes by RSS. Keep both
 # views private to its runtime group, and reserve ports through the parent worker.
 if (($# == 0)); then
@@ -66,6 +66,27 @@ assert_burst_executable_path() {
 	actual=$(readlink "/proc/${burst_runtime_pid}/exe") || fatal "cannot read executable for ${burst_runtime_pid}"
 	assert_eq "${actual}" "${expected}" "target executable path" || fatal "target started from an unexpected executable"
 	assert_burst_mapped_path "${expected}"
+}
+
+assert_burst_pie_mapping() {
+	local mode=$1 expected=$2 page_size=$3
+	local range permissions offset device inode path
+	local header_start="" executable_start="" executable_offset=""
+	while read -r range permissions offset device inode path; do
+		[[ ${path} == "${expected}" ]] || continue
+		if [[ ${permissions} == r--p ]] && ((16#${offset} == 0)); then
+			header_start=${range%-*}
+		elif [[ ${permissions} == r-xp && -z ${executable_start} ]]; then
+			executable_start=${range%-*}
+			executable_offset=${offset}
+		fi
+	done < "${HUATUO_BAMAI_TEST_TMPDIR}/maps"
+	[[ -n ${header_start} && -n ${executable_start} ]] || return 1
+	case ${mode} in
+	data) ((16#${header_start} < 16#${executable_start} && 16#${executable_offset} == 0)) ;;
+	split) ((16#${executable_start} == 16#${header_start} + page_size && 16#${executable_offset} == page_size)) ;;
+	*) return 1 ;;
+	esac
 }
 
 assert_burst_mapped_jvm() {
@@ -172,9 +193,31 @@ go)
 	go build -mod=vendor -buildmode=pie -o "${MEMBURST_PIE_FIXTURE}" ./integration/testdata/test_memory_threshold_snapshot_golang.go
 	LC_ALL=C readelf -h "${MEMBURST_PIE_FIXTURE}" > "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-header.txt"
 	assert_burst_pie_fixture
-	for memburst_path_case in ordinary consecutive_spaces tab unicode_space trailing_space trailing_cr; do
+	memburst_page_size=$(getconf PAGESIZE) || fatal "cannot determine the host page size"
+	LC_ALL=C readelf -lSW "${MEMBURST_PIE_FIXTURE}" > "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt" \
+		|| fatal "cannot read Go PIE program and section headers"
+	memburst_pie_header_address=$(awk '
+		$1 == "LOAD" && $2 ~ /^0x0+$/ && $(NF - 1) ~ /E/ {
+			sub(/^0x/, "", $3); print $3; exit
+		}
+	' "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt") || fatal "cannot parse Go PIE executable header address"
+	memburst_pie_text_address=$(awk '
+		{ for (field = 1; field + 2 <= NF; field++) {
+			if ($field == ".text") { print $(field + 2); exit }
+		} }
+	' "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt") || fatal "cannot parse Go PIE .text address"
+	for memburst_path_case in ordinary consecutive_spaces tab unicode_space trailing_space trailing_cr data_mapping split_mapping; do
+		# Large pages can contain both the ELF headers and executing instructions.
+		if [[ ${memburst_path_case} == split_mapping ]] && {
+			[[ -z ${memburst_pie_header_address} || -z ${memburst_pie_text_address} ]] \
+				|| ((16#${memburst_pie_text_address} < 16#${memburst_pie_header_address} + memburst_page_size))
+		}; then
+			log_info "SKIP: Go PIE split_mapping is unverified: no separate executable header page (page_size_bytes=${memburst_page_size}, header=${memburst_pie_header_address:-missing}, text=${memburst_pie_text_address:-missing})"
+			continue
+		fi
 		HUATUO_BAMAI_TEST_TMPDIR="${MEMBURST_ROOT_WORKSPACE}/mapped-go-${memburst_path_case}"
 		mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
+		memburst_pie_mapping=""
 		case ${memburst_path_case} in
 		ordinary) memburst_path_name=heap ;;
 		consecutive_spaces) memburst_path_name='heap  fixture' ;;
@@ -182,11 +225,21 @@ go)
 		unicode_space) memburst_path_name=$'heap\xc2\xa0fixture' ;;
 		trailing_space) memburst_path_name='heap ' ;;
 		trailing_cr) memburst_path_name=$'heap\r' ;;
+		data_mapping | split_mapping)
+			memburst_path_name=heap
+			memburst_pie_mapping=${memburst_path_case%_mapping}
+			;;
 		esac
 		memburst_path_executable="${HUATUO_BAMAI_TEST_TMPDIR}/${memburst_path_name}"
 		cp "${MEMBURST_PIE_FIXTURE}" "${memburst_path_executable}"
-		burst_start_runtime go "${memburst_path_executable}"
+		MEMSNAPSHOT_PIE_MAPPING=${memburst_pie_mapping} burst_start_runtime go "${memburst_path_executable}"
 		assert_burst_executable_path "${memburst_path_executable}"
+		if [[ -n ${memburst_pie_mapping} ]]; then
+			assert_burst_pie_mapping "${memburst_pie_mapping}" "${memburst_path_executable}" "${memburst_page_size}" || {
+				cat "${HUATUO_BAMAI_TEST_TMPDIR}/maps" >&2
+				fatal "Go PIE ${memburst_pie_mapping} mapping was not established"
+			}
+		fi
 		burst_capture_mapped_path go
 		log_info "PASS: Go PIE mapped pathname ${memburst_path_case}"
 	done
