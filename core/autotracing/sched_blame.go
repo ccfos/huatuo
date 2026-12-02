@@ -44,17 +44,17 @@ import (
 )
 
 func init() {
-	tracing.RegisterEventTracing("sched-blame", newSchedBlameTracing)
+	tracing.RegisterEventTracing("sched_blame", newSchedBlameTracing)
 }
 
 func newSchedBlameTracing() (*tracing.EventTracingAttr, error) {
 	return &tracing.EventTracingAttr{
 		TracingData: &schedBlameTracing{
-			eventWriter:       tracing.SaveContext,
-			contentionMetrics: &schedBlameDaemonMetrics,
+			eventWriter:               tracing.SaveContext,
+			schedBlameMetricCollector: &schedBlameMetricCollector{},
 		},
 		Interval: 300,
-		Flag:     tracing.FlagTracing,
+		Flag:     tracing.FlagTracing | tracing.FlagMetric,
 	}, nil
 }
 
@@ -1900,8 +1900,8 @@ func (runner *schedBlameRunner) run(ctx context.Context) error {
 }
 
 type schedBlameTracing struct {
-	eventWriter       schedBlameEventWriter
-	contentionMetrics *schedBlameMetricCollector
+	*schedBlameMetricCollector
+	eventWriter schedBlameEventWriter
 }
 
 func schedBlameSliceKeepThreshold(sliceDropPercent uint32) (uint32, uint32) {
@@ -1917,8 +1917,8 @@ func schedBlameSliceKeepThreshold(sliceDropPercent uint32) (uint32, uint32) {
 }
 
 func (tracer *schedBlameTracing) Start(ctx context.Context) error {
-	if tracer.contentionMetrics != nil {
-		defer tracer.contentionMetrics.latest.Store(nil)
+	if collector := tracer.schedBlameMetricCollector; collector != nil {
+		defer collector.latest.Store(nil)
 	}
 	runtimeConfig := schedBlameRuntimeConfigSnapshot()
 	subscription, err := pod.SubscribeContainers(ctx)
@@ -1974,7 +1974,7 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) error {
 	}
 
 	state := newSchedBlameState(sliceDropPercent)
-	state.contentionMetrics = tracer.contentionMetrics
+	state.contentionMetrics = tracer.schedBlameMetricCollector
 	if err := publishSchedBlameTargets(b, state, &targets); err != nil {
 		return err
 	}

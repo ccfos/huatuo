@@ -18,21 +18,8 @@ import (
 	"sync/atomic"
 
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/metric"
 )
-
-var schedBlameDaemonMetrics schedBlameMetricCollector
-
-func init() {
-	// The collector key is part of the Prometheus metric name.
-	tracing.RegisterEventTracing("sched_blame", func() (*tracing.EventTracingAttr, error) {
-		return &tracing.EventTracingAttr{
-			TracingData: &schedBlameDaemonMetrics,
-			Flag:        tracing.FlagMetric,
-		}, nil
-	})
-}
 
 type schedBlameContentionSample struct {
 	container       *pod.Container

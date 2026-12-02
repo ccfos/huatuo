@@ -51,6 +51,7 @@ declare -A runner_test_groups=(
 	["integration/test_metrics_netdev_qdisc.sh"]=independent
 	["integration/test_node_cloud_events_api.sh"]=independent
 	["integration/test_node_config_api.sh"]=independent
+	["integration/test_node_sched_blame_disable.sh"]=independent
 	["integration/test_profiler_config.sh"]=independent
 	["integration/test_profiler_java_cpu_container.sh"]=profiler-java
 	["integration/test_profiler_java_cpu_multi_pid.sh"]=profiler-java

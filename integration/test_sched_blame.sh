@@ -218,7 +218,7 @@ python3 "${CHECKER}" verify "${RATIO_FILE}" "${PHASE_FILE}" "${TRACER_LOG}" "${T
 log_info "sched-blame live collection verified"
 
 write_config_bamai_sched_blame_metrics() {
-	write_config_blacklist_except sched-blame sched_blame
+	write_config_blacklist_except sched_blame
 	write_config_bamai_http
 	write_config_bamai_auth
 	write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}"

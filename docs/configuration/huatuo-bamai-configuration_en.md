@@ -764,6 +764,10 @@ SchedBlame estimates external CPU contention for selected container CPU
 cgroups and emits `sched-blame-external` events when the current one-second
 ratio exceeds the target's adaptive historical threshold.
 
+To disable both event tracing and metric collection, add `sched_blame` to
+`BlackList` and restart `huatuo-bamai`, or pass `--disable-tracing sched_blame`
+at startup.
+
 ```toml
 [AutoTracing.SchedBlame]
     # TargetContainerScope = "normal"

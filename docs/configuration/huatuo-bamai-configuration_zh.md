@@ -766,6 +766,9 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 超过该目标基于历史数据计算的自适应阈值时，生成
 `sched-blame-external` 事件。
 
+要同时关闭事件追踪和指标采集，将 `sched_blame` 加入 `BlackList` 后重启
+`huatuo-bamai`，或在启动时传入 `--disable-tracing sched_blame`。
+
 ```toml
 [AutoTracing.SchedBlame]
     # TargetContainerScope = "normal"

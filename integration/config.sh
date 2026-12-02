@@ -48,7 +48,7 @@ write_config_blacklist_except() {
 		memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
 		mthreads_xid net_conntrack net_rx_latency netdev netdev_bonding_lacp \
 		netdev_dcb netdev_events netdev_hw netdev_qdisc netdev_rdma_link \
-		netdev_txqueue_timeout netstat ras runqlat sched-blame sched_blame \
+		netdev_txqueue_timeout netstat ras runqlat sched_blame \
 		sched_tick sockstat softirq softlockup tcp_memory \
 		tcp_retransmit tracing_status xfs; do
 		for enabled in "$@"; do
@@ -162,7 +162,7 @@ write_config_bamai_default() {
 	write_config_blacklist \
 		"memory_threshold_snapshot" "metax_gpu" "ascend_npu" "softlockup" "ethtool" \
 		"netstat_hw" "blk_iotrace" "memory_free" "memory_reclaim" "reschedipi" \
-		"softirq" "iotracing" "blk_iocost" "blk_throtl" "sched-blame"
+		"softirq" "iotracing" "blk_iocost" "blk_throtl" "sched_blame"
 	write_config_bamai_auth
 }
 
@@ -247,7 +247,7 @@ write_config_bamai_net_rx_latency() {
 		"memory_threshold_snapshot" "metax_gpu" "ascend_npu" "softlockup" "ethtool" \
 		"netstat_hw" "blk_iotrace" "memory_free" "memory_reclaim" "reschedipi" \
 		"softirq" "iotracing" "dropwatch" "blk_iocost" "blk_throtl" \
-		"sched-blame"
+		"sched_blame"
 	write_config_bamai_auth
 	cat << EOF
 

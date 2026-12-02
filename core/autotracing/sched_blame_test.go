@@ -788,9 +788,14 @@ func TestSchedBlameEvaluatesEveryActiveTarget(t *testing.T) {
 }
 
 func TestSchedBlameContentionMetrics(t *testing.T) {
-	collector := &schedBlameMetricCollector{}
+	registration, err := newSchedBlameTracing()
+	require.NoError(t, err)
+	require.Equal(t, tracing.FlagTracing|tracing.FlagMetric, registration.Flag)
+	collector, ok := registration.TracingData.(*schedBlameTracing)
+	require.True(t, ok, "unexpected SchedBlame registration type %T", registration.TracingData)
+
 	state := newSchedBlameState(0)
-	state.contentionMetrics = collector
+	state.contentionMetrics = collector.schedBlameMetricCollector
 	var targets [schedBlameMaxTargets]schedBlameTarget
 	ids := []string{"0123456789abcdef", "1123456789abcdef", "2123456789abcdef", "3123456789abcdef"}
 	for index, id := range ids {
