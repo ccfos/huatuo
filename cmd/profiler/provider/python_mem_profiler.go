@@ -813,7 +813,7 @@ func (p *pythonMemoryProfiler) runMemraySession(
 	}
 
 	payload := buildAttachPayload(
-		trackerCall, int(p.config.Duration/time.Second), []string{pythonPath}, "/tmp/"+sessionFile, livePort,
+		trackerCall, int(p.config.Duration/time.Second), pythonPath, "/tmp/"+sessionFile, livePort,
 	)
 
 	// Spawn goroutine to accept control channel and deliver payload.
@@ -1100,7 +1100,7 @@ func (p *pythonMemoryProfiler) runMemraySession(
 func buildAttachPayload(
 	trackerCall string,
 	duration int,
-	pythonPaths []string,
+	pythonPath string,
 	sessionPath string,
 	livePort int,
 ) string {
@@ -1110,21 +1110,12 @@ func buildAttachPayload(
 	}
 	return fmt.Sprintf(
 		attachPayloadTemplate,
-		pythonPathsLiteral(pythonPaths),
+		pythonStringLiteral(pythonPath),
 		pythonStringLiteral(sessionPath),
 		livePort,
 		trackerCall,
 		dur,
 	)
-}
-
-// pythonPathsLiteral builds a Python list literal from paths.
-func pythonPathsLiteral(paths []string) string {
-	if len(paths) == 0 {
-		return "[]"
-	}
-	encoded, _ := json.Marshal(paths)
-	return string(encoded)
 }
 
 func pythonStringLiteral(value string) string {
@@ -1145,23 +1136,62 @@ import sys
 import threading
 import time
 from contextlib import suppress
-PYTHON_PATHS = %s
+from importlib.machinery import EXTENSION_SUFFIXES
+MEMRAY_PYTHON_PATH = %s
 SESSION_PATH = %s
 LIVE_PORT = %d
 CONNECTION_TIMEOUT = 10
+
+class BareExceptionMessage(Exception):
+    def __repr__(self):
+        return self.args[0]
+
+def require_memray_origin(name, expected_file):
+    module = sys.modules.get(name)
+    origin = getattr(getattr(module, "__spec__", None), "origin", None)
+    filename = getattr(module, "__file__", None)
+    if isinstance(origin, str) and isinstance(filename, str):
+        with suppress(OSError, ValueError):
+            if os.path.samefile(origin, expected_file) and os.path.samefile(filename, expected_file):
+                return module
+    raise BareExceptionMessage(
+        "Memray module " + name + " is not from the selected runtime at " + MEMRAY_PYTHON_PATH
+    )
+
 def import_memray():
-    inserted_paths = []
+    package_path = os.path.join(MEMRAY_PYTHON_PATH, "memray")
+    package_file = os.path.join(package_path, "__init__.py")
+    if not os.path.isfile(package_file):
+        raise BareExceptionMessage("Missing selected Memray package at " + package_file)
+    for suffix in EXTENSION_SUFFIXES:
+        native_file = os.path.join(package_path, "_memray" + suffix)
+        if os.path.isfile(native_file):
+            break
+    else:
+        raise BareExceptionMessage("Missing compatible Memray extension under " + package_path)
+
+    # Import caching ignores sys.path. Never reload or replace modules the
+    # application may be using, especially a loaded native extension.
+    if "memray" in sys.modules:
+        module = require_memray_origin("memray", package_file)
+        require_memray_origin("memray._memray", native_file)
+        return module
+    if "memray._memray" in sys.modules:
+        require_memray_origin("memray._memray", native_file)
+
+    inserted_path = None
+    if not sys.path or sys.path[0] != MEMRAY_PYTHON_PATH:
+        inserted_path = MEMRAY_PYTHON_PATH
+        sys.path.insert(0, inserted_path)
     try:
-        for path in PYTHON_PATHS or []:
-            if path and path not in sys.path:
-                sys.path.insert(0, path)
-                inserted_paths.append(path)
         import memray
+        require_memray_origin("memray", package_file)
+        require_memray_origin("memray._memray", native_file)
         return memray
     finally:
         # Package imports retain __path__; the application must not retain our
         # temporary import precedence, even if loading Memray failed.
-        for inserted_path in inserted_paths:
+        if inserted_path is not None:
             for index, path in enumerate(sys.path):
                 # Preserve equal-valued entries added by application imports.
                 if path is inserted_path:
@@ -1169,10 +1199,6 @@ def import_memray():
                     break
 
 memray = import_memray()
-
-class BareExceptionMessage(Exception):
-    def __repr__(self):
-        return self.args[0]
 
 class RepeatingTimer(threading.Thread):
     def __init__(self, interval, function):

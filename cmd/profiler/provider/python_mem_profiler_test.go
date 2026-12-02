@@ -98,10 +98,10 @@ p (int)memray_spawn_client($port) ? "FAILURE" : "SUCCESS"`
 
 func TestBuildAttachPayloadForDuration(t *testing.T) {
 	payload := buildAttachPayload(
-		"make_tracker()", 5, []string{"/tmp/memray"}, "/tmp/session", 12345,
+		"make_tracker()", 5, "/tmp/memray", "/tmp/session", 12345,
 	)
 	for _, want := range []string{
-		`PYTHON_PATHS = ["/tmp/memray"]`,
+		`MEMRAY_PYTHON_PATH = "/tmp/memray"`,
 		"tracker = make_tracker()",
 		`SESSION_PATH = "/tmp/session"`,
 		"LIVE_PORT = 12345",
@@ -114,6 +114,32 @@ func TestBuildAttachPayloadForDuration(t *testing.T) {
 	}
 }
 
+// Give the payload realistic module origins without building a C extension.
+const memrayPayloadNativeFixture = `
+import importlib.util
+import os
+import sys
+import types
+native = types.ModuleType("memray._memray")
+native.__file__ = os.path.join(os.path.dirname(__file__), "_memray.so")
+native.__spec__ = importlib.util.spec_from_file_location(native.__name__, native.__file__)
+sys.modules.setdefault(native.__name__, native)
+`
+
+func writeMemrayPayloadFixture(t *testing.T, pythonPath, packageSource string) {
+	t.Helper()
+	packagePath := filepath.Join(pythonPath, "memray")
+	if err := os.MkdirAll(packagePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packagePath, "__init__.py"), []byte(memrayPayloadNativeFixture+packageSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packagePath, "_memray.so"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAttachPayloadRestoresImportPaths(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is required to evaluate the attach payload")
@@ -121,15 +147,19 @@ func TestAttachPayloadRestoresImportPaths(t *testing.T) {
 	work := t.TempDir()
 	applicationPath := filepath.Join(work, "application")
 	runtimePath := filepath.Join(work, "runtime")
-	for _, directory := range []string{applicationPath, filepath.Join(runtimePath, "memray")} {
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeMemrayPayloadFixture(t, applicationPath, "\nraise RuntimeError('import resolved to the application Memray')\n")
 	for path, source := range map[string]string{
 		filepath.Join(applicationPath, "huatuo_import_probe.py"): "origin = 'application'\n",
 		filepath.Join(runtimePath, "huatuo_import_probe.py"):     "origin = 'runtime'\n",
-		filepath.Join(runtimePath, "memray", "__init__.py"): `
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMemrayPayloadFixture(t, runtimePath, `
 import os
 import sys
 
@@ -154,24 +184,19 @@ class Tracker:
     def __exit__(self, *args):
         if os.environ["HUATUO_IMPORT_PATH_CASE"] == "exit failure":
             raise RuntimeError("exit failure")
-`,
-	} {
-		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+`)
 	for _, reason := range []string{"normal", "cancel", "import failure", "constructor failure", "enter failure", "exit failure", "application entry"} {
 		t.Run(reason, func(t *testing.T) {
 			sessionPath := filepath.Join(work, "session")
-			payload := buildAttachPayload("memray.Tracker()", 0,
-				[]string{runtimePath, applicationPath, "", runtimePath}, sessionPath, 0)
+			payload := buildAttachPayload("memray.Tracker()", 0, runtimePath, sessionPath, 0)
 			harness := `
 import importlib.util
 import os
 import sys
 
 application_path = ` + pythonStringLiteral(applicationPath) + `
-sys.path.insert(0, application_path)
+runtime_path = ` + pythonStringLiteral(runtimePath) + `
+sys.path[:0] = [application_path, runtime_path]
 baseline = list(sys.path)
 application_extra = ` + pythonStringLiteral(filepath.Join(work, "application-extra")) + `
 os.environ["HUATUO_APPLICATION_EXTRA_PATH"] = application_extra
@@ -236,25 +261,89 @@ if reason != "application entry":
 	}
 }
 
+func TestAttachPayloadRejectsForeignMemray(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is required to evaluate the attach payload")
+	}
+	work := t.TempDir()
+	bundledPath := filepath.Join(work, "bundled")
+	applicationPath := filepath.Join(work, "application")
+	writeMemrayPayloadFixture(t, bundledPath, "\n__version__ = 'bundled'\n")
+	writeMemrayPayloadFixture(t, applicationPath, "\n__version__ = 'application'\n")
+	sessionPath := filepath.Join(work, "session")
+	if err := os.WriteFile(sessionPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	payload := buildAttachPayload("unexpected_tracker()", 0, bundledPath, sessionPath, 0)
+	for _, test := range []struct {
+		name       string
+		originPath string
+		wantModule string
+	}{
+		{"application package", applicationPath, "memray"},
+		{"bundled package with foreign extension", bundledPath, "memray._memray"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := `
+import importlib.util
+import os
+import sys
+
+origin_path = ` + pythonStringLiteral(test.originPath) + `
+sys.path.insert(0, origin_path)
+import memray
+del sys.path[0]
+
+native = sys.modules["memray._memray"]
+expected_module = ` + pythonStringLiteral(test.wantModule) + `
+if expected_module == "memray._memray":
+    native.__file__ = os.path.join(` + pythonStringLiteral(applicationPath) + `, "memray", "_memray.so")
+    native.__spec__ = importlib.util.spec_from_file_location(native.__name__, native.__file__)
+
+def unexpected_tracker():
+    raise AssertionError("tracker construction ran for a mismatched runtime")
+
+original_path = list(sys.path)
+original_version = memray.__version__
+try:
+    exec(` + pythonStringLiteral(payload) + `, {"unexpected_tracker": unexpected_tracker})
+except Exception as error:
+    assert "Memray module " + expected_module + " is not from the selected runtime" in str(error), str(error)
+else:
+    raise AssertionError("attached with a mismatched Memray runtime")
+
+assert sys.path == original_path
+assert sys.modules["memray"] is memray and sys.modules["memray._memray"] is native
+assert memray.__version__ == original_version
+assert getattr(memray, "_huatuo_attach_owner", None) is None
+assert getattr(memray, "_last_tracker", None) is None
+`
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if output, err := exec.CommandContext(ctx, "python3", "-c", harness).CombinedOutput(); err != nil {
+				t.Fatalf("evaluate mismatched Memray runtime: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
 func TestAttachPayloadSessionOwnership(t *testing.T) {
 	_, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is required to evaluate the attach payload")
 	}
 	work := t.TempDir()
+	writeMemrayPayloadFixture(t, work, "")
 	sessionPath := filepath.Join(work, "session")
 	retryPath := filepath.Join(work, "retry")
-	payload := buildAttachPayload("memray.Tracker()", 0, nil, sessionPath, 0)
-	retryPayload := buildAttachPayload("memray.Tracker()", 0, nil, retryPath, 0)
+	payload := buildAttachPayload("Tracker()", 0, work, sessionPath, 0)
+	retryPayload := buildAttachPayload("Tracker()", 0, work, retryPath, 0)
 	// No Memray installation: verify session-file removal permits a retry,
 	// and an old callback cannot stop the new session.
 	harness := `
 import json
 import os
-import sys
 import threading
-import types
-memray = types.ModuleType("memray")
 counts = {"entered": 0, "exited": 0}
 deactivated = threading.Event()
 class Tracker:
@@ -263,17 +352,16 @@ class Tracker:
     def __exit__(self, *args):
         counts["exited"] += 1
         deactivated.set()
-memray.Tracker = Tracker
-sys.modules["memray"] = memray
 payload = ` + pythonStringLiteral(payload) + `
 with open(` + pythonStringLiteral(sessionPath) + `, "w"):
     pass
-first = {}
+first = {"Tracker": Tracker}
 exec(payload, first)
+memray = first["memray"]
 old_callback = first["session"].deactivate
 duplicate_error = ""
 try:
-    exec(payload, {})
+    exec(payload, {"Tracker": Tracker})
 except Exception as error:
     duplicate_error = str(error)
 os.unlink(first["SESSION_PATH"])
@@ -283,11 +371,11 @@ if not deactivated.wait(2):
 with first["session"].lock:
     if memray._last_tracker is not None or memray._huatuo_attach_owner is not None:
         raise RuntimeError("cancellation did not release session ownership")
-second = {}
+second = {"Tracker": Tracker}
 with open(` + pythonStringLiteral(retryPath) + `, "w"):
     pass
 try:
-    exec(payload, {})
+    exec(payload, {"Tracker": Tracker})
 except Exception as error:
     assert "canceled before activation" in str(error), str(error)
 else:
@@ -328,7 +416,9 @@ func TestAttachPayloadCancelsPendingConnection(t *testing.T) {
 	}
 	for _, reason := range []string{"cancel", "timeout", "constructor failure"} {
 		t.Run(reason, func(t *testing.T) {
-			payload := buildAttachPayload("memray.Tracker()", 0, []string{t.TempDir()}, filepath.Join(t.TempDir(), "session"), 0)
+			work := t.TempDir()
+			writeMemrayPayloadFixture(t, work, "")
+			payload := buildAttachPayload("memray.Tracker()", 0, work, filepath.Join(work, "session"), 0)
 			// Match SocketDestination's blocking constructor, not __enter__.
 			// The Python subprocess deadline also bounds a leaked activation lock.
 			harness := `
@@ -336,15 +426,12 @@ import os
 import socket
 import sys
 import threading
-import types
-
-memray = types.ModuleType("memray")
-sys.modules["memray"] = memray
 payload = ` + pythonStringLiteral(payload) + `
 reason = ` + pythonStringLiteral(reason) + `
 env = {}
 baseline_path = list(sys.path)
 exec(payload.rsplit("\nsession.activate(", 1)[0], env)
+memray = env["memray"]
 with open(env["SESSION_PATH"], "w"):
     pass
 assert sys.path == baseline_path, "Memray import retained a temporary path"
@@ -989,13 +1076,14 @@ func TestAttachPayloadNonRootSessionFile(t *testing.T) {
 	}
 	defer tmp.Remove("retry")
 
-	failedPayload := buildAttachPayload("memray.Tracker()", 0, nil, filepath.Join(work, "failed"), 0)
+	pythonPath := filepath.Join(work, "runtime")
+	defer os.RemoveAll(pythonPath)
+	failedPayload := buildAttachPayload("Tracker()", 0, pythonPath, filepath.Join(work, "failed"), 0)
 	retryPath := filepath.Join(work, "retry")
-	retryPayload := buildAttachPayload("memray.Tracker()", 0, nil, retryPath, 0)
+	retryPayload := buildAttachPayload("Tracker()", 0, pythonPath, retryPath, 0)
 	harness := `
 import os
 import sys
-import types
 try:
     os.setgid(65534)
     os.setuid(65534)
@@ -1007,9 +1095,13 @@ class Tracker:
         pass
     def __exit__(self, *args):
         pass
-memray = types.ModuleType("memray")
-memray.Tracker = Tracker
-sys.modules["memray"] = memray
+
+package_path = os.path.join(` + pythonStringLiteral(pythonPath) + `, "memray")
+os.makedirs(package_path)
+with open(os.path.join(package_path, "__init__.py"), "w") as package:
+    package.write(` + pythonStringLiteral(memrayPayloadNativeFixture) + `)
+with open(os.path.join(package_path, "_memray.so"), "w"):
+    pass
 
 retry_path = ` + pythonStringLiteral(retryPath) + `
 assert os.path.exists(retry_path)
@@ -1020,13 +1112,14 @@ except PermissionError:
 else:
     raise AssertionError("target could unlink the profiler's session file")
 try:
-    exec(` + pythonStringLiteral(failedPayload) + `, {})
+    exec(` + pythonStringLiteral(failedPayload) + `, {"Tracker": Tracker})
 except Exception as error:
     assert "canceled before activation" in str(error), str(error)
 else:
     raise AssertionError("failed session activated after profiler cleanup")
-env = {}
+env = {"Tracker": Tracker}
 exec(` + pythonStringLiteral(retryPayload) + `, env)
+memray = env["memray"]
 assert env["session"].tracker is not None and memray._last_tracker is env["session"].tracker
 env["session"].deactivate()
 assert memray._last_tracker is None and os.path.exists(retry_path)
@@ -1077,11 +1170,8 @@ func TestMemraySessionOwnership(t *testing.T) {
 	}
 }
 
-func TestPythonPathsLiteral(t *testing.T) {
-	if got := pythonPathsLiteral(nil); got != "[]" {
-		t.Fatalf("pythonPathsLiteral(nil) = %q, want []", got)
-	}
-	if got := pythonPathsLiteral([]string{`/tmp/a'b`}); got != `["/tmp/a'b"]` {
+func TestPythonStringLiteral(t *testing.T) {
+	if got := pythonStringLiteral(`/tmp/a'b"c\d`); got != `"/tmp/a'b\"c\\d"` {
 		t.Fatalf("escaped path literal = %q", got)
 	}
 }

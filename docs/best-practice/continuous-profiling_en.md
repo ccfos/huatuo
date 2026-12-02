@@ -388,6 +388,10 @@ If neither identifies the version, attachment fails before staging or GDB
 injection. A single-runtime bundle or an `abi3` injector does not override
 this check: the complete Memray runtime must match the target's Python version.
 
+If the target has already imported Memray, its package and native extension
+must come from the selected runtime. The profiler rejects a mismatch without
+replacing the application's modules.
+
 For Python memory profiles, `python_entry` contains only a recognized script
 basename or a module name from `-m`. Inline `-c` code, stdin, unrecognized options
 and their values use the fixed label `python`; script arguments and parent
