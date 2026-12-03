@@ -7430,6 +7430,58 @@
               {
                 "matcher": {
                   "id": "byName",
+                  "options": "_id"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Event ID"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 150
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
                   "options": "started_timestamp"
                 },
                 "properties": [
@@ -7518,15 +7570,64 @@
               "query": "tracer_name:iotracing AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=iotracing&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
             {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": true,
+                  "tracer_data.io_profile.started_timestamp": true,
+                  "tracer_data.io_profile.duration_ns": true,
                   "_index": true,
                   "_type": true,
                   "es_index_time": true,
@@ -7536,7 +7637,8 @@
                   "time": true,
                   "tracer_name": true,
                   "tracer_type": true,
-                  "uploaded_timestamp": true
+                  "uploaded_timestamp": true,
+                  "tracer_data.profile_status": true
                 },
                 "indexByName": {
                   "_id": 2,
@@ -7550,6 +7652,7 @@
                   "sort": 9,
                   "time": 10,
                   "tracer_data.dev": 12,
+                  "tracer_data.io_profile_error": 4,
                   "tracer_data.pdata": 14,
                   "tracer_data.reason": 13,
                   "tracer_data.status.io_util": 15,
@@ -7564,9 +7667,11 @@
                   "tracer_name": 11,
                   "started_timestamp": 0,
                   "tracer_type": 24,
-                  "uploaded_timestamp": 1
+                  "uploaded_timestamp": 1,
+                  "view_url": 3
                 },
                 "renameByName": {
+                  "tracer_data.io_profile_error": "IO profile error",
                   "tracer_data.pdata": "pdata",
                   "tracer_data.reason": "reason",
                   "tracer_data.status.io_util": "io_util",

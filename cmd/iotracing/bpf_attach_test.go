@@ -89,7 +89,7 @@ func TestAttachAndEventPipeReaderOwnership(t *testing.T) {
 			if test.isSectionInvalid {
 				b.extra = []bpf.ProgramInfo{{Name: "test_invalid", SectionName: "invalid"}}
 			}
-			reader, err := attachAndEventPipe(context.Background(), b)
+			reader, err := attachAndEventPipe(context.Background(), b, nil)
 			switch {
 			case test.pipeErr != nil:
 				require.ErrorIs(t, err, test.pipeErr)

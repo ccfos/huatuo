@@ -95,7 +95,7 @@ func TestReportAfterCollectionCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	traceErr := errors.New("collection failed after snapshot")
-	if err := writeToolstreamReport(ctx, client, &types.IOTracingSnapshot{}, traceErr); !errors.Is(err, traceErr) || errors.Is(err, toolstream.ErrOutputCanceled) {
+	if err := writeToolstreamSnapshot(ctx, client, &types.IOTracingSnapshot{}, traceErr); !errors.Is(err, traceErr) || errors.Is(err, toolstream.ErrOutputCanceled) {
 		t.Fatalf("report = %v, want collection error only", err)
 	}
 	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -154,7 +154,7 @@ func TestReportDeadlineUnblocksWrite(t *testing.T) {
 	defer peer.Close()
 	done := make(chan error, 1)
 	go func() {
-		done <- writeToolstreamReport(t.Context(), client, &types.IOTracingSnapshot{
+		done <- writeToolstreamSnapshot(t.Context(), client, &types.IOTracingSnapshot{
 			StallStacks: []types.IOScheduleEvent{{Comm: strings.Repeat("x", 1<<20)}},
 		}, nil)
 	}()
@@ -257,6 +257,7 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 				},
 				ioConfig{durationSecond: 10, maxProcess: 1, maxFilesPerProcess: 1, maxStack: 2},
 				started,
+				func(uint32) string { return "" },
 			)
 			elapsed := time.Since(started)
 			var output bytes.Buffer

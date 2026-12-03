@@ -20,15 +20,69 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/cilium/ebpf"
+
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/bpf/abi"
 )
+
+type ioTraceMode uint8
+
+const (
+	ioTraceDiagnostics ioTraceMode = iota
+	ioTraceProfile
+)
+
+func loadIOTracingBPF(path string, filters map[string]any, mode ioTraceMode) (bpf.BPF, error) {
+	spec, err := ebpf.LoadCollectionSpec(path)
+	if err != nil {
+		return nil, err
+	}
+	// An older object supplied through --bpf-path must not restore the retired hook.
+	delete(spec.Programs, "io_profile_exit")
+	if mode == ioTraceDiagnostics {
+		delete(spec.Programs, "io_profile_return")
+		// The shared file entries still reference the admission maps.
+		if inflight := spec.Maps["io_inflight"]; inflight != nil {
+			inflight.MaxEntries = 1
+		}
+		for _, name := range []string{
+			"stack_map_a", "io_stack_backup", "io_stack_events",
+			"io_representatives", "io_refresh_claims", "io_counts", "io_overflow",
+		} {
+			delete(spec.Maps, name)
+		}
+		return bpf.LoadBPFFromCollectionSpec(filepath.Base(path), spec, filters)
+	}
+
+	if spec.Programs["io_profile_return"] == nil {
+		return nil, errors.New("BPF object does not provide IO profiling")
+	}
+
+	overflow := spec.Maps["io_overflow"]
+	buckets := uint32(abi.IotracingProfileDirectionMax) * uint32(abi.IotracingProfileResultMax)
+	if overflow == nil || overflow.MaxEntries != buckets {
+		return nil, errors.New("incompatible IO overflow map; use the BPF object built with this iotracing binary")
+	}
+	dropped := spec.Maps["io_dropped"]
+	if dropped == nil || dropped.Type != ebpf.PerCPUArray || dropped.MaxEntries != uint32(abi.IotracingProfileDropMax) {
+		return nil, errors.New("incompatible IO drop counter map; use the BPF object built with this iotracing binary")
+	}
+
+	return bpf.LoadBPFFromCollectionSpec(filepath.Base(path), spec, filters)
+}
 
 // attachAndEventPipe attaches all programs found in the BPF object and
 // returns a perf reader for iodelay events. The reader is closed if any
 // later attach step fails so the caller cannot leak the pipe on error.
-func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventReader, err error) {
+func attachAndEventPipe(
+	ctx context.Context,
+	b bpf.BPF,
+	filesystemOptions []bpf.AttachOption,
+) (reader bpf.PerfEventReader, err error) {
 	reader, err = b.EventPipeByName(ctx, bpfPerfMapName, bpf.DefaultPerfEventBufferBytes)
 	if err != nil {
 		return nil, fmt.Errorf("get event pipe: %w", err)
@@ -43,9 +97,12 @@ func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventRea
 		}
 	}(reader)
 
-	infos, _ := b.Info()
+	infos, err := b.Info()
+	if err != nil {
+		return nil, fmt.Errorf("read iotracing probe information: %w", err)
+	}
 
-	options, err := buildAttachOptions(infos.ProgramsInfo)
+	options, err := buildAttachOptions(infos.ProgramsInfo, filesystemOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -70,15 +127,20 @@ func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventRea
 //
 // kretprobe of io_schedule must be installed before its kprobe so the
 // stack capture in the kprobe sees a populated return-side context.
-func buildAttachOptions(programs []bpf.ProgramInfo) ([]bpf.AttachOption, error) {
+func buildAttachOptions(programs []bpf.ProgramInfo, filesystemOptions []bpf.AttachOption) ([]bpf.AttachOption, error) {
 	requestQosIssue, requestQosDone := "__rq_qos_issue", "__rq_qos_done"
 	if bpf.HasKprobeFunction("rq_qos_issue") {
 		requestQosIssue, requestQosDone = "rq_qos_issue", "rq_qos_done"
 	}
 
 	var options []bpf.AttachOption
+	hasIOProfileReturn := false
 
 	for _, p := range programs {
+		if p.Name == "io_profile_return" {
+			hasIOProfileReturn = true
+			continue
+		}
 		if isAnyfsProgram(p.Name) {
 			continue
 		}
@@ -109,7 +171,20 @@ func buildAttachOptions(programs []bpf.ProgramInfo) ([]bpf.AttachOption, error) 
 		}
 	}
 
-	options = append(options, anyfsAttachOptions()...)
+	if hasIOProfileReturn {
+		returns := make([]bpf.AttachOption, 0, len(filesystemOptions))
+		for _, probe := range filesystemOptions {
+			switch probe.ProgramName {
+			case "bpf_anyfs_file_read_iter", "bpf_anyfs_file_write_iter":
+				returns = append(returns, bpf.AttachOption{
+					ProgramName: "io_profile_return",
+					Symbol:      probe.Symbol,
+				})
+			}
+		}
+		options = append(returns, options...)
+	}
+	options = append(options, filesystemOptions...)
 
 	return options, nil
 }

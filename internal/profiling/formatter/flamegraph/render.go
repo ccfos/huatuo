@@ -31,6 +31,24 @@ type frame struct {
 	SamplePercent float32
 }
 
+// SVGFrame describes a frame that has already been positioned within the graph.
+type SVGFrame struct {
+	Name         string
+	Title        string
+	Color        string
+	LeftPercent  float32
+	WidthPercent float32
+	Depth        int
+}
+
+// SVGOptions controls the appearance of an SVG drawn from positioned frames.
+type SVGOptions struct {
+	Style Style
+	Title string
+	// Header may write SVG annotations above Style.FramesYOffset.
+	Header func(io.Writer)
+}
+
 // Style controls the visual appearance of the SVG flame graph.
 type Style struct {
 	ImageWidth    int
@@ -76,6 +94,16 @@ type errWriter struct {
 	err error
 }
 
+func (ew *errWriter) Write(data []byte) (int, error) {
+	if ew.err != nil {
+		return 0, ew.err
+	}
+
+	var n int
+	n, ew.err = ew.w.Write(data)
+	return n, ew.err
+}
+
 func (ew *errWriter) printf(format string, args ...any) {
 	if ew.err != nil {
 		return
@@ -107,7 +135,7 @@ func newRenderer(style Style, maxFrameDepth int) renderer {
 	}
 }
 
-func (r *renderer) Start(ew *errWriter) {
+func (r *renderer) Start(ew *errWriter, title string) {
 	topMargin := r.style.FontSize * 3
 	bottomMargin := r.style.FontSize*2 + 10
 
@@ -140,11 +168,12 @@ func (r *renderer) Start(ew *errWriter) {
 	ew.println("</script>")
 	ew.printf(`<rect x="0.0" y="0" width="%d" height="%d" fill="url(#background)"/>`+"\n", w, h)
 	ew.printf(
-		`<text text-anchor="middle" x="%d" y="%d" font-size="%d" font-family="%s" fill="rgb(0,0,0)">Flame Graph</text>`+"\n",
+		`<text text-anchor="middle" x="%d" y="%d" font-size="%d" font-family="%s" fill="rgb(0,0,0)">%s</text>`+"\n",
 		r.style.ImageWidth/2,
 		r.style.FontSize*2,
 		r.style.FontSize*3/2,
 		r.style.FontFamily,
+		html.EscapeString(title),
 	)
 	ew.printf(
 		`<text text-anchor="" x="%.1f" y="%d" font-size="%d" font-family="%s" fill="rgb(0,0,0)" id="details" > </text>`+"\n",
@@ -202,11 +231,20 @@ func (r *renderer) drawFrame(f *frame, ew *errWriter) {
 		f.SampleCount,
 		f.SamplePercent,
 	)
-	color := r.style.Color(f.Name)
+	r.drawSVGFrame(&SVGFrame{
+		Name:         f.Name,
+		Title:        title,
+		Color:        r.style.Color(f.Name),
+		LeftPercent:  f.LeftPercent,
+		WidthPercent: f.SamplePercent,
+		Depth:        f.Depth,
+	}, ew)
+}
 
+func (r *renderer) drawSVGFrame(f *SVGFrame, ew *errWriter) {
 	usableWidth := float32(r.style.ImageWidth) - r.style.XMargin*2
 
-	w := f.SamplePercent / 100 * usableWidth
+	w := f.WidthPercent / 100 * usableWidth
 	h := r.style.FrameHeight
 	x := r.style.XMargin + (f.LeftPercent / 100 * usableWidth)
 	y := r.style.FramesYOffset + (r.maxFrameDepth-f.Depth-1)*r.style.FrameHeight
@@ -214,21 +252,21 @@ func (r *renderer) drawFrame(f *frame, ew *errWriter) {
 	// Keep symbol data out of JavaScript source. XML entities are decoded
 	// before event handlers run, so escaping a quote inside s('...') would not
 	// prevent a crafted symbol from terminating that string.
-	attributeTitle := html.EscapeString(title)
+	attributeTitle := html.EscapeString(f.Title)
 
 	ew.printf(
 		`<g class="func_g" data-title="%s" onmouseover="s(this.getAttribute('data-title'))" `+
 			`onmouseout="c()" onclick="zoom(this)">`+"\n",
 		attributeTitle,
 	)
-	ew.printf("  <title>%s</title>\n", html.EscapeString(title))
+	ew.printf("  <title>%s</title>\n", attributeTitle)
 	ew.printf(
 		`  <rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" rx="2" ry="2"/>`+"\n",
 		x,
 		y,
 		w,
 		h,
-		color,
+		html.EscapeString(f.Color),
 	)
 
 	text := r.fitText(f.Name, w)
@@ -277,12 +315,37 @@ func (proc *processor) render(out io.Writer, style Style) error {
 	render := newRenderer(style, maxDepth)
 	ew := &errWriter{w: out}
 
-	render.Start(ew)
+	render.Start(ew, "Flame Graph")
 
 	for i := range frames {
 		render.DrawFrame(&frames[i], ew)
 	}
 
+	render.End(ew)
+
+	return ew.err
+}
+
+// RenderSVG draws positioned frames in their supplied order.
+func RenderSVG(out io.Writer, frames []SVGFrame, options *SVGOptions) error {
+	title := options.Title
+	if title == "" {
+		title = "Flame Graph"
+	}
+	var maxDepth int
+	for i := range frames {
+		maxDepth = max(maxDepth, frames[i].Depth+1)
+	}
+
+	render := newRenderer(options.Style, maxDepth)
+	ew := &errWriter{w: out}
+	render.Start(ew, title)
+	if options.Header != nil {
+		options.Header(ew)
+	}
+	for i := range frames {
+		render.drawSVGFrame(&frames[i], ew)
+	}
 	render.End(ew)
 
 	return ew.err

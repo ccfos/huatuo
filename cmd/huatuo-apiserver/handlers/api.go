@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
@@ -36,8 +37,10 @@ import (
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -58,6 +61,7 @@ type profileQueryService interface {
 		ctx context.Context,
 		request *querierv1.SelectMergeStacktracesRequest,
 	) (*querierv1.SelectMergeStacktracesResponse, error)
+	SelectMergeProfile(ctx context.Context, request *querierv1.SelectMergeProfileRequest) (*profilev1.Profile, error)
 	ProfileTypes(
 		ctx context.Context,
 		request *querierv1.ProfileTypesRequest,
@@ -223,6 +227,43 @@ func (h *APIHandler) SelectMergeStacktraces(
 	return serverapi.SelectMergeStacktraces200ApplicationProtoResponse{
 		ProtobufResponseApplicationProtoResponse: protobufResponse(data),
 	}, nil
+}
+
+// SelectMergeProfile serves all stored sample values in standard pprof format.
+func (h *APIHandler) SelectMergeProfile(ctx context.Context, request serverapi.SelectMergeProfileRequestObject) (serverapi.SelectMergeProfileResponseObject, error) {
+	if err := h.authorizeProfileQuery(ctx); err != nil {
+		return nil, err
+	}
+
+	if request.Body == nil {
+		return nil, response.ErrInvalidRequest.WithMessage("pprof query request body is required")
+	}
+	selection := &querierv1.SelectMergeProfileRequest{}
+	if err := protojson.Unmarshal(*request.Body, selection); err != nil {
+		return nil, response.ErrInvalidRequest.WithMessage("invalid pprof query JSON")
+	}
+	profile, err := h.profileQuery.SelectMergeProfile(ctx, selection)
+	if err != nil {
+		return nil, profileQueryError(err)
+	}
+	data, err := protojson.Marshal(profile)
+	if err != nil {
+		return nil, fmt.Errorf("encode pprof JSON response: %w", err)
+	}
+	if len(data) > maxRawProfileResponseBytes {
+		return nil, profileQueryError(profilequery.ErrResultWindowExceeded)
+	}
+	return mergedProfileJSON(data), nil
+}
+
+// mergedProfileJSON writes ProtoJSON directly, preserving its decimal strings.
+type mergedProfileJSON []byte
+
+func (body mergedProfileJSON) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write(body)
+	return err
 }
 
 // GetProfileTypes serves the Pyroscope-compatible profile type query.

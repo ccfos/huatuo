@@ -313,7 +313,7 @@ profiles with `stack_scope` still support filtering by collection scope.
 
 Grafana uses the `huatuo-apiserver` data source to request links for published Autotracing profiles
 from `GET /v1/profiling/flamegraph/autotracing-views`. The request requires administrator access,
-`tracer_name` (`cpuidle`, `cpusys`, `dload`, or `irqtracing`), and `from` and `to` in Unix milliseconds.
+`tracer_name` (`cpuidle`, `cpusys`, `dload`, `irqtracing`, or `iotracing`), and `from` and `to` in Unix milliseconds.
 Optional repeated `var-region` and `var-hostname` parameters narrow the selection.
 The response contains up to 500 `rows` with event document `_id` and a Grafana-relative `view_url`.
 Links use the event's `started_timestamp` and `uploaded_timestamp`. The response skips individual
@@ -328,6 +328,8 @@ Error responses use JSON. Invalid parameters or an exceeded pagination result wi
 Backend timeouts, shard failures, denied access, unsupported queries, and retrieval or processing
 failures return `503/service_unavailable` without raw backend diagnostics. For persistent failures,
 check the server logs and storage configuration.
+
+`SelectMergeProfile` uses the same label selectors and returns pprof with every sample value. The selector must identify a published task by `tracer_id` or `id` and match exactly one window. Requests and responses use standard ProtoJSON, which preserves 64-bit integers as decimal strings.
 
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.

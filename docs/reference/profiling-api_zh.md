@@ -331,7 +331,7 @@ Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿�
 升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
-请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、
+请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload`、`irqtracing` 或 `iotracing`）、
 Unix 毫秒 `from` 和 `to`。可重复传入 `var-region` 和 `var-hostname` 限定范围。
 响应的 `rows` 最多包含 500 条记录，每行提供事件文档 `_id` 和相对 Grafana 基础路径的 `view_url`。
 链接时间由事件的 `started_timestamp` 和 `uploaded_timestamp` 计算。
@@ -344,6 +344,8 @@ Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyro
 `SelectMergeStacktraces` 没有匹配的 Profile 时返回 `404/result_not_found`。
 后端查询超时、分片失败、访问被拒绝、不支持该查询或读取处理失败，返回
 `503/service_unavailable`，不返回后端原始诊断。持续失败时检查服务日志和存储配置。
+
+`SelectMergeProfile` 使用相同的标签选择器，返回保留所有采样值的 pprof。必须指定已发布的任务 ID（`tracer_id` 或 `id`），查询范围内只允许匹配一个采集窗口。请求和响应使用标准 ProtoJSON，64 位整数用十进制字符串表示。
 
 `SelectMergeStacktraces` 的标签选择器必须指定 `scope="host"` 或 `scope="container"`。
 `region` 是 Agent 配置的区域，`hostname` 仅表示采集节点，不隐含宿主机范围。

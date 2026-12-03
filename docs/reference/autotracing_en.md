@@ -223,7 +223,11 @@ Tracer: `iotracing`.
 
 Reads `/proc/diskstats` every 5 seconds. A trigger condition must hold for two consecutive intervals. Non-NVMe devices check utilization; NVMe devices require both utilization and either read or write throughput to exceed thresholds. Each device also checks mean read and write wait times independently. Results include process and file I/O rates and I/O scheduling wait stacks.
 
+The same trace collects an IO profile of synchronous ext4 and XFS reads and writes. Representative stacks refresh separately for each process, CPU cgroup, and I/O direction. The default is every 100 calls that return a positive byte count. Bamai uses the default stack sampling.
+
 When running `iotracing` directly, `--enable-pprof` (disabled by default) serves profiles at `http://127.0.0.1:6000/debug/pprof/`; if the address is already in use, the command fails to start. These profiles describe only the `iotracing` process's Go runtime, not `huatuo-bamai` or the application processes performing disk I/O. Automatic tracing does not enable this option.
+
+Standalone runs write `io-profile-read.svg` and `io-profile-write.svg` in the working directory by default. An existing file is preserved and a conflict is reported. Use `--no-io-profile-svg` to skip SVG export while keeping profiling active. Use `--io-stack-mode io_count --io-stack-period 200` to sample by operation count, or `--io-stack-mode io_time --io-stack-period 0.001` to set an interval in seconds.
 
 Example with some common fields omitted:
 
@@ -295,6 +299,14 @@ Example with some common fields omitted:
 | `total_files` / `total_file_count` | A subset of file details and the untruncated total file count for the window; `*_bps` in file details uses bytes/s, and `*_us` uses microseconds |
 | `io_schedule_timeout_stacks` | I/O scheduling wait events with PID, TID, CPU, process name, and container hostname |
 | `schedule_latency_us` / `stack` | I/O scheduling wait duration (microseconds) and kernel stack frames |
+| `io_profile` | File IO flame graph reference, present after successful profile publication. `duration_ns` is the capture duration in nanoseconds. |
+| `io_profile_error` | Profile setup failure, incomplete file IO measurements, or a publication error. If the aggregation table fills, affected operations remain in host totals without process, container, or stack attribution. Setup failures still allow the original diagnostics to run. |
+
+Flame graph width shows returned bytes and color shows mean call latency. The host view aggregates the synchronous ext4 and XFS reads and writes recorded in the window, including those from containers and other processes.
+
+Samples without a container match go to `other`. Container metadata and cgroup identity lookup errors are logged at debug level.
+
+The profile preserves function names resolved during capture. Unresolved stack frames retain their addresses.
 
 ### Host Anonymous Memory
 
