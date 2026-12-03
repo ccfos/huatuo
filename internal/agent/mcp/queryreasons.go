@@ -16,6 +16,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -145,15 +146,17 @@ func queryIssueEnums() (reasons, impacts []any) {
 	return reasons, impacts
 }
 
-func responseMeta(issues []QueryIssue) ResponseMeta {
-	result := ResponseMeta{Status: QueryStatusOK, QueriedAt: time.Now().UTC()}
-	seen := map[QueryIssue]bool{}
+func newQueryStatus(issues []QueryIssue) QueryStatus {
+	result := QueryStatus{Status: QueryStatusOK, QueriedAt: time.Now().UTC()}
+	seen := map[string]bool{}
 	for i := range issues {
 		issue := &issues[i]
-		if seen[*issue] {
+		encoded, _ := json.Marshal(issue)
+		key := string(encoded)
+		if seen[key] {
 			continue
 		}
-		seen[*issue] = true
+		seen[key] = true
 		result.Issues = append(result.Issues, *issue)
 		if issue.Impact == QueryIssueImpactIncomplete {
 			result.Status = QueryStatusPartial

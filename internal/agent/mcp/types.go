@@ -79,12 +79,12 @@ type LabelFilter struct {
 	Values   []Value        `json:"values"`
 }
 
-type QueryStatus string
+type QueryStatusCode string
 
 const (
-	QueryStatusUnknown QueryStatus = ""
-	QueryStatusOK      QueryStatus = "ok"
-	QueryStatusPartial QueryStatus = "partial"
+	QueryStatusUnknown QueryStatusCode = ""
+	QueryStatusOK      QueryStatusCode = "ok"
+	QueryStatusPartial QueryStatusCode = "partial"
 )
 
 type QueryIssueImpact string
@@ -112,7 +112,7 @@ const (
 	QueryReasonDefinitionUnavailable      QueryReason = "definition_unavailable"
 	QueryReasonStackFrameUnresolved       QueryReason = "stack_frame_unresolved"
 
-	// Comparison outcomes belong to the affected comparison, not meta.issues.
+	// Comparison outcomes belong to the affected comparison.
 	QueryReasonComparisonDataMissing  QueryReason = "comparison_data_missing"
 	QueryReasonComparisonAmbiguous    QueryReason = "comparison_ambiguous"
 	QueryReasonComparisonIncompatible QueryReason = "comparison_incompatible"
@@ -130,23 +130,25 @@ const (
 	QueryReasonQueryFailed             QueryReason = "query_failed"
 )
 
-type ResponseMeta struct {
-	Status    QueryStatus  `json:"status"`
-	QueriedAt time.Time    `json:"queried_at"`
-	Issues    []QueryIssue `json:"issues,omitempty"`
+// QueryStatus records when the query status was produced and any issues with the returned data.
+type QueryStatus struct {
+	Status    QueryStatusCode `json:"status"`
+	QueriedAt time.Time       `json:"queried_at"`
+	Issues    []QueryIssue    `json:"issues,omitempty"`
 }
 
 // QueryIssue identifies an affected output with a JSON Pointer. Optional target
 // identifiers locate missing results that cannot be addressed by an item path.
 type QueryIssue struct {
-	Path        string           `json:"path"`
-	Reason      QueryReason      `json:"reason"`
-	Impact      QueryIssueImpact `json:"impact"`
-	Retryable   bool             `json:"retryable,omitempty"`
-	MetricID    string           `json:"metric_id,omitempty"`
-	SeriesID    string           `json:"series_id,omitempty"`
-	Function    string           `json:"function,omitempty"`
-	RequestPath string           `json:"request_path,omitempty"`
+	Path        string            `json:"path"`
+	Reason      QueryReason       `json:"reason"`
+	Impact      QueryIssueImpact  `json:"impact"`
+	Retryable   bool              `json:"retryable,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	SeriesID    string            `json:"series_id,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Function    string            `json:"function,omitempty"`
+	RequestPath string            `json:"request_path,omitempty"`
 }
 
 // ValueKind selects the single populated member of Value.

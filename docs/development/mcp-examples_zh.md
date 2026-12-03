@@ -160,16 +160,25 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 
 ```json
 {
+  "window": {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T09:10:00Z"},
+  "step_seconds": 30,
+  "definitions": [{
+    "name": "huatuo_bamai_cpu_util_total",
+    "help": "host total CPU utilization over the sampling interval, normalized by host CPU capacity; percent (0-100).",
+    "type": "gauge",
+    "unit": ""
+  }],
   "series": [{
-    "metric_id": "huatuo_bamai_cpu_util_total",
+    "id": "u6VKGFVXNASASORxNsE2qw",
+    "name": "huatuo_bamai_cpu_util_total",
+    "sample_type": "float",
     "labels": {"region": "pre-test", "hostname": "huatuo-dev-node"},
-    "step_seconds": 30,
     "points": [
       {"time": "2026-11-27T09:00:30Z", "value": 12.5},
       {"time": "2026-11-27T09:01:00Z", "value": 18.2}
     ]
   }],
-  "meta": {
+  "query_status": {
     "status": "ok",
     "queried_at": "2026-11-28T00:00:00Z",
     "issues": [{"path": "/series", "reason": "sample_timestamp_unavailable", "impact": "limitation"}]
@@ -180,13 +189,13 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 | `mode` | 主要结果 |
 | --- | --- |
 | `time_series` | `series[].points`：时序值。`time` 是求值时间。 |
-| `summary` | `statistics[]`：`function`、`value`、单位及窗口。 |
+| `summary` | `statistics[]`：`function`、`value` 及窗口。指标单位见对应的 `definitions[]`。 |
 | `changes` | `changes[]`、`series[]`：窗口内变化描述及相关时序。 |
 | `comparison` | `comparisons[]`：与 `baselines` 指定窗口比较；保留不可比原因。 |
 
 脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。
 
-示例设置 `max_series:1`，所选指标匹配多条时序时会报错。通过 `meta.issues` 检查已报告的查询问题。时序点的 `time` 是求值时间，不能据此断言与事件的先后。
+示例设置 `max_series:1`，所选指标匹配多条时序时会报错。通过 `query_status.issues` 检查已报告的查询问题。时序点的 `time` 是求值时间，不能据此断言与事件的先后。
 
 ### 查询事件：query_events
 
@@ -207,10 +216,10 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 没有已存储事件时：
 
 ```json
-{"documents": [], "meta": {"status": "ok"}}
+{"documents": [], "query_status": {"status": "ok", "queried_at": "2026-11-27T09:11:00Z"}}
 ```
 
-有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间及事件内容 `tracer_data`。可通过 `tracer_names:["dropwatch"]` 选择追踪器；目录之外的历史名称，只要已存储的载荷是非 `null` JSON，也可查询。
+有数据时，`documents[]` 包含 `tracer_name`、`tracer_type`、观测时间 `observed_timestamp` 和事件内容 `tracer_data`。可通过 `tracer_names:["dropwatch"]` 选择追踪器；目录之外的历史名称，只要已存储的载荷是非 `null` JSON，也可查询。
 
 继续分页时，将响应中的 `next_cursor` 传入相同查询的 `page.cursor`。
 
@@ -222,7 +231,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
     "hostname": "huatuo-dev-node",
     "tracer_name": "blk_device_health",
     "tracer_type": "event",
-    "timestamp": "2026-11-27T09:02:00Z",
+    "observed_timestamp": "2026-11-27T09:02:00.000000000Z",
     "tracer_data": {"type": "block_error", "device": "nvme0n1", "operation": "read", "io_error_status": "IOERR", "sector": 1024}
   }]
 }
@@ -247,10 +256,10 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 没有已存储记录时：
 
 ```json
-{"documents": [], "meta": {"status": "ok"}}
+{"documents": [], "query_status": {"status": "ok", "queried_at": "2026-11-27T09:11:00Z"}}
 ```
 
-`tracer_data` 包含已存储的触发信息和现场数据。对 `profile_tool` 为 `perf` 或 `profiler` 的 `cpuidle`、`cpusys` 记录，响应省略 `tracer_data.flamedata`，可用的火焰图链接通过 `view_url` 返回。窗口内未存储相应记录时返回空结果。
+`tracer_data` 包含已存储的触发信息和现场数据。对 `profile_tool` 为 `perf` 或 `profiler` 的 `cpuidle`、`cpusys` 记录，响应省略 `tracer_data.flamedata`，可用的火焰图链接通过 `flamegraph_view_url` 返回。窗口内未存储相应记录时返回空结果。
 
 IO 追踪的响应示意（延迟单位为微秒）：
 
@@ -259,7 +268,7 @@ IO 追踪的响应示意（延迟单位为微秒）：
   "documents": [{
     "tracer_name": "iotracing",
     "tracer_type": "autotracing",
-    "timestamp": "2026-11-27T09:03:00Z",
+    "started_timestamp": "2026-11-27T09:03:00.000000000Z",
     "tracer_data": {
       "process_file_io_stats": [{"pid": 1234, "comm": "worker", "total_disk_read_bps": 1048576}],
       "io_schedule_timeout_stacks": [{"pid": 1234, "schedule_latency_us": 250000, "stack": ["io_schedule", "wait_on_page_bit_common"]}]
@@ -292,14 +301,19 @@ IO 追踪的响应示意（延迟单位为微秒）：
 ```json
 {
   "profile": {
-    "summary": {"kind": "cpu", "mode": "oncpu", "sample_count": 100, "total_weight": 1000000000, "unit": "nanoseconds"},
+    "sample_type": "cpu",
+    "sample_mode": "oncpu",
+    "sample_unit": "nanoseconds",
+    "sample_count": 100,
+    "total_weight": 1000000000,
     "hotspots": [{
-      "frame": {"function": "work", "module": "example@build-id", "file": "main.c"},
+      "frame": {"id": "<frame-id>", "function": "work", "module": "example@build-id", "file": "main.c"},
       "self_weight": 400000000,
       "total_weight": 600000000,
       "self_ratio": 0.4,
       "total_ratio": 0.6
-    }]
+    }],
+    "objects": [{"object": {"kind": "node", "id": "<node-id>"}, "role": "target"}]
   }
 }
 ```
@@ -308,7 +322,7 @@ IO 追踪的响应示意（延迟单位为微秒）：
 
 `selector.filters` 可添加目录声明的样本条件，例如 `{"name":"comm","operator":"eq","values":[{"kind":"string","string":"worker"}]}`。只有匹配样本参与热点计算。
 
-`sort_by` 支持 `self/total`。当前 Grafana 页面与 MCP 的时间语义不同，响应省略 `view_url`。
+`sort_by` 支持 `self/total`。当前 Grafana 页面与 MCP 的时间语义不同，响应省略 `flamegraph_view_url`。
 
 ### 比较 Profile：compare_profiles
 
@@ -370,6 +384,6 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 | --- | --- |
 | `result.isError` | 为 `true` 时工具执行失败，查看 `result.content[0].text`。执行错误文本为 JSON；输入不符合 Schema 时可能为普通文本。 |
 | `result.structuredContent` | 成功查询的数据。此时 `result.content` 为 `[]`；工具执行失败时不返回此字段。 |
-| `result.structuredContent.meta.issues` | 查询问题及其影响。`status=partial` 表示至少有一个 `incomplete` 问题，不表示对象异常。仅有 `limitation`、正常分页或按请求返回 Top N 时仍为 `ok`。 |
+| `result.structuredContent.query_status.issues` | 查询问题及其影响。`status=partial` 表示至少有一个 `incomplete` 问题，不表示对象异常。仅有 `limitation`、正常分页或按请求返回 Top N 时仍为 `ok`。 |
 
 空结果不一定表示调用失败。需要验证非空数据时，应选择已有观测记录的时间窗口；Profile 查询需先完成采集。完整错误码和结果语义见 [MCP 查询接口](/docs/reference/mcp_zh.md#结果解释与限制)。

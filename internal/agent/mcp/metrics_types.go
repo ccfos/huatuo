@@ -14,9 +14,7 @@
 
 package mcp
 
-import (
-	"time"
-)
+import "time"
 
 type QueryMode string
 
@@ -48,16 +46,17 @@ type BaselineRequest struct {
 }
 
 type QueryMetricsResponse struct {
+	Window      *TimeRange         `json:"window,omitempty"`
+	StepSeconds int                `json:"step_seconds,omitempty"`
 	Definitions []MetricDefinition `json:"definitions"`
 	Series      []MetricSeries     `json:"series"`
 	Statistics  []MetricStatistic  `json:"statistics"`
 	Changes     []MetricChange     `json:"changes"`
 	Comparisons []MetricComparison `json:"comparisons"`
-	Meta        ResponseMeta       `json:"meta"`
+	QueryStatus QueryStatus        `json:"query_status"`
 }
 
 type MetricDefinition struct {
-	ID   string `json:"id"`
 	Name string `json:"name"`
 	Help string `json:"help"`
 	Type string `json:"type"`
@@ -65,16 +64,11 @@ type MetricDefinition struct {
 }
 
 type MetricSeries struct {
-	ID          string              `json:"id"`
-	MetricID    string              `json:"metric_id"`
-	Help        string              `json:"help"`
-	Unit        string              `json:"unit"`
-	SampleType  string              `json:"sample_type"`
-	Objects     []ObjectAssociation `json:"objects"`
-	Labels      map[string]string   `json:"labels"`
-	Window      TimeRange           `json:"window"`
-	StepSeconds int                 `json:"step_seconds"`
-	Points      []MetricPoint       `json:"points"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	SampleType string            `json:"sample_type"`
+	Labels     map[string]string `json:"labels"`
+	Points     []MetricPoint     `json:"points"`
 }
 
 type MetricPoint struct {
@@ -97,26 +91,30 @@ type HistogramBucket struct {
 }
 
 type MetricStatistic struct {
-	MetricID string              `json:"metric_id"`
+	Name string `json:"name"`
+	MetricStatisticData
+}
+
+type MetricStatisticData struct {
 	Objects  []ObjectAssociation `json:"objects"`
 	Labels   map[string]string   `json:"labels"`
 	Window   TimeRange           `json:"window"`
 	Function string              `json:"function"`
 	Quantile *float64            `json:"quantile,omitempty"`
-	Unit     string              `json:"unit"`
 	Value    *float64            `json:"value,omitempty"`
 	Reason   QueryReason         `json:"reason,omitempty"`
 }
 
 type MetricComparison struct {
-	BaselineID  string          `json:"baseline_id"`
-	Target      MetricStatistic `json:"target"`
-	Baseline    MetricStatistic `json:"baseline"`
-	Method      string          `json:"method"`
-	Comparable  bool            `json:"comparable"`
-	Reason      QueryReason     `json:"reason,omitempty"`
-	Delta       *float64        `json:"delta,omitempty"`
-	ChangeRatio *float64        `json:"change_ratio,omitempty"`
+	Name        string              `json:"name"`
+	BaselineID  string              `json:"baseline_id"`
+	Target      MetricStatisticData `json:"target"`
+	Baseline    MetricStatisticData `json:"baseline"`
+	Method      string              `json:"method"`
+	Comparable  bool                `json:"comparable"`
+	Reason      QueryReason         `json:"reason,omitempty"`
+	Delta       *float64            `json:"delta,omitempty"`
+	ChangeRatio *float64            `json:"change_ratio,omitempty"`
 }
 
 type MetricChangePattern string
@@ -133,10 +131,8 @@ const (
 
 type MetricChange struct {
 	SeriesID             string                  `json:"series_id"`
-	MetricID             string                  `json:"metric_id"`
-	Region               string                  `json:"region"`
-	Labels               map[string]string       `json:"labels"`
-	Window               TimeRange               `json:"window"`
+	Name                 string                  `json:"name,omitempty"`
+	Labels               map[string]string       `json:"labels,omitempty"`
 	Description          MetricChangeDescription `json:"description"`
 	PolicyVersion        string                  `json:"policy_version"`
 	MinRelativeAmplitude float64                 `json:"min_relative_amplitude"`

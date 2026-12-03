@@ -112,7 +112,7 @@ mcp_query_cpuidle() {
   filters:[{name:"container_id",operator:"eq",values:[{kind:"string",string:$container_id}]}]})}') || return 1
 	while :; do
 		mcp_request query_traces tools/call "$params" || return 1
-		count=$(jq -er '.result.structuredContent | select(.meta.status == "ok") | .documents | arrays | length' "$response_file") || {
+		count=$(jq -er '.result.structuredContent | select(.query_status.status == "ok") | .documents | arrays | length' "$response_file") || {
 			printf 'Expected query_traces documents with status ok; inspect %s.\n' "$response_file" >&2
 			return 1
 		}
@@ -130,7 +130,7 @@ mcp_query_cpuidle() {
    and (.tracer_id | strings | length > 0)
    and (.tracer_data | type == "object" and (has("flamedata") | not)
      and (.profile_tool == "perf" or .profile_tool == "profiler"))
-   and (.view_url | strings | length > 0))' "$response_file" > /dev/null || {
+   and (.flamegraph_view_url | strings | length > 0))' "$response_file" > /dev/null || {
 		printf 'Expected a cpuidle trace for %s with a tracer ID, profiling tool and view URL; inspect %s.\n' \
 			"$container_id" "$response_file" >&2
 		return 1

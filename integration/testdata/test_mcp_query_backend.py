@@ -40,6 +40,28 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
         elif request.path == "/api/v1/metadata":
             payload = {"status": "success", "data": {}}
         elif (
+            mode in ("change_series_timeout", "change_screen_missing")
+            and request.path == "/api/v1/query"
+        ):
+            expression = params["query"][0]
+            function = expression.split("_over_time(", 1)[0]
+            count = "1" if mode == "change_screen_missing" else "8"
+            value = {
+                "min": "10", "max": "50", "avg": "30", "stddev": "20", "count": count
+            }[function]
+            payload = {
+                "status": "success",
+                "data": {
+                    "resultType": "vector",
+                    "result": [
+                        {
+                            "metric": {"region": "test", "hostname": "node-a", "cpu": "0"},
+                            "value": [float(params["time"][0]), value],
+                        }
+                    ],
+                },
+            }
+        elif (
             mode == "partial" and "mcp_fault" not in params.get("query", [""])[0]
         ) or mode in ("budget", "merged", "comparison"):
             count = 2 if mode == "budget" else 1

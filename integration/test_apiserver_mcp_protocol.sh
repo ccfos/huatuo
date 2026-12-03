@@ -92,7 +92,9 @@ main() {
   .result.tools
   | map(select(.name == "query_events" or .name == "query_traces"))
   | length == 2 and all(.[]; .outputSchema.properties.documents.items.properties
-    | has("ref") and has("timestamp")
+    | has("region") and has("tracer_id") and has("observed_timestamp")
+      and has("started_timestamp") and has("uploaded_timestamp") and has("kernel_observed_timestamp")
+      and (has("timestamp") | not) and (has("ref") | not)
       and (has("sources") | not) and (has("completeness") | not)
   )
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -105,12 +107,51 @@ main() {
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP tracing schema must accept arbitrary non-null JSON"
 	jq -e '
-  .result.tools[]
-  | select(.name == "query_traces")
-  | .outputSchema.properties.documents.items
-  | .properties.view_url.type == "string" and ((.required // []) | index("view_url") == null)
+  .result.tools as $tools
+  | all(
+      ($tools[] | select(.name == "query_traces") | .outputSchema.properties.documents.items),
+      ($tools[] | select(.name == "query_profiles") | .outputSchema.properties.profile);
+      .properties.flamegraph_view_url.type == "string"
+      and (.properties | has("view_url") | not)
+      and ((.required // []) | index("flamegraph_view_url") == null)
+    )
 ' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP query_traces must advertise an optional view_url"
+		|| fatal "MCP trace and Profile schemas must advertise an optional flamegraph_view_url"
+	jq -e '
+  .result.tools[]
+  | select(.name == "query_profiles")
+  | .outputSchema.properties.profile
+  | (.properties | keys) == ["flamegraph_view_url", "hotspots", "objects", "sample_count", "sample_mode", "sample_type", "sample_unit", "total_weight"]
+    and (.required | sort) == ["hotspots", "objects", "sample_count", "sample_type", "sample_unit", "total_weight"]
+' "${MCP_RESPONSE}" > /dev/null \
+		|| fatal "MCP Profile schema must expose flat sample metadata and hotspots"
+	jq -e '
+  all(.result.tools[].outputSchema;
+    (.required | index("query_status") != null)
+    and (.properties | (has("meta") or has("query_result")) | not)
+    and (.properties.query_status | (.required | sort) == ["queried_at", "status"]
+      and (.properties | keys) == ["issues", "queried_at", "status"]
+      and (.properties.issues.items.properties | .name.type == "string" and (has("metric_id") | not)))
+  )
+' "${MCP_RESPONSE}" > /dev/null \
+		|| fatal "MCP output schemas must expose the shared query_status object"
+	jq -e '
+  .result.tools[]
+  | select(.name == "query_metrics")
+  | .outputSchema.properties
+  | has("window") and has("step_seconds")
+    and all(.. | objects; has("metric_id") | not)
+    and (.definitions.items.properties | keys) == ["help", "name", "type", "unit"]
+    and (.series.items.properties | keys) == ["id", "labels", "name", "points", "sample_type"]
+    and (.statistics.items.properties | has("name") and (has("unit") | not))
+    and (.comparisons.items.properties | has("name")
+      and all(.baseline, .target; .properties | (has("name") or has("unit")) | not))
+    and (.changes.items | .properties.name.type == "string"
+      and (.required | index("series_id") != null) and (.required | index("name") == null))
+    and (.query_status.properties.issues.items.properties.labels.type
+      | if type == "array" then index("object") != null else . == "object" end)
+' "${MCP_RESPONSE}" > /dev/null \
+		|| fatal "MCP metric output schema did not expose the shared definitions and series references"
 	jq -e '
   [
     .result.tools[]

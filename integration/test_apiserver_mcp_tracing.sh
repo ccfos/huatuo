@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 with open(sys.argv[1], encoding="utf-8") as response:
     content = json.load(response)["result"]["structuredContent"]
 document = content["documents"][0]
-url = urlsplit(document["view_url"])
+url = urlsplit(document["flamegraph_view_url"])
 print(json.dumps({
     "base": f"{url.scheme}://{url.netloc}", "path": url.path,
     "query": parse_qs(url.query, keep_blank_values=True),
@@ -68,7 +68,7 @@ main() {
 		|| fatal "Cannot construct query_traces request"
 	assert_mcp_tool query_traces "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP trace query rejected an event-only index"
-	jq -e '.result.structuredContent | .meta.status == "ok" and .documents == []' "${MCP_RESPONSE}" > /dev/null \
+	jq -e '.result.structuredContent | .query_status.status == "ok" and .documents == []' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP did not return a complete empty trace result"
 	mcp_seed_documents "${ROOT_DIR}/integration/testdata/test_mcp_traces.ndjson"
 
@@ -94,9 +94,9 @@ main() {
       and .sources == ["device-a"] and .completeness == {status: "observed"}
     )
     and (if $id == "trace-cpusys" then
-      (.documents[0] | .view_url == null and .tracer_data.flamedata[0].label == "legacy")
+      (.documents[0] | .flamegraph_view_url == null and .tracer_data.flamedata[0].label == "legacy")
     else true end)
-    and .meta.status == "ok"
+    and .query_status.status == "ok"
     and ((.next_cursor != null) == ($id != "event-future"))
 ' "${MCP_RESPONSE}" > /dev/null \
 			|| fatal "MCP changed a stored payload or its continuation"
@@ -128,7 +128,7 @@ main() {
 		jq -e --arg id "${mcp_cpu_id}" '
   .result.structuredContent
   | (.documents | length) == 1
-    and .meta.status == "ok"
+    and .query_status.status == "ok"
     and ((.next_cursor != null) == ($id != "trace-cpuidle-empty-perf"))
     and (.documents[0] | .tracer_id == $id
       and .tracer_name == "cpuidle"
@@ -179,7 +179,7 @@ main() {
 		|| fatal "MCP host CPU trace query failed"
 	jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
+  | .query_status.status == "ok"
     and (.documents | length) == 1
     and (.documents[0] | .tracer_id == "trace-cpusys-profiler"
       and .tracer_name == "cpusys"
@@ -217,11 +217,11 @@ main() {
 		|| fatal "MCP rejected a trace with invalid link timestamps"
 	jq -e '
   .result.structuredContent
-  | .meta.status == "partial"
+  | .query_status.status == "partial"
     and (.documents | length) == 1
-    and any(.meta.issues[]; .path == "/documents/0/view_url" and .reason == "execution_failed")
+    and any(.query_status.issues[]; .path == "/documents/0/flamegraph_view_url" and .reason == "execution_failed")
     and (.documents[0] | .tracer_id == "trace-cpuidle-invalid-time"
-      and (has("view_url") | not)
+      and (has("flamegraph_view_url") | not)
       and (.tracer_data | (has("flamedata") | not) and .profile_tool == "profiler" and .future_field == {value: true})
     )
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -230,7 +230,7 @@ main() {
 		|| fatal "Cannot construct query_events request"
 	assert_mcp_tool query_events "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP event query failed for a stored CPU trace"
-	jq -e '.result.structuredContent.documents[0] | .view_url == null and .tracer_data.flamedata[0].label == "perf"' "${MCP_RESPONSE}" > /dev/null \
+	jq -e '.result.structuredContent.documents[0] | .flamegraph_view_url == null and .tracer_data.flamedata[0].label == "perf"' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP event query changed the stored CPU trace"
 
 	mcp_request="$(jq -c 'del(.page.cursor, .tracer_types) | .tracer_names = ["future_tracer"]' <<< "${mcp_json_request}")" \
@@ -252,11 +252,11 @@ main() {
 	jq -e '
   .result.structuredContent
   | (.documents | length) == 1
-    and .documents[0].timestamp == "2025-01-01T00:01:00Z"
+    and .documents[0].tracer_id == "event-a"
     and .next_cursor != null
-    and .meta.status == "ok"
+    and .query_status.status == "ok"
     and (
-      .meta
+      .query_status
       | has("issues")
       | not
     )
@@ -272,6 +272,9 @@ main() {
     and .hostname == "node-a"
     and .tracer_name == "blk_device_health"
     and .tracer_type == "event"
+    and (.tracer_id | strings | length > 0)
+    and (has("ref") | not)
+    and (has("timestamp") | not)
     and .observed_timestamp == "2025-01-01T00:01:00.000000000Z"
     and .uploaded_timestamp == "2025-01-02T00:00:00.000000000Z"
     and (.tracer_data | type) == "object"
@@ -319,7 +322,7 @@ main() {
   | .tracer_type == "autotracing"
     and .tracer_id == "trace-a"
     and .started_timestamp == "2025-01-01T00:03:00.000000000Z"
-    and .timestamp == "2025-01-01T00:03:00Z"
+    and (has("timestamp") | not)
     and (.tracer_data | type) == "object"
     and (has("payload") | not)
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -352,7 +355,7 @@ main() {
 			|| fatal "${mcp_tool} rejected AND filters"
 		jq -e --arg id "${mcp_id}" --arg literal "${MCP_FILTER_LITERAL}" '
   .result.structuredContent
-  | .meta.status == "ok"
+  | .query_status.status == "ok"
     and (
       .documents
       | length == 1 and (.[0] | .tracer_id == $id and .container_id == $literal and .container_name == "worker")
@@ -364,7 +367,7 @@ main() {
 			|| fatal "Cannot construct the ${mcp_tool} literal filter request"
 		assert_mcp_tool "${mcp_tool}" "${mcp_request}" "${MCP_RESPONSE}" \
 			|| fatal "${mcp_tool} rejected a regex-shaped literal"
-		jq -e '.result.structuredContent | .meta.status == "ok" and .documents == []' "${MCP_RESPONSE}" > /dev/null \
+		jq -e '.result.structuredContent | .query_status.status == "ok" and .documents == []' "${MCP_RESPONSE}" > /dev/null \
 			|| fatal "${mcp_tool} did not return a complete empty literal match"
 	done
 
@@ -394,10 +397,10 @@ main() {
 		|| fatal "MCP CPU trace query failed without a Grafana URL"
 	jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
+  | .query_status.status == "ok"
     and (.documents | length) == 1
     and (.documents[0] | .tracer_id == "trace-cpuidle-perf"
-      and (has("view_url") | not)
+      and (has("flamegraph_view_url") | not)
       and (.tracer_data | (has("flamedata") | not) and .profile_tool == "perf" and .future_field == {value: true})
     )
 ' "${MCP_RESPONSE}" > /dev/null \

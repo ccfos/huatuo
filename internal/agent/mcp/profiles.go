@@ -85,47 +85,22 @@ func (s *Queries) profileSelection(input *ProfileSelector) (*query.Selector, err
 	return selector, nil
 }
 
-func (s *Queries) selectProfileStacks(ctx context.Context, input *ProfileSelector, selection *query.Selector) (query.StackResult, ProfileSummary, error) {
+func (s *Queries) selectProfileStacks(ctx context.Context, selection *query.Selector) (query.StackResult, error) {
 	filter := &selection.DocumentFilter
 	route, err := s.storage.Resolve(StorageKindElasticsearch, filter.Region)
 	if err != nil {
-		return query.StackResult{}, ProfileSummary{}, err
+		return query.StackResult{}, err
 	}
 	store, err := s.esBackends[route.Elasticsearch].ProfilingStore(filter.Region)
 	if err != nil {
-		return query.StackResult{}, ProfileSummary{}, err
+		return query.StackResult{}, err
 	}
 	service, err := query.NewProfileQueryService(store)
 	if err != nil {
-		return query.StackResult{}, ProfileSummary{}, err
+		return query.StackResult{}, err
 	}
 	stacks, err := service.SelectStacks(ctx, selection)
-	err = normalizeProfileQueryError(err)
-	if err != nil {
-		return query.StackResult{}, ProfileSummary{}, err
-	}
-	kind, mode, _, _, _ := profiling.DescribeType(input.ProfileTypeID)
-	objects := []ObjectAssociation{{
-		Object: input.Object,
-		Role:   "target",
-	}}
-	summary := ProfileSummary{
-		Kind:    kind,
-		Mode:    mode,
-		Filters: cloneLabelFilters(input.Filters),
-		Objects: objects,
-		Time: Validity{
-			Start: &input.Window.Start,
-			End:   &input.Window.End,
-		},
-		ProfileTypeID: input.ProfileTypeID,
-		SampleType:    stacks.SampleType,
-		Unit:          stacks.Unit,
-		SampleCount:   &stacks.SampleCount,
-		TotalWeight:   &stacks.TotalWeight,
-		Normalization: "none",
-	}
-	return stacks, summary, nil
+	return stacks, normalizeProfileQueryError(err)
 }
 
 func profileFrame(frame *query.Frame) StackFrame {
@@ -169,7 +144,7 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 	if err != nil {
 		return QueryProfilesResponse{}, err
 	}
-	stacks, summary, err := s.selectProfileStacks(ctx, &request.Selector, selection)
+	stacks, err := s.selectProfileStacks(ctx, selection)
 	if err != nil {
 		return QueryProfilesResponse{}, err
 	}
@@ -177,10 +152,21 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 	if len(hotspots) > limit {
 		hotspots = hotspots[:limit]
 	}
-	result := QueryProfilesResponse{Profile: ProfileData{
-		Summary:  summary,
-		Hotspots: make([]ProfileHotspot, 0, len(hotspots)),
-	}}
+	_, sampleMode, _, _, _ := profiling.DescribeType(request.Selector.ProfileTypeID)
+	result := QueryProfilesResponse{
+		Profile: ProfileData{
+			SampleType:  stacks.SampleType,
+			SampleMode:  sampleMode,
+			SampleUnit:  stacks.Unit,
+			SampleCount: stacks.SampleCount,
+			TotalWeight: stacks.TotalWeight,
+			Hotspots:    make([]ProfileHotspot, 0, len(hotspots)),
+			Objects: []ObjectAssociation{{
+				Object: request.Selector.Object,
+				Role:   "target",
+			}},
+		},
+	}
 	for i := range hotspots {
 		node := &hotspots[i]
 		value := ProfileHotspot{
@@ -195,12 +181,12 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 		result.Profile.Hotspots = append(result.Profile.Hotspots, value)
 	}
 	if stacks.SampleCount > 0 {
-		result.Profile.ViewURL, err = query.BuildViewURL(s.profileViewBaseURL, query.ViewPanelContinuousProfiling, selection)
+		result.Profile.FlamegraphViewURL, err = query.BuildViewURL(s.profileViewBaseURL, query.ViewPanelContinuousProfiling, selection)
 		if err != nil {
 			return QueryProfilesResponse{}, err
 		}
 	}
-	result.Meta = responseMeta(profileIssues(&stacks, "/profile"))
+	result.QueryStatus = newQueryStatus(profileIssues(&stacks, "/profile"))
 	if err := s.checkOutput(ctx, result); err != nil {
 		return QueryProfilesResponse{}, err
 	}
@@ -244,19 +230,19 @@ func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesReq
 	if _, err := requireSingleRegion([]string{baselineFilter.DocumentFilter.Region, targetFilter.DocumentFilter.Region}); err != nil {
 		return CompareProfilesResponse{}, err
 	}
-	baseline, baselineSummary, err := s.selectProfileStacks(ctx, &request.Baseline, baselineFilter)
+	baseline, err := s.selectProfileStacks(ctx, baselineFilter)
 	if err != nil {
 		return CompareProfilesResponse{}, err
 	}
-	target, targetSummary, err := s.selectProfileStacks(ctx, &request.Target, targetFilter)
+	target, err := s.selectProfileStacks(ctx, targetFilter)
 	if err != nil {
 		return CompareProfilesResponse{}, err
 	}
 	result := CompareProfilesResponse{
 		Method:      request.Method,
 		MatchBy:     request.MatchBy,
-		Baseline:    baselineSummary,
-		Target:      targetSummary,
+		Baseline:    profileComparisonSummary(&request.Baseline, &baseline),
+		Target:      profileComparisonSummary(&request.Target, &target),
 		Differences: []ProfileDifference{},
 	}
 	differences, err := query.CompareStacks(&baseline, &target, string(request.Normalization))
@@ -302,11 +288,36 @@ func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesReq
 	}
 	issues := profileIssues(&baseline, "/baseline")
 	issues = append(issues, profileIssues(&target, "/target")...)
-	result.Meta = responseMeta(issues)
+	result.QueryStatus = newQueryStatus(issues)
 	if err := s.checkOutput(ctx, result); err != nil {
 		return CompareProfilesResponse{}, err
 	}
 	return result, nil
+}
+
+func profileComparisonSummary(input *ProfileSelector, stacks *query.StackResult) ProfileComparisonSummary {
+	kind, mode, _, _, _ := profiling.DescribeType(input.ProfileTypeID)
+	return ProfileComparisonSummary{
+		ProfileSummary: ProfileSummary{
+			Kind:    kind,
+			Mode:    mode,
+			Filters: cloneLabelFilters(input.Filters),
+			Objects: []ObjectAssociation{{
+				Object: input.Object,
+				Role:   "target",
+			}},
+			ProfileTypeID: input.ProfileTypeID,
+			SampleType:    stacks.SampleType,
+			Unit:          stacks.Unit,
+			SampleCount:   &stacks.SampleCount,
+			TotalWeight:   &stacks.TotalWeight,
+			Normalization: "none",
+		},
+		Time: Validity{
+			Start: &input.Window.Start,
+			End:   &input.Window.End,
+		},
+	}
 }
 
 func cloneProfileSelector(input *ProfileSelector) ProfileSelector {

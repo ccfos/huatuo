@@ -163,7 +163,7 @@ func (s *Queries) SearchObjects(ctx context.Context, input *SearchObjectsRequest
 			return SearchObjectsResponse{}, err
 		}
 	}
-	response.Meta = responseMeta(nil)
+	response.QueryStatus = newQueryStatus(nil)
 	if err := s.checkOutput(ctx, response); err != nil {
 		return SearchObjectsResponse{}, err
 	}
@@ -489,7 +489,7 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 			issues = append(issues, itemIssues[j])
 		}
 	}
-	result.Meta = responseMeta(issues)
+	result.QueryStatus = newQueryStatus(issues)
 	if err := s.checkOutput(ctx, result); err != nil {
 		return SearchObservationsResponse{}, err
 	}

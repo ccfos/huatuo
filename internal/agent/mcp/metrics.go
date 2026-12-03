@@ -44,7 +44,6 @@ type metricWindowStatistics struct {
 }
 
 type metricSeriesStatistics struct {
-	Region     string
 	Name       string
 	Labels     map[string]string
 	FullWindow metricWindowStatistics
@@ -93,12 +92,16 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 		Changes:     []MetricChange{},
 		Comparisons: []MetricComparison{},
 	}
+	if request.Mode == QueryModeTimeSeries || request.Mode == QueryModeChanges {
+		response.Window = &request.Window
+		response.StepSeconds = request.StepSeconds
+	}
 	var issues []QueryIssue
 	allNames := len(request.Names) == 0
 	discoveryQueries := 0
 	discoveryPoints := 0
 	if request.Mode == QueryModeTimeSeries {
-		series, statuses, err := s.fetchMetricTimeSeries(ctx, backend, &request, limits, 0)
+		series, statuses, err := s.fetchMetricTimeSeries(ctx, backend, &request, limits, 0, "")
 		if err != nil {
 			return QueryMetricsResponse{}, err
 		}
@@ -116,7 +119,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 			issues = append(issues, statuses...)
 			// Empty discovery is a completed empty read, never an unscoped selector.
 			if len(names) == 0 && request.Mode != QueryModeComparison {
-				response.Meta = responseMeta(issues)
+				response.QueryStatus = newQueryStatus(issues)
 				return response, s.checkOutput(ctx, response)
 			}
 		}
@@ -139,8 +142,9 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 			if err != nil {
 				return QueryMetricsResponse{}, err
 			}
-			issues = append(issues, statuses...)
-			response.Statistics = statisticsResponse(&request, target, functions)
+			targetValues := statisticsResponse(&request, target, functions)
+			response.Statistics = targetValues
+			issues = append(issues, statisticIssues(statuses, targetValues, 0)...)
 			if request.Mode == QueryModeComparison {
 				for i := range request.Baselines {
 					baseline := &request.Baselines[i]
@@ -180,19 +184,20 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 						for j := range statuses {
 							statuses[j].RequestPath = requestPath
 						}
-						issues = append(issues, statuses...)
 						if err != nil {
 							if ctx.Err() != nil {
 								return QueryMetricsResponse{}, ctx.Err()
 							}
+							issues = append(issues, statuses...)
 							issue := queryIssueForError("/comparisons", err)
 							issue.RequestPath = requestPath
 							issues = append(issues, issue)
 							continue
 						}
 						baselineValues := statisticsResponse(&side, stats, functions)
+						issues = append(issues, statisticIssues(statuses, baselineValues, len(response.Statistics))...)
 						response.Statistics = append(response.Statistics, baselineValues...)
-						comparisons := compareMetricStatistics(&request, baseline, window, statisticsResponse(&request, target, functions), baselineValues)
+						comparisons := compareMetricStatistics(&request, baseline, window, targetValues, baselineValues)
 						response.Comparisons = append(response.Comparisons, comparisons...)
 					}
 				}
@@ -201,23 +206,36 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 	}
 	// Enforce the distinct identity budget across statistics, comparison sides,
 	// and time series instead of resetting it for each window.
-	identities := map[string]bool{}
+	seriesKeys := map[string]bool{}
 	definitions := map[string]bool{}
+	seriesIDs := make(map[string]string, len(response.Series)+len(response.Changes))
 	for i := range response.Series {
 		series := &response.Series[i]
-		identities[series.ID] = true
-		definitions[series.MetricID] = true
+		key := metricSeriesKey(series.Name, series.Labels)
+		series.ID = metricSeriesID(key)
+		seriesIDs[key] = series.ID
+		seriesKeys[key] = true
+		definitions[series.Name] = true
 	}
 	for i := range response.Statistics {
 		stat := &response.Statistics[i]
-		identities[metricIdentity(request.Regions[0], stat.MetricID, stat.Labels)] = true
-		definitions[stat.MetricID] = true
+		seriesKeys[metricSeriesKey(stat.Name, stat.Labels)] = true
+		definitions[stat.Name] = true
 	}
 	for i := range response.Changes {
-		identities[response.Changes[i].SeriesID] = true
-		definitions[response.Changes[i].MetricID] = true
+		change := &response.Changes[i]
+		key := metricSeriesKey(change.Name, change.Labels)
+		seriesKeys[key] = true
+		definitions[change.Name] = true
+		if id, found := seriesIDs[key]; found {
+			change.SeriesID = id
+			change.Name, change.Labels = "", nil
+		} else {
+			change.SeriesID = metricSeriesID(key)
+			seriesIDs[key] = change.SeriesID
+		}
 	}
-	if len(identities) > limits.MaxSeries {
+	if len(seriesKeys) > limits.MaxSeries {
 		return QueryMetricsResponse{}, fmt.Errorf("%w: result exceeds max_series=%d across query windows; narrow names or labels", ErrEvaluationLimitExceeded, limits.MaxSeries)
 	}
 	names := make([]string, 0, len(definitions))
@@ -226,10 +244,8 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 	}
 	slices.Sort(names)
 	knownDefinitions := map[string]bool{}
-	definitionsByName := map[string]MetricDefinition{}
 	for index, name := range names {
 		definition := MetricDefinition{
-			ID:   name,
 			Name: name,
 			Type: "unknown",
 		}
@@ -259,34 +275,30 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 		} else {
 			issue = newQueryIssue(issue.Path, QueryReasonBudgetExceeded)
 		}
-		definitionsByName[name] = definition
 		response.Definitions = append(response.Definitions, definition)
 		if issue.Reason != QueryReasonUnknown {
 			issues = append(issues, issue)
 		}
 	}
-	for i := range response.Series {
-		definition := definitionsByName[response.Series[i].MetricID]
-		response.Series[i].Help, response.Series[i].Unit = definition.Help, definition.Unit
-	}
-	for i := range response.Statistics {
-		stat := &response.Statistics[i]
-		stat.Unit = definitionsByName[stat.MetricID].Unit
-		if stat.Value == nil && stat.Reason == QueryReasonStatisticsInvalid {
-			issues = append(issues, newQueryIssue(fmt.Sprintf("/statistics/%d", i), QueryReasonStatisticsInvalid))
-		}
-	}
 	for i := range response.Comparisons {
 		comparison := &response.Comparisons[i]
-		comparison.Target.Unit = definitionsByName[comparison.Target.MetricID].Unit
-		comparison.Baseline.Unit = definitionsByName[comparison.Baseline.MetricID].Unit
-		if comparison.Comparable && (!knownDefinitions[comparison.Target.MetricID] || !knownDefinitions[comparison.Baseline.MetricID]) {
+		if comparison.Comparable && !knownDefinitions[comparison.Name] {
 			comparison.Comparable = false
 			comparison.Reason = QueryReasonComparisonIncompatible
 			comparison.Delta, comparison.ChangeRatio = nil, nil
 		}
 	}
-	response.Meta = responseMeta(issues)
+	for i := range issues {
+		issue := &issues[i]
+		if len(issue.Labels) == 0 {
+			continue
+		}
+		if id, found := seriesIDs[metricSeriesKey(issue.Name, issue.Labels)]; found {
+			issue.SeriesID = id
+			issue.Name, issue.Labels = "", nil
+		}
+	}
+	response.QueryStatus = newQueryStatus(issues)
 	if err := s.checkOutput(ctx, response); err != nil {
 		return QueryMetricsResponse{}, err
 	}
@@ -331,7 +343,7 @@ func prometheusIssues(response *mcpstorage.PrometheusQueryResponse, path string)
 	return []QueryIssue{issue}
 }
 
-func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits, offset int) (_ []MetricSeries, _ []QueryIssue, returnedErr error) {
+func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits, offset int, expectedSeriesKey string) (_ []MetricSeries, _ []QueryIssue, returnedErr error) {
 	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	names := request.Names
 	if len(names) == 0 {
@@ -369,7 +381,7 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 				firstErr = err
 			}
 			issue := queryIssueForError("/series", err)
-			issue.MetricID = name
+			issue.Name = name
 			issues = append(issues, issue)
 			continue
 		}
@@ -384,15 +396,15 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 			if metricName == "" {
 				return nil, nil, fmt.Errorf("Prometheus selector result omitted metric name")
 			}
+			// An exact label selector can also match a series with additional labels.
+			if expectedSeriesKey != "" && expectedSeriesKey != metricSeriesKey(metricName, labels) {
+				continue
+			}
 			item := MetricSeries{
-				ID:          metricIdentity(request.Regions[0], metricName, labels),
-				MetricID:    metricName,
-				SampleType:  "float",
-				Labels:      labels,
-				Objects:     []ObjectAssociation{},
-				Window:      request.Window,
-				StepSeconds: request.StepSeconds,
-				Points:      []MetricPoint{},
+				Name:       metricName,
+				SampleType: "float",
+				Labels:     labels,
+				Points:     []MetricPoint{},
 			}
 			for _, sample := range stream.Values {
 				value := float64(sample.Value)
@@ -470,7 +482,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 					firstErr = err
 				}
 				issue := queryIssueForError(path, err)
-				issue.MetricID, issue.Function = name, function
+				issue.Name, issue.Function = name, function
 				issues = append(issues, issue)
 				continue
 			}
@@ -478,7 +490,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 			statuses := prometheusIssues(&result, path)
 			for i := range statuses {
 				statuses[i].Function = function
-				statuses[i].MetricID = name
+				statuses[i].Name = name
 			}
 			issues = append(issues, statuses...)
 			*usedPoints += len(result.Value.(model.Vector))
@@ -490,7 +502,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 				if values["region"] != request.Regions[0] {
 					return nil, nil, fmt.Errorf("Prometheus statistics region does not match query region")
 				}
-				key := metricIdentity(request.Regions[0], name, values)
+				key := metricSeriesKey(name, values)
 				index, found := indexes[key]
 				if !found {
 					if len(statistics) >= limits.MaxPoints {
@@ -499,7 +511,6 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 					index = len(statistics)
 					indexes[key] = index
 					statistics = append(statistics, metricSeriesStatistics{
-						Region:     request.Regions[0],
 						Name:       name,
 						Labels:     values,
 						FullWindow: metricWindowStatistics{Window: request.Window},
@@ -512,7 +523,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 						reason = QueryReasonSampleTypeUnsupported
 					}
 					status := newQueryIssue(path, reason)
-					status.SeriesID = key
+					status.Name, status.Labels = name, values
 					status.Function = function
 					issues = append(issues, status)
 					continue
@@ -568,17 +579,52 @@ func statisticsResponse(request *QueryMetricsRequest, statistics []metricSeriesS
 				reason = QueryReasonStatisticsInvalid
 			}
 			result = append(result, MetricStatistic{
-				MetricID: item.Name,
-				Objects:  []ObjectAssociation{},
-				Labels:   item.Labels,
-				Window:   request.Window,
-				Function: function,
-				Value:    value,
-				Reason:   reason,
+				Name: item.Name,
+				MetricStatisticData: MetricStatisticData{
+					Objects:  []ObjectAssociation{},
+					Labels:   item.Labels,
+					Window:   request.Window,
+					Function: function,
+					Value:    value,
+					Reason:   reason,
+				},
 			})
 		}
 	}
 	return result
+}
+
+func statisticIssues(issues []QueryIssue, statistics []MetricStatistic, offset int) []QueryIssue {
+	type statisticKey [2]string
+	reported := map[int]bool{}
+	var indexes map[statisticKey]int
+	for i := range issues {
+		issue := &issues[i]
+		if len(issue.Labels) == 0 {
+			continue
+		}
+		if indexes == nil {
+			indexes = make(map[statisticKey]int, len(statistics))
+			for j := range statistics {
+				stat := &statistics[j]
+				key := statisticKey{metricSeriesKey(stat.Name, stat.Labels), stat.Function}
+				indexes[key] = j
+			}
+		}
+		key := statisticKey{metricSeriesKey(issue.Name, issue.Labels), issue.Function}
+		if index, found := indexes[key]; found {
+			issue.Path = fmt.Sprintf("/statistics/%d", offset+index)
+			issue.Name, issue.Function, issue.Labels = "", "", nil
+			reported[index] = true
+		}
+	}
+	for i := range statistics {
+		stat := &statistics[i]
+		if stat.Value == nil && stat.Reason == QueryReasonStatisticsInvalid && !reported[i] {
+			issues = append(issues, newQueryIssue(fmt.Sprintf("/statistics/%d", offset+i), QueryReasonStatisticsInvalid))
+		}
+	}
+	return issues
 }
 
 // Keep errors from partial storage responses distinguishable from cancellation.

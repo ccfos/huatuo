@@ -34,11 +34,11 @@ type SearchObjectsRequest struct {
 }
 
 type SearchObjectsResponse struct {
-	Objects    []ObjectMatch       `json:"objects"`
-	States     []ObjectStateRecord `json:"states,omitempty"`
-	Unresolved []ObjectResolution  `json:"unresolved"`
-	NextCursor string              `json:"next_cursor,omitempty"`
-	Meta       ResponseMeta        `json:"meta"`
+	Objects     []ObjectMatch       `json:"objects"`
+	States      []ObjectStateRecord `json:"states,omitempty"`
+	Unresolved  []ObjectResolution  `json:"unresolved"`
+	NextCursor  string              `json:"next_cursor,omitempty"`
+	QueryStatus QueryStatus         `json:"query_status"`
 }
 
 type ObjectMatch struct {
@@ -73,7 +73,7 @@ type SearchObservationsRequest struct {
 type SearchObservationsResponse struct {
 	Observations []ObservationDescriptor `json:"observations"`
 	NextCursor   string                  `json:"next_cursor,omitempty"`
-	Meta         ResponseMeta            `json:"meta"`
+	QueryStatus  QueryStatus             `json:"query_status"`
 }
 
 type ObservationDescriptor struct {
@@ -104,10 +104,10 @@ type SearchRelationsRequest struct {
 }
 
 type SearchRelationsResponse struct {
-	Relations  []Relation           `json:"relations"`
-	Unresolved []UnresolvedRelation `json:"unresolved"`
-	NextCursor string               `json:"next_cursor,omitempty"`
-	Meta       ResponseMeta         `json:"meta"`
+	Relations   []Relation           `json:"relations"`
+	Unresolved  []UnresolvedRelation `json:"unresolved"`
+	NextCursor  string               `json:"next_cursor,omitempty"`
+	QueryStatus QueryStatus          `json:"query_status"`
 }
 
 type Relation struct {

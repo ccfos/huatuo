@@ -66,7 +66,7 @@ func addCPUTraceView(baseURL string, document *TracingDocument) error {
 	}
 
 	var err error
-	document.ViewURL, err = buildTraceViewURL(baseURL, tool, document.Document)
+	document.FlamegraphViewURL, err = buildTraceViewURL(baseURL, tool, document.Document)
 	return err
 }
 

@@ -30,14 +30,21 @@ mcp_metric_request="$(mcp_metric_arguments "${MCP_WINDOW}")" \
 	|| fatal "Cannot construct MCP metric request"
 assert_mcp_tool query_metrics "${mcp_metric_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '
+jq -e --argjson window "${MCP_WINDOW}" '
   .result.structuredContent
-  | (.changes | length) == 1
+  | .window == $window and .step_seconds == 60
+    and (.definitions | length) == 1
+    and (.definitions[0] | .name == "mcp_value" and (has("id") | not))
+    and (.changes | length) == 1
     and .changes[0].description.sample_count == 8
     and .changes[0].description.minimum == 10
     and .changes[0].description.maximum == 50
     and (.changes[0].description.patterns | index("jump_up")) != null
     and (.series | length) == 1
+    and (.series[0] | .name == "mcp_value" and (.id | test("^[A-Za-z0-9_-]{22}$")))
+    and (.series[0] | (has("help") or has("unit") or has("objects") or has("window") or has("step_seconds")) | not)
+    and .changes[0].series_id == .series[0].id
+    and (.changes[0] | (has("name") or has("labels") or has("region") or has("window")) | not)
     and (.series[0].points | length == 8 and all(.[]; .sample_time == null))
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP change statistics or time evidence is incorrect"
@@ -65,7 +72,7 @@ mcp_request="$(jq -c '
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent | .meta.status == "ok" and .changes == [] and .series == []' "${MCP_RESPONSE}" > /dev/null \
+jq -e '.result.structuredContent | .query_status.status == "ok" and .changes == [] and .series == []' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP read second-round data for an unchanged series"
 mcp_request="$(jq -c '
   .names = ["mcp_shape"]
@@ -86,7 +93,15 @@ mcp_request="$(jq -c '.mode = "summary" | del(.names)' <<< "${mcp_metric_request
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent | (.definitions | length) == 3 and (.statistics | length) > 0 and (.series | length) == 0' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent
+  | [.definitions[].name] as $names
+  | ($names | length) == 3 and (.series | length) == 0
+    and (.statistics | length) > 0
+    and all(.statistics[]; .name as $name | ($names | index($name)) != null)
+    and all(.statistics[]; has("unit") | not)
+    and ((has("window") or has("step_seconds")) | not)
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP full-name summary discovery is incorrect"
 mcp_request="$(jq -c '.mode="time_series"' <<< "${mcp_metric_request}")" \
 	|| fatal "Cannot construct query_metrics request"
@@ -95,7 +110,7 @@ assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 jq -e '.result.structuredContent | (.series[0].points | length) == 8 and (.changes | length) == 0 and (.statistics | length) == 0' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP time_series mode returned the wrong collections"
 jq -e '
-  .result.structuredContent.meta
+  .result.structuredContent.query_status
   | .status == "ok"
     and any(.issues[]; .reason == "sample_timestamp_unavailable" and .impact == "limitation")
     and all(.issues[]; .impact == "limitation")
@@ -120,10 +135,12 @@ for mcp_missing_side in baseline target; do
 	assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP comparison rejected missing ${mcp_missing_side} data"
 	jq -e --arg side "${mcp_missing_side}" '
-  .result.structuredContent.comparisons
-  | length > 0
-    and all(.[]; .comparable == false
+  .result.structuredContent
+  | (.definitions | map(.name)) == ["mcp_value"]
+    and (.comparisons | length) > 0
+    and all(.comparisons[]; .name == "mcp_value" and .comparable == false
       and .reason == "comparison_data_missing"
+      and (all(.baseline, .target; (has("name") or has("unit")) | not))
       and (.[$side] | .labels == {} and .objects == [] and (has("sources") | not) and .value == null)
     )
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -140,7 +157,7 @@ assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 jq -e '
   .result.structuredContent.comparisons
   | length > 0
-    and all(.[]; .comparable == false
+    and all(.[]; .name == "mcp_shape" and .comparable == false
       and .reason == "comparison_ambiguous"
       and .target.labels == {} and .baseline.labels == {}
     )
@@ -152,7 +169,7 @@ for mcp_literal in 'node-.*' ' node-a ' NODE-A; do
 		|| fatal "Cannot construct query_metrics request"
 	assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP rejected a literal metric label"
-	jq -e '.result.structuredContent | .meta.status == "ok" and .series == []' "${MCP_RESPONSE}" > /dev/null \
+	jq -e '.result.structuredContent | .query_status.status == "ok" and .series == []' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP changed metric label whitespace, case, or regex meaning"
 done
 mcp_request="$(jq -c '
@@ -184,6 +201,16 @@ for mcp_mode in time_series summary changes comparison; do
 			|| fatal "MCP ${mcp_mode} lost the ${mcp_names} names query"
 		jq -e '.result.structuredContent.definitions | map(.name) | sort == ["mcp_counter_total", "mcp_shape", "mcp_value"]' "${MCP_RESPONSE}" > /dev/null \
 			|| fatal "MCP full-name query ignored its exact node filter"
+		if [[ ${mcp_mode} == changes ]]; then
+			jq -e '
+  .result.structuredContent
+  | (.series | map(select(.name == "mcp_shape"))) as $shapes
+  | ($shapes | length) >= 2
+    and (($shapes | map(.id) | unique | length) == ($shapes | length))
+    and ([.series[].id] as $ids | all(.changes[]; .series_id as $id | ($ids | index($id)) != null))
+' "${MCP_RESPONSE}" > /dev/null \
+				|| fatal "MCP changes did not identify distinct series for one metric"
+		fi
 	done
 done
 mcp_request="$(jq -c '

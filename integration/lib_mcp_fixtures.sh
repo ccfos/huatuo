@@ -197,9 +197,9 @@ assert_mcp_tool() {
  .error==null and (.result.isError // false)==false and .result.content==[] and
  .result.structuredContent!=null and
  (.result.structuredContent as $data |
- all($data, $data.meta, $data.documents[]?, $data.observations[]?;
+ all($data, $data.query_status, $data.documents[]?, $data.observations[]?;
      (has("sources") | not) and (has("completeness") | not)) and
- ($data.meta | (.queried_at | type)=="string" and
+ ($data.query_status | (.queried_at | type)=="string" and
  (.status=="ok" or .status=="partial") and
  (([.issues[]? | select(.impact=="incomplete")] | length>0) == (.status=="partial")) and
  all(.issues[]?; (.path | startswith("/")) and (.impact=="incomplete" or .impact=="limitation")) and

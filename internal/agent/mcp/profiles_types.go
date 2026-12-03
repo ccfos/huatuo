@@ -31,14 +31,19 @@ type QueryProfilesRequest struct {
 }
 
 type QueryProfilesResponse struct {
-	Profile ProfileData  `json:"profile"`
-	Meta    ResponseMeta `json:"meta"`
+	Profile     ProfileData `json:"profile"`
+	QueryStatus QueryStatus `json:"query_status"`
 }
 
 type ProfileData struct {
-	Summary  ProfileSummary   `json:"summary"`
-	Hotspots []ProfileHotspot `json:"hotspots"`
-	ViewURL  string           `json:"view_url,omitempty"`
+	SampleType        string              `json:"sample_type"`
+	SampleMode        profiling.Mode      `json:"sample_mode,omitempty"`
+	SampleUnit        string              `json:"sample_unit"`
+	SampleCount       uint64              `json:"sample_count"`
+	TotalWeight       float64             `json:"total_weight"`
+	Hotspots          []ProfileHotspot    `json:"hotspots"`
+	Objects           []ObjectAssociation `json:"objects"`
+	FlamegraphViewURL string              `json:"flamegraph_view_url,omitempty"`
 }
 
 type ProfileSummary struct {
@@ -46,7 +51,6 @@ type ProfileSummary struct {
 	Mode           profiling.Mode       `json:"mode,omitempty"`
 	Filters        []LabelFilter        `json:"filters,omitempty"`
 	Objects        []ObjectAssociation  `json:"objects"`
-	Time           Validity             `json:"time"`
 	ProfileTypeID  string               `json:"profile_type_id"`
 	SampleType     string               `json:"sample_type"`
 	Unit           string               `json:"unit"`
@@ -84,14 +88,20 @@ type CompareProfilesRequest struct {
 }
 
 type CompareProfilesResponse struct {
-	Comparable  bool                    `json:"comparable"`
-	Reason      string                  `json:"reason,omitempty"`
-	Method      ProfileComparisonMethod `json:"method"`
-	MatchBy     ProfileMatchBy          `json:"match_by"`
-	Baseline    ProfileSummary          `json:"baseline"`
-	Target      ProfileSummary          `json:"target"`
-	Differences []ProfileDifference     `json:"differences"`
-	Meta        ResponseMeta            `json:"meta"`
+	Comparable  bool                     `json:"comparable"`
+	Reason      string                   `json:"reason,omitempty"`
+	Method      ProfileComparisonMethod  `json:"method"`
+	MatchBy     ProfileMatchBy           `json:"match_by"`
+	Baseline    ProfileComparisonSummary `json:"baseline"`
+	Target      ProfileComparisonSummary `json:"target"`
+	Differences []ProfileDifference      `json:"differences"`
+	QueryStatus QueryStatus              `json:"query_status"`
+}
+
+type ProfileComparisonSummary struct {
+	ProfileSummary
+
+	Time Validity `json:"time"`
 }
 
 type ProfileDifference struct {

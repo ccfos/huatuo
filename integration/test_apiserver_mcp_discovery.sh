@@ -77,7 +77,7 @@ mcp_first_page="$(jq -ce '
   | select((.observations | length) == 1
       and (.observations[0].id | type == "string" and length > 0)
       and (.next_cursor | type == "string" and length > 0)
-      and (.meta | .status == "ok" and (has("issues") | not)))
+      and (.query_status | .status == "ok" and (has("issues") | not)))
   | {id: .observations[0].id, cursor: .next_cursor}
 ' "${MCP_RESPONSE}")" \
 	|| fatal "Expected one observation and a cursor. Inspect ${MCP_RESPONSE}"
@@ -91,7 +91,7 @@ jq -e --argjson first "${mcp_first_page}" '
   .result.structuredContent
   | (.observations | length) == 1
     and (.observations[0].id | type == "string" and length > 0 and . != $first.id)
-    and (.meta | .status == "ok" and (has("issues") | not))
+    and (.query_status | .status == "ok" and (has("issues") | not))
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "Expected one distinct observation. Inspect ${MCP_RESPONSE}"
 

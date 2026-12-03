@@ -63,13 +63,46 @@ assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP discarded successful results after a backend timeout"
 jq -e '
   .result.structuredContent
-  | .meta.status == "partial"
+  | .query_status.status == "partial"
     and (.series | length) == 1
-    and .series[0].metric_id == "mcp_value"
-    and any(.meta.issues[]; .reason == "execution_timed_out" and .metric_id == "mcp_fault" and .path == "/series")
+    and .series[0].name == "mcp_value"
+    and any(.query_status.issues[]; .reason == "execution_timed_out" and .name == "mcp_fault" and .path == "/series")
     and (tostring | contains("private-backend-diagnostics") | not)
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP partial timeout classification or retained data changed"
+
+mcp_request="$(jq -c '.mode = "changes"' <<< "${mcp_fault_request}")" \
+	|| fatal "Cannot construct MCP change query"
+printf '%s\n' change_series_timeout > "${mcp_mode_file}"
+assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
+	|| fatal "MCP discarded change descriptions after a time series timeout"
+jq -e '
+  .result.structuredContent
+  | .changes[0].series_id as $id
+  | .query_status.status == "partial"
+    and .series == [] and (.changes | length) == 1
+    and .definitions[0].name == "mcp_value"
+    and (.changes[0] | .name == "mcp_value"
+      and .labels == {region: "test", hostname: "node-a", cpu: "0"}
+      and .description.sample_count == 8
+      and (.series_id | test("^[A-Za-z0-9_-]{22}$")))
+    and any(.query_status.issues[]; .path == "/series"
+      and .reason == "execution_timed_out" and .series_id == $id
+      and ((has("name") or has("labels")) | not))
+' "${MCP_RESPONSE}" > /dev/null \
+	|| fatal "MCP change or issue lost its series identity after a time series timeout"
+printf '%s\n' change_screen_missing > "${mcp_mode_file}"
+assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
+	|| fatal "MCP rejected change screening with insufficient samples"
+jq -e '
+  .result.structuredContent
+  | .query_status.status == "partial" and .series == [] and .changes == []
+    and any(.query_status.issues[]; .path == "/changes"
+      and .reason == "sample_count_insufficient" and .name == "mcp_value"
+      and .labels == {region: "test", hostname: "node-a", cpu: "0"}
+      and (has("series_id") | not))
+' "${MCP_RESPONSE}" > /dev/null \
+	|| fatal "MCP issue did not identify the series omitted during change screening"
 
 # Switch the running fixture to controlled Elasticsearch responses.
 printf '%s\n' es_json > "${mcp_mode_file}"
@@ -81,7 +114,7 @@ jq -e '
   .result.structuredContent
   | (.documents | length) == 2
     and .next_cursor == null
-    and .meta.status == "ok"
+    and .query_status.status == "ok"
     and all(.documents[]; .tracer_data.sources == ["device-a"] and .tracer_data.completeness == {status: "observed"})
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP changed generic JSON fields or query status"
@@ -139,13 +172,13 @@ assert_mcp_tool query_events "${mcp_event_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP discarded partial ES results"
 jq -e '
   .result.structuredContent
-  | .meta.status == "partial"
+  | .query_status.status == "partial"
     and (.documents | length) == 1
     and .documents[0].tracer_id == "event-a"
     and (.next_cursor // "") == ""
-    and (.meta.issues | length) == 2
-    and any(.meta.issues[]; .path == "/documents" and .reason == "execution_timed_out" and .impact == "incomplete")
-    and any(.meta.issues[]; .path == "/documents" and .reason == "shard_failed" and .retryable == true)
+    and (.query_status.issues | length) == 2
+    and any(.query_status.issues[]; .path == "/documents" and .reason == "execution_timed_out" and .impact == "incomplete")
+    and any(.query_status.issues[]; .path == "/documents" and .reason == "shard_failed" and .retryable == true)
     and (tostring | (contains("private-backend-diagnostics") or contains("private-index")) | not)
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP lost simultaneous ES failures or returned an unsafe cursor"
@@ -155,7 +188,7 @@ assert_mcp_tool query_events "${mcp_event_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP normal ES pagination failed"
 jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
+  | .query_status.status == "ok"
     and (.documents | length) == 1
     and .documents[0].tracer_id == "event-a"
     and (.next_cursor | length) > 0
@@ -169,7 +202,7 @@ assert_mcp_tool query_events "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP normal ES continuation failed"
 jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
+  | .query_status.status == "ok"
     and (.documents | length) == 1
     and .documents[0].tracer_id == "event-b"
     and (.next_cursor // "") == ""

@@ -292,17 +292,38 @@ func TestMCPMetricQueries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if len(response.Definitions) != 1 || response.Definitions[0] != (mcp.MetricDefinition{
+				Name: "test_metric",
+				Help: "Test metric",
+				Type: "gauge",
+				Unit: "count",
+			}) {
+				t.Fatalf("definitions=%+v", response.Definitions)
+			}
 			if mode == mcp.QueryModeTimeSeries {
-				if response.Meta.Status != mcp.QueryStatusOK || len(response.Meta.Issues) != 1 || response.Meta.Issues[0].Reason != mcp.QueryReasonSampleTimestampUnavailable || response.Meta.Issues[0].Impact != mcp.QueryIssueImpactLimitation {
-					t.Fatalf("timestamp limitation changed status: %+v", response.Meta)
+				if response.QueryStatus.Status != mcp.QueryStatusOK || len(response.QueryStatus.Issues) != 1 || response.QueryStatus.Issues[0].Reason != mcp.QueryReasonSampleTimestampUnavailable || response.QueryStatus.Issues[0].Impact != mcp.QueryIssueImpactLimitation {
+					t.Fatalf("timestamp limitation changed status: %+v", response.QueryStatus)
 				}
-			} else if mode != mcp.QueryModeChanges && (response.Meta.Status != mcp.QueryStatusOK || len(response.Meta.Issues) != 0) {
-				t.Fatalf("complete calculation has issues: %+v", response.Meta)
+			} else if mode != mcp.QueryModeChanges && (response.QueryStatus.Status != mcp.QueryStatusOK || len(response.QueryStatus.Issues) != 0) {
+				t.Fatalf("complete calculation has issues: %+v", response.QueryStatus)
 			}
 			switch mode {
 			case mcp.QueryModeTimeSeries:
 				if len(response.Series) != 1 || len(response.Series[0].Points) != 2 || response.Series[0].Points[0].SampleTime != nil {
 					t.Fatalf("series=%+v", response.Series)
+				}
+				if response.Series[0].ID != "GIqQEZR7CAMR2oXDRn1PAg" || response.Series[0].Name != response.Definitions[0].Name {
+					t.Fatalf("series identity=%+v", response.Series[0])
+				}
+				request.StepSeconds = 30
+				request.Window.Start = request.Window.Start.Add(time.Minute)
+				second, err := queries.QueryMetrics(t.Context(), request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(second.Series) != 1 || second.Series[0].ID != response.Series[0].ID ||
+					second.Window == nil || *second.Window != request.Window || second.StepSeconds != request.StepSeconds {
+					t.Fatalf("series ID or evaluation window after query changes: %+v", second)
 				}
 			case mcp.QueryModeSummary:
 				if len(response.Statistics) != 5 || len(response.Series) != 0 {
@@ -313,7 +334,8 @@ func TestMCPMetricQueries(t *testing.T) {
 					t.Fatalf("changes=%+v", response.Changes)
 				}
 			case mcp.QueryModeComparison:
-				if len(response.Comparisons) != 5 || !response.Comparisons[0].Comparable {
+				if len(response.Comparisons) != 5 || !response.Comparisons[0].Comparable ||
+					response.Comparisons[0].Name != response.Definitions[0].Name {
 					t.Fatalf("comparisons=%+v", response.Comparisons)
 				}
 			}
@@ -358,8 +380,8 @@ func TestMCPRetainsAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Meta.Status != mcp.QueryStatusPartial || len(result.Meta.Issues) == 0 || result.Meta.Issues[0].Reason != mcp.QueryReasonStatisticsInvalid {
-		t.Fatalf("annotation lost: %+v", result.Meta)
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.QueryStatus.Issues) == 0 || result.QueryStatus.Issues[0].Reason != mcp.QueryReasonStatisticsInvalid {
+		t.Fatalf("annotation lost: %+v", result.QueryStatus)
 	}
 	raw, err := json.Marshal(result)
 	if err != nil {
@@ -530,7 +552,7 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 		reason      mcp.QueryReason
 		path        string
 		requestPath string
-		status      mcp.QueryStatus
+		status      mcp.QueryStatusCode
 		impact      mcp.QueryIssueImpact
 	}{
 		{"definition failure", mcp.QueryModeTimeSeries, true, mcp.QueryReasonDefinitionUnavailable, "/definitions/0", "", mcp.QueryStatusOK, mcp.QueryIssueImpactLimitation},
@@ -565,12 +587,12 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.Meta.Status != tc.status {
-				t.Fatalf("meta=%+v", result.Meta)
+			if result.QueryStatus.Status != tc.status {
+				t.Fatalf("query_status=%+v", result.QueryStatus)
 			}
 			matched := 0
-			for i := range result.Meta.Issues {
-				issue := &result.Meta.Issues[i]
+			for i := range result.QueryStatus.Issues {
+				issue := &result.QueryStatus.Issues[i]
 				if issue.Reason != tc.reason {
 					continue
 				}
@@ -580,7 +602,7 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 				}
 			}
 			if matched == 0 {
-				t.Fatalf("missing issue: %+v", result.Meta)
+				t.Fatalf("missing issue: %+v", result.QueryStatus)
 			}
 			if tc.mode == mcp.QueryModeComparison && (len(result.Statistics) != 10 || len(result.Comparisons) != 5) {
 				t.Fatalf("successful target or second baseline was lost: %+v", result)
@@ -610,12 +632,12 @@ func TestMCPMetricBudgetIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Meta.Status != mcp.QueryStatusPartial || len(result.Statistics) == 0 {
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.Statistics) == 0 {
 		t.Fatalf("result=%+v", result)
 	}
 	found := false
-	for i := range result.Meta.Issues {
-		issue := &result.Meta.Issues[i]
+	for i := range result.QueryStatus.Issues {
+		issue := &result.QueryStatus.Issues[i]
 		if issue.Reason == mcp.QueryReasonBudgetExceeded {
 			found = true
 			if issue.Impact != mcp.QueryIssueImpactIncomplete || issue.Path != "/statistics" {
@@ -624,7 +646,7 @@ func TestMCPMetricBudgetIssue(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("missing budget issue: %+v", result.Meta)
+		t.Fatalf("missing budget issue: %+v", result.QueryStatus)
 	}
 }
 
@@ -643,10 +665,10 @@ func TestMCPIssueDeduplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Meta.Status != mcp.QueryStatusPartial || len(result.Series[0].Points) != 2 || len(result.Meta.Issues) != 2 {
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.Series[0].Points) != 2 || len(result.QueryStatus.Issues) != 2 {
 		t.Fatalf("invalid samples or deduplication: %+v", result)
 	}
-	issue := result.Meta.Issues[0]
+	issue := result.QueryStatus.Issues[0]
 	if issue.Path != "/series/0" || issue.Reason != mcp.QueryReasonStatisticsInvalid || issue.Impact != mcp.QueryIssueImpactIncomplete {
 		t.Fatalf("issue=%+v", issue)
 	}
@@ -669,10 +691,10 @@ func TestMCPMissingStatisticIsPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Meta.Status != mcp.QueryStatusPartial || len(result.Meta.Issues) != 1 || len(result.Statistics) != 5 || result.Statistics[2].Value != nil {
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.QueryStatus.Issues) != 1 || len(result.Statistics) != 5 || result.Statistics[2].Value != nil {
 		t.Fatalf("missing count statistic: %+v", result)
 	}
-	issue := result.Meta.Issues[0]
+	issue := result.QueryStatus.Issues[0]
 	if issue.Path != "/statistics/2" || issue.Reason != mcp.QueryReasonStatisticsInvalid || issue.Impact != mcp.QueryIssueImpactIncomplete {
 		t.Fatalf("issue=%+v", issue)
 	}
@@ -938,14 +960,14 @@ func TestMCPStorageErrorContract(t *testing.T) {
 				}
 			}
 			if tc.partial {
-				if err != nil || len(response.Documents) != 1 || response.Meta.Status != mcp.QueryStatusPartial || response.NextCursor != "" || len(response.Meta.Issues) != 2 {
+				if err != nil || len(response.Documents) != 1 || response.QueryStatus.Status != mcp.QueryStatusPartial || response.NextCursor != "" || len(response.QueryStatus.Issues) != 2 {
 					t.Fatalf("partial response=%+v error=%v", response, err)
 				}
-				if response.Meta.Issues[0].Reason != mcp.QueryReasonExecutionTimedOut || response.Meta.Issues[1].Reason != mcp.QueryReasonShardFailed || !response.Meta.Issues[1].Retryable {
-					t.Fatalf("partial reasons=%+v", response.Meta.Issues)
+				if response.QueryStatus.Issues[0].Reason != mcp.QueryReasonExecutionTimedOut || response.QueryStatus.Issues[1].Reason != mcp.QueryReasonShardFailed || !response.QueryStatus.Issues[1].Retryable {
+					t.Fatalf("partial reasons=%+v", response.QueryStatus.Issues)
 				}
 			}
-			if tc.paginated && (err != nil || len(response.Documents) != 1 || response.NextCursor == "" || response.Meta.Status != mcp.QueryStatusOK) {
+			if tc.paginated && (err != nil || len(response.Documents) != 1 || response.NextCursor == "" || response.QueryStatus.Status != mcp.QueryStatusOK) {
 				t.Fatalf("normal page=%+v error=%v", response, err)
 			}
 		})
@@ -1363,11 +1385,12 @@ func TestMCPStoredObservationJSON(t *testing.T) {
 					} `json:"content"`
 					StructuredContent struct {
 						Documents []struct {
-							Name    string          `json:"tracer_name"`
-							RunType string          `json:"tracer_type"`
-							Payload json.RawMessage `json:"tracer_data"`
+							Name      string          `json:"tracer_name"`
+							RunType   string          `json:"tracer_type"`
+							Payload   json.RawMessage `json:"tracer_data"`
+							Timestamp json.RawMessage `json:"timestamp"`
 						} `json:"documents"`
-						Meta mcp.ResponseMeta `json:"meta"`
+						QueryStatus mcp.QueryStatus `json:"query_status"`
 					} `json:"structuredContent"`
 				} `json:"result"`
 			}
@@ -1400,8 +1423,8 @@ func TestMCPStoredObservationJSON(t *testing.T) {
 			}
 
 			result := &envelope.Result.StructuredContent
-			if result.Meta.Status != mcp.QueryStatusOK || len(result.Meta.Issues) != 0 {
-				t.Fatalf("normal stored JSON read is incomplete: %+v", result.Meta)
+			if result.QueryStatus.Status != mcp.QueryStatusOK || len(result.QueryStatus.Issues) != 0 {
+				t.Fatalf("normal stored JSON read is incomplete: %+v", result.QueryStatus)
 			}
 			if len(envelope.Result.Content) != 0 || len(result.Documents) != 1 {
 				t.Fatalf("MCP JSON collections=%s", response.Body.String())
@@ -1410,6 +1433,9 @@ func TestMCPStoredObservationJSON(t *testing.T) {
 			saved := &result.Documents[0]
 			if saved.Name != tc.name || saved.RunType != tc.runType {
 				t.Fatalf("stored observation identity=%+v", saved)
+			}
+			if len(saved.Timestamp) != 0 {
+				t.Fatalf("observation contains a duplicate timestamp: %s", saved.Timestamp)
 			}
 			if string(saved.Payload) != tc.payload {
 				t.Fatalf("stored JSON changed: %s", saved.Payload)

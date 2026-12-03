@@ -39,7 +39,7 @@ func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineReq
 			Function string            `json:"function"`
 			Labels   map[string]string `json:"labels"`
 		}{
-			Metric:   stat.MetricID,
+			Metric:   stat.Name,
 			Function: stat.Function,
 			Labels:   values,
 		})
@@ -47,35 +47,36 @@ func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineReq
 	}
 	targetIndex := map[string][]int{}
 	baselineIndex := map[string][]int{}
-	keys := map[string]bool{}
+	metricNames := map[string]string{}
 	for i := range targets {
 		k := key(&targets[i])
 		targetIndex[k] = append(targetIndex[k], i)
-		keys[k] = true
+		metricNames[k] = targets[i].Name
 	}
 	for i := range baselines {
 		k := key(&baselines[i])
 		baselineIndex[k] = append(baselineIndex[k], i)
-		keys[k] = true
+		metricNames[k] = baselines[i].Name
 	}
-	sortedKeys := make([]string, 0, len(keys))
-	for k := range keys {
+	sortedKeys := make([]string, 0, len(metricNames))
+	for k := range metricNames {
 		sortedKeys = append(sortedKeys, k)
 	}
 	slices.Sort(sortedKeys)
-	result := make([]MetricComparison, 0, len(keys))
+	result := make([]MetricComparison, 0, len(metricNames))
 	for _, k := range sortedKeys {
 		targetMatches, baselineMatches := targetIndex[k], baselineIndex[k]
 		item := MetricComparison{
+			Name:       metricNames[k],
 			BaselineID: baseline.ID,
 			Method:     "per_window_raw_statistics",
-			Target: MetricStatistic{
+			Target: MetricStatisticData{
 				Objects: []ObjectAssociation{},
 				Labels:  map[string]string{},
 				Window:  request.Window,
 				Reason:  QueryReasonComparisonDataMissing,
 			},
-			Baseline: MetricStatistic{
+			Baseline: MetricStatisticData{
 				Objects: []ObjectAssociation{},
 				Labels:  map[string]string{},
 				Window:  window,
@@ -83,10 +84,10 @@ func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineReq
 			},
 		}
 		if len(targetMatches) == 1 {
-			item.Target = targets[targetMatches[0]]
+			item.Target = targets[targetMatches[0]].MetricStatisticData
 		}
 		if len(baselineMatches) == 1 {
-			item.Baseline = baselines[baselineMatches[0]]
+			item.Baseline = baselines[baselineMatches[0]].MetricStatisticData
 		}
 		switch {
 		case len(targetMatches) > 1 || len(baselineMatches) > 1:
@@ -95,8 +96,6 @@ func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineReq
 			item.Reason = QueryReasonComparisonDataMissing
 		case item.Target.Value == nil || item.Baseline.Value == nil:
 			item.Reason = QueryReasonComparisonDataMissing
-		case item.Target.Unit != item.Baseline.Unit || item.Target.Function != item.Baseline.Function:
-			item.Reason = QueryReasonComparisonIncompatible
 		default:
 			delta := *item.Target.Value - *item.Baseline.Value
 			if !finite(delta) {

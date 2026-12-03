@@ -15,6 +15,8 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -103,18 +105,22 @@ func seriesLabels(metric model.Metric) map[string]string {
 	return result
 }
 
-func metricIdentity(region, name string, labels map[string]string) string {
+func metricSeriesKey(name string, labels map[string]string) string {
 	// JSON sorts map keys and escapes values, retaining collision-free identity.
+	// The encoded key names are part of the stable series ID.
 	data, _ := json.Marshal(struct {
-		Region string            `json:"region"`
-		Name   string            `json:"name"`
+		Name   string            `json:"metric_id"`
 		Labels map[string]string `json:"labels"`
 	}{
-		Region: region,
 		Name:   name,
 		Labels: labels,
 	})
 	return string(data)
+}
+
+func metricSeriesID(seriesKey string) string {
+	sum := sha256.Sum256([]byte(seriesKey))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 func exactLabels(values map[string]string) []LabelFilter {

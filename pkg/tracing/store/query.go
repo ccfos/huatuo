@@ -68,7 +68,7 @@ func (s *Store) Values(ctx context.Context, filter *Filter, field string) ([]str
 	return s.queryStore.Values(ctx, field+".keyword", query, min(filter.Limit, 1001))
 }
 
-// TimestampField is shared by filtering, ordering, and response mapping.
+// TimestampField selects the field used to filter and order records.
 func TimestampField(runType string) (string, error) {
 	switch runType {
 	case types.TracerRunTypeEvent:

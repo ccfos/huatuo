@@ -14,11 +14,7 @@
 
 package mcp
 
-import (
-	"time"
-
-	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
-)
+import tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 type QueryTracingRequest struct {
 	Regions     []string      `json:"regions,omitempty"`
@@ -32,22 +28,15 @@ type QueryTracingRequest struct {
 }
 
 type QueryTracingResponse struct {
-	Documents  []TracingDocument `json:"documents"`
-	NextCursor string            `json:"next_cursor,omitempty"`
-	Meta       ResponseMeta      `json:"meta"`
+	Documents   []TracingDocument `json:"documents"`
+	NextCursor  string            `json:"next_cursor,omitempty"`
+	QueryStatus QueryStatus       `json:"query_status"`
 }
 
 type TracingDocument struct {
 	*tracingstore.Document
 
-	Ref        TracingRecordRef    `json:"ref"`
-	Timestamp  time.Time           `json:"timestamp"`
-	Objects    []ObjectAssociation `json:"objects"`
-	Unresolved []ObjectResolution  `json:"unresolved,omitempty"`
-	ViewURL    string              `json:"view_url,omitempty"`
-}
-
-type TracingRecordRef struct {
-	Region string `json:"region"`
-	ID     string `json:"id"`
+	FlamegraphViewURL string              `json:"flamegraph_view_url,omitempty"`
+	Objects           []ObjectAssociation `json:"objects"`
+	Unresolved        []ObjectResolution  `json:"unresolved,omitempty"`
 }

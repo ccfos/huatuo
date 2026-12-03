@@ -56,12 +56,12 @@ func NewHandler(queries *Queries) http.Handler {
 			toolNames[5],
 			"Read stored event/autotracing documents, including actual tracing data in tracer_data. "+
 				"Default tracer_types is autotracing. "+
-				"CPU autotracing records with profile_tool use an optional view_url for the flame graph. "+
+				"CPU autotracing records can include a flamegraph_view_url. "+
 				"This does not collect new data or query distributed request traces. "+
 				"search_observations lists declared tracer names; valid stored JSON from other names can also be read.",
 			queries.QueryTraces,
 		)
-		addQueryTool(server, toolNames[6], "Read a Profile summary and top function hotspots with an optional view_url. Select one node, a window, profile_type_id, and declared filters. top_n defaults to 10; sort_by is self or total.", queries.QueryProfiles)
+		addQueryTool(server, toolNames[6], "Read Profile sample statistics and top function hotspots with an optional flamegraph_view_url. Select one node, a window, profile_type_id, and declared filters. top_n defaults to 10; sort_by is self or total.", queries.QueryProfiles)
 		addQueryTool(server, toolNames[7], "Compare complete Profile inputs in one region. match_by=stack; normalization=none or total; method=absolute, relative, or both. Missing symbol identity can make results incomparable.", queries.CompareProfiles)
 	}
 	server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
@@ -299,8 +299,8 @@ func querySchema[T any]() (*jsonschema.Schema, error) {
 			Type: "string",
 			Enum: []any{"time_series", "changes", "comparison", "summary"},
 		},
-		reflect.TypeFor[ObjectKind]():  {Type: "string"},
-		reflect.TypeFor[QueryStatus](): {Type: "string", Enum: []any{string(QueryStatusOK), string(QueryStatusPartial)}},
+		reflect.TypeFor[ObjectKind]():      {Type: "string"},
+		reflect.TypeFor[QueryStatusCode](): {Type: "string", Enum: []any{string(QueryStatusOK), string(QueryStatusPartial)}},
 	}})
 	if err != nil {
 		return nil, err

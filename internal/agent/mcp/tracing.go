@@ -184,14 +184,14 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 				if toolName == "query_traces" && runType == types.TracerRunTypeAutotracing {
 					if err := addCPUTraceView(s.profileViewBaseURL, &mapped); err != nil {
 						log.WithError(err).WithField("tracer_id", document.TracerID).Warn("build CPU trace view")
-						path := fmt.Sprintf("/documents/%d/view_url", len(response.Documents))
+						path := fmt.Sprintf("/documents/%d/flamegraph_view_url", len(response.Documents))
 						documentIssues = append(documentIssues, queryIssueForError(path, err))
 					}
 				}
 
 				response.Documents = append(response.Documents, mapped)
-				// Reserve space for the signed cursor and issue metadata after stopping.
-				response.Meta = responseMeta(documentIssues)
+				// Reserve space for the signed cursor and any issues reported after stopping.
+				response.QueryStatus = newQueryStatus(documentIssues)
 				size, err := outputSize(response)
 				if err != nil {
 					return err
@@ -242,7 +242,7 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 			break
 		}
 	}
-	response.Meta = responseMeta(issues)
+	response.QueryStatus = newQueryStatus(issues)
 	if err := s.checkOutput(ctx, response); err != nil {
 		return QueryTracingResponse{}, err
 	}
@@ -253,21 +253,10 @@ func mapTracingDocument(document *tracingstore.Document, region string) (Tracing
 	if document.Region != region || document.Hostname == "" || document.TracerID == "" {
 		return TracingDocument{}, fmt.Errorf("stored tracing document is missing or conflicts with its query identity")
 	}
-	timestamp := document.ObservedTimestamp
-	if document.TracerRunType == types.TracerRunTypeAutotracing {
-		timestamp = document.StartedTimestamp
-	}
-	if timestamp == nil {
-		return TracingDocument{}, fmt.Errorf("stored tracing document has no primary observation timestamp")
-	}
+
 	return TracingDocument{
 		Document: document,
-		Ref: TracingRecordRef{
-			Region: document.Region,
-			ID:     document.TracerID,
-		},
-		Timestamp: timestamp.Time,
-		Objects:   metadataObjects(&document.Metadata),
+		Objects:  metadataObjects(&document.Metadata),
 	}, nil
 }
 

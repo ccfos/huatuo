@@ -39,10 +39,22 @@ assert_mcp_tool query_profiles "${mcp_profile_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP Profile query rejected an event-only index"
 jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
-    and (.profile | .summary.sample_count == 0 and .hotspots == [])
+  | .query_status.status == "ok"
+    and (.profile | .sample_count == 0 and .total_weight == 0 and .hotspots == [])
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP fabricated Profile data before collection"
+
+mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
+  {selector: ($selector | .profile_type_id = "process_lock:lock:count:lock:count")}
+')" \
+	|| fatal "Cannot construct lock Profile request"
+assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
+	|| fatal "MCP rejected a lock Profile query"
+jq -e '
+  .result.structuredContent.profile
+  | .sample_type == "lock" and .sample_unit == "count" and (has("sample_mode") | not)
+' "${MCP_RESPONSE}" > /dev/null \
+	|| fatal "MCP assigned a sampling mode to a lock Profile"
 
 mcp_seed_documents "${ROOT_DIR}/integration/testdata/test_mcp_profiles.ndjson"
 mcp_seed_documents \
@@ -50,20 +62,19 @@ mcp_seed_documents \
 
 assert_mcp_tool query_profiles "${mcp_profile_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '
+jq -e --argjson object "${mcp_object}" '
   .result.structuredContent.profile
-  | .summary.sample_count == 2
-    and .summary.total_weight == 300
-    and .summary.unit == "nanoseconds"
-    and .summary.kind == "cpu"
-    and .summary.mode == "oncpu"
+  | keys_unsorted == ["sample_type", "sample_mode", "sample_unit", "sample_count", "total_weight", "hotspots", "objects"]
+    and .sample_type == "cpu"
+    and .sample_mode == "oncpu"
+    and .sample_unit == "nanoseconds"
+    and .sample_count == 2
+    and .total_weight == 300
     and (.hotspots | length) == 1
     and .hotspots[0].total_ratio == 1
-    and .view_url == null
-    and (has("format") | not)
-    and (has("flamegraph") | not)
+    and .objects == [{object: $object, role: "target"}]
 ' "${MCP_RESPONSE}" > /dev/null \
-	|| fatal "MCP Profile summary or hotspot contract is incorrect"
+	|| fatal "MCP Profile metadata, field order, or hotspots are incorrect"
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
   {
     selector: ($selector | .filters = [{name: "comm", operator: "eq", values: [{kind: "string", string: "worker"}]}]),
@@ -76,13 +87,12 @@ assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '
   .result.structuredContent.profile
-  | .summary.sample_count == 1
-    and .summary.total_weight == 100
+  | .sample_count == 1
+    and .total_weight == 100
     and .hotspots[0].self_weight == 100
-    and (.summary.filters | length) == 1
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP sample labels were not applied before aggregation"
-jq -e '.result.structuredContent.profile.view_url == null' "${MCP_RESPONSE}" > /dev/null \
+jq -e '.result.structuredContent.profile.flamegraph_view_url == null' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP linked observation time to an upload-time page"
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '{ selector: ($selector | .filters = [{name: "comm", operator: "eq", values: [{kind: "string", string: "absent"}]}]) }')" \
 	|| fatal "Cannot construct query_profiles request"
@@ -90,8 +100,8 @@ assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '
   .result.structuredContent
-  | .meta.status == "ok"
-    and (.profile | .summary.sample_count == 0 and .hotspots == [] and .view_url == null)
+  | .query_status.status == "ok"
+    and (.profile | .sample_count == 0 and .total_weight == 0 and .hotspots == [] and .flamegraph_view_url == null)
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP fabricated hotspots or a view link for an empty selection"
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '{ selector: ($selector | .filters = [{name: "hostname", operator: "eq", values: [{kind: "string", string: "node-b"}]}]) }')" \
@@ -114,7 +124,10 @@ mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
 	|| fatal "Cannot construct query_profiles request"
 assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent.profile | .summary.sample_count == 1 and .summary.total_weight == 100 and .summary.mode == "offcpu"' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent.profile
+  | .sample_count == 1 and .total_weight == 100 and .sample_type == "offcpu" and .sample_mode == "offcpu"
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP off-CPU sample query used document-level matching"
 
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
@@ -130,10 +143,12 @@ mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
 	|| fatal "Cannot construct compare_profiles request"
 assert_mcp_tool compare_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "Invalid compare_profiles response. Inspect ${MCP_RESPONSE}"
-jq -e '
+jq -e --argjson request "${mcp_request}" '
   .result.structuredContent
   | .comparable == true
     and .differences[0].delta == 100 and .differences[0].change_ratio == 1
+    and .baseline.time == $request.baseline.window
+    and .target.time == $request.target.window
 ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP Profile comparison is incorrect"
 
 for mcp_quality in top unresolved loss; do
@@ -157,16 +172,16 @@ for mcp_quality in top unresolved loss; do
 	top)
 		jq -e '
   .result.structuredContent
-  | .profile.summary.sample_count == 2
+  | .profile.sample_count == 2
     and (.profile.hotspots | length) == 1
     and .profile.hotspots[0].total_ratio < 1
-    and .meta.status == "ok"
-    and (.meta | has("issues") | not)
+    and .query_status.status == "ok"
+    and (.query_status | has("issues") | not)
 ' "${MCP_RESPONSE}" > /dev/null || fatal "MCP requested Top N became incomplete"
 		;;
 	unresolved)
 		jq -e '
-  .result.structuredContent.meta
+  .result.structuredContent.query_status
   | .status == "ok"
     and (.issues | length) == 1
     and .issues[0] == {
@@ -178,10 +193,10 @@ for mcp_quality in top unresolved loss; do
 	loss)
 		jq -e '
   .result.structuredContent
-  | .profile.summary.sample_count == 1
-    and .meta.status == "partial"
-    and (.meta.issues | length) == 1
-    and .meta.issues[0] == {
+  | .profile.sample_count == 1
+    and .query_status.status == "partial"
+    and (.query_status.issues | length) == 1
+    and .query_status.issues[0] == {
       path: "/profile", reason: "sample_loss_detected", impact: "incomplete"
     }
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -196,7 +211,7 @@ for mcp_literal in 'worker|other' ' worker ' WORKER; do
 		|| fatal "Cannot construct query_profiles request"
 	assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP rejected a literal Profile sample filter"
-	jq -e '.result.structuredContent | .meta.status == "ok" and .profile.summary.sample_count == 0' "${MCP_RESPONSE}" > /dev/null \
+	jq -e '.result.structuredContent | .query_status.status == "ok" and .profile.sample_count == 0' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP changed Profile label whitespace, case, or regex meaning"
 done
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '
