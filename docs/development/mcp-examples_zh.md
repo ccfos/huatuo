@@ -193,7 +193,7 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 | `changes` | `changes[]`、`series[]`：窗口内变化描述及相关时序。 |
 | `comparison` | `comparisons[]`：与 `baselines` 指定窗口比较；保留不可比原因。 |
 
-脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。
+脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。脚本随后沿用比较请求的指标和筛选条件，分别以 15 秒步长查询这两个窗口的时序。基线和目标的请求与响应分别以 `query_metrics_comparison_baseline_time_series` 和 `query_metrics_comparison_target_time_series` 为文件名前缀。
 
 示例设置 `max_series:1`，所选指标匹配多条时序时会报错。通过 `query_status.issues` 检查已报告的查询问题。时序点的 `time` 是求值时间，不能据此断言与事件的先后。
 

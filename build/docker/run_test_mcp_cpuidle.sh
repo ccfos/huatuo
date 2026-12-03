@@ -195,6 +195,17 @@ for mcp_mode in time_series summary changes comparison; do
    else . end')"
 done
 
+for mcp_comparison_side in baseline target; do
+	mcp_series_params=$(jq -ce --arg side "$mcp_comparison_side" '
+  .params
+  | if $side == "baseline" then
+      .arguments.window = .arguments.baselines[0].windows[0]
+    else . end
+  | .arguments |= (del(.baselines) + {mode:"time_series",step_seconds:15})
+' "${mcp_output_dir}/query_metrics_comparison.request.json")
+	mcp_request "query_metrics_comparison_${mcp_comparison_side}_time_series" tools/call "$mcp_series_params"
+done
+
 mcp_request query_events tools/call "$(jq -c --argjson scope "$mcp_scope" '
  {name:"query_events",arguments:($scope + {page:{limit:2},tracer_names:[
    .result.structuredContent.observations[] | select(.query_tool=="query_events") | .query_arguments.tracer_names[]
