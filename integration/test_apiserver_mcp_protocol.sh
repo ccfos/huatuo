@@ -121,8 +121,8 @@ main() {
   .result.tools[]
   | select(.name == "query_profiles")
   | .outputSchema.properties.profile
-  | (.properties | keys) == ["flamegraph_view_url", "hotspots", "objects", "sample_count", "sample_mode", "sample_type", "sample_unit", "total_weight"]
-    and (.required | sort) == ["hotspots", "objects", "sample_count", "sample_type", "sample_unit", "total_weight"]
+  | (.properties | keys) == ["flamegraph_view_url", "hotspots", "objects", "sample_count", "sample_mode", "sample_type", "sample_unit", "total_sample_weight"]
+    and (.required | sort) == ["hotspots", "objects", "sample_count", "sample_type", "sample_unit", "total_sample_weight"]
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP Profile schema must expose flat sample metadata and hotspots"
 	jq -e '

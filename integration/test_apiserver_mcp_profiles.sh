@@ -40,7 +40,7 @@ assert_mcp_tool query_profiles "${mcp_profile_request}" "${MCP_RESPONSE}" \
 jq -e '
   .result.structuredContent
   | .query_status.status == "ok"
-    and (.profile | .sample_count == 0 and .total_weight == 0 and .hotspots == [])
+    and (.profile | .sample_count == 0 and .total_sample_weight == 0 and .hotspots == [])
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP fabricated Profile data before collection"
 
@@ -64,13 +64,14 @@ assert_mcp_tool query_profiles "${mcp_profile_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e --argjson object "${mcp_object}" '
   .result.structuredContent.profile
-  | keys_unsorted == ["sample_type", "sample_mode", "sample_unit", "sample_count", "total_weight", "hotspots", "objects"]
+  | keys_unsorted == ["sample_type", "sample_mode", "sample_unit", "sample_count", "total_sample_weight", "hotspots", "objects"]
     and .sample_type == "cpu"
     and .sample_mode == "oncpu"
     and .sample_unit == "nanoseconds"
     and .sample_count == 2
-    and .total_weight == 300
+    and .total_sample_weight == 300
     and (.hotspots | length) == 1
+    and .hotspots[0].total_weight == 300
     and .hotspots[0].total_ratio == 1
     and .objects == [{object: $object, role: "target"}]
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -88,7 +89,7 @@ assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 jq -e '
   .result.structuredContent.profile
   | .sample_count == 1
-    and .total_weight == 100
+    and .total_sample_weight == 100
     and .hotspots[0].self_weight == 100
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP sample labels were not applied before aggregation"
@@ -101,7 +102,7 @@ assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 jq -e '
   .result.structuredContent
   | .query_status.status == "ok"
-    and (.profile | .sample_count == 0 and .total_weight == 0 and .hotspots == [] and .flamegraph_view_url == null)
+    and (.profile | .sample_count == 0 and .total_sample_weight == 0 and .hotspots == [] and .flamegraph_view_url == null)
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP fabricated hotspots or a view link for an empty selection"
 mcp_request="$(jq -nc --argjson selector "${mcp_selector}" '{ selector: ($selector | .filters = [{name: "hostname", operator: "eq", values: [{kind: "string", string: "node-b"}]}]) }')" \
@@ -126,7 +127,7 @@ assert_mcp_tool query_profiles "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_profiles returned an invalid response; inspect ${MCP_RESPONSE}"
 jq -e '
   .result.structuredContent.profile
-  | .sample_count == 1 and .total_weight == 100 and .sample_type == "offcpu" and .sample_mode == "offcpu"
+  | .sample_count == 1 and .total_sample_weight == 100 and .sample_type == "offcpu" and .sample_mode == "offcpu"
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP off-CPU sample query used document-level matching"
 

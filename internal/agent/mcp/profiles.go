@@ -155,12 +155,12 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 	_, sampleMode, _, _, _ := profiling.DescribeType(request.Selector.ProfileTypeID)
 	result := QueryProfilesResponse{
 		Profile: ProfileData{
-			SampleType:  stacks.SampleType,
-			SampleMode:  sampleMode,
-			SampleUnit:  stacks.Unit,
-			SampleCount: stacks.SampleCount,
-			TotalWeight: stacks.TotalWeight,
-			Hotspots:    make([]ProfileHotspot, 0, len(hotspots)),
+			SampleType:        stacks.SampleType,
+			SampleMode:        sampleMode,
+			SampleUnit:        stacks.Unit,
+			SampleCount:       stacks.SampleCount,
+			TotalSampleWeight: stacks.TotalWeight,
+			Hotspots:          make([]ProfileHotspot, 0, len(hotspots)),
 			Objects: []ObjectAssociation{{
 				Object: request.Selector.Object,
 				Role:   "target",

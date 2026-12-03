@@ -40,7 +40,7 @@ type ProfileData struct {
 	SampleMode        profiling.Mode      `json:"sample_mode,omitempty"`
 	SampleUnit        string              `json:"sample_unit"`
 	SampleCount       uint64              `json:"sample_count"`
-	TotalWeight       float64             `json:"total_weight"`
+	TotalSampleWeight float64             `json:"total_sample_weight"`
 	Hotspots          []ProfileHotspot    `json:"hotspots"`
 	Objects           []ObjectAssociation `json:"objects"`
 	FlamegraphViewURL string              `json:"flamegraph_view_url,omitempty"`

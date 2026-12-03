@@ -41,7 +41,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 使用目录项 `labels` 中声明的名称，操作符必须显式填写 `eq`；`values` 必须恰好包含一个非空字符串（`kind=string`，仅设置 `string` 字段）。字符串按原值匹配，不去除空白、不转换大小写，正则形状的字符串也按字面量匹配。多个条件取 AND；省略 `filters` 表示不增加用户条件。其他操作符、空值、多值和非字符串值均被拒绝。指标基线和 Profile 比较两侧使用相同约束。Profile 文档标签拒绝保留值 `*`、`all`、`All`；只有匹配样本参与计算。对象、region 与标签条件必须一致。
 
-`query_profiles` 在 `profile` 下直接返回 `sample_type`、`sample_unit`、`sample_count`、`total_weight`、`hotspots` 和 `objects`。可以确定采集模式时返回 `sample_mode`。`sample_unit` 同时适用于全量样本的总权重和热点权重。热点按函数、模块和源文件归并不同代码行。自身权重是叶节点权重，总权重在每条栈内去重，占比使用截取前的完整总权重。按请求选择 Top N 属于正常结果，不产生完整性问题。
+`query_profiles` 在 `profile` 下直接返回 `sample_type`、`sample_unit`、`sample_count`、`total_sample_weight`、`hotspots` 和 `objects`。可以确定采集模式时返回 `sample_mode`。`total_sample_weight` 是所有匹配样本的权重之和，也是热点占比的分母。样本总权重和热点权重均使用 `sample_unit`。热点按函数、模块和源文件归并不同代码行。自身权重是叶节点权重，每个热点的 `total_weight` 对同一条栈只计一次。按请求选择 Top N 属于正常结果，不产生完整性问题。
 
 `flamegraph_view_url` 使用 `Profiling.DashboardBaseURL` 生成，指向同一选择条件的火焰图页面；未配置、无匹配样本或页面无法表达全部条件时省略。当前 Grafana 页面使用上传时间和包含结束时刻的范围，无法准确表示 MCP 的半开观测窗口，因此暂不返回该链接。MCP 不返回完整调用栈、调用图或火焰图；原有 Pyroscope 接口继续可用。
 

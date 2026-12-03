@@ -305,7 +305,7 @@ IO 追踪的响应示意（延迟单位为微秒）：
     "sample_mode": "oncpu",
     "sample_unit": "nanoseconds",
     "sample_count": 100,
-    "total_weight": 1000000000,
+    "total_sample_weight": 1000000000,
     "hotspots": [{
       "frame": {"id": "<frame-id>", "function": "work", "module": "example@build-id", "file": "main.c"},
       "self_weight": 400000000,
@@ -318,7 +318,7 @@ IO 追踪的响应示意（延迟单位为微秒）：
 }
 ```
 
-没有样本时，`sample_count`、`total_weight` 为 `0`，`hotspots` 为 `[]`。需要非空结果时，先通过 [Profiling API](/docs/reference/profiling-api_zh.md) 采集宿主机 CPU Profile，再查询包含采集时间的窗口。当前 MCP 不支持容器 Profile 选择。
+没有样本时，`sample_count` 和 `total_sample_weight` 为 `0`，`hotspots` 为 `[]`。需要非空结果时，先通过 [Profiling API](/docs/reference/profiling-api_zh.md) 采集宿主机 CPU Profile，再查询包含采集时间的窗口。当前 MCP 不支持容器 Profile 选择。
 
 `selector.filters` 可添加目录声明的样本条件，例如 `{"name":"comm","operator":"eq","values":[{"kind":"string","string":"worker"}]}`。只有匹配样本参与热点计算。
 
