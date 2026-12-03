@@ -82,6 +82,31 @@ curl -sS \
 | `c`、`c++`、`go` | `physical_usage` | 本次采样跟踪的物理页存活字节数 |
 | `java` | `object_alloc` | JVM 对象分配 |
 | `java` | `object_usage` | JVM 存活对象 |
+| `python` | `object_usage` | Memray 附加后分配、采集结束时仍存活的字节数，不等同于 RSS |
+
+Python 内存任务使用节点上安装的 Memray 运行时，需要 `gdb` 和 ptrace
+权限，并在结束时上传一次存活分配结果。API 默认使用纯 Python 栈。可将
+下方 Java 内存请求改为 `"language": "python"`，保留
+`"mode": "object_usage"` 和 `"scope": "container"`。选中的 Python 进程数
+超过节点配置的正数 `Profiling.MaxConcurrentProcesses` 上限时，任务会在
+附加前失败。同一个 Python 进程的并发内存任务会被拒绝，不会中断已有采集。
+同一任务中任一进程采集失败时，profiler 会停止其他进程的采集并报告失败的 PID。
+
+Python 内存结果的 `profile_type` 为 `memory:inuse_space:bytes:space:bytes`，
+pprof 样本类型为 `inuse_space`，单位为字节。查询存活内存结果时应使用此类型，
+而不是表示累计分配的 `alloc_space`；结果仍仅包含附加后观察到的分配。
+请求中的 `"type": "memory"` 不变，已有 Java 和原生内存结果类型也不变。
+
+成功的 Python 内存任务保存一条以采集完成时间为时间戳、持续时间为零的快照。
+没有样本时仍保存空 Profile 表示零字节，而不是缺失结果。只有同时收到成功的
+Memray 控制响应和有效的数据 trailer，才会发布完整结果。
+
+Python 内存任务使用节点的 `Profiling.ToolDir` 作为共享工具根目录，Memray 包应
+安装在 `<ToolDir>/memray`。未设置时，使用 profiler 实际可执行文件旁的
+`../tools/memray`。节点在启动任务前检查 GDB、包内必需的运行时文件和已有的
+安装文件清单，但不会加载运行时；子进程仍需检查目标 Python 版本。
+已配置但缺失的包会使校验失败，不会回退到默认路径。CLI 的 `--tool-path`
+则直接指向 Memray 包根目录，不是共享工具根目录。
 
 ## 创建任务
 
@@ -279,9 +304,10 @@ curl -sS \
 和 `data.has_more` 描述分页。每条记录包含 `uploaded_timestamp`、`started_timestamp`、
 `profile_type` 和兼容 pprof 的 `profile` 数据。
 
-内存 profile 使用 `memory:<mode>:bytes:space:bytes`。其中 `<mode>` 为
+原生和 Java 内存 profile 使用 `memory:<mode>:bytes:space:bytes`。其中 `<mode>` 为
 `virtual_alloc`、`physical_alloc`、`physical_usage`、`object_alloc` 或 `object_usage`，
-同时也是 pprof 样本名。
+同时也是 pprof 样本名。Python 存活内存使用 `memory:inuse_space:bytes:space:bytes`，
+样本名为 `inuse_space`。
 可选 `dropped_samples` 按原因记录丢样数，零值可省略。`collection` 非零表示
 限速或采集容量不足导致结果不完整。Grafana 时间线右轴显示该计数，标签筛选只作用于火焰图。
 已持久发布但内容为空的结果仍返回成功，`items` 为空数组。显式 `limit=0` 返回参数
@@ -357,7 +383,7 @@ blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁
 
 | 字段 | 约束 |
 | --- | --- |
-| `matchers` | 一个选择器字符串。`LabelValues` 必须包含 `__profile_type__`；查询 `physical_usage` 样本标签时，两者均须指定类型和单个任务 `id`。 |
+| `matchers` | 一个选择器字符串。`LabelValues` 必须包含 `__profile_type__`；查询 `physical_usage` 或 `inuse_space` 样本标签时，两者均须指定类型和单个任务 `id`。 |
 | `name` | `LabelValues` 必填的标签名称，如 `pid`。 |
 | `start`、`end` | Unix 毫秒时间戳，`end >= start`；省略为 `0`，不是无限范围。 |
 
@@ -376,6 +402,10 @@ blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁
 `LabelNames` 省略 `matchers` 时返回文档标签清单；带条件时返回该清单与实际样本标签的并集。
 样本标签名称或单标签取值超过 1000 个时报错；文档标签值最多返回 100 个，
 不接受样本过滤条件。`scope` 固定返回 `host`、`container`；未知的 `__` 前缀标签会被拒绝。
+
+`physical_usage` 和 Python 存活内存（`inuse_space`）查询必须指定单个任务 `id`。
+查询先按观测时间选择最新快照（包括零值），再过滤样本；不会累计快照，也不会
+回退到更早的结果。按任务列出原始 Profile 的行为不变。
 
 `result_url` 包含从已存储窗口取得的 Region 和实际指标；没有窗口的结果不返回该链接。
 

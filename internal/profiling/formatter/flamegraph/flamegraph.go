@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -58,6 +59,11 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	metadata, err := profilewindow.Metadata(w.ProfileType)
+	if err != nil {
+		return err
+	}
+	f.style.ValueUnit = metadata[2]
 
 	return f.aggregator.AddProfile(ctx, &w.Aggregated)
 }

@@ -110,6 +110,8 @@ assert_profile_api_without_storage \
 			supported_scopes:["container"], supports_binary_match:false}),
 		{type:"memory", language:"java", modes:["object_alloc", "object_usage"],
 			supported_scopes:["container"], supports_binary_match:false},
+		{type:"memory", language:"python", modes:["object_usage"],
+			supported_scopes:["container"], supports_binary_match:false},
 		{type:"irq", language:null, modes:["softirq"],
 			supported_scopes:["host"], supports_binary_match:false}
 	] | sort_by(.type, .language))' \
