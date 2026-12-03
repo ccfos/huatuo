@@ -38,13 +38,22 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 	}
 
 	selector := &Selector{}
-	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
+	// The type matcher may follow a label whose level depends on that type.
+	if profileType == "" {
+		for _, matcher := range matchers {
+			if matcher.Name == "__profile_type__" || matcher.Name == "profile_type" {
+				profileType = matcher.Value
+				break
+			}
+		}
+	}
+	definitions, err := documentLabels(profileType, observation.ScopeTypeUnknown)
 	if err != nil {
 		return nil, err
 	}
 	documentNames := make(map[string]bool, len(definitions))
 	for i := range definitions {
-		documentNames[definitions[i].Name] = definitions[i].Level == LabelQueryLevelDocument
+		documentNames[definitions[i].Name] = true
 	}
 	var documentMatchers []*labels.Matcher
 	for _, matcher := range matchers {
@@ -57,9 +66,6 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 			return nil, fmt.Errorf("%w: unsupported document label %q", ErrInvalidQuery, matcher.Name)
 		}
 		if documentNames[matcher.Name] {
-			if matcher.Name == "profile_type" && profileType == "" {
-				profileType = matcher.Value
-			}
 			documentMatchers = append(documentMatchers, matcher)
 			continue
 		}

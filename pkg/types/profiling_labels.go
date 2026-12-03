@@ -62,7 +62,7 @@ type ProfileLabelDefinition struct {
 
 // ProfileSampleLabelDefinitions returns owned descriptions of producer-defined labels.
 func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
-	return []ProfileLabelDefinition{
+	return append(ioProfileLabelDefinitions(), []ProfileLabelDefinition{
 		{
 			Name: ProfileLabelPID,
 			Kind: ProfileLabelString,
@@ -118,7 +118,7 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 			Kind: ProfileLabelString,
 			Help: "Python entry point",
 		},
-	}
+	}...)
 }
 
 func ProfileStringLabel(name, value string) ProfileLabel {

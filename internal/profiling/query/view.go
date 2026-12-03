@@ -39,6 +39,7 @@ import (
 type ViewPanel string
 
 const (
+	ViewPanelIO                  ViewPanel = "autotracing-io-flamegraph"
 	ViewPanelPerf                ViewPanel = "autotracing-flame-redirect"
 	ViewPanelContinuousProfiling ViewPanel = "continuous-profiling"
 )
@@ -101,7 +102,7 @@ func BuildDocumentViewURL(base *url.URL, document *types.Document, panel ViewPan
 func buildViewURL(base *url.URL, panel ViewPanel, selector *Selector) (string, error) {
 	values := base.Query()
 	switch panel {
-	case ViewPanelPerf:
+	case ViewPanelPerf, ViewPanelIO:
 		if selector.DocumentFilter.TracerID == "" {
 			return "", nil
 		}
@@ -197,6 +198,10 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 		if fields.Status == "ready" && trace.ContainerID != "" {
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeDloadSample)
 		}
+	case types.TracerNameIOTracing:
+		if fields.Status == "ready" && trace.ContainerID == "" {
+			return BuildDocumentViewURL(base, &trace.Document, ViewPanelIO, profiling.ProfileTypeFilesystemIO)
+		}
 	case types.TracerNameIRQTracing:
 		if fields.Status == "ready" && trace.ContainerID == "" {
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
@@ -239,7 +244,7 @@ func ListAutotracingViewURLs(ctx context.Context, traces *tracingstore.Store, fi
 	switch filter.TracerName {
 	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
 		profileFilter = driver.Filter{Field: "tracer_data.profile_tool", Op: driver.OpEq, Value: types.ProfileToolProfiler}
-	case types.TracerNameDLoad, types.TracerNameIRQTracing:
+	case types.TracerNameDLoad, types.TracerNameIRQTracing, types.TracerNameIOTracing:
 		profileFilter = driver.Filter{Field: "tracer_data.profile_status", Op: driver.OpEq, Value: "ready"}
 	default:
 		return nil, fmt.Errorf("%w: unsupported autotracing flame graph tracer_name %q", ErrInvalidQuery, filter.TracerName)

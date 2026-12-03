@@ -178,6 +178,43 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
 }
 
+// SelectMergeProfile returns one published pprof window with all its sample values.
+func (s *ProfileQueryService) SelectMergeProfile(ctx context.Context, req *querierv1.SelectMergeProfileRequest) (_ *googlev1.Profile, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
+	if req == nil || req.Start <= 0 {
+		return nil, fmt.Errorf("%w: a valid profile query time range is required", ErrInvalidQuery)
+	}
+	if req.GetMaxNodes() != 0 || req.GetStackTraceSelector() != nil {
+		return nil, fmt.Errorf("%w: pprof query supports time and label selection", ErrInvalidQuery)
+	}
+	selector, _, err := parseProfileQuery(req)
+	if err != nil {
+		return nil, err
+	}
+
+	filter := &selector.DocumentFilter
+	if filter.ID == "" {
+		return nil, fmt.Errorf("%w: pprof query requires a single task id", ErrInvalidQuery)
+	}
+	committed, err := s.profileStorage.IsCommitted(ctx, filter.ID)
+	if err != nil {
+		return nil, fmt.Errorf("check profile publication: %w", err)
+	}
+	if !committed {
+		return nil, ErrProfilesAbsent
+	}
+
+	var profile *googlev1.Profile
+	err = s.visitSelectedProfileDocuments(ctx, filter, 1, func(document *profilingstore.Document) error {
+		profile = document.ProfileData.Profile
+		return filterProfileSamples(ctx, profile, selector.SampleMatchers)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return profile, nil
+}
+
 func filterProfileSamples(ctx context.Context, profile *googlev1.Profile, matchers []*labels.Matcher) error {
 	if len(matchers) == 0 {
 		return nil

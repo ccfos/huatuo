@@ -51,6 +51,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
 	"google.golang.org/protobuf/proto"
@@ -67,6 +68,10 @@ func (s *stubProfileQueryService) SelectMergeStacktraces(
 ) (*querierv1.SelectMergeStacktracesResponse, error) {
 	s.selectRequest = request
 	return &querierv1.SelectMergeStacktracesResponse{}, s.err
+}
+
+func (*stubProfileQueryService) SelectMergeProfile(context.Context, *querierv1.SelectMergeProfileRequest) (*profilev1.Profile, error) {
+	panic("unexpected SelectMergeProfile call")
 }
 
 func (*stubProfileQueryService) ProfileTypes(

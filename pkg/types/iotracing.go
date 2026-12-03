@@ -14,6 +14,8 @@
 
 package types
 
+import "github.com/ccfos/huatuo/pkg/observation"
+
 // TracerNameIOTracing identifies stored iotracing observations.
 const TracerNameIOTracing = "iotracing"
 
@@ -21,13 +23,85 @@ const TracerNameIOTracing = "iotracing"
 // Observations collected before the error remain in the snapshot.
 const IOTracingFailureReader = "reader_error"
 
+const (
+	ProfileLabelSampleContainerID = "sample_container_id"
+	ProfileLabelIODirection       = "direction"
+	ProfileLabelIOAttribution     = "attribution"
+	ProfileLabelIOResult          = "result"
+	IOProfileUnknownUserStack     = "[unknown user stack]"
+)
+
+func ioProfileLabelDefinitions() []ProfileLabelDefinition {
+	return []ProfileLabelDefinition{
+		{
+			Name: ProfileLabelSampleContainerID,
+			Kind: ProfileLabelString,
+			Help: "Container ID attributed to a sample in a host profile",
+		},
+		{
+			Name: ProfileLabelIODirection,
+			Kind: ProfileLabelString,
+			Help: "File IO direction",
+		},
+		{
+			Name: ProfileLabelIOAttribution,
+			Kind: ProfileLabelString,
+			Help: "File IO attributed to a container or other processes",
+		},
+		{
+			Name: ProfileLabelIOResult,
+			Kind: ProfileLabelString,
+			Help: "File IO operation outcome",
+		},
+	}
+}
+
+// IOProfileSampleLabels includes process identity and the per-sample container
+// metadata shared by label discovery and filtering.
+func IOProfileSampleLabels() ([]ProfileLabelDefinition, error) {
+	fields, err := observation.MetadataLabels(observation.ScopeTypeContainer)
+	if err != nil {
+		return nil, err
+	}
+	labels := ioProfileLabelDefinitions()
+	for _, label := range ProfileSampleLabelDefinitions() {
+		if label.Name == ProfileLabelPID || label.Name == ProfileLabelComm {
+			labels = append(labels, label)
+		}
+	}
+	for i := range fields {
+		if IsIOProfileContainerLabel(fields[i].Name) {
+			labels = append(labels, ProfileLabelDefinition{
+				Name: fields[i].Name,
+				Kind: ProfileLabelString,
+				Help: fields[i].Help,
+			})
+		}
+	}
+	return labels, nil
+}
+
+// IsIOProfileContainerLabel identifies container fields carried by individual
+// samples in a host IO profile. The document's container ID stays unset.
+func IsIOProfileContainerLabel(name string) bool {
+	switch name {
+	case observation.FieldContainerHostname, observation.FieldContainerNamespace,
+		observation.FieldContainerType, observation.FieldContainerQoS:
+		return true
+	default:
+		return false
+	}
+}
+
 // IOTracingSnapshot is the wire schema produced by one iotracing run and
 // sent to huatuo-bamai over toolstream. The condition snapshot is
 // attached by the daemon after receipt and is not part of this payload.
 type IOTracingSnapshot struct {
-	FailureReason string               `json:"failure_reason,omitempty"`
-	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	FailureReason  string               `json:"failure_reason,omitempty"`
+	Processes      []ProcessFileIOStats `json:"process_file_io_stats"`
+	StallStacks    []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	IOProfile      *ProfilingWindow     `json:"io_profile,omitempty"`
+	IOProfileError string               `json:"io_profile_error,omitempty"`
 }
 
 // IOScheduleEvent records one task that spent longer than the configured

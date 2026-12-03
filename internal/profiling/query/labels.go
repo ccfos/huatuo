@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
@@ -54,9 +55,19 @@ type QueryLabel struct {
 	Level LabelQueryLevel
 }
 
+func documentLabels(profileType string, scope observation.Scope) ([]observation.LabelDefinition, error) {
+	fields, err := profilingstore.QueryLabels(scope)
+	if profileType == profiling.ProfileTypeFilesystemIO {
+		fields = slices.DeleteFunc(fields, func(field observation.LabelDefinition) bool {
+			return types.IsIOProfileContainerLabel(field.Name)
+		})
+	}
+	return fields, err
+}
+
 // QueryLabels composes owned document and sample declarations for catalog and matching.
 func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, error) {
-	documents, err := profilingstore.QueryLabels(scope)
+	documents, err := documentLabels(profileTypeID, scope)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 	}
@@ -316,7 +327,17 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
 
-	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
+	var selector *Selector
+	var err error
+	var profileType string
+	if len(req.Matchers) != 0 {
+		selector, err = parseLabelSelector(req.Matchers, req.Start, req.End)
+		if err != nil {
+			return nil, err
+		}
+		profileType = selector.DocumentFilter.ProfileType
+	}
+	definitions, err := documentLabels(profileType, observation.ScopeTypeUnknown)
 	if err != nil {
 		return nil, err
 	}
@@ -334,13 +355,8 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		}
 		documentNames = append(documentNames, name)
 	}
-	if len(req.Matchers) == 0 {
+	if selector == nil {
 		return &typesv1.LabelNamesResponse{Names: documentNames}, nil
-	}
-
-	selector, err := parseLabelSelector(req.Matchers, req.Start, req.End)
-	if err != nil {
-		return nil, err
 	}
 
 	names, err := s.collectSampleLabels(ctx, selector, "")
@@ -376,7 +392,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 		return &typesv1.LabelValuesResponse{Names: []string{string(observation.ScopeTypeHost), string(observation.ScopeTypeContainer)}}, nil
 	}
 
-	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
+	definitions, err := documentLabels(selector.DocumentFilter.ProfileType, observation.ScopeTypeUnknown)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +406,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 	documentLabel := false
 	for i := range definitions {
 		if definitions[i].Name == name {
-			documentLabel = definitions[i].Level == LabelQueryLevelDocument
+			documentLabel = true
 			break
 		}
 	}
@@ -423,7 +439,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 // collectSampleLabels discovers names when name is empty, otherwise values of name.
 func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector *Selector, name string) ([]string, error) {
 	values := make(map[string]struct{})
-	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
+	definitions, err := documentLabels(selector.DocumentFilter.ProfileType, observation.ScopeTypeUnknown)
 	if err != nil {
 		return nil, err
 	}

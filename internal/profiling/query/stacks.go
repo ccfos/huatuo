@@ -30,6 +30,7 @@ import (
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
@@ -133,6 +134,19 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 			if !matched {
 				continue
 			}
+			weight := float64(sample.Value[sampleIndex])
+			result.TotalWeight += weight
+			result.SampleCount++
+			if math.IsInf(result.TotalWeight, 0) {
+				return fmt.Errorf("profile total weight overflows float64")
+			}
+			if len(sample.LocationId) == 0 && filter.ProfileType == profiling.ProfileTypeFilesystemIO {
+				// IO retains measured returns even when no stack was recorded.
+				if weight > 0 {
+					result.HasUnresolvedFrames = true
+				}
+				continue
+			}
 			frames := make([]Frame, 0, len(sample.LocationId))
 			for _, id := range sample.LocationId {
 				if err := ctx.Err(); err != nil {
@@ -211,13 +225,7 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 				index[key] = entry
 				result.Stacks = append(result.Stacks, Stack{Frames: frames})
 			}
-			weight := float64(sample.Value[sampleIndex])
 			result.Stacks[entry].Weight += weight
-			result.TotalWeight += weight
-			result.SampleCount++
-			if math.IsInf(result.TotalWeight, 0) {
-				return fmt.Errorf("profile total weight overflows float64")
-			}
 		}
 		return nil
 	})
@@ -309,6 +317,9 @@ type StackDifference struct {
 func CompareStacks(baseline, target *StackResult, normalization string) ([]StackDifference, error) {
 	if baseline.HasReportedLoss || target.HasReportedLoss {
 		return nil, fmt.Errorf("%w: reported sample loss prevents a complete Profile comparison", ErrInvalidQuery)
+	}
+	if baseline.HasUnresolvedFrames || target.HasUnresolvedFrames {
+		return nil, fmt.Errorf("%w: Profile comparison requires identifiable stacks on both sides", ErrInvalidQuery)
 	}
 	if baseline.SampleCount == 0 || target.SampleCount == 0 {
 		return nil, fmt.Errorf("%w: Profile comparison requires samples on both sides", ErrInvalidQuery)

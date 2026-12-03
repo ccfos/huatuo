@@ -32,6 +32,7 @@ const (
 	ProfileTypeObjectUsage      = "memory:object_usage:bytes:space:bytes"
 	ProfileTypeLockCountSample  = "process_lock:lock:count:lock:count"
 	ProfileTypeLockTimeSample   = "process_lock:lock:nanoseconds:lock:nanoseconds"
+	ProfileTypeFilesystemIO     = "filesystem_io:bytes:bytes:operations:count"
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
 	ProfileTypeDloadSample      = "dload:tasks:count:tasks:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
@@ -59,6 +60,8 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm}
 	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
+	case ProfileTypeFilesystemIO:
+		return types.IOProfileSampleLabels()
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileTypeDloadSample:

@@ -249,6 +249,42 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile:
+    post:
+      operationId: selectMergeProfile
+      description: The selector must match one window of a published task identified by tracer_id or id.
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProtobufJSONPayload'
+      responses:
+        '200':
+          description: One pprof window retaining every stored sample value.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProtobufJSONPayload'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /v1/profiling/flamegraph/querier.v1.QuerierService/ProfileTypes:
     post:
       operationId: getProfileTypes
@@ -621,6 +657,10 @@ components:
           schema:
             $ref: '#/components/schemas/ProtobufPayload'
   schemas:
+    ProtobufJSONPayload:
+      type: object
+      description: Standard Protobuf JSON encoding. 64-bit values are returned as decimal strings.
+      x-go-type: json.RawMessage
     ProtobufPayload:
       type: string
       format: binary
