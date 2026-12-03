@@ -172,7 +172,11 @@ Tracer: `iotracing`.
 
 Reads `/proc/diskstats` every 5 seconds. A trigger condition must hold for two consecutive intervals. Non-NVMe devices check utilization; NVMe devices require both utilization and either read or write throughput to exceed thresholds. Each device also checks mean read and write wait times independently. Results include process and file I/O rates and I/O scheduling wait stacks.
 
+The same trace collects an IO profile of synchronous ext4 and XFS reads and writes. Representative stacks refresh separately for each process, CPU cgroup, and I/O direction. The default is every 100 calls that return a positive byte count. Bamai uses the default stack sampling.
+
 When running `iotracing` directly, `--enable-pprof` (disabled by default) serves profiles at `http://127.0.0.1:6000/debug/pprof/`; if the address is already in use, the command fails to start. These profiles describe only the `iotracing` process's Go runtime, not `huatuo-bamai` or the application processes performing disk I/O. Automatic tracing does not enable this option.
+
+Standalone runs write `io-profile-read.svg` and `io-profile-write.svg` in the working directory by default. Use `--no-io-profile-svg` to skip the export. Use `--io-stack-mode io_count --io-stack-period 200` to sample by operation count, or `--io-stack-mode io_time --io-stack-period 0.001` to set an interval in seconds.
 
 Example with some common fields omitted:
 
@@ -244,6 +248,10 @@ Example with some common fields omitted:
 | `total_files` / `total_file_count` | A subset of file details and the untruncated total file count for the window; `*_bps` in file details uses bytes/s, and `*_us` uses microseconds |
 | `io_schedule_timeout_stacks` | I/O scheduling wait events with PID, TID, CPU, process name, and container hostname |
 | `schedule_latency_us` / `stack` | I/O scheduling wait duration (microseconds) and kernel stack frames |
+| `io_profile` | Read/write totals and flame graph frames. Each frame retains its level, bytes, operation count, and total latency in nanoseconds. The top-level `duration_ns` is the capture duration. In `groups[].stats` and `frames[]`, it is the cumulative operation latency. Its zero-based `frame_id` identifies the name and source location in the event's `io_profile.frame_table`. A nonzero `dropped_samples.collection` indicates known gaps in the totals. The event JSON groups `container` and `other` are both included in `host`. Read `host` for the host total. Width shows bytes successfully read or written. Color shows mean call latency. |
+| `io_profile_error` | Collection or output error for the supplemental profile or flame graph. If the IO event exceeds its size budget, bamai removes the frames first and keeps the original diagnostics. |
+
+The profile preserves function names resolved during capture. Unresolved stack frames retain their addresses.
 
 ### Host Anonymous Memory
 

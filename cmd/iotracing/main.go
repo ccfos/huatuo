@@ -94,6 +94,19 @@ func mainAction(c *cli.Context) (returnErr error) {
 		return err
 	}
 
+	withProfile := !c.Bool(cliFlagNoIOProfileSVG) || c.String(cliFlagOutput) == outputJSON ||
+		c.String(cliFlagOutputStorage) != ""
+	var profileOptions *ioProfileOptions
+	if withProfile || c.IsSet(cliFlagIOStackMode) || c.IsSet(cliFlagIOStackPeriod) {
+		options, err := loadIOProfileOptions(c, cfg.durationSecond)
+		if err != nil {
+			return err
+		}
+		if withProfile {
+			profileOptions = &options
+		}
+	}
+
 	if c.Bool(cliFlagEnablePProf) {
 		server, err := serverpprof.StartDefault(c.Context)
 		if err != nil {
@@ -129,12 +142,22 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters)
+	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters, profileOptions)
 	if client != nil {
 		return writeToolstreamReport(c.Context, client, result, err)
 	}
 
-	return writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	if result != nil && result.IOProfileError != "" {
+		fmt.Fprintf(os.Stderr, "%s: IO profile error: %s\n", iotracingToolName, result.IOProfileError)
+	}
+	// Deliver the diagnostics before touching the optional SVG destination.
+	reportErr := writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	if result != nil && profileOptions != nil && profileOptions.exportSVG {
+		if svgErr := writeIOProfileSVGs(c.Context, result.IOProfile); svgErr != nil {
+			fmt.Fprintf(os.Stderr, "%s: IO profile error: %v\n", iotracingToolName, svgErr)
+		}
+	}
+	return reportErr
 }
 
 func writeToolstreamReport(

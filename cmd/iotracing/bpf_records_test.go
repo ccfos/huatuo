@@ -257,6 +257,7 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 				},
 				ioConfig{durationSecond: 10, maxProcess: 1, maxFilesPerProcess: 1, maxStack: 2},
 				started,
+				func(uint32) string { return "" },
 			)
 			elapsed := time.Since(started)
 			var output bytes.Buffer

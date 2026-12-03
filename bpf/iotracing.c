@@ -5,7 +5,7 @@
 #include <bpf/bpf_tracing.h>
 
 #include "bpf_common.h"
-#include "abi/iotracing_types.h"
+#include "io_profile.h"
 
 char __license[] SEC("license") = "Dual MIT/GPL";
 
@@ -16,11 +16,6 @@ char __license[] SEC("license") = "Dual MIT/GPL";
 
 /* Linux UAPI errno-base.h; libc headers are unsuitable for the BPF target. */
 #define E2BIG 7
-
-#ifndef bpf_core_field_offset
-#define bpf_core_field_offset(field) \
-	__builtin_preserve_field_info(field, BPF_FIELD_BYTE_OFFSET)
-#endif
 
 volatile const u32 FILTER_DEV_IDS[FILTER_DEV_MAX] = {};
 volatile const u32 FILTER_DEV_COUNT = 0;
@@ -331,22 +326,28 @@ get_file_io_entry(struct io_key *key, struct file *file)
 	return entry;
 }
 
-static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_write)
-{
-	struct kiocb *iocb    = (struct kiocb *)PT_REGS_PARM1(ctx);
-	struct io_data *entry = NULL;
+struct io_file_fields {
 	struct file *file;
 	struct inode *inode;
-	struct io_key key = {};
-	struct iov_iter *from;
-	size_t count;
+	u64 inode_number;
+	u32 flags;
+	u32 dev;
+};
+
+/* Separate these reads from the cold path's large stack frame. */
+static __noinline int
+read_file_io_fields(struct kiocb *iocb, struct io_file_fields *fields)
+{
+	struct file *file;
+	struct inode *inode;
 	u32 file_flags = 0;
 	u64 inode_number = 0;
+	int dev_err;
 
 	file = BPF_CORE_READ(iocb, ki_filp);
 	/* Batch only when the target layout matches the snapshot's field spacing. */
-	bool bulk_file = bpf_core_field_offset(file->f_flags) -
-		bpf_core_field_offset(file->f_inode) == 32;
+	bool bulk_file = compat_bpf_core_field_offset(file->f_flags) -
+		compat_bpf_core_field_offset(file->f_inode) == 32;
 
 	if (bulk_file) {
 		struct {
@@ -362,8 +363,8 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 		inode = BPF_CORE_READ(file, f_inode);
 	}
 
-	bool bulk_inode = bpf_core_field_offset(inode->i_ino) -
-		bpf_core_field_offset(inode->i_sb) == 24;
+	bool bulk_inode = compat_bpf_core_field_offset(inode->i_ino) -
+		compat_bpf_core_field_offset(inode->i_sb) == 24;
 
 	if (bulk_inode) {
 		struct {
@@ -375,16 +376,57 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 
 		BPF_CORE_READ_INTO(&snapshot, inode, i_sb);
 		sb = snapshot.sb;
-		key.dev = BPF_CORE_READ(sb, s_dev);
+		dev_err = BPF_CORE_READ_INTO(&fields->dev, sb, s_dev);
 		inode_number = snapshot.ino;
 	} else {
-		key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+		dev_err = BPF_CORE_READ_INTO(&fields->dev, inode, i_sb, s_dev);
 	}
 
-	if (!should_process_device(key.dev))
+	fields->file = file;
+	fields->inode = inode;
+	fields->inode_number = inode_number;
+	fields->flags = file_flags;
+	return dev_err;
+}
+
+static __always_inline int
+bpf_file_read_write(struct pt_regs *ctx, bool is_write, bool with_profile)
+{
+	struct kiocb *iocb = (struct kiocb *)PT_REGS_PARM1(ctx);
+	struct io_file_fields fields = {};
+	struct io_data *entry;
+	struct inode *inode;
+	struct file *file;
+	struct io_key key = {};
+	struct iov_iter *from;
+	size_t count;
+	u64 start_ns = with_profile ? bpf_ktime_get_ns() : 0;
+	int dev_err;
+	bool device_matches;
+	bool bulk_inode;
+	bool bulk_file;
+
+	dev_err = read_file_io_fields(iocb, &fields);
+
+	device_matches = should_process_device(fields.dev);
+	if (with_profile) {
+		int device_match = device_matches;
+
+		if (FILTER_DEV_COUNT && dev_err)
+			device_match = dev_err;
+		bpf_file_read_write_profile(iocb, is_write, start_ns,
+					    device_match);
+	}
+	if (!device_matches)
 		return 0;
 
-	key.inode = bulk_inode ? inode_number : BPF_CORE_READ(inode, i_ino);
+	/* Root CO-RE accesses in kernel types rather than the local snapshot. */
+	inode = fields.inode;
+	file = fields.file;
+	key.dev = fields.dev;
+	bulk_inode = compat_bpf_core_field_offset(inode->i_ino) -
+		compat_bpf_core_field_offset(inode->i_sb) == 24;
+	key.inode = bulk_inode ? fields.inode_number : BPF_CORE_READ(inode, i_ino);
 	entry = get_file_io_entry(&key, file);
 	if (!entry)
 		return 0;
@@ -398,7 +440,9 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 		entry->fs_read_bytes += count;
 
 	/* File open flags avoid kernel-dependent IOCB_DIRECT bit assignments. */
-	entry->flag = bulk_file ? file_flags : BPF_CORE_READ(file, f_flags);
+	bulk_file = compat_bpf_core_field_offset(file->f_flags) -
+		compat_bpf_core_field_offset(file->f_inode) == 32;
+	entry->flag = bulk_file ? fields.flags : BPF_CORE_READ(file, f_flags);
 
 	return 0;
 }
@@ -406,13 +450,77 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 SEC("kprobe/anyfs_file_read_iter")
 int bpf_anyfs_file_read_iter(struct pt_regs *ctx)
 {
-	return bpf_file_read_write(ctx, false);
+	return bpf_file_read_write(ctx, false, true);
 }
 
 SEC("kprobe/anyfs_file_write_iter")
 int bpf_anyfs_file_write_iter(struct pt_regs *ctx)
 {
-	return bpf_file_read_write(ctx, true);
+	return bpf_file_read_write(ctx, true, true);
+}
+
+SEC("kretprobe/ext4_file_read_iter")
+int io_profile_return(struct pt_regs *ctx)
+{
+	struct iotracing_profile_pending *pending;
+	u64 now = bpf_ktime_get_ns();
+	u64 pid_tgid;
+	u64 bytes = 0;
+	s64 returned;
+	s32 stack = -1;
+	/* Keep zero-byte calls out of the byte-weighted unknown-stack frames. */
+	u32 result = IOTRACING_PROFILE_ZERO_BYTES;
+	u32 zero = 0;
+	u64 *deadline;
+
+	deadline = bpf_map_lookup_elem(&io_profile_control, &zero);
+	if (!deadline || !*deadline || now >= *deadline)
+		return 0;
+	pid_tgid = bpf_get_current_pid_tgid();
+	pending = bpf_map_lookup_elem(&io_inflight, &pid_tgid);
+	if (!pending)
+		return 0;
+	if (pending->depth) {
+		pending->depth--;
+		return 0;
+	}
+
+	returned = PT_REGS_RC(ctx);
+	if (returned > 0) {
+		result = IOTRACING_PROFILE_SUCCESS;
+		bytes = returned;
+		stack = io_representative_stack(ctx, &pending->group, now);
+	} else if (returned < 0) {
+		result = IOTRACING_PROFILE_ERROR;
+	}
+
+	io_aggregate(ctx, pending, stack, result, bytes, now - pending->start_ns);
+	bpf_map_delete_elem(&io_inflight, &pid_tgid);
+	return 0;
+}
+
+/* Inflight entries belong to threads; remove abandoned entries before TID reuse. */
+SEC("raw_tracepoint/sched_process_exit")
+int io_profile_exit(struct bpf_raw_tracepoint_args *ctx)
+{
+	u64 pid_tgid = bpf_get_current_pid_tgid();
+
+	if (bpf_map_lookup_elem(&io_inflight, &pid_tgid))
+		bpf_map_delete_elem(&io_inflight, &pid_tgid);
+	return 0;
+}
+
+/* Keep diagnostic entry points loadable if the profile probes or maps fail. */
+SEC("kprobe/anyfs_diagnostic_read_iter")
+int bpf_anyfs_diagnostic_read_iter(struct pt_regs *ctx)
+{
+	return bpf_file_read_write(ctx, false, false);
+}
+
+SEC("kprobe/anyfs_diagnostic_write_iter")
+int bpf_anyfs_diagnostic_write_iter(struct pt_regs *ctx)
+{
+	return bpf_file_read_write(ctx, true, false);
 }
 
 static __always_inline int bpf_filemap_page_mkwrite(struct pt_regs *ctx)
