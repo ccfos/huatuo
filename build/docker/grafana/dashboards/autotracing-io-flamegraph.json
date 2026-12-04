@@ -1,0 +1,76 @@
+{
+  "panels": [
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "huatuo-bamai-infinity-auto-flamegraph"
+      },
+      "gridPos": {
+        "h": 25,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "renderer": "canvas",
+        "editorMode": "code",
+        "getOption": "// Draw the saved preorder frames at their share of each panel's byte total.\nconst root = context.panel.chart.getDom();\nconst fields = context.panel.data.series[0]?.fields ?? [];\nconst profile = JSON.parse(fields.find((field) => field.name === \"profile\")?.values[0] || \"null\");\nconst error = fields.find((field) => field.name === \"error\")?.values[0];\nlet view = root.querySelector(\"[data-io-flamegraph]\");\n\nif (!view) {\n  view = document.createElement(\"div\");\n  view.setAttribute(\"data-io-flamegraph\", \"\");\n  view.tabIndex = 0;\n  view.setAttribute(\"aria-label\", \"IO flame graph\");\n  Object.assign(view.style, { position: \"absolute\", inset: \"0\", overflow: \"auto\" });\n  root.style.position = \"relative\";\n  root.appendChild(view);\n}\nview.replaceChildren();\n\nlet openMenu;\nconst dismissMenu = () => {\n  if (openMenu) openMenu.button.hidden = true;\n  openMenu = undefined;\n};\nview.onclick = (event) => {\n  if (openMenu && !openMenu.button.contains(event.target)) dismissMenu();\n};\nview.onkeydown = (event) => {\n  if (event.key !== \"Escape\" || !openMenu) return;\n  const opener = openMenu.opener;\n  dismissMenu();\n  opener.focus();\n  event.stopPropagation();\n};\n\nconst add = (parent, tag, text) => {\n  const element = document.createElement(tag);\n  if (text !== undefined) element.textContent = text;\n  parent.appendChild(element);\n  return element;\n};\nconst statsText = ({ bytes, count, duration_ns }) => {\n  const means = count ? ` · ${(bytes / count).toFixed(1)} B/op · ${(duration_ns / count / 1e6).toFixed(3)} ms/op` : \"\";\n  return `${bytes.toLocaleString(\"en-US\")} B · ${count.toLocaleString(\"en-US\")} operations${means}`;\n};\nconst latencyColor = (frame, name) => {\n  if (name === \"[unknown user stack]\") return \"#b6bec7\";\n  const latency = frame.duration_ns / frame.count;\n  const t = Math.min(1, Math.log10(Math.max(1, latency / 10000)) / 4);\n  const green = [65, 171, 93];\n  const yellow = [254, 224, 139];\n  const red = [215, 48, 39];\n  const [from, to, factor] = t <= 0.5 ? [green, yellow, t * 2] : [yellow, red, t * 2 - 1];\n  return `rgb(${from.map((value, channel) => Math.trunc(value + (to[channel] - value) * factor)).join(\",\")})`;\n};\n\nif (error) add(view, \"p\", error);\nif (!profile?.groups?.length) {\n  if (!error) add(view, \"p\", \"This event has no IO flame graph.\");\n  return {};\n}\nif (Object.values(profile.dropped_samples ?? {}).some((count) => count > 0)) {\n  add(view, \"p\", \"Some data was lost. Totals and averages describe retained operations.\");\n}\nif (profile.groups.some((group) => group.frames?.length)) {\n  const legend = add(view, \"p\", \"Width: bytes · Color: mean latency · 10 µs to 100 ms\");\n  const scale = add(legend, \"span\");\n  Object.assign(scale.style, {\n    display: \"inline-block\", width: \"8em\", height: \"0.7em\", marginLeft: \"0.7em\",\n    background: \"linear-gradient(to right, #41ab5d, #fee08b, #d73027)\",\n  });\n}\nfor (const group of profile.groups) {\n  const heading = [group.direction.toUpperCase(), group.scope, group.container_id].filter(Boolean).join(\" / \");\n  add(view, \"h4\", heading);\n  const failed = group.failed_operations ? ` · ${group.failed_operations} failed` : \"\";\n  add(view, \"p\", statsText(group.stats) + failed);\n  if (!group.frames?.length) continue;\n\n  const levelHeight = 20;\n  const levels = group.frames.reduce((max, frame) => Math.max(max, frame.level + 1), 0);\n  const reset = add(view, \"button\", \"Reset Zoom\");\n  reset.type = \"button\";\n  reset.hidden = true;\n  const graph = add(view, \"div\");\n  Object.assign(graph.style, { position: \"relative\", height: `${levels * levelHeight}px`, minWidth: \"900px\" });\n  const focus = add(graph, \"button\", \"Focus block\");\n  focus.type = \"button\";\n  focus.hidden = true;\n  Object.assign(focus.style, { position: \"absolute\", zIndex: \"1\" });\n  const blocks = [];\n  const total = group.stats.bytes;\n  let selected;\n  // Grafana's native panel focuses a block by narrowing the horizontal range.\n  const setRange = (start, end) => {\n    for (const { block, left, right } of blocks) {\n      const x = Math.max(start, left);\n      const clippedEnd = Math.min(end, right);\n      block.hidden = clippedEnd <= x;\n      if (block.hidden) continue;\n      block.style.left = `${100 * (x - start) / (end - start)}%`;\n      block.style.width = `${100 * (clippedEnd - x) / (end - start)}%`;\n    }\n    reset.hidden = start === 0 && end === total;\n  };\n  focus.onclick = () => {\n    dismissMenu();\n    setRange(selected.left, selected.right);\n    (reset.hidden ? selected.block : reset).focus();\n  };\n  reset.onclick = () => {\n    dismissMenu();\n    setRange(0, total);\n    selected.block.focus();\n  };\n  const nextLeft = [0];\n  for (const frame of group.frames) {\n    const left = nextLeft[frame.level];\n    nextLeft[frame.level] = left + frame.bytes;\n    nextLeft[frame.level + 1] = left;\n    const identity = profile.frame_table ? profile.frame_table[frame.frame_id] : frame;\n    if (!identity) continue;\n    const name = identity.name + (frame.is_kernel ? \" [kernel]\" : \"\");\n    const block = add(graph, \"button\", name);\n    block.type = \"button\";\n    const entry = { block, left, right: left + frame.bytes };\n    blocks.push(entry);\n    block.onclick = (event) => {\n      event.stopPropagation();\n      dismissMenu();\n      selected = entry;\n      openMenu = { button: focus, opener: block };\n      focus.hidden = false;\n      focus.style.left = `${Math.max(0, Math.min(block.offsetLeft, graph.clientWidth - focus.offsetWidth))}px`;\n      focus.style.top = `${Math.max(0, Math.min(block.offsetTop + levelHeight, graph.clientHeight - focus.offsetHeight))}px`;\n      focus.focus();\n    };\n    block.title = `${name} · ${statsText(frame)}` + (identity.file ? ` · ${identity.file}:${identity.line ?? 0}` : \"\");\n    Object.assign(block.style, {\n      position: \"absolute\", bottom: `${frame.level * levelHeight}px`,\n      left: `${100 * left / group.stats.bytes}%`, width: `${100 * frame.bytes / group.stats.bytes}%`,\n      height: `${levelHeight}px`, boxSizing: \"border-box\", border: \"1px solid #fff\",\n      background: latencyColor(frame, identity.name), color: \"#111\", whiteSpace: \"nowrap\", overflow: \"hidden\",\n      textOverflow: \"ellipsis\", font: \"12px/18px monospace\", textAlign: \"left\", padding: \"0 2px\", cursor: \"pointer\",\n    });\n  }\n}\nreturn {};"
+      },
+      "pluginVersion": "7.2.2",
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "profile",
+              "text": "profile",
+              "type": "string"
+            },
+            {
+              "selector": "error",
+              "text": "error",
+              "type": "string"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "huatuo-bamai-infinity-auto-flamegraph"
+          },
+          "format": "table",
+          "parser": "jq-backend",
+          "refId": "A",
+          "root_selector": "[._source.tracer_data | {profile: (.io_profile | tojson), error: (.io_profile_error // \"\")}]",
+          "source": "url",
+          "type": "json",
+          "url": "http://elastic:huatuo-bamai@localhost:9200/huatuo_bamai/_doc/${id:percentencode}?_source_includes=tracer_data.io_profile,tracer_data.io_profile_error",
+          "url_options": {
+            "method": "GET"
+          }
+        }
+      ],
+      "title": "IO flame graph",
+      "type": "volkovlabs-echarts-panel"
+    }
+  ],
+  "schemaVersion": 41,
+  "tags": [
+    "autotracing"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "label": "Event ID",
+        "name": "id",
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "title": "IO flame graph",
+  "uid": "autotracing-io-flamegraph",
+  "version": 1
+}

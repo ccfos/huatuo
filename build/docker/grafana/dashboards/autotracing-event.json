@@ -7266,6 +7266,28 @@
               {
                 "matcher": {
                   "id": "byName",
+                  "options": "_id"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Event ID"
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "targetBlank": true,
+                        "title": "View IO flame graph",
+                        "url": "/d/autotracing-io-flamegraph/autotracing-io-flamegraph?var-id=${__data.fields._id}"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
                   "options": "started_timestamp"
                 },
                 "properties": [
@@ -7362,7 +7384,6 @@
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": true,
                   "_index": true,
                   "_type": true,
                   "es_index_time": true,

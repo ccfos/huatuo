@@ -23,6 +23,191 @@
 # host IO out of the bounded capture.
 # Path-validation rules are covered by internal/bpf TestValidateName.
 
+readonly IOTRACING_STACK_MAP_WARNING='^IO profile stack map rejected [1-9][0-9]* samples due to hash collisions or unavailable entries, leaving affected IO under unknown user stacks$'
+
+iotracing_profile_data=""
+iotracing_profile_uses_test_disk=false
+
+# The runner directory can be tmpfs even when the built tools reside on disk.
+prepare_iotracing_profile_data() {
+	local base filesystem
+	require_commands findmnt
+	for base in "${HUATUO_BAMAI_TEST_TMPDIR}" "${ROOT_DIR}/_output"; do
+		filesystem=$(findmnt -n -o FSTYPE --target "${base}")
+		case ${filesystem} in
+		ext4 | xfs)
+			iotracing_profile_data=$(mktemp -d "${base}/iotracing-data.XXXXXX")
+			log_info "IO profile workload filesystem: ${filesystem} (${iotracing_profile_data})"
+			return
+			;;
+		esac
+	done
+	source "${ROOT_DIR}/integration/lib_io.sh"
+	iotracing_profile_uses_test_disk=true
+	io_test_prepare_storage ext4
+	iotracing_profile_data=$(mktemp -d "${io_test_storage_dir}/iotracing-data.XXXXXX")
+}
+
+cleanup_iotracing_profile_data() {
+	local status=0
+	if [[ -n ${iotracing_profile_data:-} ]]; then
+		rm -rf -- "${iotracing_profile_data}" || status=1
+	fi
+	if [[ ${iotracing_profile_uses_test_disk} == true ]]; then
+		io_test_cleanup_disks || status=1
+	fi
+	return "${status}"
+}
+
+assert_iotracing_profile_overflow() {
+	local directory=$1 capacity=$2 exact=$3
+	# The host-wide capture has a lower bound. The PID-scoped BPF fixture
+	# admits only the known writer, so its normal and overflow rows must add up.
+	jq -e --arg pid "$(< "${directory}/target.pid")" --argjson capacity "${capacity}" \
+		--argjson exact "${exact}" --slurpfile workload "${directory}/workload.json" '
+	(.profile as $p |
+		[$p.sample[]? | . as $sample |
+			([$sample.label[]? | {key:$p.string_table[.key],value:$p.string_table[.str]}] | from_entries) as $labels |
+			{labels:$labels, bytes:.value[0], count:.value[1], duration:.value[2], stack:.location_id}]) as $rows |
+	($rows | map(select(.labels | has("pid")))) as $normal |
+	[$normal[] | select(.labels.pid == $pid)] as $target |
+	[$rows[] | select((.labels | has("pid") | not)
+		and .labels.direction == "write" and .labels.result == "success")] as $overflow |
+	[$overflow[] | select(.bytes > 0)] as $positive |
+	[$overflow[] | select(.bytes == 0)] as $zero |
+	($target | map(.count) | add) as $count |
+	($target | map(.bytes) | add) as $bytes |
+	((.dropped_samples // {}) | length == 0)
+	and ($normal | length == $capacity)
+	and ($target | length > 0 and all(.[]; .count == 1 and .duration > 0))
+	and all($overflow[]; .labels.attribution == "other" and (.stack | length == 0))
+	and ($positive | length == 1)
+	and ($positive[0].count >= $workload[0].count - $count and $positive[0].duration > 0)
+	and $positive[0].bytes >= $workload[0].bytes - $bytes
+	and ($workload[0].zero_bytes == 0)
+	and ($zero | length == 1 and .[0].count >= 1 and .[0].duration > 0)
+	and (if $exact then
+		all($rows[]; .labels.direction == "write" and .labels.result == "success")
+		and ($workload[0].bytes == 19 * $workload[0].count)
+		and ($target | length == $capacity and all(.[]; .bytes == 19))
+		and ($overflow | length == 2)
+		and ($positive[0].count == $workload[0].count - $count)
+		and ($positive[0].bytes == $workload[0].bytes - $bytes)
+		and ($zero[0].count == 1)
+	else true end)
+	' "${directory}/profile.json" > /dev/null || fatal "overflow lost measurements or gained an incorrect stack: ${directory}"
+}
+
+stop_iotracing_profile_fixture() {
+	local pid=$1 status=0
+	stop_and_wait_by_pid "${pid}" 5 || status=$?
+	if ((status != 0 && status != 143)); then
+		log_error "IO fixture PID ${pid} stopped with status ${status}"
+		return 1
+	fi
+}
+
+prepare_iotracing_profile_trigger() {
+	local root=$1 major minor device rest
+	while read -r major minor device rest; do
+		case ${device} in loop* | ram* | zram* | fd* | md*) continue ;; esac
+		[[ -e /sys/dev/block/${major}:${minor} && ! -e /sys/dev/block/${major}:${minor}/partition ]] || continue
+		io_trigger_device=("${major}" "${minor}" "${device}")
+		break
+	done < /proc/diskstats
+	(("${#io_trigger_device[@]}")) || skip "no whole block device for the diskstats trigger fixture"
+
+	mkdir -p "${root}/proc" "${root}/sys"
+	ln -s /sys/dev "${root}/sys/dev"
+	printf '%s %s %s 0 0 0 0 0 0 0 0 0 0 0\n' "${io_trigger_device[@]}" > "${root}/proc/diskstats"
+}
+
+start_iotracing_profile_trigger() {
+	local root=$1
+	python3 "${ROOT_DIR}/integration/testdata/test_iotracing_diskstats.py" "${root}/proc/diskstats" \
+		"${io_trigger_device[@]}" &
+	io_trigger_writer=$!
+}
+
+# Each expected pair is a scope (host or container ID) and the writer's host PID.
+iotracing_profile_event_matches() {
+	local event=$1
+	shift
+	[[ -s ${event} ]] || return 1
+	jq -se --arg stack_warning "${IOTRACING_STACK_MAP_WARNING}" '
+		def named_frames($table):
+			[.frames[]? | . + $table[.frame_id]];
+
+		def writer($pid):
+			.level == 0 and .bytes > 0 and
+			(.name | split(" ") | index("pid=\"" + $pid + "\"") != null);
+
+		def has_user_stack($pid):
+			reduce .[] as $frame ({target: false, found: false};
+				if $frame.level == 0 then .target = ($frame | writer($pid))
+				elif .target and $frame.bytes > 0 and ($frame.is_kernel | not)
+					and $frame.name != "[unknown user stack]" and $frame.name != "" then .found = true
+				else . end) | .found;
+
+		$ARGS.positional as $pairs
+		| [range(0; ($pairs | length); 2) as $i | {scope: $pairs[$i], pid: $pairs[$i + 1]}] as $expected
+		| last
+		| .tracer_name == "iotracing" and .tracer_type == "autotracing"
+			and (.tracer_data | has("process_file_io_stats") and has("io_schedule_timeout_stacks"))
+			and .tracer_data.reason_snapshot.device != null
+			and (.tracer_data.io_profile_error |
+				if type == "string" then test($stack_warning) else . == null end)
+			and (.tracer_data.io_profile |
+				(has("flamegraph_svg") | not)
+				and .duration_ns == 1000000000
+				and (.groups as $groups | .frame_table as $table | ($table | length > 0)
+					and all($groups[].frames[]?; .frame_id |
+						type == "number" and . >= 0 and . < ($table | length))
+					and all($expected[]; . as $target |
+					any($groups[]; .direction == "write" and .stats.bytes > 0
+						and (if $target.scope == "host" then
+							.scope == "host" and (named_frames($table) | has_user_stack($target.pid))
+						else
+							.scope == "container" and .container_id == $target.scope
+							and (named_frames($table) as $frames | any($frames[]; writer($target.pid)) and
+								all($expected[] | select(.scope != $target.scope); .pid as $pid |
+									all($frames[]; writer($pid) | not)))
+						end)))))
+	' "${event}" --args "$@" > /dev/null
+}
+
+wait_for_iotracing_profile_event() {
+	local event=$1
+	if wait_until 50 0.2 iotracing_profile_event_matches "$@"; then
+		return 0
+	fi
+
+	if [[ -s ${event} ]]; then
+		jq -cs 'last | {
+			tracer_name, tracer_type,
+			device: .tracer_data.reason_snapshot.device,
+			profile_error: (.tracer_data.io_profile_error // "" | tostring | .[0:256]),
+			duration_ns: .tracer_data.io_profile.duration_ns,
+			groups: (.tracer_data.io_profile.groups | length),
+			frames: (.tracer_data.io_profile.frame_table | length)
+		}' "${event}" || log_error "cannot read the latest IO event: ${event}"
+	fi
+	fatal "no IO event matched fixture scope and PID pairs (${*:2}): ${event}"
+}
+
+assert_iotracing_profile_logs() {
+	local log_file=$1 component=$2 warning filtered
+	warning=${IOTRACING_STACK_MAP_WARNING#^}
+	warning=${warning%$}
+	filtered="${HUATUO_BAMAI_TEST_TMPDIR}/iotracing-log-without-stack-map-warning"
+	# Only the exact optional stack-map warning is allowed after a valid result.
+	awk -v warning="${warning}" '
+		!($0 ~ /(^| )msg="iotracing IO profile is incomplete"( |$)/ &&
+			$0 ~ "(^| )reason=\"" warning "\"( |$)")
+	' "${log_file}" > "${filtered}" || fatal "cannot read iotracing logs: ${log_file}"
+	assert_log_has_no_failure "${filtered}" "${component}"
+}
+
 iotracing_filesystem_test() {
 	source "${ROOT_DIR}/integration/lib.sh"
 	source "${ROOT_DIR}/integration/lib_io.sh"
@@ -339,7 +524,7 @@ iotracing_filesystem_test() {
 		setsid timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + DURATION))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
 			--duration "${DURATION}" \
 			--device "${device}" \
-			--output json \
+			--output json --no-io-profile-svg \
 			> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 		IO_PID=$!
 		record_resources
@@ -403,7 +588,7 @@ iotracing_filesystem_test() {
 		[[ ${block_reader_pid} =~ ^[1-9][0-9]*$ ]] || fatal "buffered block reader published an invalid PID"
 		defer_interrupts
 		setsid timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + 1))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
-			--duration 1 --device "${device}" --output json \
+			--duration 1 --device "${device}" --output json --no-io-profile-svg \
 			> "${TOOL_WORK_DIR}/block-read.out" 2> "${TOOL_WORK_DIR}/block-read.err" &
 		IO_PID=$!
 		record_resources
@@ -426,7 +611,7 @@ iotracing_filesystem_test() {
 		[[ ! -e /sys/dev/block/${absent_device} ]] \
 			|| fatal "empty-result fixture device unexpectedly exists: ${absent_device}"
 		timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + 1))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
-			--duration 1 --device "${absent_device}" --output json \
+			--duration 1 --device "${absent_device}" --output json --no-io-profile-svg \
 			> "${TOOL_WORK_DIR}/empty.json" 2> "${TOOL_WORK_DIR}/empty.err" \
 			|| fatal "iotracing rejected a valid nonexistent device"
 		assert_iotracing_cli_empty
@@ -473,7 +658,7 @@ iotracing_filesystem_test() {
 			launched=$(iotracing_monotonic_ns)
 			defer_interrupts
 			setsid timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + 1))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
-				--duration 1 --device "${device},${absent_device}" "$@" \
+				--duration 1 --device "${device},${absent_device}" --no-io-profile-svg "$@" \
 				> "${TOOL_WORK_DIR}/${name}.out" 2> "${TOOL_WORK_DIR}/${name}.err" &
 			IO_PID=$!
 			record_resources

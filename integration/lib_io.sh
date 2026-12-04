@@ -521,7 +521,7 @@ io_test_xfs_available() {
 	local binary=$1 object=$2 device=$3 evidence=$4 status=0
 	mkdir -p "${evidence}"
 	timeout --kill-after=2s "$((io_test_iotracing_ready_timeout + 1))s" "${binary}" --bpf-path "${object}" \
-		--duration 1 --device "${device}" --output json \
+		--duration 1 --device "${device}" --output json --no-io-profile-svg \
 		> "${evidence}/xfs-cli.json" 2> "${evidence}/xfs-cli.err" || status=$?
 	((status != 0)) || return 0
 	[[ ${status} == 1 ]] \

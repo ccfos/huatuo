@@ -38,7 +38,12 @@ func blockDevName(major, minor uint32) string {
 // cfg.maxFilesPerProcess (the highest-IO files, since g.Files is pre-sorted)
 // produce structured per-file rows. The measured sample duration converts raw
 // byte counters to per-second rates, including sub-second partial captures.
-func buildProcessFileIOStats(g *pidGroup, cfg ioConfig, elapsed time.Duration) types.ProcessFileIOStats {
+func buildProcessFileIOStats(
+	g *pidGroup,
+	cfg ioConfig,
+	elapsed time.Duration,
+	hostname string,
+) types.ProcessFileIOStats {
 	var read, write, dread, dwrite uint64
 	var fileStats []types.FileIOStats
 	var comm string
@@ -102,6 +107,7 @@ func buildProcessFileIOStats(g *pidGroup, cfg ioConfig, elapsed time.Duration) t
 	out := types.ProcessFileIOStats{
 		PID:               g.PID,
 		Comm:              cmdline,
+		ContainerHostname: hostname,
 		TotalFsReadBps:    read,
 		TotalFsWriteBps:   write,
 		TotalDiskReadBps:  dread,
@@ -109,7 +115,6 @@ func buildProcessFileIOStats(g *pidGroup, cfg ioConfig, elapsed time.Duration) t
 		TotalFiles:        fileStats,
 		TotalFileCount:    uint64(len(g.Files)),
 	}
-	out.ContainerHostname, _ = process.Hostname(int(g.PID))
 
 	return out
 }

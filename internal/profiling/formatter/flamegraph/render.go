@@ -100,6 +100,11 @@ type renderer struct {
 //go:embed svg.js
 var javascript string
 
+// SVGInteractionScript returns the shared SVG interaction script element.
+func SVGInteractionScript() string {
+	return "<script type=\"text/ecmascript\">\n<![CDATA[\n" + javascript + "\n]]>\n</script>"
+}
+
 func newRenderer(style Style, maxFrameDepth int) renderer {
 	return renderer{
 		style:         style,
@@ -133,11 +138,7 @@ func (r *renderer) Start(ew *errWriter) {
 	ew.println(`<style type="text/css">
 	.func_g:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
 </style>`)
-	ew.println(`<script type="text/ecmascript">
-<![CDATA[`)
-	ew.println(javascript)
-	ew.println("]]>")
-	ew.println("</script>")
+	ew.println(SVGInteractionScript())
 	ew.printf(`<rect x="0.0" y="0" width="%d" height="%d" fill="url(#background)"/>`+"\n", w, h)
 	ew.printf(
 		`<text text-anchor="middle" x="%d" y="%d" font-size="%d" font-family="%s" fill="rgb(0,0,0)">Flame Graph</text>`+"\n",

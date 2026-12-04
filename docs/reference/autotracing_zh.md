@@ -172,7 +172,11 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 每 5 秒读取 `/proc/diskstats`。触发条件需连续两个采样周期成立：非 NVMe 设备检查利用率；NVMe 设备要求利用率和读、写吞吐率之一同时超阈值；各设备也会独立检查读、写平均等待时间。采集结果包含进程及文件 I/O 速率、I/O 调度等待栈。
 
+同一次追踪也会采集 ext4 和 XFS 的同步文件读写数据，并按读、写分别展示火焰图。图宽表示成功读写的字节数，颜色表示平均调用延时。
+
 直接运行 `iotracing` 时，可通过 `--enable-pprof`（默认关闭）在 `http://127.0.0.1:6000/debug/pprof/` 提供 profile；若地址已被占用，命令启动失败。这些 profile 仅反映 `iotracing` 进程自身的 Go runtime，不包含 `huatuo-bamai` 或执行磁盘 I/O 的业务进程。自动追踪不会开启此选项。
+
+独立运行时默认在当前目录生成 `io-profile-read.svg` 和 `io-profile-write.svg`。用 `--no-io-profile-svg` 可关闭导出。可加 `--io-stack-mode io_count --io-stack-period 200` 按次数采栈，或加 `--io-stack-mode io_time --io-stack-period 0.001` 按时间采栈（单位为秒）。
 
 示例（省略部分公共字段）：
 
@@ -244,6 +248,8 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `total_files` / `total_file_count` | 采集窗口内访问的文件明细子集及未截断的文件总数；文件明细中的 `*_bps` 为字节/秒，`*_us` 为微秒 |
 | `io_schedule_timeout_stacks` | I/O 调度等待事件，包含 PID、TID、CPU、进程名和容器主机名 |
 | `schedule_latency_us` / `stack` | I/O 调度等待时长（微秒）与内核栈帧列表 |
+| `io_profile` | 文件读写汇总及火焰图数据。`host` 已包含 `container` 和 `other`。顶层的 `duration_ns` 是采集窗口时长，`groups[].stats` 和 `groups[].frames[]` 中的 `duration_ns` 是累计调用耗时，单位均为纳秒。`frame_id` 是 `frame_table` 中从 0 开始的索引。`dropped_samples.collection` 非零表示有已知漏记，汇总可能偏低。 |
+| `io_profile_error` | IO profile 采集或输出异常。 |
 
 ### 宿主机匿名内存
 
