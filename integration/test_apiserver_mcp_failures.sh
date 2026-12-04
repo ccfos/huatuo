@@ -78,15 +78,17 @@ assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP discarded change descriptions after a time series timeout"
 jq -e '
   .result.structuredContent
-  | .changes[0].series_id as $id
+  | .series[0].id as $id
   | .query_status.status == "partial"
-    and .series == [] and (.changes | length) == 1
+    and (.series | length) == 1
     and .definitions[0].name == "mcp_value"
-    and (.changes[0] | .name == "mcp_value"
+    and (.series[0] | .name == "mcp_value"
       and .labels == {region: "test", hostname: "node-a", cpu: "0"}
-      and .description.sample_count == 8
-      and (.series_id | test("^[A-Za-z0-9_-]{22}$")))
-    and any(.query_status.issues[]; .path == "/series"
+      and any(.statistics[]; .function == "count" and .value == 8)
+      and (.statistic_changes | length) == 1
+      and (has("points") | not)
+      and (.id | test("^[A-Za-z0-9_-]{22}$")))
+    and any(.query_status.issues[]; .path == "/series/0"
       and .reason == "execution_timed_out" and .series_id == $id
       and ((has("name") or has("labels")) | not))
 ' "${MCP_RESPONSE}" > /dev/null \
@@ -96,8 +98,8 @@ assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP rejected change screening with insufficient samples"
 jq -e '
   .result.structuredContent
-  | .query_status.status == "partial" and .series == [] and .changes == []
-    and any(.query_status.issues[]; .path == "/changes"
+  | .query_status.status == "partial" and .series == []
+    and any(.query_status.issues[]; .path == "/series"
       and .reason == "sample_count_insufficient" and .name == "mcp_value"
       and .labels == {region: "test", hostname: "node-a", cpu: "0"}
       and (has("series_id") | not))
@@ -235,7 +237,12 @@ mcp_request="$(jq -c '.max_series=2' <<< "${mcp_comparison_request}")" \
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP rejected comparison identities at the series limit"
-jq -e '.result.structuredContent.statistics | map(.labels.cpu) | unique | length == 2' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent.series
+  | length == 2 and (map(.labels.cpu) | unique | length) == 2
+    and .[0].comparisons[0].baseline_series_id == .[1].id
+    and (.[1] | keys == ["id", "labels", "name"])
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP comparison fixture did not exercise distinct window identities"
 mcp_apiserver_log="${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log"
 assert_log_has_no_failure "${mcp_apiserver_log}" huatuo-apiserver \

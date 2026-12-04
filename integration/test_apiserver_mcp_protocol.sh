@@ -138,18 +138,23 @@ main() {
 	jq -e '
   .result.tools[]
   | select(.name == "query_metrics")
-  | .outputSchema.properties
-  | has("window") and has("step_seconds")
-    and all(.. | objects; has("metric_id") | not)
-    and (.definitions.items.properties | keys) == ["help", "name", "type", "unit"]
-    and (.series.items.properties | keys) == ["id", "labels", "name", "points", "sample_type"]
-    and (.statistics.items.properties | has("name") and (has("unit") | not))
-    and (.comparisons.items.properties | has("name")
-      and all(.baseline, .target; .properties | (has("name") or has("unit")) | not))
-    and (.changes.items | .properties.name.type == "string"
-      and (.required | index("series_id") != null) and (.required | index("name") == null))
-    and (.query_status.properties.issues.items.properties.labels.type
-      | if type == "array" then index("object") != null else . == "object" end)
+  | .outputSchema
+  | (.required | sort) == ["definitions", "query_status", "series", "window"]
+    and (.properties | keys) == ["definitions", "query_status", "series", "step_seconds", "window"]
+    and (.properties.definitions.items.properties | keys) == ["help", "name", "type", "unit"]
+    and (.properties.series.items
+      | (.required | sort) == ["id", "labels", "name"]
+	and (.properties | keys) == ["comparisons", "id", "labels", "name", "points", "statistic_changes", "statistics"]
+	and (.properties.statistics.items.properties | keys) == ["function", "missing_reason", "value"]
+	and (.properties.statistic_changes.items.properties | keys) == ["description", "min_relative_amplitude", "policy_version"]
+	and (.properties.comparisons.items
+	  | (.required | sort) == ["baseline_id", "baseline_window", "baseline_window_index", "statistic_changes"]
+	    and (.properties.baseline_series_id.type == "string")
+	    and (.properties.statistic_changes.items.properties | keys)
+	      == ["baseline_value", "function", "missing_reason", "primary_value", "value_change", "value_change_ratio"]))
+    and (.properties.query_status.properties.issues.items.properties
+      | (.labels.type | if type == "array" then index("object") != null else . == "object" end)
+	and (.reason.enum | index("comparison_ambiguous") != null and index("comparison_data_missing") != null))
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP metric output schema did not expose the shared definitions and series references"
 	jq -e '

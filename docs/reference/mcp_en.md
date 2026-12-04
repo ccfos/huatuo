@@ -45,18 +45,20 @@ Use the names declared in each entry's `labels` and explicitly set `operator` to
 
 `flamegraph_view_url` uses `Profiling.DashboardBaseURL` and links to the flame graph for the same selection. It is omitted when unconfigured, no samples match, or the page cannot express all conditions. The current Grafana page uses an inclusive upload-time range, so links are currently omitted for MCP’s half-open observation windows. MCP no longer returns full stacks, call graphs, or flamegraphs; existing Pyroscope endpoints remain available.
 
-The `query_metrics` mode determines the returned data:
+All `query_metrics` modes return the primary query `window`, `definitions`, `series`, and `query_status`. The `time_series` and `changes` modes also return the effective `step_seconds`.
 
-| `mode` | Function |
+| `mode` | Data in `series[]` |
 | --- | --- |
-| `time_series` | Return time series for the selected metrics. |
-| `summary` | Return window statistics for the selected metrics. |
-| `changes` | Return time series and descriptions for metrics that changed within the window. Counter growth and resets remain visible. Histogram change analysis is unsupported. Change descriptions do not identify anomalies. |
-| `comparison` | Compare each window in `baselines`, returning statistics, differences, change ratios, and comparability. Baselines are required; other modes do not accept them. |
+| `time_series` | `points[]` evaluated at the requested step. |
+| `summary` | `statistics[]` computed from raw samples in the window. |
+| `changes` | `points[]`, `statistics[]`, and `statistic_changes[]`. Each changed series has one detection record with amplitude, patterns, intervals, and policy. Counter growth and resets remain visible. Histogram change analysis is unsupported. |
+| `comparison` | `statistics[]` and `comparisons[]`. Each comparison contains one baseline window and its `statistic_changes[]`. This mode requires `baselines` in the request. |
 
-`definitions[]` provides `name`, `help`, `type`, and `unit` once per metric. Entries in `series[]`, `statistics[]`, and `comparisons[]` join to `definitions[].name` through `name`. Comparison sides carry their own labels, windows, and statistic values. A `count` statistic counts samples, and change ratios are dimensionless.
+`series[].name` links to `definitions[].name`, which carries the metric's `name`, `help`, `type`, and `unit`. The 22-character `series[].id` is the unpadded Base64URL encoding of the first 16 bytes of the SHA-256 hash of the JSON containing the metric name and full labels. The hash input uses the keys `metric_id` and `labels`, with label names sorted. The same series ID applies across modes, windows, and query steps.
 
-In `time_series` and `changes`, the response carries the query `window` and effective `step_seconds` at the top level. The 22-character `series[].id` is the unpadded Base64URL encoding of the first 16 bytes of the SHA-256 hash of the JSON containing the metric name and full labels. The hash input uses the keys `metric_id` and `labels`, with label names sorted. It is independent of query window and step. A change references that ID through `changes[].series_id`. When the series is absent, the change includes its own `name` and `labels`.
+`points[].time` is the evaluation time. The `statistics[]` array contains `min`, `max`, `count`, `avg`, and `stddev` for raw samples in `[start, end)`. The raw sample count can differ from the number of plotted points. An unavailable statistic carries `missing_reason`.
+
+In `comparisons[]`, `baseline_id` and the zero-based `baseline_window_index` locate the request window, which is also returned in `baseline_window`. A unique match includes a `baseline_series_id` reference. A series referenced only as a baseline contains `id`, `name`, and `labels`. Each `statistic_changes[]` entry identifies a `function` and carries `primary_value`, `baseline_value`, `value_change`, and `value_change_ratio` when available. The difference is the primary value minus the baseline value. The ratio divides that difference by the baseline value. With a known metric definition and valid input values, a zero baseline produces a difference and `missing_reason` set to `zero_baseline`. The ratio is omitted. When the metric definition is unavailable, the entry carries both input values and `comparison_incompatible`. When the primary series cannot be uniquely matched, `query_status.issues[]` identifies the relevant baseline window through `request_path`.
 
 ### Example
 

@@ -274,7 +274,33 @@ func metricQueryRequest() *mcp.QueryMetricsRequest {
 }
 
 func TestMCPMetricQueries(t *testing.T) {
-	queries, calls := newMCPMetricQueries(t, false)
+	queries, calls := newMCPMetricQueries(t, false, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/query" {
+			return false
+		}
+		at, err := strconv.ParseFloat(r.Form.Get("time"), 64)
+		if err != nil {
+			t.Error(err)
+			return false
+		}
+		if at >= float64(metricQueryRequest().Window.Start.Unix()) {
+			return false
+		}
+		var value string
+		switch {
+		case strings.Contains(r.Form.Get("query"), "avg_over_time"):
+			value = "10"
+		case strings.Contains(r.Form.Get("query"), "stddev_over_time"):
+			value = "0"
+		default:
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"region":"test","hostname":"node-a","cpu":"0"},"value":[%f,%q]}]}}`, at, value); err != nil {
+			t.Error(err)
+		}
+		return true
+	})
 	for _, mode := range []mcp.QueryMode{mcp.QueryModeTimeSeries, mcp.QueryModeSummary, mcp.QueryModeChanges, mcp.QueryModeComparison} {
 		t.Run(string(mode), func(t *testing.T) {
 			request := metricQueryRequest()
@@ -282,15 +308,22 @@ func TestMCPMetricQueries(t *testing.T) {
 			if mode == mcp.QueryModeComparison {
 				request.Baselines = []mcp.BaselineRequest{{
 					ID: "before",
-					Windows: []mcp.TimeRange{{
-						Start: request.Window.Start.Add(-time.Hour),
-						End:   request.Window.Start.Add(-time.Hour + 4*time.Minute),
-					}},
+					Windows: []mcp.TimeRange{
+						{
+							Start: request.Window.Start.Add(-time.Hour),
+							End:   request.Window.Start.Add(-time.Hour + 4*time.Minute),
+						},
+						request.Window,
+					},
 				}}
 			}
 			response, err := queries.QueryMetrics(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if response.Window != request.Window || len(response.Series) != 1 ||
+				response.Series[0].ID != "GIqQEZR7CAMR2oXDRn1PAg" || response.Series[0].Name != "test_metric" {
+				t.Fatalf("window or series identity=%+v", response)
 			}
 			if len(response.Definitions) != 1 || response.Definitions[0] != (mcp.MetricDefinition{
 				Name: "test_metric",
@@ -312,9 +345,6 @@ func TestMCPMetricQueries(t *testing.T) {
 				if len(response.Series) != 1 || len(response.Series[0].Points) != 2 || response.Series[0].Points[0].SampleTime != nil {
 					t.Fatalf("series=%+v", response.Series)
 				}
-				if response.Series[0].ID != "GIqQEZR7CAMR2oXDRn1PAg" || response.Series[0].Name != response.Definitions[0].Name {
-					t.Fatalf("series identity=%+v", response.Series[0])
-				}
 				request.StepSeconds = 30
 				request.Window.Start = request.Window.Start.Add(time.Minute)
 				second, err := queries.QueryMetrics(t.Context(), request)
@@ -322,21 +352,47 @@ func TestMCPMetricQueries(t *testing.T) {
 					t.Fatal(err)
 				}
 				if len(second.Series) != 1 || second.Series[0].ID != response.Series[0].ID ||
-					second.Window == nil || *second.Window != request.Window || second.StepSeconds != request.StepSeconds {
+					second.Window != request.Window || second.StepSeconds != request.StepSeconds {
 					t.Fatalf("series ID or evaluation window after query changes: %+v", second)
 				}
 			case mcp.QueryModeSummary:
-				if len(response.Statistics) != 5 || len(response.Series) != 0 {
-					t.Fatalf("statistics=%+v", response.Statistics)
+				if len(response.Series[0].Statistics) != 5 || len(response.Series[0].Points) != 0 || response.StepSeconds != 0 {
+					t.Fatalf("summary=%+v", response)
 				}
 			case mcp.QueryModeChanges:
-				if len(response.Changes) != 1 || len(response.Series) != 1 || response.Changes[0].Description.RelativeAmplitude < 1.3 {
-					t.Fatalf("changes=%+v", response.Changes)
+				series := &response.Series[0]
+				if len(series.StatisticChanges) != 1 || len(series.Statistics) != 5 ||
+					series.StatisticChanges[0].Description.RelativeAmplitude < 1.3 {
+					t.Fatalf("change series=%+v", series)
 				}
 			case mcp.QueryModeComparison:
-				if len(response.Comparisons) != 5 || !response.Comparisons[0].Comparable ||
-					response.Comparisons[0].Name != response.Definitions[0].Name {
-					t.Fatalf("comparisons=%+v", response.Comparisons)
+				series := &response.Series[0]
+				if len(series.Statistics) != 5 || len(series.Comparisons) != 2 {
+					t.Fatalf("comparison series=%+v", series)
+				}
+				comparison := &series.Comparisons[0]
+				if len(comparison.StatisticChanges) != 5 || comparison.BaselineID != "before" ||
+					comparison.BaselineWindowIndex != 0 || comparison.BaselineWindow != request.Baselines[0].Windows[0] ||
+					comparison.BaselineSeriesID != series.ID {
+					t.Fatalf("comparison=%+v", comparison)
+				}
+				change := &comparison.StatisticChanges[3]
+				if change.Function != "avg" || change.PrimaryValue == nil || *change.PrimaryValue != 30 ||
+					change.BaselineValue == nil || *change.BaselineValue != 10 ||
+					change.ValueChange == nil || *change.ValueChange != 20 || change.ValueChangeRatio == nil ||
+					*change.ValueChangeRatio != 2 || change.MissingReason != "" {
+					t.Fatalf("average comparison=%+v", change)
+				}
+				change = &comparison.StatisticChanges[4]
+				if change.Function != "stddev" || change.BaselineValue == nil || *change.BaselineValue != 0 ||
+					change.ValueChange == nil || *change.ValueChange != 20 || change.ValueChangeRatio != nil ||
+					change.MissingReason != mcp.QueryReasonZeroBaseline {
+					t.Fatalf("zero baseline comparison=%+v", change)
+				}
+				change = &series.Comparisons[1].StatisticChanges[3]
+				if change.ValueChange == nil || *change.ValueChange != 0 || change.ValueChangeRatio == nil ||
+					*change.ValueChangeRatio != 0 || change.MissingReason != "" {
+					t.Fatalf("unchanged average comparison=%+v", change)
 				}
 			}
 		})
@@ -556,7 +612,7 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 		impact      mcp.QueryIssueImpact
 	}{
 		{"definition failure", mcp.QueryModeTimeSeries, true, mcp.QueryReasonDefinitionUnavailable, "/definitions/0", "", mcp.QueryStatusOK, mcp.QueryIssueImpactLimitation},
-		{"baseline timeout", mcp.QueryModeComparison, false, mcp.QueryReasonExecutionTimedOut, "/comparisons", "/baselines/0/windows/0", mcp.QueryStatusPartial, mcp.QueryIssueImpactIncomplete},
+		{"baseline timeout", mcp.QueryModeComparison, false, mcp.QueryReasonExecutionTimedOut, "/series", "/baselines/0/windows/0", mcp.QueryStatusPartial, mcp.QueryIssueImpactIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			queries, _ := newMCPMetricQueries(t, false, func(w http.ResponseWriter, r *http.Request) bool {
@@ -604,8 +660,14 @@ func TestMCPMetricIssueTargets(t *testing.T) {
 			if matched == 0 {
 				t.Fatalf("missing issue: %+v", result.QueryStatus)
 			}
-			if tc.mode == mcp.QueryModeComparison && (len(result.Statistics) != 10 || len(result.Comparisons) != 5) {
-				t.Fatalf("successful target or second baseline was lost: %+v", result)
+			if tc.mode == mcp.QueryModeComparison {
+				if len(result.Series) != 1 || len(result.Series[0].Statistics) != 5 || len(result.Series[0].Comparisons) != 1 {
+					t.Fatalf("successful primary or second baseline was lost: %+v", result)
+				}
+				if comparison := &result.Series[0].Comparisons[0]; comparison.BaselineWindowIndex != 1 ||
+					comparison.BaselineWindow != request.Window || len(comparison.StatisticChanges) != 5 {
+					t.Fatalf("comparison=%+v", comparison)
+				}
 			}
 			raw, err := json.Marshal(result)
 			if err != nil {
@@ -632,7 +694,7 @@ func TestMCPMetricBudgetIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.Statistics) == 0 {
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.Series) == 0 {
 		t.Fatalf("result=%+v", result)
 	}
 	found := false
@@ -640,7 +702,7 @@ func TestMCPMetricBudgetIssue(t *testing.T) {
 		issue := &result.QueryStatus.Issues[i]
 		if issue.Reason == mcp.QueryReasonBudgetExceeded {
 			found = true
-			if issue.Impact != mcp.QueryIssueImpactIncomplete || issue.Path != "/statistics" {
+			if issue.Impact != mcp.QueryIssueImpactIncomplete || issue.Path != "/series" {
 				t.Fatalf("issue=%+v", issue)
 			}
 		}
@@ -691,11 +753,12 @@ func TestMCPMissingStatisticIsPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.QueryStatus.Issues) != 1 || len(result.Statistics) != 5 || result.Statistics[2].Value != nil {
+	if result.QueryStatus.Status != mcp.QueryStatusPartial || len(result.QueryStatus.Issues) != 1 ||
+		len(result.Series) != 1 || len(result.Series[0].Statistics) != 5 || result.Series[0].Statistics[2].Value != nil {
 		t.Fatalf("missing count statistic: %+v", result)
 	}
 	issue := result.QueryStatus.Issues[0]
-	if issue.Path != "/statistics/2" || issue.Reason != mcp.QueryReasonStatisticsInvalid || issue.Impact != mcp.QueryIssueImpactIncomplete {
+	if issue.Path != "/series/0/statistics/2" || issue.Reason != mcp.QueryReasonStatisticsInvalid || issue.Impact != mcp.QueryIssueImpactIncomplete {
 		t.Fatalf("issue=%+v", issue)
 	}
 }

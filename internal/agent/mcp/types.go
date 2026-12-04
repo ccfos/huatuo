@@ -112,9 +112,10 @@ const (
 	QueryReasonDefinitionUnavailable      QueryReason = "definition_unavailable"
 	QueryReasonStackFrameUnresolved       QueryReason = "stack_frame_unresolved"
 
-	// Comparison outcomes belong to the affected comparison.
-	QueryReasonComparisonDataMissing  QueryReason = "comparison_data_missing"
-	QueryReasonComparisonAmbiguous    QueryReason = "comparison_ambiguous"
+	// A missing or ambiguous primary series has no comparison entry to carry the outcome.
+	QueryReasonComparisonDataMissing QueryReason = "comparison_data_missing"
+	QueryReasonComparisonAmbiguous   QueryReason = "comparison_ambiguous"
+	// These outcomes apply to a comparison entry with an identified primary series.
 	QueryReasonComparisonIncompatible QueryReason = "comparison_incompatible"
 	QueryReasonZeroBaseline           QueryReason = "zero_baseline"
 

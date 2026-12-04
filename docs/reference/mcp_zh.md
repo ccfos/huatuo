@@ -45,18 +45,22 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 `flamegraph_view_url` 使用 `Profiling.DashboardBaseURL` 生成，指向同一选择条件的火焰图页面；未配置、无匹配样本或页面无法表达全部条件时省略。当前 Grafana 页面使用上传时间和包含结束时刻的范围，无法准确表示 MCP 的半开观测窗口，因此暂不返回该链接。MCP 不返回完整调用栈、调用图或火焰图；原有 Pyroscope 接口继续可用。
 
-`query_metrics` 的模式决定返回内容：
+`query_metrics` 的结果按 `series[]` 组织。所有模式都返回主查询 `window`、`definitions`、`series` 和 `query_status`。`time_series` 和 `changes` 还返回实际生效的 `step_seconds`。
 
-| `mode` | 功能 |
+| `mode` | `series[]` 中的数据 |
 | --- | --- |
-| `time_series` | 返回所选指标的时序。 |
-| `summary` | 返回所选指标的窗口统计摘要。 |
-| `changes` | 返回窗口内变化指标的时序和变化描述。Counter 累加和重置均保留，不支持 Histogram 变化分析。变化描述不表示异常判定。 |
-| `comparison` | 与 `baselines` 指定的窗口逐一比较，返回统计、差值、变化率和可比性。必须提供基线；其他模式不接受基线。 |
+| `time_series` | `points[]`，按步长求值。 |
+| `summary` | `statistics[]`，窗口内的原始样本统计。 |
+| `changes` | `points[]`、`statistics[]`、`statistic_changes[]`。每条变化时序返回一条变化检测记录，包含幅度、模式、区间和判定策略。Counter 累加和重置均保留。Histogram 变化分析不受支持。 |
+| `comparison` | `statistics[]`、`comparisons[]`。每条比较包含一个基线窗口及该窗口的 `statistic_changes[]`。该模式需要请求提供 `baselines`。 |
 
-`definitions[]` 按指标名提供 `name`、`help`、`type` 和 `unit`。`series[]`、`statistics[]` 和 `comparisons[]` 通过 `name` 关联 `definitions[].name`。比较项的 `baseline` 和 `target` 各自给出标签、窗口和统计值。`count` 的值是样本数，变化率是无量纲比值。
+`series[].name` 关联 `definitions[].name`，定义提供 `name`、`help`、`type` 和 `unit`。`series[].id` 将指标名和完整标签编码成 JSON，经 SHA-256 取前 16 字节，再用无填充 Base64URL 编码为 22 个字符。哈希输入键为 `metric_id` 和 `labels`，标签按名称排序。同一时序跨模式、窗口和步长使用同一个 ID。
 
-`time_series` 和 `changes` 在响应顶层给出查询的 `window` 和生效的 `step_seconds`。`series[].id` 是将指标名和完整标签编码成 JSON 后，经 SHA-256 取前 16 字节，再用无填充 Base64URL 编码得到的 22 字符标识。哈希输入的键为 `metric_id` 和 `labels`，标签按名称排序。窗口或步长变化时，同一时序的 ID 相同。`changes[].series_id` 引用该 ID。对应时序未返回时，变化项提供自己的 `name` 和 `labels`。
+`points[].time` 是求值时间。`statistics[]` 对 `[start, end)` 内的原始样本计算 `min`、`max`、`count`、`avg` 和 `stddev`。`count` 是原始样本数，可能与绘图点数不同。无法计算的统计项携带 `missing_reason`。
+
+`comparisons[]` 通过 `baseline_id` 和从 0 开始的 `baseline_window_index` 定位请求中的窗口，并返回 `baseline_window`。唯一匹配时，`baseline_series_id` 引用响应中的时序，仅作为基线被引用的时序只包含 `id`、`name` 和 `labels`。每个 `statistic_changes[]` 条目按 `function` 提供 `primary_value`、`baseline_value`、`value_change` 和 `value_change_ratio`。差值为主窗口值减基线值，比例为差值除以基线值。
+
+确认指标定义且两侧数值有效时，基线为 0 会保留差值、标记 `missing_reason` 为 `zero_baseline` 并省略比例。指标定义不可用时，保留两侧数值并标记 `comparison_incompatible`。主时序无法唯一匹配时，`query_status.issues[]` 通过 `request_path` 标明对应的基线窗口。
 
 ### 调用示例
 

@@ -46,13 +46,10 @@ type BaselineRequest struct {
 }
 
 type QueryMetricsResponse struct {
-	Window      *TimeRange         `json:"window,omitempty"`
+	Window      TimeRange          `json:"window"`
 	StepSeconds int                `json:"step_seconds,omitempty"`
 	Definitions []MetricDefinition `json:"definitions"`
 	Series      []MetricSeries     `json:"series"`
-	Statistics  []MetricStatistic  `json:"statistics"`
-	Changes     []MetricChange     `json:"changes"`
-	Comparisons []MetricComparison `json:"comparisons"`
 	QueryStatus QueryStatus        `json:"query_status"`
 }
 
@@ -64,11 +61,13 @@ type MetricDefinition struct {
 }
 
 type MetricSeries struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	SampleType string            `json:"sample_type"`
-	Labels     map[string]string `json:"labels"`
-	Points     []MetricPoint     `json:"points"`
+	ID               string             `json:"id"`
+	Name             string             `json:"name"`
+	Labels           map[string]string  `json:"labels"`
+	Points           []MetricPoint      `json:"points,omitempty"`
+	Statistics       []MetricStatistic  `json:"statistics,omitempty"`
+	StatisticChanges []MetricChange     `json:"statistic_changes,omitempty"`
+	Comparisons      []MetricComparison `json:"comparisons,omitempty"`
 }
 
 type MetricPoint struct {
@@ -91,30 +90,26 @@ type HistogramBucket struct {
 }
 
 type MetricStatistic struct {
-	Name string `json:"name"`
-	MetricStatisticData
-}
-
-type MetricStatisticData struct {
-	Objects  []ObjectAssociation `json:"objects"`
-	Labels   map[string]string   `json:"labels"`
-	Window   TimeRange           `json:"window"`
-	Function string              `json:"function"`
-	Quantile *float64            `json:"quantile,omitempty"`
-	Value    *float64            `json:"value,omitempty"`
-	Reason   QueryReason         `json:"reason,omitempty"`
+	Function      string      `json:"function"`
+	Value         *float64    `json:"value,omitempty"`
+	MissingReason QueryReason `json:"missing_reason,omitempty"`
 }
 
 type MetricComparison struct {
-	Name        string              `json:"name"`
-	BaselineID  string              `json:"baseline_id"`
-	Target      MetricStatisticData `json:"target"`
-	Baseline    MetricStatisticData `json:"baseline"`
-	Method      string              `json:"method"`
-	Comparable  bool                `json:"comparable"`
-	Reason      QueryReason         `json:"reason,omitempty"`
-	Delta       *float64            `json:"delta,omitempty"`
-	ChangeRatio *float64            `json:"change_ratio,omitempty"`
+	BaselineID          string                  `json:"baseline_id"`
+	BaselineWindowIndex int                     `json:"baseline_window_index"`
+	BaselineWindow      TimeRange               `json:"baseline_window"`
+	BaselineSeriesID    string                  `json:"baseline_series_id,omitempty"`
+	StatisticChanges    []MetricStatisticChange `json:"statistic_changes"`
+}
+
+type MetricStatisticChange struct {
+	Function         string      `json:"function"`
+	BaselineValue    *float64    `json:"baseline_value,omitempty"`
+	PrimaryValue     *float64    `json:"primary_value,omitempty"`
+	ValueChange      *float64    `json:"value_change,omitempty"`
+	ValueChangeRatio *float64    `json:"value_change_ratio,omitempty"`
+	MissingReason    QueryReason `json:"missing_reason,omitempty"`
 }
 
 type MetricChangePattern string
@@ -130,21 +125,12 @@ const (
 )
 
 type MetricChange struct {
-	SeriesID             string                  `json:"series_id"`
-	Name                 string                  `json:"name,omitempty"`
-	Labels               map[string]string       `json:"labels,omitempty"`
 	Description          MetricChangeDescription `json:"description"`
 	PolicyVersion        string                  `json:"policy_version"`
 	MinRelativeAmplitude float64                 `json:"min_relative_amplitude"`
 }
 
 type MetricChangeDescription struct {
-	SampleCount int64    `json:"sample_count"`
-	Minimum     float64  `json:"minimum"`
-	Maximum     float64  `json:"maximum"`
-	Mean        *float64 `json:"mean,omitempty"`
-	StdDev      *float64 `json:"stddev,omitempty"`
-
 	Amplitude         *float64 `json:"amplitude,omitempty"`
 	RelativeAmplitude float64  `json:"relative_amplitude"`
 

@@ -171,7 +171,6 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
   "series": [{
     "id": "u6VKGFVXNASASORxNsE2qw",
     "name": "huatuo_bamai_cpu_util_total",
-    "sample_type": "float",
     "labels": {"region": "pre-test", "hostname": "huatuo-dev-node"},
     "points": [
       {"time": "2026-11-27T09:00:30Z", "value": 12.5},
@@ -188,10 +187,12 @@ curl -sS --connect-timeout 2 --max-time 40 http://127.0.0.1:12740/v1/mcp \
 
 | `mode` | 主要结果 |
 | --- | --- |
-| `time_series` | `series[].points`：时序值。`time` 是求值时间。 |
-| `summary` | `statistics[]`：`function`、`value` 及窗口。指标单位见对应的 `definitions[]`。 |
-| `changes` | `changes[]`、`series[]`：窗口内变化描述及相关时序。 |
-| `comparison` | `comparisons[]`：与 `baselines` 指定窗口比较；保留不可比原因。 |
+| `time_series` | `series[].points[]`，`time` 是求值时间。 |
+| `summary` | `series[].statistics[]`，按 `function` 返回窗口内原始样本的统计值。 |
+| `changes` | `series[].points[]`、`series[].statistics[]` 和 `series[].statistic_changes[]`。 |
+| `comparison` | `series[].statistics[]` 和 `series[].comparisons[].statistic_changes[]`。每个比较条目对应一个基线窗口。 |
+
+用 `points[]` 绘制窗口内时序曲线。窗口对比图可直接读取比较项的 `baseline_value`、`primary_value` 或 `value_change_ratio`，横轴可使用同一比较条目中的 `baseline_window`。比例 `1.25` 显示为 `125%`。缺失字段在图中留空。
 
 脚本使用 `MCP_METRIC_NAME` 指定的指标，依次运行四种模式。比较使用所选窗口的前半段作为基线、后半段作为目标。脚本随后沿用比较请求的指标和筛选条件，分别以 15 秒步长查询这两个窗口的时序。基线和目标的请求与响应分别以 `query_metrics_comparison_baseline_time_series` 和 `query_metrics_comparison_target_time_series` 为文件名前缀。
 

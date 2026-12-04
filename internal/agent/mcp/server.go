@@ -258,7 +258,7 @@ func querySchema[T any]() (*jsonschema.Schema, error) {
 		return nil, err
 	}
 	reasons := slices.Clone(issueReasons)
-	for _, reason := range []QueryReason{QueryReasonComparisonDataMissing, QueryReasonComparisonAmbiguous, QueryReasonComparisonIncompatible, QueryReasonZeroBaseline} {
+	for _, reason := range []QueryReason{QueryReasonComparisonIncompatible, QueryReasonZeroBaseline} {
 		reasons = append(reasons, string(reason))
 	}
 	schema, err := jsonschema.For[T](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{

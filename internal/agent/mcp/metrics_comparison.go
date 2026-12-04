@@ -14,12 +14,21 @@
 
 package mcp
 
-import (
-	"encoding/json"
-	"slices"
-)
+import "slices"
 
-func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineRequest, window TimeRange, targets, baselines []MetricStatistic) []MetricComparison {
+type metricComparisonMatches struct {
+	name     string
+	labels   map[string]string
+	primary  []int
+	baseline []int
+}
+
+type metricComparisonLocation struct {
+	seriesIndex     int
+	comparisonIndex int
+}
+
+func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineRequest, windowIndex int, requestPath string, primary, baselines []MetricSeries) (map[int]metricComparisonLocation, []QueryIssue) {
 	tags := map[string]bool{"region": true}
 	for _, label := range request.Filters {
 		tags[label.Name] = true
@@ -27,95 +36,118 @@ func compareMetricStatistics(request *QueryMetricsRequest, baseline *BaselineReq
 	for _, label := range baseline.Filters {
 		tags[label.Name] = true
 	}
-	key := func(stat *MetricStatistic) string {
-		values := map[string]string{}
+	groups := make(map[string]*metricComparisonMatches)
+	groupFor := func(series *MetricSeries) *metricComparisonMatches {
+		labels := make(map[string]string, len(tags))
 		for tag := range tags {
-			if value, ok := stat.Labels[tag]; ok {
-				values[tag] = value
+			if value, ok := series.Labels[tag]; ok {
+				labels[tag] = value
 			}
 		}
-		data, _ := json.Marshal(struct {
-			Metric   string            `json:"metric"`
-			Function string            `json:"function"`
-			Labels   map[string]string `json:"labels"`
-		}{
-			Metric:   stat.Name,
-			Function: stat.Function,
-			Labels:   values,
-		})
-		return string(data)
+		key := metricSeriesKey(series.Name, labels)
+		group := groups[key]
+		if group == nil {
+			group = &metricComparisonMatches{
+				name:   series.Name,
+				labels: labels,
+			}
+			groups[key] = group
+		}
+		return group
 	}
-	targetIndex := map[string][]int{}
-	baselineIndex := map[string][]int{}
-	metricNames := map[string]string{}
-	for i := range targets {
-		k := key(&targets[i])
-		targetIndex[k] = append(targetIndex[k], i)
-		metricNames[k] = targets[i].Name
+	for i := range primary {
+		group := groupFor(&primary[i])
+		group.primary = append(group.primary, i)
 	}
 	for i := range baselines {
-		k := key(&baselines[i])
-		baselineIndex[k] = append(baselineIndex[k], i)
-		metricNames[k] = baselines[i].Name
+		group := groupFor(&baselines[i])
+		group.baseline = append(group.baseline, i)
 	}
-	sortedKeys := make([]string, 0, len(metricNames))
-	for k := range metricNames {
-		sortedKeys = append(sortedKeys, k)
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		keys = append(keys, key)
 	}
-	slices.Sort(sortedKeys)
-	result := make([]MetricComparison, 0, len(metricNames))
-	for _, k := range sortedKeys {
-		targetMatches, baselineMatches := targetIndex[k], baselineIndex[k]
-		item := MetricComparison{
-			Name:       metricNames[k],
-			BaselineID: baseline.ID,
-			Method:     "per_window_raw_statistics",
-			Target: MetricStatisticData{
-				Objects: []ObjectAssociation{},
-				Labels:  map[string]string{},
-				Window:  request.Window,
-				Reason:  QueryReasonComparisonDataMissing,
-			},
-			Baseline: MetricStatisticData{
-				Objects: []ObjectAssociation{},
-				Labels:  map[string]string{},
-				Window:  window,
-				Reason:  QueryReasonComparisonDataMissing,
-			},
-		}
-		if len(targetMatches) == 1 {
-			item.Target = targets[targetMatches[0]].MetricStatisticData
-		}
-		if len(baselineMatches) == 1 {
-			item.Baseline = baselines[baselineMatches[0]].MetricStatisticData
-		}
+	slices.Sort(keys)
+
+	locations := make(map[int]metricComparisonLocation)
+	var issues []QueryIssue
+	for _, key := range keys {
+		group := groups[key]
+		reason := QueryReasonUnknown
 		switch {
-		case len(targetMatches) > 1 || len(baselineMatches) > 1:
-			item.Reason = QueryReasonComparisonAmbiguous
-		case len(targetMatches) == 0 || len(baselineMatches) == 0:
-			item.Reason = QueryReasonComparisonDataMissing
-		case item.Target.Value == nil || item.Baseline.Value == nil:
-			item.Reason = QueryReasonComparisonDataMissing
-		default:
-			delta := *item.Target.Value - *item.Baseline.Value
-			if !finite(delta) {
-				item.Reason = QueryReasonStatisticsInvalid
-				break
-			}
-			item.Comparable = true
-			item.Delta = &delta
-			if *item.Baseline.Value == 0 {
-				item.Reason = QueryReasonZeroBaseline
-			} else {
-				ratio := delta / *item.Baseline.Value
-				if finite(ratio) {
-					item.ChangeRatio = &ratio
-				} else {
-					item.Reason = QueryReasonStatisticsInvalid
-				}
+		case len(group.primary) > 1 || len(group.baseline) > 1:
+			reason = QueryReasonComparisonAmbiguous
+		case len(group.primary) == 0 || len(group.baseline) == 0:
+			reason = QueryReasonComparisonDataMissing
+		}
+		if len(group.primary) != 1 {
+			issue := newQueryIssue("/series", reason)
+			issue.Name, issue.Labels, issue.RequestPath = group.name, group.labels, requestPath
+			issues = append(issues, issue)
+			continue
+		}
+
+		seriesIndex := group.primary[0]
+		series := &primary[seriesIndex]
+		comparison := MetricComparison{
+			BaselineID:          baseline.ID,
+			BaselineWindowIndex: windowIndex,
+			BaselineWindow:      baseline.Windows[windowIndex],
+			StatisticChanges:    make([]MetricStatisticChange, len(series.Statistics)),
+		}
+		var baselineStats []MetricStatistic
+		if len(group.baseline) == 1 {
+			baselineIndex := group.baseline[0]
+			comparison.BaselineSeriesID = baselines[baselineIndex].ID
+			baselineStats = baselines[baselineIndex].Statistics
+			locations[baselineIndex] = metricComparisonLocation{
+				seriesIndex:     seriesIndex,
+				comparisonIndex: len(series.Comparisons),
 			}
 		}
-		result = append(result, item)
+		for i := range series.Statistics {
+			primaryStat := &series.Statistics[i]
+			var baselineValue *float64
+			if baselineStats != nil {
+				baselineValue = baselineStats[i].Value
+			}
+			comparison.StatisticChanges[i] = compareMetricStatistic(primaryStat, baselineValue, reason)
+		}
+		series.Comparisons = append(series.Comparisons, comparison)
 	}
-	return result
+	return locations, issues
+}
+
+func compareMetricStatistic(primary *MetricStatistic, baselineValue *float64, reason QueryReason) MetricStatisticChange {
+	change := MetricStatisticChange{
+		Function:      primary.Function,
+		PrimaryValue:  primary.Value,
+		BaselineValue: baselineValue,
+		MissingReason: reason,
+	}
+	switch {
+	case reason != QueryReasonUnknown:
+		return change
+	case primary.Value == nil || baselineValue == nil:
+		change.MissingReason = QueryReasonComparisonDataMissing
+		return change
+	}
+
+	delta := *primary.Value - *baselineValue
+	if !finite(delta) {
+		change.MissingReason = QueryReasonStatisticsInvalid
+		return change
+	}
+	change.ValueChange = &delta
+	if *baselineValue == 0 {
+		change.MissingReason = QueryReasonZeroBaseline
+		return change
+	}
+	ratio := delta / *baselineValue
+	if !finite(ratio) {
+		change.MissingReason = QueryReasonStatisticsInvalid
+		return change
+	}
+	change.ValueChangeRatio = &ratio
+	return change
 }

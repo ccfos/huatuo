@@ -66,6 +66,8 @@ var queryReasonDefinitions = map[QueryReason]queryReasonDefinition{
 	QueryReasonSampleTimestampUnavailable: {QueryIssueImpactLimitation, "original sample timestamp cannot be reliably paired with the evaluation value"},
 	QueryReasonDefinitionUnavailable:      {QueryIssueImpactLimitation, "definition metadata is unavailable or ambiguous"},
 	QueryReasonStackFrameUnresolved:       {QueryIssueImpactLimitation, "some stack frames could not be resolved to symbols"},
+	QueryReasonComparisonDataMissing:      {QueryIssueImpactLimitation, "comparison data is missing"},
+	QueryReasonComparisonAmbiguous:        {QueryIssueImpactLimitation, "comparison key matches multiple series; specify more labels"},
 }
 
 func (r QueryReason) Message() string {
@@ -75,10 +77,6 @@ func (r QueryReason) Message() string {
 	switch r {
 	case QueryReasonOutputLimitExceeded:
 		return "result exceeds MCP.MaxOutputPerQuery; narrow the window or filters, or reduce the page size"
-	case QueryReasonComparisonDataMissing:
-		return "comparison data is missing"
-	case QueryReasonComparisonAmbiguous:
-		return "comparison key matches multiple series; specify more labels"
 	case QueryReasonComparisonIncompatible:
 		return "sample types, units, or functions differ"
 	case QueryReasonZeroBaseline:

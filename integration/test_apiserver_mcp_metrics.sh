@@ -35,16 +35,14 @@ jq -e --argjson window "${MCP_WINDOW}" '
   | .window == $window and .step_seconds == 60
     and (.definitions | length) == 1
     and (.definitions[0] | .name == "mcp_value" and (has("id") | not))
-    and (.changes | length) == 1
-    and .changes[0].description.sample_count == 8
-    and .changes[0].description.minimum == 10
-    and .changes[0].description.maximum == 50
-    and (.changes[0].description.patterns | index("jump_up")) != null
     and (.series | length) == 1
     and (.series[0] | .name == "mcp_value" and (.id | test("^[A-Za-z0-9_-]{22}$")))
-    and (.series[0] | (has("help") or has("unit") or has("objects") or has("window") or has("step_seconds")) | not)
-    and .changes[0].series_id == .series[0].id
-    and (.changes[0] | (has("name") or has("labels") or has("region") or has("window")) | not)
+    and (.series[0] | keys) == ["id", "labels", "name", "points", "statistic_changes", "statistics"]
+    and (.series[0].statistics | map({key: .function, value: .value}) | from_entries)
+      == {min: 10, max: 50, count: 8, avg: 30, stddev: 20}
+    and (.series[0].statistic_changes | length) == 1
+    and (.series[0].statistic_changes[0].description.patterns | index("jump_up")) != null
+    and (.series[0].statistic_changes[0].description | (has("sample_count") or has("minimum") or has("maximum") or has("mean") or has("stddev")) | not)
     and (.series[0].points | length == 8 and all(.[]; .sample_time == null))
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP change statistics or time evidence is incorrect"
@@ -62,7 +60,7 @@ for mcp_shape in trend pulse fall fluctuation; do
 		|| fatal "Cannot construct query_metrics request"
 	assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-	jq -e --arg pattern "${mcp_expected_pattern}" '.result.structuredContent.changes[0].description.patterns | index($pattern) != null' "${MCP_RESPONSE}" > /dev/null \
+	jq -e --arg pattern "${mcp_expected_pattern}" '.result.structuredContent.series[0].statistic_changes[0].description.patterns | index($pattern) != null' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP did not identify ${mcp_expected_pattern}"
 done
 mcp_request="$(jq -c '
@@ -72,7 +70,7 @@ mcp_request="$(jq -c '
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent | .query_status.status == "ok" and .changes == [] and .series == []' "${MCP_RESPONSE}" > /dev/null \
+jq -e '.result.structuredContent | .query_status.status == "ok" and .series == []' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP read second-round data for an unchanged series"
 mcp_request="$(jq -c '
   .names = ["mcp_shape"]
@@ -81,33 +79,44 @@ mcp_request="$(jq -c '
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent.changes[0].description | .sample_count == 7 and .missing_reasons.patterns == "sample_count_insufficient"' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent.series[0]
+  | any(.statistics[]; .function == "count" and .value == 7)
+    and .statistic_changes[0].description.missing_reasons.patterns == "sample_count_insufficient"
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP inferred complete samples from the display grid"
 mcp_request="$(jq -c '.names = ["mcp_counter_total"]' <<< "${mcp_metric_request}")" \
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent.changes[0].description | .minimum == 10 and .maximum == 600 and (.patterns | index("jump_down")) != null' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent.series[0]
+  | any(.statistics[]; .function == "min" and .value == 10)
+    and any(.statistics[]; .function == "max" and .value == 600)
+    and (.statistic_changes[0].description.patterns | index("jump_down")) != null
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP silently corrected a raw counter reset"
 mcp_request="$(jq -c '.mode = "summary" | del(.names)' <<< "${mcp_metric_request}")" \
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '
+jq -e --argjson window "${MCP_WINDOW}" '
   .result.structuredContent
   | [.definitions[].name] as $names
-  | ($names | length) == 3 and (.series | length) == 0
-    and (.statistics | length) > 0
-    and all(.statistics[]; .name as $name | ($names | index($name)) != null)
-    and all(.statistics[]; has("unit") | not)
-    and ((has("window") or has("step_seconds")) | not)
+  | ($names | length) == 3 and (.series | length) > 0
+    and all(.series[]; .name as $name | ($names | index($name)) != null
+      and (.statistics | length) == 5 and (keys == ["id", "labels", "name", "statistics"]))
+    and .window == $window and (has("step_seconds") | not)
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP full-name summary discovery is incorrect"
 mcp_request="$(jq -c '.mode="time_series"' <<< "${mcp_metric_request}")" \
 	|| fatal "Cannot construct query_metrics request"
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-jq -e '.result.structuredContent | (.series[0].points | length) == 8 and (.changes | length) == 0 and (.statistics | length) == 0' "${MCP_RESPONSE}" > /dev/null \
+jq -e '
+  .result.structuredContent
+  | (.series[0].points | length) == 8 and all(.series[]; keys == ["id", "labels", "name", "points"])
+' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP time_series mode returned the wrong collections"
 jq -e '
   .result.structuredContent.query_status
@@ -136,13 +145,19 @@ for mcp_missing_side in baseline target; do
 		|| fatal "MCP comparison rejected missing ${mcp_missing_side} data"
 	jq -e --arg side "${mcp_missing_side}" '
   .result.structuredContent
-  | (.definitions | map(.name)) == ["mcp_value"]
-    and (.comparisons | length) > 0
-    and all(.comparisons[]; .name == "mcp_value" and .comparable == false
-      and .reason == "comparison_data_missing"
-      and (all(.baseline, .target; (has("name") or has("unit")) | not))
-      and (.[$side] | .labels == {} and .objects == [] and (has("sources") | not) and .value == null)
-    )
+  | .query_status.status == "ok"
+    and (if $side == "baseline" then
+      (.series | length) == 1
+      and (.series[0].comparisons | length) == 1
+      and (.series[0].comparisons[0] | .baseline_id == "missing" and (has("baseline_series_id") | not)
+	and (.statistic_changes | length) == 5
+	and all(.statistic_changes[]; has("primary_value") and .missing_reason == "comparison_data_missing"
+	  and ((has("baseline_value") or has("value_change") or has("value_change_ratio")) | not)))
+    else
+      .series == [] and .definitions == []
+      and any(.query_status.issues[]; .reason == "comparison_data_missing" and .impact == "limitation"
+	and .name == "mcp_value" and .request_path == "/baselines/0/windows/0")
+    end)
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP comparison did not preserve missing ${mcp_missing_side} data"
 done
@@ -155,12 +170,11 @@ mcp_request="$(jq -c '
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP comparison rejected ambiguous series"
 jq -e '
-  .result.structuredContent.comparisons
-  | length > 0
-    and all(.[]; .name == "mcp_shape" and .comparable == false
-      and .reason == "comparison_ambiguous"
-      and .target.labels == {} and .baseline.labels == {}
-    )
+  .result.structuredContent
+  | .query_status.status == "ok" and (.series | length) > 1
+    and all(.series[]; .name == "mcp_shape" and (.statistics | length) == 5 and (has("comparisons") | not))
+    and any(.query_status.issues[]; .name == "mcp_shape" and .reason == "comparison_ambiguous"
+      and .impact == "limitation" and .request_path == "/baselines/0/windows/0" and (has("series_id") | not))
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP comparison did not preserve ambiguous series"
 
@@ -207,7 +221,7 @@ for mcp_mode in time_series summary changes comparison; do
   | (.series | map(select(.name == "mcp_shape"))) as $shapes
   | ($shapes | length) >= 2
     and (($shapes | map(.id) | unique | length) == ($shapes | length))
-    and ([.series[].id] as $ids | all(.changes[]; .series_id as $id | ($ids | index($id)) != null))
+    and all($shapes[]; (.statistic_changes | length) == 1 and (.statistics | length) == 5)
 ' "${MCP_RESPONSE}" > /dev/null \
 				|| fatal "MCP changes did not identify distinct series for one metric"
 		fi
@@ -233,11 +247,36 @@ mcp_request="$(jq -c '
 assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 	|| fatal "MCP rejected baseline equality filters"
 jq -e '
-  .result.structuredContent.statistics
-  | (map(.labels.hostname) | unique) == ["node-a", "node-b"]
-    and (
-      map(select(.labels.hostname == "node-b"))
-      | length == 5 and (map({key: .function, value: .value}) | from_entries) == {min: 1, max: 1, avg: 1, count: 8, stddev: 0}
-    )
+  .result.structuredContent
+  | (.series | length) == 1 and .series[0].labels.hostname == "node-a"
+    and all(.series[0].comparisons[0].statistic_changes[]; .missing_reason == "comparison_data_missing")
+    and any(.query_status.issues[]; .name == "mcp_value" and .labels.hostname == "node-b"
+      and .reason == "comparison_data_missing" and .request_path == "/baselines/0/windows/0")
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP did not apply the metric baseline filters"
+
+mcp_request="$(jq -c '
+  .mode = "comparison"
+  | {start: .window.start, end: "2025-01-01T00:04:00Z"} as $first
+  | {start: $first.end, end: .window.end} as $last
+  | .baselines = [{id: "halves", windows: [$first, $last]}, {id: "same", windows: [.window]}]
+' <<< "${mcp_metric_request}")" \
+	|| fatal "Cannot construct multi-window comparison request"
+assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
+	|| fatal "MCP rejected multiple baselines and windows"
+jq -e --argjson request "${mcp_request}" '
+  .result.structuredContent
+  | .window == $request.window and (.series | length) == 1
+    and (.series[0] | .id as $id
+      | .comparisons | length == 3
+	and [.[].baseline_id] == ["halves", "halves", "same"]
+	and [.[].baseline_window_index] == [0, 1, 0]
+	and [.[].baseline_window] == [$request.baselines[].windows[]]
+	and all(.[]; .baseline_series_id == $id and (.statistic_changes | length) == 5)
+	and [.[].statistic_changes[] | select(.function == "avg") | .baseline_value] == [10, 50, 30]
+	and all(.[].statistic_changes[]; has("primary_value") and has("baseline_value")
+	  and .missing_reason == "comparison_incompatible"
+	  and ((has("value_change") or has("value_change_ratio")) | not)))
+    and any(.query_status.issues[]; .reason == "definition_unavailable")
+' "${MCP_RESPONSE}" > /dev/null \
+	|| fatal "MCP comparison lost baseline windows, values or the imported metadata limitation"

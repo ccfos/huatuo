@@ -87,7 +87,7 @@ func selectChangedMetricSeries(statistics []metricSeriesStatistics, policy *metr
 			reason = QueryReasonSampleCountInsufficient
 		}
 		if reason != "" {
-			issue := newQueryIssue("/changes", reason)
+			issue := newQueryIssue("/series", reason)
 			issue.Name, issue.Labels = item.Name, item.Labels
 			issues = append(issues, issue)
 			continue
@@ -120,9 +120,6 @@ func selectChangedMetricSeries(statistics []metricSeriesStatistics, policy *metr
 func computeMetricChangeDescription(changed *changedMetricSeries, supplement *metricSeriesStatistics, policy *metricChangePolicy) MetricChangeDescription {
 	stats := &changed.Statistics.FullWindow
 	result := MetricChangeDescription{
-		SampleCount:       *stats.SampleCount,
-		Minimum:           *stats.Minimum,
-		Maximum:           *stats.Maximum,
 		Amplitude:         changed.Amplitude,
 		RelativeAmplitude: changed.RelativeAmplitude,
 		Patterns:          []MetricChangePattern{},
@@ -134,14 +131,6 @@ func computeMetricChangeDescription(changed *changedMetricSeries, supplement *me
 	if supplement == nil {
 		return result
 	}
-	result.Mean = supplement.FullWindow.Mean
-	result.StdDev = supplement.FullWindow.StdDev
-	if result.Mean == nil {
-		result.MissingReasons["mean"] = QueryReasonStatisticsInvalid
-	}
-	if result.StdDev == nil {
-		result.MissingReasons["stddev"] = QueryReasonStatisticsInvalid
-	}
 	if len(supplement.Segments) != policy.SegmentCount {
 		result.MissingReasons["patterns"] = QueryReasonSampleCountInsufficient
 		result.MissingReasons["intervals"] = QueryReasonSampleCountInsufficient
@@ -150,7 +139,7 @@ func computeMetricChangeDescription(changed *changedMetricSeries, supplement *me
 	for i := range supplement.Segments {
 		segment := &supplement.Segments[i]
 		result.Segments = append(result.Segments, segment.Window)
-		if segment.Minimum != nil && segment.Maximum != nil && segment.Mean != nil && (*segment.Minimum > *segment.Maximum || *segment.Mean < *segment.Minimum || *segment.Mean > *segment.Maximum || *segment.Minimum < result.Minimum || *segment.Maximum > result.Maximum) {
+		if segment.Minimum != nil && segment.Maximum != nil && segment.Mean != nil && (*segment.Minimum > *segment.Maximum || *segment.Mean < *segment.Minimum || *segment.Mean > *segment.Maximum || *segment.Minimum < *stats.Minimum || *segment.Maximum > *stats.Maximum) {
 			result.MissingReasons["patterns"] = QueryReasonStatisticsInvalid
 			result.MissingReasons["intervals"] = QueryReasonStatisticsInvalid
 			return result
@@ -161,11 +150,11 @@ func computeMetricChangeDescription(changed *changedMetricSeries, supplement *me
 			return result
 		}
 	}
-	scale := math.Max(math.Abs(result.Minimum), math.Abs(result.Maximum))
+	scale := math.Max(math.Abs(*stats.Minimum), math.Abs(*stats.Maximum))
 	if scale == 0 {
 		return result
 	}
-	amplitude := result.Maximum/scale - result.Minimum/scale
+	amplitude := *stats.Maximum/scale - *stats.Minimum/scale
 	first := *supplement.Segments[0].Mean / scale
 	last := *supplement.Segments[len(supplement.Segments)-1].Mean / scale
 	delta := last - first
@@ -254,25 +243,32 @@ func computeMetricChangeDescription(changed *changedMetricSeries, supplement *me
 	return result
 }
 
-func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits) ([]MetricChange, []MetricSeries, []QueryIssue, error) {
+func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits) ([]MetricSeries, []QueryIssue, error) {
 	used := 0
 	screenedPoints := 0
-	screened, issues, err := s.fetchMetricStatistics(ctx, backend, request, []string{"min", "max", "count"}, "/changes", limits, &used, &screenedPoints)
+	screened, issues, err := s.fetchMetricStatistics(ctx, backend, request, metricStatisticFunctions[:3], "/series", limits, &used, &screenedPoints)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	changed, statuses := selectChangedMetricSeries(screened, &s.changePolicy)
 	issues = append(issues, statuses...)
 	if len(changed) == 0 {
-		return []MetricChange{}, []MetricSeries{}, issues, nil
+		return []MetricSeries{}, issues, nil
 	}
 	if len(changed) > limits.MaxSeries {
 		changed = changed[:limits.MaxSeries]
-		status := newQueryIssue("/changes", QueryReasonBudgetExceeded)
+		status := newQueryIssue("/series", QueryReasonBudgetExceeded)
 		issues = append(issues, status)
 	}
-	series := []MetricSeries{}
+	series := make([]MetricSeries, len(changed))
+	for i := range changed {
+		series[i] = MetricSeries{
+			Name:   changed[i].Name,
+			Labels: changed[i].Statistics.Labels,
+		}
+	}
 	var seriesIssues []QueryIssue
+	statisticReadIssues := make([][]QueryIssue, len(changed))
 	descriptionIssues := make([][]QueryIssue, len(changed))
 	var seriesErr error
 	supplements := make([]metricSeriesStatistics, len(changed))
@@ -300,36 +296,32 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 			branchLimits := limits
 			branchLimits.MaxPoints = seriesPoints - points
 			if branchLimits.MaxPoints <= 0 {
-				issue := newQueryIssue("/series", QueryReasonBudgetExceeded)
+				issue := newQueryIssue(fmt.Sprintf("/series/%d", i), QueryReasonBudgetExceeded)
 				issue.Name, issue.Labels = changed[i].Name, changed[i].Statistics.Labels
 				seriesIssues = append(seriesIssues, issue)
 				return
 			}
-			values, statuses, err := s.fetchMetricTimeSeries(ctx, backend, &side, branchLimits, len(series), changed[i].SeriesKey)
+			values, statuses, err := s.fetchMetricTimeSeries(ctx, backend, &side, branchLimits, i, changed[i].SeriesKey)
 			for j := range statuses {
 				status := &statuses[j]
 				if status.Path != "/series" {
 					continue
 				}
-				if len(values) == 1 {
-					status.Path = fmt.Sprintf("/series/%d", len(series))
-					status.Name = ""
-				} else {
-					status.Name, status.Labels = changed[i].Name, changed[i].Statistics.Labels
-				}
+				status.Path = fmt.Sprintf("/series/%d", i)
+				status.Name, status.Labels = changed[i].Name, changed[i].Statistics.Labels
 			}
 			seriesIssues = append(seriesIssues, statuses...)
 			if err != nil {
 				seriesErr = err
-				status := queryIssueForError("/series", err)
+				status := queryIssueForError(fmt.Sprintf("/series/%d", i), err)
 				status.Name, status.Labels = changed[i].Name, changed[i].Statistics.Labels
 				seriesIssues = append(seriesIssues, status)
 				return
 			}
-			for j := range values {
-				points += len(values[j].Points)
+			if len(values) != 0 {
+				points += len(values[0].Points)
+				series[i].Points = values[0].Points
 			}
-			series = append(series, values...)
 		}
 	}()
 	go func() {
@@ -342,11 +334,11 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 			side := *request
 			side.Names = []string{changed[i].Name}
 			side.Filters = exactLabels(changed[i].Statistics.Labels)
-			path := fmt.Sprintf("/changes/%d/description", i)
-			stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, []string{"avg", "stddev"}, path, descriptionLimits, &used, &usedPoints)
-			descriptionIssues[i] = statuses
+			statisticPath := fmt.Sprintf("/series/%d/statistics", i)
+			stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, metricStatisticFunctions[3:], statisticPath, descriptionLimits, &used, &usedPoints)
+			statisticReadIssues[i] = statuses
 			if err != nil {
-				descriptionIssues[i] = append(descriptionIssues[i], queryIssueForError(path, err))
+				statisticReadIssues[i] = append(statisticReadIssues[i], queryIssueForError(statisticPath, err))
 				continue
 			}
 			if len(stats) != 1 || metricSeriesKey(stats[0].Name, stats[0].Labels) != changed[i].SeriesKey {
@@ -354,6 +346,7 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 			}
 			supplements[i] = stats[0]
 			hasSupplement[i] = true
+			path := fmt.Sprintf("/series/%d/statistic_changes/0/description", i)
 			duration := request.Window.End.Sub(request.Window.Start)
 			for segmentIndex := 0; segmentIndex < s.changePolicy.SegmentCount; segmentIndex++ {
 				segment := side
@@ -376,20 +369,45 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 	}()
 	group.Wait()
 	if ctx.Err() != nil {
-		return nil, nil, nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	if fatalMetricError(seriesErr) {
-		return nil, nil, nil, seriesErr
+		return nil, nil, seriesErr
 	}
 	issues = append(issues, seriesIssues...)
-	changes := make([]MetricChange, 0, len(changed))
 	for i := range changed {
 		var supplement *metricSeriesStatistics
+		window := changed[i].Statistics.FullWindow
 		if hasSupplement[i] {
 			supplement = &supplements[i]
+			window.Mean, window.StdDev = supplement.FullWindow.Mean, supplement.FullWindow.StdDev
 		}
+		series[i].Statistics = metricStatistics(&window)
+		for j := range series[i].Statistics {
+			stat := &series[i].Statistics[j]
+			if stat.Value != nil {
+				continue
+			}
+			reported := false
+			for k := range statisticReadIssues[i] {
+				status := &statisticReadIssues[i][k]
+				if status.Function == "" || status.Function == stat.Function {
+					stat.MissingReason = status.Reason
+					reported = true
+					break
+				}
+			}
+			if !reported {
+				issues = append(issues, newQueryIssue(fmt.Sprintf("/series/%d/statistics/%d", i, j), stat.MissingReason))
+			}
+		}
+		issues = append(issues, statisticReadIssues[i]...)
+
 		description := computeMetricChangeDescription(&changed[i], supplement, &s.changePolicy)
 		readReason := QueryReason("")
+		if supplement == nil && len(statisticReadIssues[i]) != 0 {
+			readReason = statisticReadIssues[i][0].Reason
+		}
 		for j := range descriptionIssues[i] {
 			issue := &descriptionIssues[i][j]
 			issue.Name, issue.Labels = "", nil
@@ -402,7 +420,7 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 			if reason == "" {
 				reason = QueryReasonStatisticsInvalid
 			}
-			for _, field := range []string{"mean", "stddev", "patterns", "intervals"} {
+			for _, field := range []string{"patterns", "intervals"} {
 				description.MissingReasons[field] = reason
 			}
 		} else if readReason != "" {
@@ -421,19 +439,15 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 		slices.Sort(reasons)
 		reasons = slices.Compact(reasons)
 		for _, reason := range reasons {
-			status := newQueryIssue(fmt.Sprintf("/changes/%d/description", i), reason)
+			status := newQueryIssue(fmt.Sprintf("/series/%d/statistic_changes/0/description", i), reason)
 			issues = append(issues, status)
 		}
-		changes = append(changes, MetricChange{
-			Name:                 changed[i].Name,
-			Labels:               changed[i].Statistics.Labels,
+		series[i].StatisticChanges = []MetricChange{{
 			Description:          description,
 			PolicyVersion:        s.changePolicy.Version,
 			MinRelativeAmplitude: s.changePolicy.MinRelativeAmplitude,
-		})
+		}}
+		issues = append(issues, descriptionIssues[i]...)
 	}
-	for _, statuses := range descriptionIssues {
-		issues = append(issues, statuses...)
-	}
-	return changes, series, issues, nil
+	return series, issues, nil
 }
