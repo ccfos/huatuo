@@ -35,7 +35,7 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 		ProfileStorage:      d.profileStorage,
 		ProfileQueryService: d.profileQueryService,
 		ProfilingConfig: profiling.Config{
-			DashboardBaseURL: d.opts.Config.Profiling.DashboardBaseURL,
+			DashboardBaseURL: d.opts.Config.Grafana.DashboardBaseURL,
 		},
 		AuthUsers:   authUsers(d.opts.Config.Auth.Users),
 		EnablePProf: d.opts.EnablePProf,

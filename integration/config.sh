@@ -468,7 +468,7 @@ EOF
 	write_config_apiserver_agent "${HUATUO_BAMAI_ADDR##*:}" "${INTEGRATION_NODE_API_TOKEN}"
 	cat << EOF
 
-[Profiling]
+[Grafana]
     DashboardBaseURL = "http://grafana.invalid/d"
 EOF
 }
@@ -485,7 +485,7 @@ write_config_apiserver_profiling() {
     PendingTimeoutSeconds = 10
     CompletionGracePeriodSeconds = 20
     NodeUnavailableGracePeriodSeconds = 5
-[Profiling]
+[Grafana]
     DashboardBaseURL = "http://grafana.invalid/d"
 CONFIG
 	if [[ $WITH_STORAGE == true ]]; then
@@ -721,7 +721,7 @@ write_config_apiserver_mcp() {
 	fi
 	cat << EOF
 
-[Profiling]
+[Grafana]
     DashboardBaseURL = "${mcp_dashboard_base_url-https://profiles.example}"
 
 [MCP]

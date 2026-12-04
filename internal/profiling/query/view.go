@@ -22,6 +22,7 @@ import (
 
 	"github.com/prometheus/prometheus/model/labels"
 
+	"github.com/ccfos/huatuo/internal/grafana"
 	"github.com/ccfos/huatuo/pkg/observation"
 )
 
@@ -38,15 +39,9 @@ func BuildViewURL(baseURL string, panel ViewPanel, selector *Selector) (string, 
 	if baseURL == "" || selector == nil {
 		return "", nil
 	}
-	parsed, err := url.Parse(baseURL)
+	parsed, err := grafana.ParseDashboardBaseURL(baseURL)
 	if err != nil {
 		return "", fmt.Errorf("parse profile view URL: %w", err)
-	}
-	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", fmt.Errorf("profile view URL requires an HTTP or HTTPS host")
-	}
-	if parsed.Path == "" || parsed.Path == "/" {
-		parsed = parsed.JoinPath("d")
 	}
 	values := parsed.Query()
 	switch panel {
@@ -62,9 +57,7 @@ func BuildViewURL(baseURL string, panel ViewPanel, selector *Selector) (string, 
 	default:
 		return "", fmt.Errorf("unknown profile view panel %q", panel)
 	}
-	view := parsed.JoinPath(string(panel))
-	view.RawQuery = values.Encode()
-	return view.String(), nil
+	return grafana.DashboardURL(parsed, string(panel), values), nil
 }
 
 func setContinuousProfilingViewParams(values url.Values, selector *Selector) bool {

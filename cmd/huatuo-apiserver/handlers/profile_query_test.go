@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,7 +249,7 @@ func newMCPMetricQueries(t *testing.T, annotate bool, interceptors ...func(http.
 		t.Context(),
 		&config,
 		backend.Client(),
-		"",
+		"https://grafana.example/grafana/d?orgId=2",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -271,6 +273,23 @@ func metricQueryRequest() *mcp.QueryMetricsRequest {
 		},
 		Mode: mcp.QueryModeTimeSeries,
 	}
+}
+
+func decodeMetricsView(t *testing.T, raw string) (*url.URL, mcp.QueryMetricsRequest) {
+	t.Helper()
+	view, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.RawURLEncoding.DecodeString(view.Query().Get("var-request"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var request mcp.QueryMetricsRequest
+	if err := json.Unmarshal(data, &request); err != nil {
+		t.Fatal(err)
+	}
+	return view, request
 }
 
 func TestMCPMetricQueries(t *testing.T) {
@@ -320,6 +339,19 @@ func TestMCPMetricQueries(t *testing.T) {
 			response, err := queries.QueryMetrics(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
+			}
+			view, replay := decodeMetricsView(t, response.MetricsViewURL)
+			expectedPath := "/grafana/d/huatuo-mcp-metrics-" + strings.ReplaceAll(string(mode), "_", "-")
+			if view.Host != "grafana.example" || view.Path != expectedPath || view.Query().Get("orgId") != "2" ||
+				view.Query().Get("from") != strconv.FormatInt(request.Window.Start.UnixMilli(), 10) ||
+				view.Query().Get("to") != strconv.FormatInt(request.Window.End.UnixMilli(), 10) {
+				t.Fatalf("metrics view URL = %s", view)
+			}
+			expectedReplay := *request
+			expectedReplay.StepSeconds = response.StepSeconds
+			expectedReplay.MaxSeries = mcp.DefaultMaxSeries
+			if !reflect.DeepEqual(replay, expectedReplay) {
+				t.Fatalf("replayed arguments = %+v, want %+v", replay, expectedReplay)
 			}
 			if response.Window != request.Window || len(response.Series) != 1 ||
 				response.Series[0].ID != "GIqQEZR7CAMR2oXDRn1PAg" || response.Series[0].Name != "test_metric" {
@@ -397,6 +429,44 @@ func TestMCPMetricQueries(t *testing.T) {
 			}
 		})
 	}
+	t.Run("replay metric discovery", func(t *testing.T) {
+		request := metricQueryRequest()
+		request.Mode = mcp.QueryModeSummary
+		request.Names = nil
+		response, err := queries.QueryMetrics(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, replay := decodeMetricsView(t, response.MetricsViewURL)
+		if len(response.Series) != 1 || len(replay.Names) != 0 {
+			t.Fatalf("discovered series = %d, replay metric names = %v", len(response.Series), replay.Names)
+		}
+	})
+	t.Run("omit long metrics view URL", func(t *testing.T) {
+		request := metricQueryRequest()
+		request.Mode = mcp.QueryModeTimeSeries
+		short, err := queries.QueryMetrics(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decodeMetricsView(t, short.MetricsViewURL)
+
+		value := strings.Repeat("a", 6_100)
+		request.Filters = append(request.Filters, mcp.LabelFilter{
+			Name:     "description",
+			Operator: "eq",
+			Values:   []mcp.Value{{Kind: mcp.ValueKindString, String: &value}},
+		})
+		long, err := queries.QueryMetrics(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if long.MetricsViewURL != "" || long.QueryStatus.Status != short.QueryStatus.Status ||
+			!reflect.DeepEqual(long.Series, short.Series) || !reflect.DeepEqual(long.Definitions, short.Definitions) {
+			t.Fatalf("long view URL changed query data or status: link length=%d, status=%s, series=%d, definitions=%d",
+				len(long.MetricsViewURL), long.QueryStatus.Status, len(long.Series), len(long.Definitions))
+		}
+	})
 	before := calls.Load()
 	for _, tc := range []struct {
 		name   string
@@ -1159,8 +1229,14 @@ func TestMCPMetricEqualityPreservesLiteralValues(t *testing.T) {
 					String: &value,
 				}},
 			}}
-			if _, err := queries.QueryMetrics(t.Context(), request); err != nil {
+			request.Window.Start = request.Window.Start.Add(time.Nanosecond)
+			response, err := queries.QueryMetrics(t.Context(), request)
+			if err != nil {
 				t.Fatal(err)
+			}
+			_, replay := decodeMetricsView(t, response.MetricsViewURL)
+			if !reflect.DeepEqual(replay.Filters, request.Filters) || replay.Window != request.Window {
+				t.Fatalf("replayed filters or window = %+v", replay)
 			}
 			want := "hostname=" + strconv.Quote(value)
 			select {

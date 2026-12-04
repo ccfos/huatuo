@@ -293,11 +293,11 @@ Elasticsearch/OpenSearch provides queries for profiling data written by nodes. T
 
 When the backend is disabled, the endpoints remain registered, but raw Profile and flame graph data cannot be queried.
 
-#### 8.2 Result Links
+#### 8.2 Grafana Dashboard Links
 
 ```toml
-# Profiling result-link configuration.
-[Profiling]
+# Grafana dashboard links.
+[Grafana]
     # - DashboardBaseURL
     # Optional dashboard base URL. Result URLs are omitted when empty.
     # Default: empty
@@ -307,9 +307,9 @@ When the backend is disabled, the endpoints remain registered, but raw Profile a
 
 | Field | Description |
 | --- | --- |
-| `DashboardBaseURL` | String, empty by default. Base URL for task result links and MCP `flamegraph_view_url`. Use an HTTP or HTTPS URL with a host. A host-only URL gets the `/d` prefix. An explicit dashboard prefix such as `/grafana/d` can also be supplied. Links are omitted when unconfigured. |
+| `DashboardBaseURL` | String, empty by default. Base URL for task result links, MCP `flamegraph_view_url`, and `metrics_view_url`. Move this setting from `[Profiling]` to `[Grafana]` when upgrading an existing configuration. Use an HTTP or HTTPS URL with a host. A host-only URL gets the `/d` prefix. An explicit dashboard prefix such as `/grafana/d` can also be supplied. Links are omitted when unconfigured. |
 
-Result links are generated only when a job has ended with a completed or unknown outcome and the query backend confirms that its data has been published. Profiler execution and aggregation settings are maintained in the node configuration.
+Profiling task result links are generated only when a job has ended with a completed or unknown outcome and the query backend confirms that its data has been published. Profiler execution and aggregation settings are maintained in the node configuration.
 
 ### 10. MCP Queries
 

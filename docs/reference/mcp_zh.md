@@ -29,7 +29,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 `query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识和已存储的时间字段 `uploaded_timestamp`、`started_timestamp`、`observed_timestamp`、`kernel_observed_timestamp`。用原查询的节点和时间窗口，并通过 `tracer_ids` 按记录的 `tracer_id` 复查。查询问题通过 `query_status.issues` 表达。`tracer_data` 的业务字段由生产者定义。独立指标时序和统计通过 `query_metrics` 查询。
 
-`query_traces` 每次 CPU 自动追踪触发返回一条记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Profiling.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。链接构造报错记录在 `query_status.issues` 中。缺少工具名或工具名未知的历史记录保留原始载荷。
+`query_traces` 每次 CPU 自动追踪触发返回一条记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Grafana.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。链接构造报错记录在 `query_status.issues` 中。缺少工具名或工具名未知的历史记录保留原始载荷。
 
 两种链接共用 Grafana 基址。仅配置主机时自动补上 `/d`，也可指定 `/grafana/d` 等面板前缀。`perf` 面板的数据源须能读取触发记录所在的 Elasticsearch 索引，`profiler` 面板的数据源须能读取关联的 Profile 窗口。
 
@@ -43,7 +43,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 `query_profiles` 在 `profile` 下直接返回 `sample_type`、`sample_unit`、`sample_count`、`total_sample_weight`、`hotspots` 和 `objects`。可以确定采集模式时返回 `sample_mode`。`total_sample_weight` 是所有匹配样本的权重之和，也是热点占比的分母。样本总权重和热点权重均使用 `sample_unit`。热点按函数、模块和源文件归并不同代码行。自身权重是叶节点权重，每个热点的 `total_weight` 对同一条栈只计一次。按请求选择 Top N 属于正常结果，不产生完整性问题。
 
-`flamegraph_view_url` 使用 `Profiling.DashboardBaseURL` 生成，指向同一选择条件的火焰图页面；未配置、无匹配样本或页面无法表达全部条件时省略。当前 Grafana 页面使用上传时间和包含结束时刻的范围，无法准确表示 MCP 的半开观测窗口，因此暂不返回该链接。MCP 不返回完整调用栈、调用图或火焰图；原有 Pyroscope 接口继续可用。
+`flamegraph_view_url` 使用 `Grafana.DashboardBaseURL` 生成，指向同一选择条件的火焰图页面；未配置、无匹配样本或页面无法表达全部条件时省略。当前 Grafana 页面使用上传时间和包含结束时刻的范围，无法准确表示 MCP 的半开观测窗口，因此暂不返回该链接。MCP 不返回完整调用栈、调用图或火焰图；原有 Pyroscope 接口继续可用。
 
 `query_metrics` 的结果按 `series[]` 组织。所有模式都返回主查询 `window`、`definitions`、`series` 和 `query_status`。`time_series` 和 `changes` 还返回实际生效的 `step_seconds`。
 
@@ -61,6 +61,8 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 `comparisons[]` 通过 `baseline_id` 和从 0 开始的 `baseline_window_index` 定位请求中的窗口，并返回 `baseline_window`。唯一匹配时，`baseline_series_id` 引用响应中的时序，仅作为基线被引用的时序只包含 `id`、`name` 和 `labels`。每个 `statistic_changes[]` 条目按 `function` 提供 `primary_value`、`baseline_value`、`value_change` 和 `value_change_ratio`。差值为主窗口值减基线值，比例为差值除以基线值。
 
 确认指标定义且两侧数值有效时，基线为 0 会保留差值、标记 `missing_reason` 为 `zero_baseline` 并省略比例。指标定义不可用时，保留两侧数值并标记 `comparison_incompatible`。主时序无法唯一匹配时，`query_status.issues[]` 通过 `request_path` 标明对应的基线窗口。
+
+配置 `Grafana.DashboardBaseURL` 和指标 Infinity 数据源后，`metrics_view_url` 打开对应模式的 Grafana 面板。链接保存原请求参数，面板按绝对查询窗口重查。链接超过 8,000 字节或使响应超过大小上限时，响应省略该字段。主窗口和基线窗口可在面板中分别调整。Counter 默认展示累计值。为所在 region 配置 Prometheus 数据源映射后，时序和比较视图可切换到每秒速率。某条曲线在窗口内没有速率样本时，面板会标明该曲线。原生 Histogram 样本在曲线上显示为缺口，并提示样本类型不受支持。Grafana 数据源账号使用现有 `POST /v1/mcp` 权限，可调用入口上启用的全部 MCP 工具。
 
 ### 调用示例
 

@@ -181,7 +181,7 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 		result.Profile.Hotspots = append(result.Profile.Hotspots, value)
 	}
 	if stacks.SampleCount > 0 {
-		result.Profile.FlamegraphViewURL, err = query.BuildViewURL(s.profileViewBaseURL, query.ViewPanelContinuousProfiling, selection)
+		result.Profile.FlamegraphViewURL, err = query.BuildViewURL(s.dashboardBaseURL, query.ViewPanelContinuousProfiling, selection)
 		if err != nil {
 			return QueryProfilesResponse{}, err
 		}

@@ -46,11 +46,12 @@ type BaselineRequest struct {
 }
 
 type QueryMetricsResponse struct {
-	Window      TimeRange          `json:"window"`
-	StepSeconds int                `json:"step_seconds,omitempty"`
-	Definitions []MetricDefinition `json:"definitions"`
-	Series      []MetricSeries     `json:"series"`
-	QueryStatus QueryStatus        `json:"query_status"`
+	Window         TimeRange          `json:"window"`
+	StepSeconds    int                `json:"step_seconds,omitempty"`
+	Definitions    []MetricDefinition `json:"definitions"`
+	Series         []MetricSeries     `json:"series"`
+	MetricsViewURL string             `json:"metrics_view_url,omitempty"`
+	QueryStatus    QueryStatus        `json:"query_status"`
 }
 
 type MetricDefinition struct {

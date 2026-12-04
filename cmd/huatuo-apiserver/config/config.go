@@ -19,12 +19,12 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/agent/mcp"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/grafana"
 )
 
 // LogConfig controls process logging.
@@ -32,8 +32,8 @@ type LogConfig struct {
 	Level string
 }
 
-// ProfilingConfig controls profiler subprocess execution.
-type ProfilingConfig struct {
+// GrafanaConfig configures dashboard links produced by the API server.
+type GrafanaConfig struct {
 	DashboardBaseURL string
 }
 
@@ -115,7 +115,7 @@ type Config struct {
 	Jobs          JobsConfig
 	Agent         AgentConfig
 	Elasticsearch internalconfig.ElasticsearchConfig
-	Profiling     ProfilingConfig
+	Grafana       GrafanaConfig
 }
 
 func defaultConfig() Config {
@@ -156,7 +156,6 @@ func defaultConfig() Config {
 		Agent: AgentConfig{
 			HTTPPort: 19704,
 		},
-		Profiling: ProfilingConfig{},
 	}
 }
 
@@ -183,30 +182,11 @@ func (c *Config) Validate() error {
 	if err := c.Auth.Validate(); err != nil {
 		return fmt.Errorf("validating auth config: %w", err)
 	}
-	if err := c.Profiling.Validate(); err != nil {
-		return fmt.Errorf("validating profiling config: %w", err)
+	if _, err := grafana.ParseDashboardBaseURL(c.Grafana.DashboardBaseURL); err != nil {
+		return fmt.Errorf("validating Grafana.DashboardBaseURL: %w", err)
 	}
 	if err := c.Elasticsearch.Validate(); err != nil {
 		return fmt.Errorf("validating Elasticsearch config: %w", err)
-	}
-	return nil
-}
-
-// Validate rejects profiling settings that cannot produce a valid job.
-func (c ProfilingConfig) Validate() error {
-	if c.DashboardBaseURL == "" {
-		return nil
-	}
-
-	dashboardURL, err := url.Parse(c.DashboardBaseURL)
-	if err != nil {
-		return fmt.Errorf("parsing dashboard base url: %w", err)
-	}
-	if dashboardURL.Scheme != "http" && dashboardURL.Scheme != "https" {
-		return errors.New("dashboard base url must use http or https")
-	}
-	if dashboardURL.Host == "" {
-		return errors.New("dashboard base url must include a host")
 	}
 	return nil
 }

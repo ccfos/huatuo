@@ -65,8 +65,8 @@ func TestLoadFileDefaults(t *testing.T) {
 	if config.Elasticsearch.Index != "huatuo_bamai" {
 		t.Fatalf("Elasticsearch.Index = %q, want huatuo_bamai", config.Elasticsearch.Index)
 	}
-	if config.Profiling.DashboardBaseURL != "" {
-		t.Fatalf("Profiling = %+v", config.Profiling)
+	if config.Grafana.DashboardBaseURL != "" {
+		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
 }
 
@@ -100,7 +100,7 @@ HTTPPort = 29704
 [Agent.Auth]
 BearerToken = "node-override"
 
-[Profiling]
+[Grafana]
 DashboardBaseURL = "https://grafana.example/d"
 
 [[Auth.Users]]
@@ -123,8 +123,8 @@ Permissions = ["GET /v1/profiling/**"]
 	if config.Agent.HTTPPort != 29704 || config.Agent.Auth.BearerToken != "node-override" {
 		t.Fatalf("Agent = %+v", config.Agent)
 	}
-	if config.Profiling.DashboardBaseURL != "https://grafana.example/d" {
-		t.Fatalf("Profiling = %+v", config.Profiling)
+	if config.Grafana.DashboardBaseURL != "https://grafana.example/d" {
+		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
 }
 
@@ -137,7 +137,7 @@ Burst = 120
 		`TaskConfig = { JobStoreDSN = "jobs.db" }`,
 		`[Agent.StatusPolling]
 IntervalSeconds = 5`,
-		`[Profiling]
+		`[Grafana]
 AggregationIntervalSeconds = 10`,
 	}
 	for _, value := range removed {
@@ -193,9 +193,16 @@ func TestConfigValidation(t *testing.T) {
 		{
 			name: "dashboard scheme",
 			mutate: func(config *Config) {
-				config.Profiling.DashboardBaseURL = "ftp://grafana.example/d"
+				config.Grafana.DashboardBaseURL = "ftp://grafana.example/d"
 			},
-			wantErr: "must use http or https",
+			wantErr: "requires an HTTP or HTTPS host",
+		},
+		{
+			name: "dashboard credentials",
+			mutate: func(config *Config) {
+				config.Grafana.DashboardBaseURL = "https://user:secret@grafana.example/d"
+			},
+			wantErr: "must not include credentials",
 		},
 	}
 	for _, tt := range tests {

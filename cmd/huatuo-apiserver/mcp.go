@@ -26,7 +26,7 @@ func setupMCPQueries(ctx context.Context, d *Daemon) (func(context.Context) erro
 		ctx,
 		&d.opts.Config.MCP,
 		&http.Client{},
-		d.opts.Config.Profiling.DashboardBaseURL,
+		d.opts.Config.Grafana.DashboardBaseURL,
 	)
 	if err != nil {
 		return nil, err

@@ -140,7 +140,8 @@ main() {
   | select(.name == "query_metrics")
   | .outputSchema
   | (.required | sort) == ["definitions", "query_status", "series", "window"]
-    and (.properties | keys) == ["definitions", "query_status", "series", "step_seconds", "window"]
+    and (.properties | keys) == ["definitions", "metrics_view_url", "query_status", "series", "step_seconds", "window"]
+    and .properties.metrics_view_url.type == "string"
     and (.properties.definitions.items.properties | keys) == ["help", "name", "type", "unit"]
     and (.properties.series.items
       | (.required | sort) == ["id", "labels", "name"]

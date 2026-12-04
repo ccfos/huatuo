@@ -32,7 +32,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-author-${{ github.event.pull_request.user.login || github.ref }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v3
@@ -64,3 +64,19 @@ jobs:
               make vendor
               git diff --exit-code
             '
+      - name: Set up Node.js for the Grafana integration test
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run the Grafana browser integration test
+        shell: bash
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/huatuo-chromium
+        run: |
+          npx --yes playwright@1.51.1 install --with-deps --no-shell chromium
+          chromium=$(find "${PLAYWRIGHT_BROWSERS_PATH}" -type f -path '*/chrome-linux/chrome' -print -quit)
+          test -x "${chromium}"
+          sudo env "PATH=${PATH}" "HUATUO_GRAFANA_CHROMIUM=${chromium}" \
+            bash integration/run.sh test_apiserver_mcp_grafana.sh | tee "${RUNNER_TEMP}/huatuo-grafana-test.log"
+          # The integration runner also exits successfully when a case is skipped.
+          grep -F 'PASS: test_apiserver_mcp_grafana.sh (1/1)' "${RUNNER_TEMP}/huatuo-grafana-test.log" > /dev/null

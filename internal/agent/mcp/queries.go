@@ -28,25 +28,25 @@ import (
 // Queries is shared by MCP, API consumers, and in-process agents.
 // Its constructor owns the configured read backends and Close waits for calls.
 type Queries struct {
-	profileViewBaseURL string
-	config             MCPConfig
-	storage            *StorageRouter
-	esBackends         map[*mcpstorage.ElasticsearchConfig]*mcpstorage.ElasticsearchBackend
-	promBackends       map[*mcpstorage.PrometheusConfig]*mcpstorage.PrometheusBackend
-	cursors            *PageCursorCodec
-	changePolicy       metricChangePolicy
-	shutdown           context.Context
-	cancel             context.CancelFunc
-	mu                 sync.Mutex
-	isClosed           bool
-	tasks              sync.WaitGroup
+	dashboardBaseURL string
+	config           MCPConfig
+	storage          *StorageRouter
+	esBackends       map[*mcpstorage.ElasticsearchConfig]*mcpstorage.ElasticsearchBackend
+	promBackends     map[*mcpstorage.PrometheusConfig]*mcpstorage.PrometheusBackend
+	cursors          *PageCursorCodec
+	changePolicy     metricChangePolicy
+	shutdown         context.Context
+	cancel           context.CancelFunc
+	mu               sync.Mutex
+	isClosed         bool
+	tasks            sync.WaitGroup
 }
 
 func NewQueries(
 	ctx context.Context,
 	config *MCPConfig,
 	client *http.Client,
-	profileViewBaseURL string,
+	dashboardBaseURL string,
 ) (_ *Queries, returnedErr error) {
 	if config == nil {
 		return nil, invalid("MCP config is required")
@@ -68,15 +68,15 @@ func NewQueries(
 	}
 	shutdown, cancel := context.WithCancel(ctx)
 	s := &Queries{
-		profileViewBaseURL: profileViewBaseURL,
-		config:             *config,
-		changePolicy:       policy,
-		storage:            router,
-		esBackends:         make(map[*mcpstorage.ElasticsearchConfig]*mcpstorage.ElasticsearchBackend),
-		promBackends:       make(map[*mcpstorage.PrometheusConfig]*mcpstorage.PrometheusBackend),
-		cursors:            cursors,
-		shutdown:           shutdown,
-		cancel:             cancel,
+		dashboardBaseURL: dashboardBaseURL,
+		config:           *config,
+		changePolicy:     policy,
+		storage:          router,
+		esBackends:       make(map[*mcpstorage.ElasticsearchConfig]*mcpstorage.ElasticsearchBackend),
+		promBackends:     make(map[*mcpstorage.PrometheusConfig]*mcpstorage.PrometheusBackend),
+		cursors:          cursors,
+		shutdown:         shutdown,
+		cancel:           cancel,
 	}
 	defer func() {
 		if returnedErr != nil {

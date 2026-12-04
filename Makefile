@@ -196,6 +196,7 @@ compose-dev-down:
 	@docker image rm huatuo/huatuo-bamai:dev || true
 
 check: vendor $(BPF_BUILD_STAMP)
+	@bash build/docker/grafana/generate_mcp_metrics_dashboards.sh --check
 	@$(check-openapi)
 	@set -eu; $(generate-non-openapi)
 	@set -eu; $(format-sources)

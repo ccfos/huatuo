@@ -293,11 +293,11 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
 
 未启用后端时，相关接口仍注册，但无法查询原始 Profile 和火焰图数据。
 
-#### 8.2 结果链接
+#### 8.2 Grafana 面板链接
 
 ```toml
-# Profiling result-link configuration.
-[Profiling]
+# Grafana dashboard links.
+[Grafana]
     # - DashboardBaseURL
     # Optional dashboard base URL. Result URLs are omitted when empty.
     # Default: empty
@@ -307,9 +307,9 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
 
 | 字段 | 说明 |
 | --- | --- |
-| `DashboardBaseURL` | 字符串，默认空。用于任务结果链接和 MCP `flamegraph_view_url`。配置为包含主机的 HTTP/HTTPS 地址。仅配置主机时自动补 `/d`，也可指定 `/grafana/d` 等面板前缀。未配置时省略链接。 |
+| `DashboardBaseURL` | 字符串，默认空。用于任务结果链接、MCP `flamegraph_view_url` 和 `metrics_view_url`。从旧版本升级时，将该配置从 `[Profiling]` 移到 `[Grafana]`。配置为包含主机的 HTTP/HTTPS 地址。仅配置主机时自动补 `/d`，也可指定 `/grafana/d` 等面板前缀。未配置时省略链接。 |
 
-结果链接仅在任务已结束、结果为已完成或未知，且查询后端确认数据已发布时生成。Profiler 的执行和聚合参数在节点配置中维护。
+Profiling 任务结果链接仅在任务已结束、结果为已完成或未知，且查询后端确认数据已发布时生成。Profiler 的执行和聚合参数在节点配置中维护。
 
 ### 10. MCP 查询
 

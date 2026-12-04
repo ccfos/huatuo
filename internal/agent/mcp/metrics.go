@@ -84,6 +84,10 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 	if err != nil {
 		return QueryMetricsResponse{}, err
 	}
+	// Replay discovery and inherited baseline filters against the selected window.
+	replay := *input
+	replay.Regions, replay.Names = request.Regions, request.Names
+	replay.StepSeconds, replay.MaxSeries = request.StepSeconds, request.MaxSeries
 	backend := s.promBackends[route.Prometheus]
 	response := QueryMetricsResponse{
 		Window:      request.Window,
@@ -114,8 +118,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 			issues = append(issues, statuses...)
 			// Empty discovery is a completed empty read, never an unscoped selector.
 			if len(names) == 0 && request.Mode != QueryModeComparison {
-				response.QueryStatus = newQueryStatus(issues)
-				return response, s.checkOutput(ctx, response)
+				return s.finalizeMetricsResponse(ctx, &response, &replay, issues)
 			}
 		}
 		if request.Mode == QueryModeChanges {
@@ -305,11 +308,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 			issue.Name, issue.Labels = "", nil
 		}
 	}
-	response.QueryStatus = newQueryStatus(issues)
-	if err := s.checkOutput(ctx, response); err != nil {
-		return QueryMetricsResponse{}, err
-	}
-	return response, nil
+	return s.finalizeMetricsResponse(ctx, &response, &replay, issues)
 }
 
 func (s *Queries) discoverMetricNames(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest) ([]string, []QueryIssue, error) {
