@@ -31,7 +31,7 @@ func main() {
 func run(args []string) error {
 	flags := flag.NewFlagSet("sysbench", flag.ContinueOnError)
 	cpuWait := flags.Bool("cpu-wait", false, "CPU scheduler wait reference: sample or percent")
-	loadavg := flags.Bool("loadavg", false, "cgroup taskstats and task states: sample")
+	loadavg := flags.Bool("loadavg", false, "dload reference and stack conversion: sample or paths")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

@@ -15,7 +15,6 @@
 package autotracing
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -29,8 +28,10 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
 	cadvisorV1 "github.com/google/cadvisor/info/v1"
@@ -80,6 +81,12 @@ type DloadTracingData struct {
 	DLoadAvg          float64 `json:"dload_avg"`
 	KnownIssue        string  `json:"known_issue"`
 	Stack             string  `json:"stack"`
+	ProfileType       string  `json:"profile_type"`
+	ProfileStatus     string  `json:"profile_status"`
+	ProfileID         string  `json:"profile_id,omitempty"`
+	ProfileError      string  `json:"profile_error,omitempty"`
+	ProfileFromMS     int64   `json:"profile_from_ms,omitempty"`
+	ProfileToMS       int64   `json:"profile_to_ms,omitempty"`
 }
 
 const (
@@ -93,6 +100,9 @@ type dloadTracing struct {
 	containers map[string]*containerDloadInfo
 	interval   time.Duration
 	threshold  dloadThreshold
+	capture    func(taskScope, string, bool) ([]dloadTaskStack, error)
+	publish    func(context.Context, string, *types.AggregationWindow) error
+	save       func(*tracing.WriteRequest) error
 }
 
 type dloadThreshold struct {
@@ -115,6 +125,9 @@ func newDloadTracing(config *Config) (*dloadTracing, error) {
 	return &dloadTracing{
 		containers: make(map[string]*containerDloadInfo),
 		interval:   time.Duration(config.Dload.Interval) * time.Second,
+		capture:    collectDloadTaskStacks,
+		publish:    publishDloadProfile,
+		save:       tracing.Save,
 		threshold: dloadThreshold{
 			load:             config.Dload.ThresholdLoad,
 			minTraceInterval: time.Duration(config.Dload.IntervalTracing) * time.Second,
@@ -201,6 +214,7 @@ func (d *dloadTracing) selectTraceTarget(
 }
 
 func (d *dloadTracing) buildAndSave(
+	ctx context.Context,
 	container *containerDloadInfo,
 	loadStats cadvisorV1.LoadStats,
 ) error {
@@ -208,7 +222,7 @@ func (d *dloadTracing) buildAndSave(
 	cgroupPath := container.cgroupName
 	containerID := container.container.ID
 
-	cgroupStack, err := dumpUninterruptibleTaskStack(
+	cgroupTasks, err := d.capture(
 		taskScopeCgroup,
 		cgroupPath,
 		d.threshold.isDebug,
@@ -217,14 +231,20 @@ func (d *dloadTracing) buildAndSave(
 		return fmt.Errorf("capture container task stacks: %w", err)
 	}
 
-	if cgroupStack == "" && !d.threshold.isDebug {
+	if len(cgroupTasks) == 0 && !d.threshold.isDebug {
 		return nil
 	}
 
-	hostStack, err := dumpUninterruptibleTaskStack(taskScopeHost, "", d.threshold.isDebug)
+	hostTasks, err := d.capture(taskScopeHost, "", d.threshold.isDebug)
 	if err != nil {
 		return fmt.Errorf("capture host task stacks: %w", err)
 	}
+	taskID, err := randomid.New()
+	if err != nil {
+		return fmt.Errorf("allocate dload task id: %w", err)
+	}
+	cgroupStack := formatDloadTaskStacks(taskScopeCgroup, cgroupTasks)
+	hostStack := formatDloadTaskStacks(taskScopeHost, hostTasks)
 
 	data := &DloadTracingData{
 		NrSleeping:        loadStats.NrSleeping,
@@ -236,6 +256,8 @@ func (d *dloadTracing) buildAndSave(
 		DLoadAvg:          container.dLoad[0],
 		Threshold:         uint64(d.threshold.load),
 		Stack:             cgroupStack + hostStack,
+		ProfileType:       profiling.ProfileTypeDloadSample,
+		ProfileStatus:     dloadProfileEmpty,
 	}
 
 	// Check if this is caused by known issues.
@@ -243,14 +265,40 @@ func (d *dloadTracing) buildAndSave(
 	knownIssue, _ := matcher.Classify(cfg.IssuesList, cgroupStack)
 	data.KnownIssue = knownIssue
 
-	if err := tracing.Save(&tracing.WriteRequest{
+	containerName := container.container.Hostname
+	if containerName == "" {
+		containerName = container.container.Name
+	}
+	profile, profileErr := buildDloadProfile(ctx, containerID, containerName, startedTimestamp.Time, cgroupTasks, hostTasks)
+	if profileErr == nil && len(profile.Aggregated.Samples) > 0 {
+		profileErr = d.publish(ctx, taskID, profile)
+		if profileErr == nil {
+			data.ProfileStatus = dloadProfileReady
+			data.ProfileID = taskID
+			data.ProfileFromMS = startedTimestamp.Add(-time.Second).UnixMilli()
+			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
+		}
+	}
+	if profileErr != nil {
+		data.ProfileStatus = dloadProfileFailed
+		data.ProfileError = profileErr.Error()
+		entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
+		if ctx.Err() != nil && errors.Is(profileErr, context.Canceled) {
+			entry.Info("dload profile publication canceled")
+		} else {
+			entry.Warn("dload profile publication failed")
+		}
+	}
+
+	if err := d.save(&tracing.WriteRequest{
 		TracerName:       types.TracerNameDLoad,
+		TracerID:         taskID,
 		ContainerID:      containerID,
 		StartedTimestamp: startedTimestamp,
 		TracerData:       data,
 		TracerRunType:    types.TracerRunTypeAutotracing,
 	}); err != nil {
-		return fmt.Errorf("save dload trace: %w", err)
+		return fmt.Errorf("save dload trace %s: %w", taskID, err)
 	}
 	return nil
 }
@@ -335,13 +383,13 @@ func cgroupHostTasks(scope taskScope, path string) ([]int32, error) {
 	}
 }
 
-func dumpUninterruptibleTaskStack(scope taskScope, path string, all bool) (string, error) {
+func collectDloadTaskStacks(scope taskScope, path string, all bool) ([]dloadTaskStack, error) {
 	tasks, err := cgroupHostTasks(scope, path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	var stacks bytes.Buffer
+	var stacks []dloadTaskStack
 	for _, pid := range tasks {
 		proc, err := process.NewProcess(pid)
 		if err != nil {
@@ -365,18 +413,13 @@ func dumpUninterruptibleTaskStack(scope taskScope, path string, all bool) (strin
 			continue
 		}
 
-		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", comm, pid, stack)
+		stacks = append(stacks, dloadTaskStack{
+			pid:  pid,
+			comm: comm,
+			raw:  stack,
+		})
 	}
-
-	if stacks.Len() == 0 {
-		return "", nil
-	}
-
-	title := "\nstacktrace of D task in cgroup:\n"
-	if scope == taskScopeHost {
-		title = "\nstacktrace of D task in host:\n"
-	}
-	return title + stacks.String(), nil
+	return stacks, nil
 }
 
 // Start detect work, monitor the load of containers.
@@ -410,7 +453,7 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 				continue
 			}
 
-			if err := d.buildAndSave(container, loadStats); err != nil {
+			if err := d.buildAndSave(ctx, container, loadStats); err != nil {
 				return err
 			}
 			container.lastTraceAt = sampledAt

@@ -24,6 +24,8 @@ source "${ROOT_DIR}/integration/lib_storage.sh"
 source "${ROOT_DIR}/e2e/lib.sh"
 source "${ROOT_DIR}/e2e/lib_cpu_load.sh"
 source "${ROOT_DIR}/integration/lib_cpu_metrics.sh"
+source "${ROOT_DIR}/integration/lib_apiserver_query.sh"
+source "${ROOT_DIR}/e2e/lib_dload_profile.sh"
 
 readonly CURL_TIMEOUT=(--connect-timeout 2 --max-time 5)
 readonly DLOAD_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/dload"
@@ -33,6 +35,7 @@ readonly DLOAD_LABEL="app=${DLOAD_PREFIX}"
 readonly DLOAD_INDEX="huatuo_e2e_${DLOAD_PREFIX}"
 readonly DLOAD_DM="huatuo-${DLOAD_PREFIX}"
 readonly DLOAD_SECTORS=65536
+readonly API_TOKEN=e2e-dload-admin
 dload_interval=1
 dload_threshold=1
 dload_cooldown=2
@@ -45,7 +48,7 @@ dload_mapper_created=false
 dload_mounted=false
 dload_module_loaded=false
 
-require_commands kubectl jq ss timeout findmnt
+require_commands kubectl jq ss timeout findmnt python3
 require_readable "${KUBELET_CERT}" "${KUBELET_KEY}"
 [[ ${EUID} -eq 0 ]] || skip "requires root for taskstats and test block devices"
 mkdir -p "${DLOAD_DIR}"
@@ -89,6 +92,7 @@ dload_cleanup() {
 	kubectl --request-timeout=30s delete pod -n "${DLOAD_NS}" -l "${DLOAD_LABEL}" \
 		--ignore-not-found --timeout=30s || status=1
 	huatuo_bamai_stop || status=1
+	huatuo_apiserver_stop "${DLOAD_DIR}/apiserver" || status=1
 	storage_dump_logs || status=1
 	storage_stop || status=1
 	if [[ ${dload_mounted} == true ]]; then
@@ -260,6 +264,22 @@ storage_request "${DLOAD_DIR}/index-created.json" -X PUT "${STORAGE_ADDR}/${DLOA
 	--data '{"settings":{"number_of_shards":1,"number_of_replicas":0}}'
 assert_storage_index_created "${DLOAD_DIR}/index-created.json"
 
+write_config_apiserver_dload() {
+	write_config_apiserver_base
+	write_config_apiserver_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${DLOAD_INDEX}"
+}
+
+dload_start_apiserver() {
+	local HUATUO_BAMAI_TEST_TMPDIR="${DLOAD_DIR}/apiserver"
+	mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
+	integration_huatuo_apiserver_start write_config_apiserver_dload
+}
+
+APISERVER_PORT=$(allocate_available_port) || fatal "cannot allocate dload query port"
+APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
+assert_dload_dashboard_link "${DLOAD_DIR}/dashboard-link.json"
+dload_start_apiserver
+
 dload_pod_ready() {
 	kubectl --request-timeout=5s logs -n "${DLOAD_NS}" "${dload_pod}" \
 		| grep -Fxq 'ready'
@@ -350,10 +370,10 @@ dload_remote_events() {
 	if [[ ${dload_debug} == true ]]; then
 		# Other phases share the index; only this instance's local IDs belong here.
 		query=$(dload_local_events | jq '
-			{size: 1000, query: {bool: {filter: [{term: {"tracer_name.keyword": "dload"}}, {ids: {values: map(.tracer_id)}}]}}}')
+			{size: 1000, query: {bool: {filter: [{term: {"tracer_name.keyword": "dload"}}, {term: {"tracer_type.keyword": "autotracing"}}, {ids: {values: map(.tracer_id)}}]}}}')
 	else
 		query=$(jq -n --arg id "${dload_id}" \
-			'{size: 1000, query: {bool: {filter: [{term: {"tracer_name.keyword": "dload"}}, {term: {"container_id.keyword": $id}}]}}}')
+			'{size: 1000, query: {bool: {filter: [{term: {"tracer_name.keyword": "dload"}}, {term: {"tracer_type.keyword": "autotracing"}}, {term: {"container_id.keyword": $id}}]}}}')
 	fi
 	storage_request "${dload_work}/search.json" -X POST "${STORAGE_ADDR}/${DLOAD_INDEX}/_search" \
 		-H 'Content-Type: application/json' --data "${query}" \
@@ -402,6 +422,29 @@ assert_dload_storage() {
 		and (sort_by(.tracer_id) == ($remote[0] | sort_by(.tracer_id)))
 	' "${dload_work}/local.json" > /dev/null || fatal "local/ES dload event IDs or contents differ"
 	log_info "dload storage: phase=${phase} pods=$(jq -c 'map(.container_hostname) | unique' "${dload_work}/local.json") local=$(jq length "${dload_work}/local.json") ES=$(jq length "${dload_work}/remote.json")"
+	if jq -e 'length > 0' "${dload_work}/local.json" > /dev/null; then
+		assert_dload_profiles
+	fi
+}
+
+assert_dload_profiles() {
+	local query id
+	query=$(jq '{size:1000,query:{bool:{filter:[
+		{term:{"tracer_type.keyword":"profiling"}},
+		{terms:{"tracer_id.keyword":map(.tracer_id)}}]}}}' "${dload_work}/local.json")
+	storage_request "${dload_work}/profiles.json" -X POST "${STORAGE_ADDR}/${DLOAD_INDEX}/_search" \
+		-H 'Content-Type: application/json' --data "${query}"
+	query=$(jq '{size:1000,query:{ids:{values:map("profiling-publication:" + .tracer_id)}}}' "${dload_work}/local.json")
+	storage_request "${dload_work}/publications.json" -X POST "${STORAGE_ADDR}/${DLOAD_INDEX}/_search" \
+		-H 'Content-Type: application/json' --data "${query}"
+	assert_dload_profile_files "${dload_work}/local.json" "${dload_work}/profiles.json" \
+		"${dload_work}/publications.json" "${HUATUO_BAMAI_TEST_TMPDIR}" "${dload_work}/profile-checks" \
+		|| fatal "dload profile metadata, publication or raw stacks differ; inspect profile-checks"
+	id=$(jq -r '[.[] | select(.tracer_data.profile_status == "ready")][0].tracer_id' "${dload_work}/local.json")
+	assert_dload_profile_query "${dload_work}/profile-checks/${id}"
+	if [[ ${dload_work##*/} == positive ]]; then
+		assert_dload_profile_rejections "${dload_work}/profile-checks/${id}"
+	fi
 }
 
 dload_baseline_ready() {

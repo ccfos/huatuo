@@ -202,7 +202,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "C",
           "timeField": "uploaded_timestamp"
         },
@@ -697,7 +697,7 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR tracer_name:dload \nOR tracer_name:waitrate \nOR tracer_name:memory_reclaim_events \nOR (tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) \nOR tracer_name:memburst \nOR tracer_name:iotracing \nOR tracer_name:dropwatch\nOR tracer_name:tcp_retransmit \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev AND tracer_data.linkstatus:*down*) \nOR tracer_name:netdev_bonding_lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
+          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR (tracer_name:dload AND tracer_type:autotracing) \nOR tracer_name:waitrate \nOR tracer_name:memory_reclaim_events \nOR (tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) \nOR tracer_name:memburst \nOR tracer_name:iotracing \nOR tracer_name:dropwatch\nOR tracer_name:tcp_retransmit \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev AND tracer_data.linkstatus:*down*) \nOR tracer_name:netdev_bonding_lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -1257,7 +1257,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -4088,7 +4088,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -4236,7 +4236,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -4360,6 +4360,60 @@
                     "value": 203
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_id"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "targetBlank": true,
+                        "title": "View dload flame graph",
+                        "url": "/d/continuous-profiling/continuous-profiling?var-region=${__data.fields.region:percentencode}&var-hostname=${__data.fields.hostname:percentencode}&var-scope=_exists_%3Acontainer_id&var-container_id=${__data.fields.container_id:percentencode}&var-type=dload%3Atasks%3Acount%3Atasks%3Acount&var-task_id=${__value.raw:percentencode}&from=${__data.fields[\"tracer_data.profile_from_ms\"]:raw}&to=${__data.fields[\"tracer_data.profile_to_ms\"]:raw}"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "tracer_data.profile_from_ms"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "tracer_data.profile_to_ms"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
               }
             ]
           },
@@ -4406,7 +4460,7 @@
                   "type": "logs"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -4423,11 +4477,16 @@
                   "container_type": true,
                   "es_index_time": true,
                   "highlight": true,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.in_known_list": false,
-                  "uploaded_timestamp": true
+                  "uploaded_timestamp": true,
+                  "tracer_data.profile_type": true,
+                  "tracer_data.profile_error": true,
+                  "_source": false,
+                  "container_name": true,
+                  "id": true,
+                  "tracer_id": true
                 },
                 "indexByName": {
                   "_id": 2,
@@ -4459,7 +4518,9 @@
                   "tracer_name": 14,
                   "started_timestamp": 0,
                   "tracer_type": 28,
-                  "uploaded_timestamp": 1
+                  "uploaded_timestamp": 1,
+                  "tracer_data.profile_id": 30,
+                  "tracer_data.profile_status": 31
                 },
                 "renameByName": {
                   "tracer_data.dload_avg": "dload_avg",
@@ -4472,7 +4533,9 @@
                   "tracer_data.nr_stopped": "nr_stopped",
                   "tracer_data.nr_uninterruptible": "nr_uninterruptible",
                   "tracer_data.stack": "stack",
-                  "tracer_data.threshold": "threshold"
+                  "tracer_data.threshold": "threshold",
+                  "tracer_data.profile_id": "profile_id",
+                  "tracer_data.profile_status": "profile_status"
                 }
               }
             }

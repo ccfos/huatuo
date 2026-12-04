@@ -33,6 +33,7 @@ const (
 	ProfileTypeLockCountSample  = "process_lock:lock:count:lock:count"
 	ProfileTypeLockTimeSample   = "process_lock:lock:nanoseconds:lock:nanoseconds"
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
+	ProfileTypeDloadSample      = "dload:tasks:count:tasks:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
 )
 
@@ -52,6 +53,8 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
+	case ProfileTypeDloadSample:
+		names = []string{types.ProfileLabelDloadScope}
 	default:
 		return nil, fmt.Errorf("sample label definitions unavailable for profile type %q", profileTypeID)
 	}
