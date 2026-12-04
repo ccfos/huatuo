@@ -168,11 +168,21 @@ func (c *Client) receiveCommitResult() error {
 	return nil
 }
 
-// NewClient dials path, sends the handshake, and returns a ready Client.
-func NewClient(path, serviceName, toolName, version, taskID string) (*Client, error) {
-	conn, err := DialUDS(path)
+// NewClient dials path and sends the handshake within deadline.
+// The caller supplies a finite deadline; subsequent sends set their own deadlines.
+func NewClient(path, serviceName, toolName, version, taskID string, deadline time.Time) (_ *Client, returnedErr error) {
+	conn, err := DialUDS(path, deadline)
 	if err != nil {
 		return nil, err
+	}
+	defer func() {
+		if returnedErr != nil {
+			// Construction owns cleanup until the caller receives a ready client.
+			_ = conn.Close()
+		}
+	}()
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return nil, fmt.Errorf("transport: set handshake deadline: %w", err)
 	}
 
 	c := &Client{
@@ -180,9 +190,10 @@ func NewClient(path, serviceName, toolName, version, taskID string) (*Client, er
 		conn:    conn,
 	}
 	if err := c.handshake(serviceName, toolName, version, taskID); err != nil {
-		// The caller never sees the connection, so it must not leak.
-		_ = c.Close()
 		return nil, fmt.Errorf("transport: send connect: %w", err)
+	}
+	if err := conn.SetWriteDeadline(time.Time{}); err != nil {
+		return nil, fmt.Errorf("transport: clear handshake deadline: %w", err)
 	}
 
 	return c, nil
