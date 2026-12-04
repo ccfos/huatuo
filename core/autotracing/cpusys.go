@@ -33,12 +33,8 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const (
-	cpuSysTracerName = "cpusys"
-)
-
 func init() {
-	tracing.RegisterEventTracing(cpuSysTracerName, newCPUSys)
+	tracing.RegisterEventTracing(types.TracerNameCPUSys, newCPUSys)
 }
 
 func newCPUSys() (*tracing.EventTracingAttr, error) {
@@ -118,6 +114,7 @@ type cpuSysTracingData struct {
 	SystemPercentDelta          int64                  `json:"system_percent_delta"`
 	SystemPercentDeltaThreshold int64                  `json:"system_percent_delta_threshold"`
 	FlameData                   []flamegraph.FrameData `json:"flamedata"`
+	ProfileTool                 string                 `json:"profile_tool,omitempty"`
 	UserPercent                 int64                  `json:"user_percent,omitempty"`
 	UserPercentThreshold        int64                  `json:"user_percent_threshold,omitempty"`
 	UserPercentDelta            int64                  `json:"user_percent_delta,omitempty"`
@@ -289,6 +286,7 @@ func (c *cpuSysTracing) shouldTrace(state *cpuSysState, sampledAt time.Time) boo
 func (c *cpuSysTracing) saveCPUSysTrace(
 	traceTime timeutil.Timestamp,
 	state *cpuSysState,
+	tool string,
 	result profileResult,
 ) error {
 	tracerData := cpuSysTracingData{
@@ -305,10 +303,11 @@ func (c *cpuSysTracing) saveCPUSysTrace(
 		TotalPercentDelta:           state.totalPercentDelta,
 		TotalPercentDeltaThreshold:  c.totalThreshold.delta,
 		FlameData:                   result.flameData,
+		ProfileTool:                 tool,
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       cpuSysTracerName,
+		TracerName:       types.TracerNameCPUSys,
 		StartedTimestamp: traceTime,
 		TracerID:         result.taskID,
 		TracerData:       &tracerData,
@@ -364,7 +363,7 @@ func (c *cpuSysTracing) Start(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := c.saveCPUSysTrace(traceTime, &state, result); err != nil {
+			if err := c.saveCPUSysTrace(traceTime, &state, tool, result); err != nil {
 				return err
 			}
 			c.lastTraceAt = traceTime.Time

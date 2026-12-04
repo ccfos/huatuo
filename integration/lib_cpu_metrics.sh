@@ -19,42 +19,12 @@ set -euo pipefail
 cpu_metrics_query_pids=()
 
 cpu_metrics_prepare() {
-	require_commands curl jq tar sha256sum flock
-	PROM2JSON_BIN=${PROM2JSON_BIN:-${ROOT_DIR}/_output/tools/prom2json-1.5.0}
+	require_commands curl jq
+	PROM2JSON_BIN=${PROM2JSON_BIN:-${ROOT_DIR}/_output/tools/prom2json}
 	if [[ ! -x ${PROM2JSON_BIN} ]]; then
-		cpu_metrics_install_prom2json 9> "${ROOT_DIR}/_output/prom2json.lock"
+		bash "${ROOT_DIR}/build/tools-deps/install-prom2json.sh" "${PROM2JSON_BIN}"
 	fi
 }
-
-cpu_metrics_install_prom2json() (
-	flock 9
-	[[ ! -x ${PROM2JSON_BIN} ]] || return 0
-	local arch archive url checksum
-	case $(uname -m) in
-	x86_64)
-		arch=amd64
-		checksum=5935363cc8c88360e3aa275ddc5a754ad95f6bab6b6052978e686300baa5a4d6
-		;;
-	aarch64)
-		arch=arm64
-		checksum=9b60ac476ffb838e5eb80489394c0590254ff1303b9a0c83364ded2cfa5a7353
-		;;
-	*) fatal "no prom2json prebuilt binary selected for $(uname -m)" ;;
-	esac
-	directory=$(mktemp -d "${ROOT_DIR}/_output/prom2json.XXXXXX")
-	trap 'rm -rf -- "${directory}"' EXIT
-	archive="prom2json-1.5.0.linux-${arch}.tar.gz"
-	url=https://github.com/prometheus/prom2json/releases/download/v1.5.0
-	curl -fLsS --connect-timeout 10 --max-time 120 "${url}/${archive}" -o "${directory}/${archive}"
-	(
-		cd "${directory}"
-		printf '%s  %s\n' "${checksum}" "${archive}" | sha256sum -c -
-	)
-	tar --no-same-owner -xzf "${directory}/${archive}" -C "${directory}"
-	mkdir -p "$(dirname "${PROM2JSON_BIN}")"
-	install -m 755 "${directory}/prom2json-1.5.0.linux-${arch}/prom2json" "${PROM2JSON_BIN}.tmp"
-	mv "${PROM2JSON_BIN}.tmp" "${PROM2JSON_BIN}"
-)
 
 cpu_metrics_read() {
 	local file=$1 status

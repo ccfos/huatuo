@@ -30,11 +30,8 @@ import (
 const (
 	blkIOCostWaitCountName   = "delayed_io_count"
 	blkIOCostAverageWaitName = "delayed_average_wait_ms"
-	blkIOCostWaitCountHelp   = "Number of READ/WRITE I/O requests whose departure " +
-		"from the IOCOST wait queue was observed by the paired probes between " +
-		"consecutive successful blk_iocost collections."
-	blkIOCostAverageWaitHelp = "Average IOCOST wait-queue residence time in " +
-		"milliseconds for the READ/WRITE I/O requests counted by delayed_io_count."
+	blkIOCostWaitCountHelp   = "observed READ/WRITE I/O departures from the IOCOST wait queue between successful collections."
+	blkIOCostAverageWaitHelp = "average IOCOST queue wait in milliseconds for requests counted by delayed_io_count."
 )
 
 var blkIOCostWaitMetrics = ioControlWaitMetrics{

@@ -53,26 +53,14 @@ var (
 
 	// ErrUnauthorized represents an authentication error.
 	ErrUnauthorized = &APIError{
-		Code:    v1.ErrorCodeUnauthorized,
+		Code:    v1.ErrorCodeUnauthenticated,
 		Message: "unauthorized",
 	}
 
 	// ErrForbidden represents a permission denied error.
 	ErrForbidden = &APIError{
-		Code:    v1.ErrorCodeForbidden,
+		Code:    v1.ErrorCodePermissionDenied,
 		Message: "permission denied",
-	}
-
-	// ErrNotFound represents a resource not found error.
-	ErrNotFound = &APIError{
-		Code:    v1.ErrorCodeNotFound,
-		Message: "not found",
-	}
-
-	// ErrConflict represents a conflict error (e.g., resource already exists).
-	ErrConflict = &APIError{
-		Code:    v1.ErrorCodeConflict,
-		Message: "conflict",
 	}
 
 	// ErrInternal represents an internal server error.

@@ -15,19 +15,25 @@
 # limitations under the License.
 
 # Exercise the built profiler from deterministic async-profiler output across
-# the SVG, Speedscope, and Chrome Trace formatters. JVM sampling and symbolization
+# the SVG, Speedscope, Chrome Trace, and terminal flame graph formatters. JVM sampling and symbolization
 # are outside this output-contract test.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 
 readonly OUTPUT_FORMATS_TOOL_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/tools"
 readonly OUTPUT_FORMATS_CLASSES_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/classes"
 readonly OUTPUT_FORMATS_TARGET_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/target.log"
+readonly OUTPUT_FORMATS_TUI_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/profile.gob"
+readonly OUTPUT_FORMATS_TUI_REPORT_LINK="${HUATUO_BAMAI_TEST_TMPDIR}/report-link.gob"
 
-require_commands java javac jq python3 timeout
+require_commands java javac jq python3 timeout script stty mkfifo
 
 target_pid=""
+output_formats_stop_pid=""
 cleanup() {
+	profiler_pty_cleanup
+	stop_by_pid "${output_formats_stop_pid}" 2 || true
 	[[ -n ${target_pid} ]] && stop_by_pid "${target_pid}" 5 || true
 }
 trap cleanup EXIT
@@ -98,6 +104,19 @@ assert_chrometrace_output() {
 		|| fatal "unexpected Chrome Trace output: $(cat "${output}")"
 }
 
+finish_flamegraph_tui() {
+	profiler_pty_wait "$@"
+	assert_profiler_pty_restored "${profiler_pty_prefix}" \
+		|| fatal "profiler TUI did not restore the terminal: $(tail -n 30 "${profiler_pty_prefix}.raw")"
+	sed -E $'s/\033\\[[0-?]*[ -/]*[@-~]//g' "${profiler_pty_prefix}.raw" > "${profiler_pty_prefix}.log"
+	assert_log_has_no_failure "${profiler_pty_prefix}.log" "profiler TUI"
+}
+
+assert_flamegraph_tui_samples() {
+	grep -Fq 'shared' "${profiler_pty_prefix}.log" \
+		&& grep -Fq 'value: 100000000 ' "${profiler_pty_prefix}.log"
+}
+
 mkdir -p "${OUTPUT_FORMATS_TOOL_DIR}/bin" "${OUTPUT_FORMATS_TOOL_DIR}/lib" "${OUTPUT_FORMATS_CLASSES_DIR}"
 install -m 755 "${ROOT_DIR}/integration/testdata/test_profiler_pprof_asprof.sh" "${OUTPUT_FORMATS_TOOL_DIR}/bin/asprof"
 # The sampler fixture does not load an agent, but the provider requires its file.
@@ -151,6 +170,92 @@ grep -Fq -- "--output-format=chrometrace needs a time-based profile" "${rejected
 	|| fatal "unexpected memory/chrometrace rejection: $(cat "${rejected_log}")"
 [[ ! -e ${rejected_output} ]] \
 	|| fatal "rejected memory/chrometrace run created ${rejected_output}"
+
+capture_args=(
+	--type cpu --language java --pid "${target_pid}"
+	--tool-path "${OUTPUT_FORMATS_TOOL_DIR}"
+	--freq 100 --aggr-interval 1 --log-level info
+)
+: > "${OUTPUT_FORMATS_TUI_REPORT}"
+ln -s profile.gob "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
+profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 1 --output-path "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
+wait_until 10 0.1 grep -q 'HUATUO tui flamegraph' "${profiler_pty_prefix}.raw" \
+	|| fatal "profiler did not open the terminal viewer: $(cat "${profiler_pty_prefix}.raw")"
+[[ -L ${OUTPUT_FORMATS_TUI_REPORT_LINK} && -s ${OUTPUT_FORMATS_TUI_REPORT} ]] \
+	|| fatal "profiler did not preserve the report link and update its target before viewing"
+grep -Fq "Saved profiling report to ${OUTPUT_FORMATS_TUI_REPORT}" "${profiler_pty_prefix}.raw" \
+	|| fatal "profiler did not print the report path"
+printf v >&"${profiler_pty_input_fd}"
+wait_until 5 0.1 grep -q 'view: all frames' "${profiler_pty_prefix}.raw" \
+	|| fatal "profiler TUI did not expose the all-frames view"
+printf '\033' >&"${profiler_pty_input_fd}"
+finish_flamegraph_tui
+assert_flamegraph_tui_samples || fatal "profiler TUI lost fixture frames or sample weight"
+[[ -s ${OUTPUT_FORMATS_TUI_REPORT} ]] || fatal "profiler report missing after Esc"
+
+profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui-replay" "${ROOT_DIR}/_output/bin/profiler" --tui-open "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
+wait_until 10 0.1 grep -q 'HUATUO tui flamegraph' "${profiler_pty_prefix}.raw" \
+	|| fatal "profiler did not replay the saved TUI report: $(cat "${profiler_pty_prefix}.raw")"
+printf q >&"${profiler_pty_input_fd}"
+finish_flamegraph_tui
+assert_flamegraph_tui_samples || fatal "profiler TUI lost fixture frames or sample weight"
+
+# A sampling stop must preserve final samples and later permit external TUI exit.
+for exit_signal in INT TERM HUP QUIT; do
+	profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui-exit-${exit_signal}" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 60
+	wait_until 10 0.1 grep -q 'data reading loop started' "${profiler_pty_prefix}.raw" \
+		|| fatal "profiler collection did not become ready: $(cat "${profiler_pty_prefix}.raw")"
+	kill -INT "${profiler_pty_pid}"
+	wait_until 10 0.1 grep -q 'HUATUO tui flamegraph' "${profiler_pty_prefix}.raw" \
+		|| fatal "SIGINT did not publish the final TUI: $(cat "${profiler_pty_prefix}.raw")"
+	kill "-${exit_signal}" "${profiler_pty_pid}"
+	if [[ ${exit_signal} == TERM ]]; then
+		finish_flamegraph_tui
+	else
+		finish_flamegraph_tui 1
+		grep -Fq 'Error: context canceled' "${profiler_pty_prefix}.log" \
+			|| fatal "SIG${exit_signal} did not cancel the TUI: $(cat "${profiler_pty_prefix}.log")"
+	fi
+	assert_flamegraph_tui_samples || fatal "profiler TUI lost fixture frames or sample weight"
+done
+
+readonly OUTPUT_FORMATS_EXISTING_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/existing.gob"
+cp "${OUTPUT_FORMATS_TUI_REPORT}" "${OUTPUT_FORMATS_EXISTING_REPORT}"
+readonly OUTPUT_FORMATS_EMPTY_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/empty.gob"
+for empty_report in "${OUTPUT_FORMATS_EMPTY_REPORT}" "${OUTPUT_FORMATS_TUI_REPORT_LINK}"; do
+	PPROF_FIXTURE_EMPTY=1 profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui-empty-${empty_report##*/}" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 1 --output-path "${empty_report}"
+	profiler_pty_wait
+	grep -Fq 'No displayable profiling samples' "${profiler_pty_prefix}.raw" || fatal "profiler did not report empty TUI capture: $(cat "${profiler_pty_prefix}.raw")"
+	if grep -Fq 'HUATUO tui flamegraph' "${profiler_pty_prefix}.raw"; then
+		fatal "profiler opened the viewer for an empty capture"
+	fi
+	cmp -s "${profiler_pty_prefix}.before" "${profiler_pty_prefix}.after" || fatal "empty capture changed terminal settings"
+done
+[[ ! -e ${OUTPUT_FORMATS_EMPTY_REPORT} ]] || fatal "empty capture created a report"
+[[ -L ${OUTPUT_FORMATS_TUI_REPORT_LINK} ]] || fatal "empty capture replaced the report link"
+cmp -s "${OUTPUT_FORMATS_TUI_REPORT}" "${OUTPUT_FORMATS_EXISTING_REPORT}" || fatal "empty capture replaced the previous report"
+
+# A second signal must cancel the sampler's blocked finalization and release it.
+for output_format in json tui; do
+	stop_gate="${HUATUO_BAMAI_TEST_TMPDIR}/${output_format}-asprof-stop"
+	abort_output="${HUATUO_BAMAI_TEST_TMPDIR}/${output_format}-abort-output"
+	cp "${OUTPUT_FORMATS_EXISTING_REPORT}" "${abort_output}"
+	mkfifo "${stop_gate}"
+	PPROF_FIXTURE_STOP_GATE="${stop_gate}" profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/${output_format}-abort-finalization" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format "${output_format}" --duration 60 --output-path "${abort_output}"
+	wait_until 10 0.1 grep -Fq 'data reading loop started' "${profiler_pty_prefix}.raw" || fatal "profiler collection did not become ready: $(cat "${profiler_pty_prefix}.raw")"
+	kill -INT "${profiler_pty_pid}"
+	wait_until 10 0.1 test -s "${stop_gate}.ready" || fatal "profiler did not start finalization after SIGINT: $(cat "${profiler_pty_prefix}.raw")"
+	read -r output_formats_stop_pid < "${stop_gate}.ready"
+	kill -TERM "${profiler_pty_pid}"
+	profiler_pty_wait 1
+	wait_until 5 0.1 process_exited "${output_formats_stop_pid}" || fatal "profiler did not release the sampler after SIGTERM"
+	output_formats_stop_pid=""
+	grep -Fq 'profiling capture received SIGTERM' "${profiler_pty_prefix}.raw" || fatal "SIGTERM did not cancel finalization: $(cat "${profiler_pty_prefix}.raw")"
+	if grep -Fq 'HUATUO tui flamegraph' "${profiler_pty_prefix}.raw"; then
+		fatal "profiler opened the viewer after finalization was canceled"
+	fi
+	cmp -s "${OUTPUT_FORMATS_EXISTING_REPORT}" "${abort_output}" || fatal "canceled finalization replaced the previous ${output_format} report"
+done
 
 # Appendix: regression fixed by https://github.com/ccfos/huatuo/pull/1457
 # The reused sampler emits:

@@ -18,6 +18,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestSpecValidate(t *testing.T) {
@@ -32,4 +34,24 @@ func TestSpecValidate(t *testing.T) {
 			`unsupported tracing type "`+string(typ)+`"`,
 		)
 	}
+}
+
+func TestObservationDefinitions(t *testing.T) {
+	t.Parallel()
+	definitions := ObservationDefinitions()
+	require.NotEmpty(t, definitions)
+	seen := make(map[[2]string]bool, len(definitions))
+	for _, definition := range definitions {
+		require.NotEmpty(t, definition.Name)
+		require.Contains(t, []string{types.TracerRunTypeEvent, types.TracerRunTypeAutotracing}, definition.RunType)
+		key := [2]string{definition.RunType, definition.Name}
+		require.False(t, seen[key], "duplicate observation: %v", definition)
+		seen[key] = true
+	}
+	require.True(t, seen[[2]string{types.TracerRunTypeEvent, types.TracerNameLACP}])
+	require.True(t, seen[[2]string{types.TracerRunTypeEvent, types.TracerNameSchedBlameExternal}])
+	require.True(t, seen[[2]string{types.TracerRunTypeAutotracing, types.TracerNameCPUSys}])
+	original := definitions[0]
+	definitions[0].Name = "mutated"
+	require.Equal(t, original, ObservationDefinitions()[0])
 }

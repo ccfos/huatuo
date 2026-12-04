@@ -15,12 +15,14 @@
 package main
 
 import (
+	"debug/elf"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -33,6 +35,18 @@ func main() {
 	rate, err := strconv.Atoi(os.Args[1])
 	if err != nil || (rate != 0 && rate != 1) {
 		panic("memory profile rate must be 0 or 1")
+	}
+
+	if mode := os.Getenv("MEMSNAPSHOT_PIE_MAPPING"); mode != "" {
+		cleanup, err := preparePIEMapping(mode)
+		if err != nil {
+			panic(err)
+		}
+		defer func() {
+			if err := cleanup(); err != nil {
+				panic(err)
+			}
+		}()
 	}
 
 	runtime.MemProfileRate = rate
@@ -91,6 +105,101 @@ func main() {
 
 	runtime.KeepAlive(primary)
 	runtime.KeepAlive(secondary)
+}
+
+func preparePIEMapping(mode string) (func() error, error) {
+	if mode != "data" && mode != "split" {
+		return nil, fmt.Errorf("unknown PIE mapping mode %q; use data or split", mode)
+	}
+
+	executable, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return nil, fmt.Errorf("open PIE executable: %w", err)
+	}
+	defer executable.Close()
+
+	file, err := elf.NewFile(executable)
+	if err != nil {
+		return nil, fmt.Errorf("read PIE ELF metadata: %w", err)
+	}
+	defer file.Close()
+	if file.Type != elf.ET_DYN {
+		return nil, fmt.Errorf("PIE mapping mode %q requires -buildmode=pie", mode)
+	}
+
+	pageSize := uintptr(os.Getpagesize())
+	if mode == "data" {
+		// A low address hint puts this data view before the PIE image in maps.
+		// The Shell test checks the actual layout before requesting a snapshot.
+		address, _, errno := syscall.Syscall6(syscall.SYS_MMAP, 0x10000000,
+			pageSize, syscall.PROT_READ, syscall.MAP_PRIVATE, executable.Fd(), 0)
+		if errno != 0 {
+			return nil, fmt.Errorf("map PIE data page: %w", errno)
+		}
+		return func() error {
+			if _, _, errno := syscall.Syscall(syscall.SYS_MUNMAP, address, pageSize, 0); errno != 0 {
+				return fmt.Errorf("unmap PIE data page: %w", errno)
+			}
+			return nil
+		}, nil
+	}
+
+	// Only remove execute permission from a header page that contains no code.
+	text := file.Section(".text")
+	var headerProgram *elf.Prog
+	for _, program := range file.Progs {
+		if program.Type == elf.PT_LOAD && program.Off == 0 && program.Flags&elf.PF_X != 0 {
+			headerProgram = program
+			break
+		}
+	}
+	if headerProgram == nil || text == nil || text.Addr < headerProgram.Vaddr+uint64(pageSize) {
+		return nil, fmt.Errorf("PIE split mapping requires an executable header page separate from .text")
+	}
+
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(int(executable.Fd()), &stat); err != nil {
+		return nil, fmt.Errorf("stat PIE executable: %w", err)
+	}
+	path, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		return nil, fmt.Errorf("read PIE executable path: %w", err)
+	}
+	maps, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		return nil, fmt.Errorf("read PIE process maps: %w", err)
+	}
+	inode := strconv.FormatUint(stat.Ino, 10)
+	for _, line := range strings.Split(string(maps), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || fields[1] != "r-xp" || fields[4] != inode || !strings.HasSuffix(line, " "+path) {
+			continue
+		}
+		offset, err := strconv.ParseUint(fields[2], 16, 64)
+		if err != nil || offset != 0 {
+			continue
+		}
+		start, _, ok := strings.Cut(fields[0], "-")
+		if !ok {
+			continue
+		}
+		address, err := strconv.ParseUint(start, 16, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse PIE header address %q: %w", start, err)
+		}
+		if _, _, errno := syscall.Syscall(syscall.SYS_MPROTECT, uintptr(address), pageSize, syscall.PROT_READ); errno != 0 {
+			return nil, fmt.Errorf("restrict PIE header page: %w", errno)
+		}
+		return func() error {
+			if _, _, errno := syscall.Syscall(syscall.SYS_MPROTECT, uintptr(address), pageSize,
+				syscall.PROT_READ|syscall.PROT_EXEC); errno != 0 {
+				return fmt.Errorf("restore PIE header permissions: %w", errno)
+			}
+			return nil
+		}, nil
+	}
+
+	return nil, fmt.Errorf("PIE executable has no executable mapping at file offset zero")
 }
 
 func waitForCommand(expected byte) {

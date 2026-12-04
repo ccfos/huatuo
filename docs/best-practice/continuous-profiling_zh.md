@@ -162,7 +162,9 @@ curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
 #### 标签过滤
 
 目标变量栏下方的 Labels 过滤条支持按 `comm`、`pid`、`cpu` 或扩展标签精确过滤。
-`pid` 为宿主机 PID；`cpu` 仅适用于 native on-CPU 采集。
+`pid` 为宿主机 TGID；native on-CPU 的 `cpu` 表示采样 CPU，native off-CPU 的 `cpu`
+表示最初切出时的 CPU。off-CPU 还可按 `offcpu_reason` 过滤，具体语义见
+[样本标签说明](/docs/reference/profiling-api_zh.md#统一火焰图查询)。
 
 - 点击 `+` 选择标签和取值，立即刷新火焰图；多条条件按 AND 组合。
 - 点击已有条件可编辑，点击 `×` 删除。
@@ -231,7 +233,7 @@ sudo _output/bin/profiler \
   --output-path ./profiles/go-cpu/
 ```
 
-如需包含同一进程的工作线程，增加 `--thread-group`。如需限定 CPU，增加 `--cpuid 2,4-7`。原生 CPU 也支持容器和宿主机级采样：
+如需包含同一进程的工作线程，增加 `--thread-group`。如需限定 CPU，增加 `--cpu-list 2,4-7`。原生 CPU 也支持容器和宿主机级采样：
 
 原生 on-CPU 采集优先使用硬件 CPU cycle event；硬件 PMU 不可用时回退软件
 CPU clock。两种采样源下 `--freq` 均表示每秒采样次数。若软件时钟回退会掩盖
@@ -257,13 +259,13 @@ sudo _output/bin/profiler \
 sudo _output/bin/profiler \
   --type cpu --language go --pid 12345 --thread-group \
   --cpu-mode offcpu --offcpu-phase all \
-  --cpuid 2,4-7 \
+  --cpu-list 2,4-7 \
   --offcpu-min-duration-us 1000 \
   --duration 30 --aggr-interval 10 \
   --output-format flamegraph --output-path ./profiles/go-offcpu/
 ```
 
-off-CPU 是事件驱动采集，因此不使用 `--freq`。指定 `--cpuid` 时，仅记录任务从目标 CPU 切出后开始的区间；后续在其他 CPU 唤醒或切入不会改变该归属。火焰图直接以纳秒为数值，并增加 `off-CPU blocked`、`scheduling delay (preempted)`、`scheduling delay (yielded)` 等根节点。`all` 阶段同时累计阻塞与 runqueue 等待时间，但仍按这些根节点分开显示。
+off-CPU 是事件驱动采集，因此不使用 `--freq`。指定 `--cpu-list` 时，仅记录任务从目标 CPU 切出后开始的区间；后续在其他 CPU 唤醒或切入不会改变该归属。火焰图直接以纳秒为数值，并增加 `off-CPU blocked`、`scheduling delay (preempted)`、`scheduling delay (yielded)` 等根节点。`all` 阶段同时累计阻塞与 runqueue 等待时间，但仍按这些根节点分开显示。
 
 原生内存支持以下维度：
 
@@ -378,6 +380,7 @@ _output/bin/profiler \
 | `collapsed` | `perf_<Unix 时间戳>.folded`；每行是以分号分隔的调用栈及末尾计数 | 用于脚本检索、结果比较，或交给其他火焰图工具二次渲染 |
 | `flamegraph` | `flamegraph_<Unix 时间戳>.svg`；内嵌交互脚本的 SVG | 推荐用于人工分析，可在浏览器中搜索、缩放和查看栈帧数值 |
 | `svg` | 与 `flamegraph` 相同的交互式 SVG | 兼容显式要求 SVG 的调用方；当前实现与 `flamegraph` 等价 |
+| `tui` | 交互式终端火焰图，可选保存 gob 报告 | [在终端查看采样并回看已保存的报告](../reference/profiler-cli_zh.md#终端火焰图和回看) |
 | `json` | 每个采集窗口一行 JSON，流式采集可输出多行 | 保留窗口、样本标签和有符号值 |
 | `speedscope` | Speedscope 格式的 profile JSON | 在 speedscope.app 或任意 Speedscope 查看器中交互分析 |
 | `chrometrace` | Chrome tracing 格式 JSON | 导入 `chrome://tracing` 或 Perfetto 查看；时间轴由样本单位合成，不代表真实事件顺序或并发关系 |

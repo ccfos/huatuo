@@ -40,7 +40,7 @@ import (
 )
 
 func init() {
-	tracing.RegisterEventTracing("dload", newDload)
+	tracing.RegisterEventTracing(types.TracerNameDLoad, newDload)
 }
 
 func newDload() (*tracing.EventTracingAttr, error) {
@@ -244,7 +244,7 @@ func (d *dloadTracing) buildAndSave(
 	data.KnownIssue = knownIssue
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       "dload",
+		TracerName:       types.TracerNameDLoad,
 		ContainerID:      containerID,
 		StartedTimestamp: startedTimestamp,
 		TracerData:       data,

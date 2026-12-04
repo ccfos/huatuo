@@ -21,6 +21,98 @@ import (
 	"strconv"
 )
 
+type ProfileLabelKind uint8
+
+const (
+	ProfileLabelUnknown ProfileLabelKind = iota
+	ProfileLabelString
+	ProfileLabelNumber
+)
+
+type ProfileLabel struct {
+	Name        string           `json:"name"`
+	Kind        ProfileLabelKind `json:"kind"`
+	StringValue string           `json:"string_value,omitempty"`
+	NumberValue int64            `json:"number_value,omitempty"`
+	NumberUnit  string           `json:"number_unit,omitempty"`
+}
+
+const (
+	ProfileLabelPID          = "pid"
+	ProfileLabelCPU          = "cpu"
+	ProfileLabelComm         = "comm"
+	ProfileLabelOffCPUReason = "offcpu_reason"
+	ProfileLabelLockAddress  = "lock_address"
+	ProfileLabelIRQContext   = "irq_context"
+	ProfileLabelIRQType      = "irq_type"
+	ProfileLabelIRQVector    = "irq_vector"
+	ProfileLabelJavaEntry    = "java_entry"
+	ProfileLabelPythonEntry  = "python_entry"
+)
+
+// ProfileLabelDefinition describes sample data independently of query protocols.
+type ProfileLabelDefinition struct {
+	Name string
+	Kind ProfileLabelKind
+	Help string
+}
+
+// ProfileSampleLabelDefinitions returns owned descriptions of producer-defined labels.
+func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
+	return []ProfileLabelDefinition{
+		{
+			Name: ProfileLabelPID,
+			Kind: ProfileLabelString,
+			Help: "Process ID as a decimal string",
+		},
+		{
+			Name: ProfileLabelCPU,
+			Kind: ProfileLabelString,
+			Help: "Logical CPU ID as a decimal string",
+		},
+		{
+			Name: ProfileLabelComm,
+			Kind: ProfileLabelString,
+			Help: "Process or thread name",
+		},
+		{
+			Name: ProfileLabelOffCPUReason,
+			Kind: ProfileLabelString,
+			Help: "Off-CPU scheduling reason",
+		},
+		{
+			Name: ProfileLabelLockAddress,
+			Kind: ProfileLabelString,
+			Help: "Lock address as hexadecimal",
+		},
+		{
+			Name: ProfileLabelIRQContext,
+			Kind: ProfileLabelString,
+			Help: "IRQ source or victim role",
+		},
+		{
+			Name: ProfileLabelIRQType,
+			Kind: ProfileLabelString,
+			Help: "Interrupt type: softirq or hardirq",
+		},
+		{
+			Name: ProfileLabelIRQVector,
+			Kind: ProfileLabelString,
+			Help: "IRQ vector as a decimal string",
+		},
+		{
+			Name: ProfileLabelJavaEntry,
+			Kind: ProfileLabelString,
+			Help: "Java entry point",
+		},
+		{
+			Name: ProfileLabelPythonEntry,
+			Kind: ProfileLabelString,
+			Help: "Python entry point",
+		},
+	}
+}
+
 func ProfileStringLabel(name, value string) ProfileLabel {
 	return ProfileLabel{
 		Name:        name,
@@ -30,15 +122,15 @@ func ProfileStringLabel(name, value string) ProfileLabel {
 }
 
 func ProfilePIDLabel(pid uint32) ProfileLabel {
-	return ProfileStringLabel("pid", strconv.FormatUint(uint64(pid), 10))
+	return ProfileStringLabel(ProfileLabelPID, strconv.FormatUint(uint64(pid), 10))
 }
 
 func ProfileCPULabel(cpu uint32) ProfileLabel {
-	return ProfileStringLabel("cpu", strconv.FormatUint(uint64(cpu), 10))
+	return ProfileStringLabel(ProfileLabelCPU, strconv.FormatUint(uint64(cpu), 10))
 }
 
 func ProfileLockAddressLabel(address uint64) ProfileLabel {
-	return ProfileStringLabel("lock_address", "0x"+strconv.FormatUint(address, 16))
+	return ProfileStringLabel(ProfileLabelLockAddress, "0x"+strconv.FormatUint(address, 16))
 }
 
 func compareProfileLabels(a, b ProfileLabel) int {
@@ -100,7 +192,7 @@ func ValidateLabels(labels []ProfileLabel) error {
 
 func singleProfileLabel(name string) bool {
 	switch name {
-	case "pid", "cpu", "comm", "lock_address", "irq", "softirq_vector", "offcpu_reason":
+	case ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelLockAddress, ProfileLabelIRQContext, ProfileLabelIRQType, ProfileLabelIRQVector, ProfileLabelOffCPUReason:
 		return true
 	default:
 		return false
@@ -136,12 +228,12 @@ func validateProfileLabel(label *ProfileLabel) error {
 	value := label.StringValue
 	var digits [20]byte // Enough for a uint64 in decimal or hexadecimal without heap allocation.
 	switch label.Name {
-	case "pid", "cpu", "softirq_vector":
+	case ProfileLabelPID, ProfileLabelCPU, ProfileLabelIRQVector:
 		n, err := strconv.ParseUint(value, 10, 32)
 		if err != nil || string(strconv.AppendUint(digits[:0], n, 10)) != value {
 			return fmt.Errorf("label %q requires a canonical unsigned decimal: %q", label.Name, value)
 		}
-	case "lock_address":
+	case ProfileLabelLockAddress:
 		if len(value) < 3 || value[:2] != "0x" {
 			return fmt.Errorf("lock_address requires canonical 0x-prefixed hexadecimal: %q", value)
 		}
@@ -150,11 +242,15 @@ func validateProfileLabel(label *ProfileLabel) error {
 		if err != nil || string(strconv.AppendUint(digits[:0], n, 16)) != value[2:] {
 			return fmt.Errorf("lock_address requires canonical hexadecimal: %q", value)
 		}
-	case "irq":
+	case ProfileLabelIRQContext:
 		if value != "source" && value != "victim" {
-			return fmt.Errorf("irq requires source or victim: %q", value)
+			return fmt.Errorf("irq_context requires source or victim: %q", value)
 		}
-	case "offcpu_reason":
+	case ProfileLabelIRQType:
+		if value != "softirq" && value != "hardirq" {
+			return fmt.Errorf("irq_type requires softirq or hardirq: %q", value)
+		}
+	case ProfileLabelOffCPUReason:
 		if value == "" {
 			return fmt.Errorf("offcpu_reason must not be empty")
 		}

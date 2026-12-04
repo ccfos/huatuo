@@ -25,35 +25,38 @@ import (
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
-type profileSelector struct {
-	documentFilter profilingstore.Filter
-	sampleMatchers []*labels.Matcher
+type Selector struct {
+	DocumentFilter profilingstore.Filter
+	SampleMatchers []*labels.Matcher
 }
 
-func isDocumentLabel(name string) bool {
-	if observation.IsMetadataField(name) {
-		return true
-	}
-
-	switch name {
-	case "id", "scope", "__profile_type__", "profile_type", "tracer_name", "tracer_id", "tracer_type":
-		return true
-	default:
-		return false
-	}
-}
-
-func parseProfileSelector(expression, profileType string) (*profileSelector, error) {
+func ParseSelector(expression, profileType string) (*Selector, error) {
 	matchers, err := parser.ParseMetricSelector(expression)
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse selector: %w", ErrInvalidQuery, err)
 	}
 
-	selector := &profileSelector{}
+	selector := &Selector{}
+	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
+	if err != nil {
+		return nil, err
+	}
+	documentNames := make(map[string]bool, len(definitions))
+	for i := range definitions {
+		documentNames[definitions[i].Name] = definitions[i].Level == LabelQueryLevelDocument
+	}
 	var documentMatchers []*labels.Matcher
 	for _, matcher := range matchers {
-		if isDocumentLabel(matcher.Name) {
-			if matcher.Name == "__profile_type__" && profileType == "" {
+		switch matcher.Name {
+		case "id":
+			matcher.Name = "tracer_id"
+		case "__profile_type__":
+			matcher.Name = "profile_type"
+		case "tracer_name", "tracer_type":
+			return nil, fmt.Errorf("%w: unsupported document label %q", ErrInvalidQuery, matcher.Name)
+		}
+		if documentNames[matcher.Name] {
+			if matcher.Name == "profile_type" && profileType == "" {
 				profileType = matcher.Value
 			}
 			documentMatchers = append(documentMatchers, matcher)
@@ -68,11 +71,11 @@ func parseProfileSelector(expression, profileType string) (*profileSelector, err
 			return nil, fmt.Errorf("%w: sample label %q only supports = and =~", ErrInvalidQuery, matcher.Name)
 		}
 
-		selector.sampleMatchers = append(selector.sampleMatchers, matcher)
+		selector.SampleMatchers = append(selector.SampleMatchers, matcher)
 	}
 
-	selector.documentFilter.ProfileType = profileType
-	if err := resolveProfileMatchers(&selector.documentFilter, documentMatchers, profileType); err != nil {
+	selector.DocumentFilter.ProfileType = profileType
+	if err := resolveProfileMatchers(&selector.DocumentFilter, documentMatchers, profileType); err != nil {
 		return nil, err
 	}
 

@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/pod"
 	testutils "github.com/ccfos/huatuo/internal/testing"
 )
 
@@ -68,6 +69,11 @@ MaxConcurrent = 7
 [Profiling]
 ToolDir = "/opt/huatuo/tools"
 
+[Pod.KubeletSync]
+Mode = "ServiceAccount"
+KubeletAddress = "node:10250"
+CredentialFile = "/etc/kubernetes/kubelet-ca.pem"
+
 [Storage.LocalFile]
 Path = "records"
 RotationSizeMiB = 64
@@ -90,6 +96,9 @@ Filter = "dst port 443"
 EnableTLP = true
 EnableDropwatch = true
 MaxEventsPerSecond = 42
+
+[AutoTracing.MemoryBurst]
+DumpProcessMaxNum = 3
 
 [AutoTracing.MemoryThresholdSnapshot]
 ThresholdPercent = 85
@@ -135,12 +144,19 @@ ExcludedOnContainer = "writeback"
 	if Get().Operations.MaxConcurrent != 7 {
 		t.Errorf("Operations.MaxConcurrent = %d, want 7", Get().Operations.MaxConcurrent)
 	}
+	if got := Get().Pod.KubeletSync; got.Mode != pod.KubeletSyncServiceAccount || got.KubeletAddress != "node:10250" || got.CredentialFile != "/etc/kubernetes/kubelet-ca.pem" {
+		t.Fatalf("kubelet sync settings = %+v", got)
+	}
+
 	if Get().Storage.LocalFile != (LocalFileConfig{
 		Path:            "records",
 		RotationSizeMiB: 64,
 		MaxRotatedFiles: 4,
 	}) {
 		t.Errorf("Storage.LocalFile = %+v, want overrides", Get().Storage.LocalFile)
+	}
+	if got := Get().AutoTracing.MemoryBurst.SlidingWindowLength; got != 60 {
+		t.Errorf("omitted SlidingWindowLength = %d, want 60", got)
 	}
 	if len(Get().AutoTracing.IssuesList) != 1 {
 		t.Errorf("unexpected AutoTracing.IssuesList length: %d", len(Get().AutoTracing.IssuesList))
@@ -452,11 +468,18 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "local file rotation size",
 		},
 		{
+			name: "invalid kubelet address",
+			mutate: func(cfg *Config) {
+				cfg.Pod.KubeletSync.KubeletAddress = "https://10.0.0.1:10250"
+			},
+			wantErr: "invalid KubeletAddress",
+		},
+		{
 			name: "invalid kubelet port",
 			mutate: func(cfg *Config) {
-				cfg.Pod.KubeletReadOnlyPort = 65536
+				cfg.Pod.KubeletSync.KubeletAddress = "node:65536"
 			},
-			wantErr: "kubelet read-only port",
+			wantErr: "invalid KubeletAddress port",
 		},
 		{
 			name: "invalid autotracing issue expression",

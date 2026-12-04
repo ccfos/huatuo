@@ -14,12 +14,15 @@
 
 package types
 
+// TracerNameIOTracing identifies stored iotracing observations.
+const TracerNameIOTracing = "iotracing"
+
 // IOTracingFailureReader marks a capture stopped by a fatal perf reader error.
 // Observations collected before the error remain in the snapshot.
 const IOTracingFailureReader = "reader_error"
 
 // IOTracingSnapshot is the wire schema produced by one iotracing run and
-// sent to huatuo-bamai over toolstream. The trigger reason snapshot is
+// sent to huatuo-bamai over toolstream. The condition snapshot is
 // attached by the daemon after receipt and is not part of this payload.
 type IOTracingSnapshot struct {
 	FailureReason string               `json:"failure_reason,omitempty"`
@@ -73,4 +76,34 @@ type FileIOStats struct {
 	D2CUs        uint64 `json:"d2c_us"`
 	MaxQ2CUs     uint64 `json:"max_q2c_us"`
 	MaxD2CUs     uint64 `json:"max_d2c_us"`
+}
+
+// IOPayload is the persisted IO observation, including its condition snapshot.
+type IOPayload struct {
+	Condition     *IOConditionSnapshot `json:"reason_snapshot"`
+	FailureReason string               `json:"failure_reason,omitempty"`
+	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
+	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+}
+
+// IODiskStatus contains the disk counters retained with an IO observation.
+type IODiskStatus struct {
+	ReadBPS    uint64 `json:"read_bps"`
+	ReadIOPS   uint64 `json:"read_iops"`
+	ReadAwait  uint64 `json:"read_await"`
+	WriteBPS   uint64 `json:"write_bps"`
+	WriteIOPS  uint64 `json:"write_iops"`
+	WriteAwait uint64 `json:"write_await"`
+	IOUtil     uint64 `json:"io_util"`
+	QueueSize  uint64 `json:"queue_size"`
+}
+
+// IOConditionSnapshot records the disk condition and metrics that led to IO tracing.
+type IOConditionSnapshot struct {
+	Type        string       `json:"type"`
+	Device      string       `json:"device"`
+	MajorNumber uint32       `json:"major_num"`
+	MinorNumber uint32       `json:"minor_num"`
+	IOStatus    IODiskStatus `json:"iostatus"`
+	Summary     string       `json:"summary"`
 }

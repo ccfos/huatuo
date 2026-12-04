@@ -25,10 +25,11 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func init() {
-	tracing.RegisterEventTracing("memburst", newMemBurst)
+	tracing.RegisterEventTracing(types.TracerNameMemBurst, newMemBurst)
 }
 
 func newMemBurst() (*tracing.EventTracingAttr, error) {

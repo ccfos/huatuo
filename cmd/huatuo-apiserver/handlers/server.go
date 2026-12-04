@@ -17,12 +17,16 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
 	"github.com/ccfos/huatuo/internal/httpserver"
-	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
@@ -34,6 +38,8 @@ import (
 
 // ServerOptions groups the dependencies required to start the API server.
 type ServerOptions struct {
+	Queries             *mcp.Queries
+	QueryTimeout        time.Duration
 	Addr                string
 	PromReg             *prometheus.Registry
 	JobManager          *job.Manager
@@ -43,7 +49,7 @@ type ServerOptions struct {
 	AuthUsers           []httpserver.UserConfig
 	EnablePProf         bool
 	VersionInfo         *version.Info
-	RateLimit           *httpserver.RateLimitConfig
+	RequestRateLimit    *httpserver.RequestRateLimitConfig
 }
 
 // Start starts the API service with generated business routes.
@@ -80,20 +86,22 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 		return nil, err
 	}
 
+	writeTimeout := time.Duration(math.MaxInt64)
+	if opts.QueryTimeout <= time.Duration(math.MaxInt64)-5*time.Second {
+		writeTimeout = max(60*time.Second, opts.QueryTimeout+5*time.Second)
+	}
 	httpServer := httpserver.NewServer(&httpserver.Config{
-		EnablePProf: opts.EnablePProf,
-		RateLimit:   opts.RateLimit,
-		AuthUsers:   opts.AuthUsers,
-		PublicPaths: []string{"/openapi.json", "/readyz"},
+		EnablePProf:      opts.EnablePProf,
+		WriteTimeout:     writeTimeout,
+		RequestRateLimit: opts.RequestRateLimit,
+		AuthUsers:        opts.AuthUsers,
+		PublicPaths:      []string{"/openapi.json", "/readyz"},
 		AdminPaths: []string{
 			"/v1/profiling/flamegraph/**",
 		},
-		PromReg:     opts.PromReg,
-		VersionInfo: opts.VersionInfo,
-		ErrorStatusMapper: response.ChainHTTPStatusMappers(
-			serverapi.HTTPStatusForErrorCode,
-			response.LegacyHTTPStatusForErrorCode,
-		),
+		PromReg:           opts.PromReg,
+		VersionInfo:       opts.VersionInfo,
+		ErrorStatusMapper: serverapi.HTTPStatusForErrorCode,
 	})
 
 	errorHandlers := httpServer.StrictErrorHandlers()
@@ -115,8 +123,23 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 		return nil, fmt.Errorf("register Server API handlers: %w", err)
 	}
 
+	if opts.Queries != nil {
+		registerMCPHandler(httpServer, mcp.NewHandler(opts.Queries))
+	}
+
 	if err := httpServer.Start(opts.Addr); err != nil {
 		return nil, err
 	}
 	return httpServer, nil
+}
+
+func registerMCPHandler(server *httpserver.Server, handler http.Handler) {
+	server.MustRegisterRoutes("", []httpserver.Route{{
+		Method: httpserver.MethodAny,
+		Path:   "/v1/mcp",
+		Handler: func(ctx *httpserver.Context) error {
+			handler.ServeHTTP(ctx.Writer(), ctx.Request())
+			return nil
+		},
+	}})
 }

@@ -73,10 +73,12 @@ Common environment variables:
 | `KUBELET_CERT`, `KUBELET_KEY` | Client certificate and private key paths for the local kubelet |
 | `PROFILER_TOOL_DIR` | Java/Python collection tool directory; default `_output/tools` |
 | `APISERVER_TEST_NODE` | Local Kubernetes node name for the apiserver matrix |
-| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images |
+| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images. C/C++ uses the same pinned GCC image digest as CI by default. |
 | `TEST_IO_DISK` | Dedicated scratch disk for IO tests; contents may be overwritten |
 
 Pass overrides with `sudo env NAME=value ...` so sudo environment filtering does not discard them.
+
+On a Kubernetes test node, run `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` to verify ServiceAccount sync. The test requires a kubeconfig that can create Pods and RBAC resources, local kubelet Webhook authentication and authorization, a verifiable kubelet serving certificate, and `busybox:1.36.1` in the local CRI image store. It uses the cluster CA from kubeconfig by default. Set `HUATUO_KUBELET_SYNC_TEST_CA` to use a different CA file.
 
 ## Results and Logs
 
@@ -177,7 +179,7 @@ sudo bash integration/run.sh test_profiler_java_memory_usage_alloc.sh
 sudo bash integration/run.sh test_profiler_python_cpu_multi_pid.sh
 ```
 
-Java/Python cases need the corresponding collection tools in `PROFILER_TOOL_DIR`. Container, thread-group, and CPU-specific tests are `test_profiler_native_cpu_container.sh`, `test_profiler_native_cpu_thread_group.sh`, and `test_profiler_native_cpu_cpuid.sh`.
+Java/Python cases need the corresponding collection tools in `PROFILER_TOOL_DIR`. Container, thread-group, and CPU-specific tests are `test_profiler_native_cpu_container.sh`, `test_profiler_native_cpu_thread_group.sh`, and `test_profiler_native_cpu_list.sh`.
 
 ### Storage and Resource Limits
 

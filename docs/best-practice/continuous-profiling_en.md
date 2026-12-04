@@ -162,7 +162,9 @@ Steps:
 #### Label filters
 
 The Labels bar below the target variables filters `comm`, `pid`, `cpu`, or extension labels by exact
-value. `pid` is the host PID; `cpu` is available only for native on-CPU profiling.
+value. `pid` is the host TGID. Native on-CPU `cpu` identifies the sampling CPU;
+native off-CPU `cpu` identifies the original switch-out CPU. Off-CPU also supports
+filtering by `offcpu_reason`; see the [sample label reference](/docs/reference/profiling-api_en.md#unified-flame-graph-queries).
 
 - Click `+` and select a label and value to refresh the flame graph. Conditions use AND.
 - Click an existing condition to edit it or its `×` to remove it.
@@ -235,7 +237,7 @@ sudo _output/bin/profiler \
   --output-path ./profiles/go-cpu/
 ```
 
-Add `--thread-group` to include worker threads in the same process, or `--cpuid 2,4-7` to restrict CPUs. Native CPU collection also supports container and host scopes:
+Add `--thread-group` to include worker threads in the same process, or `--cpu-list 2,4-7` to restrict CPUs. Native CPU collection also supports container and host scopes:
 
 Native on-CPU collection prefers hardware CPU cycle events and falls back to software CPU clock when the hardware PMU is unavailable. `--freq` means samples per second with either source. Use `--require-hardware-pmu` if software-clock fallback would hide CPU time spent with IRQs disabled.
 
@@ -259,13 +261,13 @@ Use off-CPU mode to attribute time away from the CPU to the call path that cause
 sudo _output/bin/profiler \
   --type cpu --language go --pid 12345 --thread-group \
   --cpu-mode offcpu --offcpu-phase all \
-  --cpuid 2,4-7 \
+  --cpu-list 2,4-7 \
   --offcpu-min-duration-us 1000 \
   --duration 30 --aggr-interval 10 \
   --output-format flamegraph --output-path ./profiles/go-offcpu/
 ```
 
-Off-CPU collection is event-driven and does not use `--freq`. With `--cpuid`, only intervals starting with a switch-out on a target CPU are recorded; later wakeups or switch-ins on other CPUs do not change attribution. Flame graphs use nanosecond values directly and add roots such as `off-CPU blocked`, `scheduling delay (preempted)`, and `scheduling delay (yielded)`. Phase `all` accumulates both blocked and runqueue time while displaying them under separate roots.
+Off-CPU collection is event-driven and does not use `--freq`. With `--cpu-list`, only intervals starting with a switch-out on a target CPU are recorded; later wakeups or switch-ins on other CPUs do not change attribution. Flame graphs use nanosecond values directly and add roots such as `off-CPU blocked`, `scheduling delay (preempted)`, and `scheduling delay (yielded)`. Phase `all` accumulates both blocked and runqueue time while displaying them under separate roots.
 
 Native memory collection supports:
 
@@ -378,6 +380,7 @@ A run with no samples may produce no display file; an existing file alone does n
 | `collapsed` | `perf_<Unix timestamp>.folded`; semicolon-separated frames followed by a numeric value | Scripted searches, comparisons, or rendering with other flame graph tools |
 | `flamegraph` | `flamegraph_<Unix timestamp>.svg`; SVG with interactive scripts | Recommended for visual analysis; search, zoom, and inspect frame values in a browser |
 | `svg` | Same interactive SVG as `flamegraph` | For callers explicitly requesting SVG; currently equivalent to `flamegraph` |
+| `tui` | Interactive terminal flame graph with an optional gob report | [Inspect profiles in a terminal and replay saved reports](../reference/profiler-cli_en.md#terminal-flame-graph-and-replay) |
 | `json` | One JSON line per collection window; streaming collection may emit multiple lines | Preserve windows, sample labels, and signed values |
 | `speedscope` | Speedscope profile JSON | Inspect the profile interactively at speedscope.app or in any Speedscope viewer |
 | `chrometrace` | Chrome tracing JSON | Load the collection into `chrome://tracing` or Perfetto; the timeline is synthesised from the sample unit, so it does not preserve the real event order or concurrency |

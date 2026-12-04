@@ -28,8 +28,9 @@ import (
 
 // Store fans tracing events out to configured persistence backends and watchers.
 type Store struct {
-	backends []*storage.Store[*Document]
-	hub      *watch.Hub[*Document]
+	backends   []*storage.Store[*Document]
+	queryStore *storage.Store[*Document]
+	hub        *watch.Hub[*Document]
 }
 
 // Config contains optional persistence backend settings.
@@ -82,6 +83,7 @@ func NewFromConfig(
 	}
 
 	backends := make([]*storage.Store[*Document], 0, 2)
+	var queryStore *storage.Store[*Document]
 	defer func() {
 		if returnedErr != nil {
 			returnedErr = errors.Join(returnedErr, closeBackends(context.Background(), backends))
@@ -101,6 +103,7 @@ func NewFromConfig(
 			return nil, fmt.Errorf("new tracing document store (elasticsearch): %w", err)
 		}
 		backends = append(backends, backend)
+		queryStore = backend
 	}
 
 	if config.LocalFile != nil {
@@ -118,8 +121,9 @@ func NewFromConfig(
 	}
 
 	return &Store{
-		backends: backends,
-		hub:      watch.NewHub[*Document](),
+		backends:   backends,
+		queryStore: queryStore,
+		hub:        watch.NewHub[*Document](),
 	}, nil
 }
 

@@ -17,6 +17,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,6 +106,11 @@ func TestBuildProfileAggregationQueryPreservesTargetMatchers(t *testing.T) {
 	})
 	want := []driver.Filter{
 		{
+			Field: types.DocumentFieldTracerType + ".keyword",
+			Op:    driver.OpEq,
+			Value: types.TracerRunTypeProfiling,
+		},
+		{
 			Field: observation.FieldRegion + ".keyword",
 			Op:    driver.OpEq,
 			Value: "cn-beijing",
@@ -154,6 +160,11 @@ func TestBuildProfileAggregationQueryPreservesTargetMatchers(t *testing.T) {
 func TestBuildProfileAggregationQueryAddsTracerIDOnce(t *testing.T) {
 	query := buildAggregationQuery(&Filter{TracerID: "task-20260722-8f6a"})
 	want := []driver.Filter{
+		{
+			Field: types.DocumentFieldTracerType + ".keyword",
+			Op:    driver.OpEq,
+			Value: types.TracerRunTypeProfiling,
+		},
 		{
 			Field: types.DocumentFieldTracerID + ".keyword",
 			Op:    driver.OpEq,
@@ -263,6 +274,11 @@ func TestBuildAggregationQueryTimestampFormat(t *testing.T) {
 	start := time.Date(2026, 9, 17, 8, 0, 0, 123000000, time.FixedZone("local", 8*60*60))
 	query := buildAggregationQuery(&Filter{StartTime: start, EndTime: start.Add(time.Second)})
 	want := []driver.Filter{
+		{
+			Field: types.DocumentFieldTracerType + ".keyword",
+			Op:    driver.OpEq,
+			Value: types.TracerRunTypeProfiling,
+		},
 		{Field: types.DocumentFieldUploadedTimestamp, Op: driver.OpGte, Value: "2026-09-17T00:00:00.123000000Z"},
 		{Field: types.DocumentFieldUploadedTimestamp, Op: driver.OpLte, Value: "2026-09-17T00:00:01.123000000Z"},
 	}
@@ -274,6 +290,11 @@ func TestBuildAggregationQueryTimestampFormat(t *testing.T) {
 func TestBuildProfileHostQueryUsesMissingContainer(t *testing.T) {
 	query := buildAggregationQuery(&Filter{Scope: observation.ScopeTypeHost, Hostname: "host-a"})
 	want := []driver.Filter{
+		{
+			Field: types.DocumentFieldTracerType + ".keyword",
+			Op:    driver.OpEq,
+			Value: types.TracerRunTypeProfiling,
+		},
 		{Field: observation.FieldHostname + ".keyword", Op: driver.OpEq, Value: "host-a"},
 		{Field: observation.FieldContainerID, Op: driver.OpNotExists},
 	}
@@ -328,6 +349,11 @@ func TestBuildProfileScopeAndNodeFilters(t *testing.T) {
 				Scope:    tc.scope,
 			})
 			want := []driver.Filter{
+				{
+					Field: types.DocumentFieldTracerType + ".keyword",
+					Op:    driver.OpEq,
+					Value: types.TracerRunTypeProfiling,
+				},
 				{Field: observation.FieldRegion + ".keyword", Op: driver.OpEq, Value: "example"},
 				{Field: observation.FieldHostname + ".keyword", Op: driver.OpEq, Value: "node-1"},
 			}
@@ -459,6 +485,65 @@ func TestMapperOmitsMissingContainerMetadata(t *testing.T) {
 				if fieldPresent != jsonPresent {
 					t.Fatalf("metadata %s presence: mapper=%t JSON=%t", key, fieldPresent, jsonPresent)
 				}
+			}
+		})
+	}
+}
+
+func TestProfileObservationWindow(t *testing.T) {
+	start := time.Unix(100, 0).UTC()
+	filter := &Filter{
+		Window: &observation.TimeRange{
+			Start: start,
+			End:   start.Add(time.Second),
+		},
+		Limit: 1,
+	}
+	if err := validateObservationWindow(filter); err != nil {
+		t.Fatal(err)
+	}
+	query := buildSearchQuery(filter)
+	if query.Sorts[0].Field != types.DocumentFieldStartedTimestamp {
+		t.Fatalf("sort=%v", query.Sorts)
+	}
+	for _, want := range []driver.Filter{
+		{
+			Field: types.DocumentFieldStartedTimestamp,
+			Op:    driver.OpGte,
+			Value: timeutil.FormatUTC(start),
+		},
+		{
+			Field: types.DocumentFieldStartedTimestamp,
+			Op:    driver.OpLt,
+			Value: timeutil.FormatUTC(start.Add(time.Second)),
+		},
+	} {
+		found := false
+		for _, got := range query.Filters {
+			if reflect.DeepEqual(got, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing observation predicate %+v: %v", want, query.Filters)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Filter)
+	}{
+		{"legacy start", func(f *Filter) { f.StartTime = start }},
+		{"legacy end", func(f *Filter) { f.EndTime = start }},
+		{"empty start", func(f *Filter) { f.Window.Start = time.Time{} }},
+		{"equal endpoints", func(f *Filter) { f.Window.End = f.Window.Start }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			window := *filter.Window
+			candidate := *filter
+			candidate.Window = &window
+			tc.mutate(&candidate)
+			if err := validateObservationWindow(&candidate); !errors.Is(err, driver.ErrInvalidQuery) {
+				t.Fatalf("invalid window error=%v", err)
 			}
 		})
 	}

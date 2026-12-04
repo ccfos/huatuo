@@ -170,7 +170,7 @@ type xidKey struct {
 var mthreadsXidCounter int64
 
 func init() {
-	tracing.RegisterEventTracing("mthreads_xid", newMthreadsXid)
+	tracing.RegisterEventTracing(types.TracerNameMthreadsXID, newMthreadsXid)
 	log.Debugf("mthreads_xid: registered event tracer")
 }
 
@@ -203,7 +203,7 @@ func (c *mthreadsXidCollector) Update() ([]*metric.Data, error) {
 	currentValue := float64(atomic.LoadInt64(&mthreadsXidCounter))
 	// Create new metric data instances to avoid race conditions with concurrent scrapes
 	newData := []*metric.Data{
-		metric.NewCounterData("total", currentValue, "mthreads_xid counter", nil),
+		metric.NewCounterData("total", currentValue, "cumulative Mthreads GPU XID fault events whose save operation succeeded in this process.", nil),
 	}
 	return newData, nil
 }
@@ -372,7 +372,7 @@ func (c *mthreadsXidCollector) parseEvent(msg []byte, registeredAt time.Time, mi
 	scopeStr := scopeString(scope)
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:        "mthreads_xid",
+		TracerName:        types.TracerNameMthreadsXID,
 		ObservedTimestamp: timeutil.Now(),
 		TracerData: &MthreadsXidTracingData{
 			UUID:       formatUUID(uuid),

@@ -408,7 +408,7 @@ func (b *actionBatch) saveSnapshot(candidate *memcgCandidate, process selectedPr
 	log.WithField("pid", process.instance.TGID).
 		Debug("memory threshold snapshot save started")
 	err := b.ops.save(&tracing.WriteRequest{
-		TracerName:        memoryThresholdSnapshotTracer,
+		TracerName:        types.TracerNameMemoryThresholdSnapshot,
 		ContainerID:       observation.Container.Key.ID,
 		TracerRunType:     types.TracerRunTypeAutotracing,
 		StartedTimestamp:  timeutil.Timestamp{Time: started.UTC()},

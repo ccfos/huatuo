@@ -73,10 +73,12 @@ E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑�
 | `KUBELET_CERT`、`KUBELET_KEY` | 本机 kubelet 的客户端证书和私钥路径 |
 | `PROFILER_TOOL_DIR` | Java/Python 采集工具目录，默认 `_output/tools` |
 | `APISERVER_TEST_NODE` | apiserver 矩阵测试使用的本机 Kubernetes 节点名 |
-| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像 |
+| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像。C/C++ 默认使用与 CI 相同的固定 GCC 镜像摘要。 |
 | `TEST_IO_DISK` | IO 专用测试盘，内容可被覆盖 |
 
 通过 `sudo env NAME=value ...` 传入需要覆盖的环境变量，避免被 sudo 的环境过滤规则丢弃。
+
+在 Kubernetes 测试节点上，用 `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` 验证 ServiceAccount 同步。用例需要能创建 Pod 和 RBAC 的 kubeconfig、启用 Webhook 认证和授权的本机 kubelet、可校验的 kubelet 服务端证书，以及已导入 CRI 的 `busybox:1.36.1` 镜像。默认使用 kubeconfig 中的集群 CA，可通过 `HUATUO_KUBELET_SYNC_TEST_CA` 指定其他 CA 文件。
 
 ## 结果与日志
 
@@ -177,7 +179,7 @@ sudo bash integration/run.sh test_profiler_java_memory_usage_alloc.sh
 sudo bash integration/run.sh test_profiler_python_cpu_multi_pid.sh
 ```
 
-Java/Python 用例需在 `PROFILER_TOOL_DIR` 中准备对应采集工具。容器、线程组和指定 CPU 的测试分别为 `test_profiler_native_cpu_container.sh`、`test_profiler_native_cpu_thread_group.sh`、`test_profiler_native_cpu_cpuid.sh`。
+Java/Python 用例需在 `PROFILER_TOOL_DIR` 中准备对应采集工具。容器、线程组和指定 CPU 的测试分别为 `test_profiler_native_cpu_container.sh`、`test_profiler_native_cpu_thread_group.sh`、`test_profiler_native_cpu_list.sh`。
 
 ### 存储与资源限额
 

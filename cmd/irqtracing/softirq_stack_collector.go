@@ -18,7 +18,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -37,7 +39,7 @@ const (
 // The CLI validates collection settings before constructing a collector.
 type collector struct {
 	bpfPath                  string
-	cpuId                    int32
+	cpuID                    int32
 	maxEventsPerSecondPerCPU uint64
 	bpfObj                   bpf.BPF
 }
@@ -53,16 +55,46 @@ func newIRQProfiler(c *collector) *profile.ProfilerMeta {
 	}
 }
 
-func (c *collector) Start(_ context.Context) error {
-	data, err := os.ReadFile(c.bpfPath)
+func readBPFObjectFile(path string) (_ []byte, returnErr error) {
+	// Open without waiting for a writer if the path resolves to a FIFO.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q must be a regular file", path)
+	}
+	return io.ReadAll(file)
+}
+
+func (c *collector) Start(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+
+	data, err := readBPFObjectFile(c.bpfPath)
 	if err != nil {
 		return fmt.Errorf("read IRQ BPF object: %w", err)
 	}
 
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+
 	object, err := bpf.LoadBPFFromBytes(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), data,
-		irqTracingBPFConstants(c.cpuId, c.maxEventsPerSecondPerCPU))
+		irqTracingBPFConstants(c.cpuID, c.maxEventsPerSecondPerCPU))
 	if err != nil {
 		return fmt.Errorf("load IRQ BPF: %w", err)
+	}
+
+	if err := context.Cause(ctx); err != nil {
+		return errors.Join(err, object.Close())
 	}
 
 	if err := object.AttachWithOptions([]bpf.AttachOption{
@@ -126,8 +158,8 @@ func (c *collector) Stop() error {
 	return err
 }
 
-func irqTracingBPFConstants(targetCPU int32, maxEventsPerSecondPerCPU uint64) map[string]any {
-	constants := map[string]any{"target_cpu": targetCPU}
+func irqTracingBPFConstants(cpuID int32, maxEventsPerSecondPerCPU uint64) map[string]any {
+	constants := map[string]any{"target_cpu": cpuID}
 	if maxEventsPerSecondPerCPU != 0 {
 		constants[sourceRateLimitConstant] = uint32(maxEventsPerSecondPerCPU/2 + maxEventsPerSecondPerCPU%2)
 		constants[victimRateLimitConstant] = uint32(maxEventsPerSecondPerCPU / 2)

@@ -87,11 +87,10 @@ func TestStorageSearchStatus(t *testing.T) {
 			expectedError: []string{"failed on 1 shards", "index=profiles shard=1", "query_shard_exception", "invalid range", "number_format_exception", "not a number"},
 		},
 		{
-			name:            "timeout and failed shard",
-			isTimedOut:      true,
-			shards:          `{"total":2,"successful":1,"failed":1}`,
-			expectedError:   []string{"timed out"},
-			unexpectedError: "failed on",
+			name:          "timeout and failed shard",
+			isTimedOut:    true,
+			shards:        `{"total":2,"successful":1,"failed":1}`,
+			expectedError: []string{"timed out", "failed on 1 shards"},
 		},
 		{
 			name:            "multiple failed shards",
@@ -382,5 +381,40 @@ func BenchmarkStorageSave(b *testing.B) {
 	}
 	if indexer.item.DocumentID != record.ID {
 		b.Fatalf("queued document ID = %q, want %q", indexer.item.DocumentID, record.ID)
+	}
+}
+
+func TestResultWindowErrorClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"direct", http.StatusBadRequest, `{"error":{"type":"illegal_argument_exception","reason":"Result window is too large, from + size must be less than or equal to: [10000]. See index.max_result_window"}}`, true},
+		{"nested", http.StatusBadRequest, `{"error":{"type":"search_phase_execution_exception","root_cause":[{"type":"illegal_argument_exception","reason":"Result window is too large; index.max_result_window"}]}}`, true},
+		{"unrelated argument", http.StatusBadRequest, `{"error":{"type":"illegal_argument_exception","reason":"invalid sort"}}`, false},
+		{"proxy body", http.StatusBadRequest, `Result window is too large; index.max_result_window`, false},
+		{"partial shards", http.StatusOK, `{"timed_out":true,"_shards":{"total":2,"successful":1,"failed":1,"failures":[{"shard":0,"reason":{"type":"illegal_argument_exception","reason":"Result window is too large; index.max_result_window"}}]},"hits":{"hits":[]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newResponseBackend(t, tc.status, tc.body)
+			err := backend.Query(t.Context(), driver.Query{Limit: 1}, func([]driver.Record) error { return nil })
+			if errors.Is(err, driver.ErrResultWindowExceeded) != tc.want {
+				t.Fatalf("error=%v, result window match=%v", err, tc.want)
+			}
+			if tc.name == "partial shards" && (!errors.Is(err, driver.ErrShardFailure) || !errors.Is(err, driver.ErrQueryTimeout)) {
+				t.Fatalf("execution issues lost: %v", err)
+			}
+		})
+	}
+}
+
+func TestSearchReturnsValidHitsWithTypedIssues(t *testing.T) {
+	backend := newResponseBackend(t, http.StatusOK, `{"timed_out":true,"_shards":{"total":2,"successful":1,"failed":1},"hits":{"hits":[{"_id":"one","_source":{"value":1}}]}}`)
+	var records []driver.Record
+	err := backend.Query(t.Context(), driver.Query{Limit: 1}, func(batch []driver.Record) error { records = append(records, batch...); return nil })
+	if len(records) != 1 || records[0].ID != "one" || !errors.Is(err, driver.ErrShardFailure) || !errors.Is(err, driver.ErrQueryTimeout) {
+		t.Fatalf("records=%v error=%v", records, err)
 	}
 }

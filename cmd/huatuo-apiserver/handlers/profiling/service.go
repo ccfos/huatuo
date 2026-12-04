@@ -18,15 +18,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
+	"github.com/ccfos/huatuo/internal/log"
+	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
@@ -47,6 +49,8 @@ var (
 	ErrResultNotFound = errors.New("profiling result is not found")
 	// ErrResultUnavailable indicates that the Job cannot provide a complete result.
 	ErrResultUnavailable = errors.New("profiling result is unavailable")
+	// ErrResultWindowExceeded requires a narrower result page or selection.
+	ErrResultWindowExceeded = errors.New("profiling result window exceeded")
 	// ErrResultStoreUnavailable indicates that result storage could not serve a query.
 	ErrResultStoreUnavailable = errors.New("profiling result store is unavailable")
 )
@@ -77,6 +81,7 @@ type RawProfile struct {
 	ContainerQoS      string
 	ProfileType       string
 	Profile           *profilev1.Profile
+	DroppedSamples    map[string]uint64
 }
 
 // RawProfilePage contains one page of published profiling windows.
@@ -231,12 +236,7 @@ func (s *Service) RawProfiles(
 
 	documents, err := s.profileStore.ListByTracerID(ctx, requestID, limit+1, offset)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"%w: query profiles for request %q: %w",
-			ErrResultStoreUnavailable,
-			requestID,
-			err,
-		)
+		return nil, normalizeResultStoreError(ctx, requestID, err)
 	}
 	hasMore := len(documents) > limit
 	if hasMore {
@@ -244,6 +244,10 @@ func (s *Service) RawProfiles(
 	}
 	items := make([]*RawProfile, 0, len(documents))
 	for _, document := range documents {
+		var droppedSamples map[string]uint64
+		if document.ProfileData.Metrics != nil {
+			droppedSamples = maps.Clone(document.ProfileData.Metrics.DroppedSamples)
+		}
 		items = append(items, &RawProfile{
 			Hostname:          document.Hostname,
 			Region:            document.Region,
@@ -255,6 +259,7 @@ func (s *Service) RawProfiles(
 			ContainerQoS:      document.ContainerQoS,
 			ProfileType:       document.ProfileData.ProfileType,
 			Profile:           document.ProfileData.Profile,
+			DroppedSamples:    droppedSamples,
 		})
 	}
 	return &RawProfilePage{
@@ -299,11 +304,11 @@ func (s *Service) ResultURL(
 	}
 	regions, err := s.profileStore.Values(ctx, filter, "region")
 	if err != nil {
-		return nil, fmt.Errorf("%w: query result regions: %w", ErrResultStoreUnavailable, err)
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
 	}
 	profileTypes, err := s.profileStore.Values(ctx, filter, "profile_type")
 	if err != nil {
-		return nil, fmt.Errorf("%w: query result profile types: %w", ErrResultStoreUnavailable, err)
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
 	}
 	if len(regions) == 0 || len(profileTypes) == 0 {
 		return nil, nil
@@ -315,45 +320,49 @@ func (s *Service) ResultURL(
 func (s *Service) isPublished(ctx context.Context, requestID string) (bool, error) {
 	published, err := s.profileStore.IsCommitted(ctx, requestID)
 	if err != nil {
-		return false, fmt.Errorf(
-			"%w: query publication for request %q: %w",
-			ErrResultStoreUnavailable,
-			requestID,
-			err,
-		)
+		return false, normalizeResultStoreError(ctx, requestID, err)
 	}
 	return published, nil
+}
+
+func normalizeResultStoreError(ctx context.Context, requestID string, err error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	log.WithError(err).WithField("request_id", requestID).Warn("profiling result query failed")
+
+	if errors.Is(err, driver.ErrResultWindowExceeded) {
+		return ErrResultWindowExceeded
+	}
+
+	return ErrResultStoreUnavailable
 }
 
 func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType string) *string {
 	if baseURL == "" || resultJob == nil || resultJob.Spec.Profiling == nil {
 		return nil
 	}
-	if resultJob.Spec.Profiling.Type != profilingdomain.TypeCPU && resultJob.Spec.Profiling.Type != profilingdomain.TypeMemory {
-		return nil
-	}
-
-	query := url.Values{}
-	query.Set("orgId", "1")
-	query.Set("from", strconv.FormatInt(resultJob.CreatedAt.UnixMilli(), 10))
-	query.Set("to", strconv.FormatInt(resultJob.EndedAt.Add(time.Second).UnixMilli(), 10))
-	query.Set("var-region", region)
-	query.Set("var-hostname", resultJob.Hostname)
-	query.Set("var-task_id", resultJob.ID)
-	query.Set("var-type", profileType)
-	switch resultJob.Scope {
-	case observation.ScopeTypeHost:
-		query.Set("var-scope", "NOT _exists_:container_id")
-		query.Set("var-container_id", "$__all")
-	case observation.ScopeTypeContainer:
-		query.Set("var-scope", "_exists_:container_id")
-		query.Set("var-container_id", resultJob.ContainerID)
+	switch resultJob.Spec.Profiling.Type {
+	case profilingdomain.TypeCPU, profilingdomain.TypeMemory, profilingdomain.TypeIRQ:
 	default:
 		return nil
 	}
-
-	result := strings.TrimRight(baseURL, "/") + "/continuous-profiling?" + query.Encode()
-	return &result
+	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
+		Region:      region,
+		Hostname:    resultJob.Hostname,
+		ID:          resultJob.ID,
+		Scope:       resultJob.Scope,
+		ContainerID: resultJob.ContainerID,
+		ProfileType: profileType,
+		StartTime:   resultJob.CreatedAt,
+		EndTime:     resultJob.EndedAt.Add(time.Second),
+	}}
+	viewURL, err := profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, selection)
+	if err != nil || viewURL == "" {
+		return nil
+	}
+	return &viewURL
 }
 
 // NormalizePage applies the public pagination defaults.

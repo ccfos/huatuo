@@ -1,390 +1,390 @@
-# HELP huatuo_bamai_netstat_TcpExt_ArpFilter Statistic TcpExtArpFilter.
+# HELP huatuo_bamai_netstat_TcpExt_ArpFilter cumulative ARP reply suppressions when the reply route uses a different interface.
 # TYPE huatuo_bamai_netstat_TcpExt_ArpFilter gauge
 huatuo_bamai_netstat_TcpExt_ArpFilter{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_BusyPollRxPackets Statistic TcpExtBusyPollRxPackets.
+# HELP huatuo_bamai_netstat_TcpExt_BusyPollRxPackets cumulative packets received through busy polling.
 # TYPE huatuo_bamai_netstat_TcpExt_BusyPollRxPackets gauge
 huatuo_bamai_netstat_TcpExt_BusyPollRxPackets{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_DelayedACKLocked Statistic TcpExtDelayedACKLocked.
+# HELP huatuo_bamai_netstat_TcpExt_DelayedACKLocked cumulative delayed-ACK timer events deferred because the socket was locked.
 # TYPE huatuo_bamai_netstat_TcpExt_DelayedACKLocked gauge
 huatuo_bamai_netstat_TcpExt_DelayedACKLocked{hostname="huatuo-dev",region="dev"} 149793
-# HELP huatuo_bamai_netstat_TcpExt_DelayedACKLost Statistic TcpExtDelayedACKLost.
+# HELP huatuo_bamai_netstat_TcpExt_DelayedACKLost cumulative duplicate segments received below the next expected sequence number.
 # TYPE huatuo_bamai_netstat_TcpExt_DelayedACKLost gauge
 huatuo_bamai_netstat_TcpExt_DelayedACKLost{hostname="huatuo-dev",region="dev"} 122340
-# HELP huatuo_bamai_netstat_TcpExt_DelayedACKs Statistic TcpExtDelayedACKs.
+# HELP huatuo_bamai_netstat_TcpExt_DelayedACKs cumulative delayed ACK timer expirations that trigger an ACK.
 # TYPE huatuo_bamai_netstat_TcpExt_DelayedACKs gauge
 huatuo_bamai_netstat_TcpExt_DelayedACKs{hostname="huatuo-dev",region="dev"} 2.940057e+06
-# HELP huatuo_bamai_netstat_TcpExt_EmbryonicRsts Statistic TcpExtEmbryonicRsts.
+# HELP huatuo_bamai_netstat_TcpExt_EmbryonicRsts cumulative connection requests reset while in SYN-RECEIVED.
 # TYPE huatuo_bamai_netstat_TcpExt_EmbryonicRsts gauge
 huatuo_bamai_netstat_TcpExt_EmbryonicRsts{hostname="huatuo-dev",region="dev"} 1.2873764e+07
-# HELP huatuo_bamai_netstat_TcpExt_IPReversePathFilter Statistic TcpExtIPReversePathFilter.
+# HELP huatuo_bamai_netstat_TcpExt_IPReversePathFilter cumulative IP packets rejected by reverse-path filtering.
 # TYPE huatuo_bamai_netstat_TcpExt_IPReversePathFilter gauge
 huatuo_bamai_netstat_TcpExt_IPReversePathFilter{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_ListenDrops Statistic TcpExtListenDrops.
+# HELP huatuo_bamai_netstat_TcpExt_ListenDrops cumulative packets dropped by TCP listening sockets.
 # TYPE huatuo_bamai_netstat_TcpExt_ListenDrops gauge
 huatuo_bamai_netstat_TcpExt_ListenDrops{hostname="huatuo-dev",region="dev"} 2
-# HELP huatuo_bamai_netstat_TcpExt_ListenOverflows Statistic TcpExtListenOverflows.
+# HELP huatuo_bamai_netstat_TcpExt_ListenOverflows cumulative listening accept-queue overflows.
 # TYPE huatuo_bamai_netstat_TcpExt_ListenOverflows gauge
 huatuo_bamai_netstat_TcpExt_ListenOverflows{hostname="huatuo-dev",region="dev"} 2
-# HELP huatuo_bamai_netstat_TcpExt_LockDroppedIcmps Statistic TcpExtLockDroppedIcmps.
+# HELP huatuo_bamai_netstat_TcpExt_LockDroppedIcmps cumulative ICMP messages discarded because the socket was locked.
 # TYPE huatuo_bamai_netstat_TcpExt_LockDroppedIcmps gauge
 huatuo_bamai_netstat_TcpExt_LockDroppedIcmps{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_OfoPruned Statistic TcpExtOfoPruned.
+# HELP huatuo_bamai_netstat_TcpExt_OfoPruned cumulative out-of-order queue discard attempts under receive-memory pressure.
 # TYPE huatuo_bamai_netstat_TcpExt_OfoPruned gauge
 huatuo_bamai_netstat_TcpExt_OfoPruned{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_OutOfWindowIcmps Statistic TcpExtOutOfWindowIcmps.
+# HELP huatuo_bamai_netstat_TcpExt_OutOfWindowIcmps cumulative ICMP errors rejected because the quoted sequence was outside the send window.
 # TYPE huatuo_bamai_netstat_TcpExt_OutOfWindowIcmps gauge
 huatuo_bamai_netstat_TcpExt_OutOfWindowIcmps{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_PAWSActive Statistic TcpExtPAWSActive.
+# HELP huatuo_bamai_netstat_TcpExt_PAWSActive cumulative PAWS timestamp rejections in SYN-SENT.
 # TYPE huatuo_bamai_netstat_TcpExt_PAWSActive gauge
 huatuo_bamai_netstat_TcpExt_PAWSActive{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_PAWSEstab Statistic TcpExtPAWSEstab.
+# HELP huatuo_bamai_netstat_TcpExt_PAWSEstab cumulative PAWS timestamp rejections outside SYN-SENT.
 # TYPE huatuo_bamai_netstat_TcpExt_PAWSEstab gauge
 huatuo_bamai_netstat_TcpExt_PAWSEstab{hostname="huatuo-dev",region="dev"} 22
-# HELP huatuo_bamai_netstat_TcpExt_PFMemallocDrop Statistic TcpExtPFMemallocDrop.
+# HELP huatuo_bamai_netstat_TcpExt_PFMemallocDrop cumulative packets dropped because reserve memory could not be used by the socket.
 # TYPE huatuo_bamai_netstat_TcpExt_PFMemallocDrop gauge
 huatuo_bamai_netstat_TcpExt_PFMemallocDrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_PruneCalled Statistic TcpExtPruneCalled.
+# HELP huatuo_bamai_netstat_TcpExt_PruneCalled cumulative receive-memory pruning attempts.
 # TYPE huatuo_bamai_netstat_TcpExt_PruneCalled gauge
 huatuo_bamai_netstat_TcpExt_PruneCalled{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_RcvPruned Statistic TcpExtRcvPruned.
+# HELP huatuo_bamai_netstat_TcpExt_RcvPruned cumulative receive-memory reclaim attempts that left the socket over its limit.
 # TYPE huatuo_bamai_netstat_TcpExt_RcvPruned gauge
 huatuo_bamai_netstat_TcpExt_RcvPruned{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_SyncookiesFailed Statistic TcpExtSyncookiesFailed.
+# HELP huatuo_bamai_netstat_TcpExt_SyncookiesFailed cumulative invalid SYN cookies received.
 # TYPE huatuo_bamai_netstat_TcpExt_SyncookiesFailed gauge
 huatuo_bamai_netstat_TcpExt_SyncookiesFailed{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_SyncookiesRecv Statistic TcpExtSyncookiesRecv.
+# HELP huatuo_bamai_netstat_TcpExt_SyncookiesRecv cumulative valid SYN cookies received.
 # TYPE huatuo_bamai_netstat_TcpExt_SyncookiesRecv gauge
 huatuo_bamai_netstat_TcpExt_SyncookiesRecv{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_SyncookiesSent Statistic TcpExtSyncookiesSent.
+# HELP huatuo_bamai_netstat_TcpExt_SyncookiesSent cumulative SYN cookies sent.
 # TYPE huatuo_bamai_netstat_TcpExt_SyncookiesSent gauge
 huatuo_bamai_netstat_TcpExt_SyncookiesSent{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedChallenge Statistic TcpExtTCPACKSkippedChallenge.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedChallenge cumulative challenge ACKs suppressed by ACK rate limiting.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedChallenge gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedChallenge{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedFinWait2 Statistic TcpExtTCPACKSkippedFinWait2.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedFinWait2 cumulative ACKs suppressed in FIN-WAIT-2 by ACK rate limiting.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedFinWait2 gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedFinWait2{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedPAWS Statistic TcpExtTCPACKSkippedPAWS.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedPAWS cumulative ACKs suppressed after timestamp validation failures.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedPAWS gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedPAWS{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedSeq Statistic TcpExtTCPACKSkippedSeq.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedSeq cumulative ACKs suppressed for invalid sequence numbers.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedSeq gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedSeq{hostname="huatuo-dev",region="dev"} 29
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedSynRecv Statistic TcpExtTCPACKSkippedSynRecv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedSynRecv cumulative ACKs suppressed in SYN-RECEIVED by ACK rate limiting.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedSynRecv gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedSynRecv{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedTimeWait Statistic TcpExtTCPACKSkippedTimeWait.
+# HELP huatuo_bamai_netstat_TcpExt_TCPACKSkippedTimeWait cumulative ACKs suppressed in TIME-WAIT by ACK rate limiting.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPACKSkippedTimeWait gauge
 huatuo_bamai_netstat_TcpExt_TCPACKSkippedTimeWait{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortFailed Statistic TcpExtTCPAbortFailed.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortFailed cumulative attempts to send an aborting reset that failed.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortFailed gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortFailed{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnClose Statistic TcpExtTCPAbortOnClose.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnClose cumulative connections aborted on close with unread data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortOnClose gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortOnClose{hostname="huatuo-dev",region="dev"} 14206
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnData Statistic TcpExtTCPAbortOnData.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnData cumulative TCP aborts due to zero SO_LINGER or data arriving after receive shutdown.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortOnData gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortOnData{hostname="huatuo-dev",region="dev"} 1.867099e+06
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnLinger Statistic TcpExtTCPAbortOnLinger.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnLinger cumulative FIN-WAIT-2 connections aborted by TCP_LINGER2 policy.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortOnLinger gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortOnLinger{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnMemory Statistic TcpExtTCPAbortOnMemory.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnMemory cumulative TCP aborts due to orphan-socket memory or count limits.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortOnMemory gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortOnMemory{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnTimeout Statistic TcpExtTCPAbortOnTimeout.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAbortOnTimeout cumulative TCP connections aborted after timer or retry limits.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAbortOnTimeout gauge
 huatuo_bamai_netstat_TcpExt_TCPAbortOnTimeout{hostname="huatuo-dev",region="dev"} 807
-# HELP huatuo_bamai_netstat_TcpExt_TCPAckCompressed Statistic TcpExtTCPAckCompressed.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAckCompressed cumulative ACKs suppressed by ACK compression.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAckCompressed gauge
 huatuo_bamai_netstat_TcpExt_TCPAckCompressed{hostname="huatuo-dev",region="dev"} 28092
-# HELP huatuo_bamai_netstat_TcpExt_TCPAutoCorking Statistic TcpExtTCPAutoCorking.
+# HELP huatuo_bamai_netstat_TcpExt_TCPAutoCorking cumulative TCP auto-corking events that defer small-packet transmission.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPAutoCorking gauge
 huatuo_bamai_netstat_TcpExt_TCPAutoCorking{hostname="huatuo-dev",region="dev"} 1.3585785e+07
-# HELP huatuo_bamai_netstat_TcpExt_TCPBacklogDrop Statistic TcpExtTCPBacklogDrop.
+# HELP huatuo_bamai_netstat_TcpExt_TCPBacklogDrop cumulative packets dropped because a socket backlog was full.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPBacklogDrop gauge
 huatuo_bamai_netstat_TcpExt_TCPBacklogDrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPChallengeACK Statistic TcpExtTCPChallengeACK.
+# HELP huatuo_bamai_netstat_TcpExt_TCPChallengeACK cumulative challenge ACKs sent.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPChallengeACK gauge
 huatuo_bamai_netstat_TcpExt_TCPChallengeACK{hostname="huatuo-dev",region="dev"} 1830
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredNoUndo Statistic TcpExtTCPDSACKIgnoredNoUndo.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredNoUndo cumulative invalid DSACK blocks ignored without an undo marker.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredNoUndo gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredNoUndo{hostname="huatuo-dev",region="dev"} 622639
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredOld Statistic TcpExtTCPDSACKIgnoredOld.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredOld cumulative invalid DSACK blocks ignored while an undo marker was set.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredOld gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKIgnoredOld{hostname="huatuo-dev",region="dev"} 1
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOfoRecv Statistic TcpExtTCPDSACKOfoRecv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOfoRecv cumulative DSACK blocks received for out-of-order duplicate data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKOfoRecv gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKOfoRecv{hostname="huatuo-dev",region="dev"} 2
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOfoSent Statistic TcpExtTCPDSACKOfoSent.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOfoSent cumulative DSACKs sent for out-of-order duplicate data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKOfoSent gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKOfoSent{hostname="huatuo-dev",region="dev"} 17
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOldSent Statistic TcpExtTCPDSACKOldSent.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKOldSent cumulative DSACKs sent for duplicate data below the receive sequence.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKOldSent gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKOldSent{hostname="huatuo-dev",region="dev"} 122343
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKRecv Statistic TcpExtTCPDSACKRecv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKRecv cumulative DSACK blocks received for already acknowledged duplicate data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKRecv gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKRecv{hostname="huatuo-dev",region="dev"} 666036
-# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKUndo Statistic TcpExtTCPDSACKUndo.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDSACKUndo cumulative congestion-window reductions undone using DSACK.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDSACKUndo gauge
 huatuo_bamai_netstat_TcpExt_TCPDSACKUndo{hostname="huatuo-dev",region="dev"} 66
-# HELP huatuo_bamai_netstat_TcpExt_TCPDeferAcceptDrop Statistic TcpExtTCPDeferAcceptDrop.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDeferAcceptDrop cumulative ACKs dropped while deferred accept waited for data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDeferAcceptDrop gauge
 huatuo_bamai_netstat_TcpExt_TCPDeferAcceptDrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPDelivered Statistic TcpExtTCPDelivered.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDelivered cumulative data packets reported delivered by ACK or SACK.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDelivered gauge
 huatuo_bamai_netstat_TcpExt_TCPDelivered{hostname="huatuo-dev",region="dev"} 8.89823825e+08
-# HELP huatuo_bamai_netstat_TcpExt_TCPDeliveredCE Statistic TcpExtTCPDeliveredCE.
+# HELP huatuo_bamai_netstat_TcpExt_TCPDeliveredCE cumulative delivered data packets reported with ECN congestion experienced.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPDeliveredCE gauge
 huatuo_bamai_netstat_TcpExt_TCPDeliveredCE{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenActive Statistic TcpExtTCPFastOpenActive.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenActive cumulative successful active TCP Fast Open operations.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenActive gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenActive{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenActiveFail Statistic TcpExtTCPFastOpenActiveFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenActiveFail cumulative failed active TCP Fast Open operations.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenActiveFail gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenActiveFail{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenBlackhole Statistic TcpExtTCPFastOpenBlackhole.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenBlackhole cumulative active Fast Open disablements after suspected black holes.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenBlackhole gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenBlackhole{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenCookieReqd Statistic TcpExtTCPFastOpenCookieReqd.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenCookieReqd cumulative client requests for a TCP Fast Open cookie received by the server.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenCookieReqd gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenCookieReqd{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenListenOverflow Statistic TcpExtTCPFastOpenListenOverflow.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenListenOverflow cumulative TCP Fast Open listen-queue overflows.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenListenOverflow gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenListenOverflow{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenPassive Statistic TcpExtTCPFastOpenPassive.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenPassive cumulative successful passive TCP Fast Open operations.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenPassive gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenPassive{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenPassiveFail Statistic TcpExtTCPFastOpenPassiveFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastOpenPassiveFail cumulative failed passive TCP Fast Open operations.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastOpenPassiveFail gauge
 huatuo_bamai_netstat_TcpExt_TCPFastOpenPassiveFail{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPFastRetrans Statistic TcpExtTCPFastRetrans.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFastRetrans cumulative queued TCP segments retransmitted outside the Loss congestion-control state.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFastRetrans gauge
 huatuo_bamai_netstat_TcpExt_TCPFastRetrans{hostname="huatuo-dev",region="dev"} 2147
-# HELP huatuo_bamai_netstat_TcpExt_TCPFromZeroWindowAdv Statistic TcpExtTCPFromZeroWindowAdv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFromZeroWindowAdv cumulative advertised receive-window transitions from zero.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFromZeroWindowAdv gauge
 huatuo_bamai_netstat_TcpExt_TCPFromZeroWindowAdv{hostname="huatuo-dev",region="dev"} 9
-# HELP huatuo_bamai_netstat_TcpExt_TCPFullUndo Statistic TcpExtTCPFullUndo.
+# HELP huatuo_bamai_netstat_TcpExt_TCPFullUndo cumulative congestion-window reductions fully undone.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPFullUndo gauge
 huatuo_bamai_netstat_TcpExt_TCPFullUndo{hostname="huatuo-dev",region="dev"} 9
-# HELP huatuo_bamai_netstat_TcpExt_TCPHPAcks Statistic TcpExtTCPHPAcks.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHPAcks cumulative ACKs processed through the TCP header-prediction fast path.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHPAcks gauge
 huatuo_bamai_netstat_TcpExt_TCPHPAcks{hostname="huatuo-dev",region="dev"} 8.5839804e+07
-# HELP huatuo_bamai_netstat_TcpExt_TCPHPHits Statistic TcpExtTCPHPHits.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHPHits cumulative data packets processed through the TCP header-prediction fast path.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHPHits gauge
 huatuo_bamai_netstat_TcpExt_TCPHPHits{hostname="huatuo-dev",region="dev"} 2.54350605e+08
-# HELP huatuo_bamai_netstat_TcpExt_TCPHystartDelayCwnd Statistic TcpExtTCPHystartDelayCwnd.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHystartDelayCwnd cumulative congestion-window sizes at HyStart delay detections; unit: segments (sum, not current window size).
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHystartDelayCwnd gauge
 huatuo_bamai_netstat_TcpExt_TCPHystartDelayCwnd{hostname="huatuo-dev",region="dev"} 6361
-# HELP huatuo_bamai_netstat_TcpExt_TCPHystartDelayDetect Statistic TcpExtTCPHystartDelayDetect.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHystartDelayDetect cumulative HyStart delay-based congestion detections.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHystartDelayDetect gauge
 huatuo_bamai_netstat_TcpExt_TCPHystartDelayDetect{hostname="huatuo-dev",region="dev"} 49
-# HELP huatuo_bamai_netstat_TcpExt_TCPHystartTrainCwnd Statistic TcpExtTCPHystartTrainCwnd.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHystartTrainCwnd cumulative congestion-window sizes at HyStart ACK-train detections; unit: segments (sum, not current window size).
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHystartTrainCwnd gauge
 huatuo_bamai_netstat_TcpExt_TCPHystartTrainCwnd{hostname="huatuo-dev",region="dev"} 148893
-# HELP huatuo_bamai_netstat_TcpExt_TCPHystartTrainDetect Statistic TcpExtTCPHystartTrainDetect.
+# HELP huatuo_bamai_netstat_TcpExt_TCPHystartTrainDetect cumulative HyStart ACK-train congestion detections.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPHystartTrainDetect gauge
 huatuo_bamai_netstat_TcpExt_TCPHystartTrainDetect{hostname="huatuo-dev",region="dev"} 7171
-# HELP huatuo_bamai_netstat_TcpExt_TCPKeepAlive Statistic TcpExtTCPKeepAlive.
+# HELP huatuo_bamai_netstat_TcpExt_TCPKeepAlive cumulative TCP keepalive probes sent.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPKeepAlive gauge
 huatuo_bamai_netstat_TcpExt_TCPKeepAlive{hostname="huatuo-dev",region="dev"} 4.870905e+06
-# HELP huatuo_bamai_netstat_TcpExt_TCPLossFailures Statistic TcpExtTCPLossFailures.
+# HELP huatuo_bamai_netstat_TcpExt_TCPLossFailures cumulative first retransmission timeouts in the Loss congestion-control state.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPLossFailures gauge
 huatuo_bamai_netstat_TcpExt_TCPLossFailures{hostname="huatuo-dev",region="dev"} 1
-# HELP huatuo_bamai_netstat_TcpExt_TCPLossProbeRecovery Statistic TcpExtTCPLossProbeRecovery.
+# HELP huatuo_bamai_netstat_TcpExt_TCPLossProbeRecovery cumulative tail-loss probes that recovered a loss.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPLossProbeRecovery gauge
 huatuo_bamai_netstat_TcpExt_TCPLossProbeRecovery{hostname="huatuo-dev",region="dev"} 2245
-# HELP huatuo_bamai_netstat_TcpExt_TCPLossProbes Statistic TcpExtTCPLossProbes.
+# HELP huatuo_bamai_netstat_TcpExt_TCPLossProbes cumulative tail-loss probes sent.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPLossProbes gauge
 huatuo_bamai_netstat_TcpExt_TCPLossProbes{hostname="huatuo-dev",region="dev"} 680448
-# HELP huatuo_bamai_netstat_TcpExt_TCPLossUndo Statistic TcpExtTCPLossUndo.
+# HELP huatuo_bamai_netstat_TcpExt_TCPLossUndo cumulative loss-state congestion-window reductions undone.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPLossUndo gauge
 huatuo_bamai_netstat_TcpExt_TCPLossUndo{hostname="huatuo-dev",region="dev"} 35290
-# HELP huatuo_bamai_netstat_TcpExt_TCPLostRetransmit Statistic TcpExtTCPLostRetransmit.
+# HELP huatuo_bamai_netstat_TcpExt_TCPLostRetransmit cumulative retransmitted packets considered lost again.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPLostRetransmit gauge
 huatuo_bamai_netstat_TcpExt_TCPLostRetransmit{hostname="huatuo-dev",region="dev"} 82929
-# HELP huatuo_bamai_netstat_TcpExt_TCPMD5Failure Statistic TcpExtTCPMD5Failure.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMD5Failure cumulative TCP segments rejected because MD5 validation failed.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMD5Failure gauge
 huatuo_bamai_netstat_TcpExt_TCPMD5Failure{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMD5NotFound Statistic TcpExtTCPMD5NotFound.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMD5NotFound cumulative TCP segments rejected because a required MD5 signature was missing.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMD5NotFound gauge
 huatuo_bamai_netstat_TcpExt_TCPMD5NotFound{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMD5Unexpected Statistic TcpExtTCPMD5Unexpected.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMD5Unexpected cumulative TCP segments rejected because an unexpected MD5 signature was present.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMD5Unexpected gauge
 huatuo_bamai_netstat_TcpExt_TCPMD5Unexpected{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMTUPFail Statistic TcpExtTCPMTUPFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMTUPFail cumulative failed TCP MTU probes.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMTUPFail gauge
 huatuo_bamai_netstat_TcpExt_TCPMTUPFail{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMTUPSuccess Statistic TcpExtTCPMTUPSuccess.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMTUPSuccess cumulative successful TCP MTU probes.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMTUPSuccess gauge
 huatuo_bamai_netstat_TcpExt_TCPMTUPSuccess{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMemoryPressures Statistic TcpExtTCPMemoryPressures.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMemoryPressures cumulative TCP entries into memory-pressure state.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMemoryPressures gauge
 huatuo_bamai_netstat_TcpExt_TCPMemoryPressures{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMemoryPressuresChrono Statistic TcpExtTCPMemoryPressuresChrono.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMemoryPressuresChrono cumulative time TCP spent under memory pressure in milliseconds.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMemoryPressuresChrono gauge
 huatuo_bamai_netstat_TcpExt_TCPMemoryPressuresChrono{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPMinTTLDrop Statistic TcpExtTCPMinTTLDrop.
+# HELP huatuo_bamai_netstat_TcpExt_TCPMinTTLDrop cumulative TCP packets dropped because their TTL was below the socket minimum.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPMinTTLDrop gauge
 huatuo_bamai_netstat_TcpExt_TCPMinTTLDrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPOFODrop Statistic TcpExtTCPOFODrop.
+# HELP huatuo_bamai_netstat_TcpExt_TCPOFODrop cumulative out-of-order packets dropped because of receive-memory limits.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPOFODrop gauge
 huatuo_bamai_netstat_TcpExt_TCPOFODrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPOFOMerge Statistic TcpExtTCPOFOMerge.
+# HELP huatuo_bamai_netstat_TcpExt_TCPOFOMerge cumulative out-of-order packets merged with existing queued data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPOFOMerge gauge
 huatuo_bamai_netstat_TcpExt_TCPOFOMerge{hostname="huatuo-dev",region="dev"} 15
-# HELP huatuo_bamai_netstat_TcpExt_TCPOFOQueue Statistic TcpExtTCPOFOQueue.
+# HELP huatuo_bamai_netstat_TcpExt_TCPOFOQueue cumulative packets added to the out-of-order receive queue.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPOFOQueue gauge
 huatuo_bamai_netstat_TcpExt_TCPOFOQueue{hostname="huatuo-dev",region="dev"} 99537
-# HELP huatuo_bamai_netstat_TcpExt_TCPOrigDataSent Statistic TcpExtTCPOrigDataSent.
+# HELP huatuo_bamai_netstat_TcpExt_TCPOrigDataSent cumulative original TCP data segments sent, excluding retransmissions.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPOrigDataSent gauge
 huatuo_bamai_netstat_TcpExt_TCPOrigDataSent{hostname="huatuo-dev",region="dev"} 7.27058192e+08
-# HELP huatuo_bamai_netstat_TcpExt_TCPPartialUndo Statistic TcpExtTCPPartialUndo.
+# HELP huatuo_bamai_netstat_TcpExt_TCPPartialUndo cumulative congestion-window reductions partially undone.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPPartialUndo gauge
 huatuo_bamai_netstat_TcpExt_TCPPartialUndo{hostname="huatuo-dev",region="dev"} 8
-# HELP huatuo_bamai_netstat_TcpExt_TCPPureAcks Statistic TcpExtTCPPureAcks.
+# HELP huatuo_bamai_netstat_TcpExt_TCPPureAcks cumulative pure ACKs processed outside the header-prediction fast path.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPPureAcks gauge
 huatuo_bamai_netstat_TcpExt_TCPPureAcks{hostname="huatuo-dev",region="dev"} 4.63973274e+08
-# HELP huatuo_bamai_netstat_TcpExt_TCPRcvCoalesce Statistic TcpExtTCPRcvCoalesce.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRcvCoalesce cumulative TCP receive socket buffers coalesced, excluding GRO coalescing.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRcvCoalesce gauge
 huatuo_bamai_netstat_TcpExt_TCPRcvCoalesce{hostname="huatuo-dev",region="dev"} 2.4408948e+07
-# HELP huatuo_bamai_netstat_TcpExt_TCPRcvCollapsed Statistic TcpExtTCPRcvCollapsed.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRcvCollapsed cumulative socket buffers freed by TCP receive-queue or out-of-order queue collapse.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRcvCollapsed gauge
 huatuo_bamai_netstat_TcpExt_TCPRcvCollapsed{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPRenoFailures Statistic TcpExtTCPRenoFailures.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRenoFailures cumulative first TCP timeouts in Disorder or with duplicate ACKs, with SACK disabled.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRenoFailures gauge
 huatuo_bamai_netstat_TcpExt_TCPRenoFailures{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPRenoRecovery Statistic TcpExtTCPRenoRecovery.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRenoRecovery cumulative Reno fast-recovery entries.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRenoRecovery gauge
 huatuo_bamai_netstat_TcpExt_TCPRenoRecovery{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPRenoRecoveryFail Statistic TcpExtTCPRenoRecoveryFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRenoRecoveryFail cumulative first retransmission timeouts during Reno recovery.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRenoRecoveryFail gauge
 huatuo_bamai_netstat_TcpExt_TCPRenoRecoveryFail{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPRenoReorder Statistic TcpExtTCPRenoReorder.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRenoReorder cumulative packet reordering detections using Reno duplicate ACKs.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRenoReorder gauge
 huatuo_bamai_netstat_TcpExt_TCPRenoReorder{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPReqQFullDoCookies Statistic TcpExtTCPReqQFullDoCookies.
+# HELP huatuo_bamai_netstat_TcpExt_TCPReqQFullDoCookies cumulative SYN-flood handling events that select SYN cookies, including forced-cookie mode.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPReqQFullDoCookies gauge
 huatuo_bamai_netstat_TcpExt_TCPReqQFullDoCookies{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPReqQFullDrop Statistic TcpExtTCPReqQFullDrop.
+# HELP huatuo_bamai_netstat_TcpExt_TCPReqQFullDrop cumulative connection requests dropped because the SYN queue was full.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPReqQFullDrop gauge
 huatuo_bamai_netstat_TcpExt_TCPReqQFullDrop{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPRetransFail Statistic TcpExtTCPRetransFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPRetransFail cumulative TCP retransmission attempts that failed locally.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPRetransFail gauge
 huatuo_bamai_netstat_TcpExt_TCPRetransFail{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPSACKDiscard Statistic TcpExtTCPSACKDiscard.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSACKDiscard cumulative invalid SACK blocks discarded, excluding blocks ignored after ACK reordering.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSACKDiscard gauge
 huatuo_bamai_netstat_TcpExt_TCPSACKDiscard{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPSACKReneging Statistic TcpExtTCPSACKReneging.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSACKReneging cumulative detections that a receiver discarded previously SACKed data.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSACKReneging gauge
 huatuo_bamai_netstat_TcpExt_TCPSACKReneging{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPSACKReorder Statistic TcpExtTCPSACKReorder.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSACKReorder cumulative packet reordering detections using SACK.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSACKReorder gauge
 huatuo_bamai_netstat_TcpExt_TCPSACKReorder{hostname="huatuo-dev",region="dev"} 310
-# HELP huatuo_bamai_netstat_TcpExt_TCPSYNChallenge Statistic TcpExtTCPSYNChallenge.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSYNChallenge cumulative SYN-triggered challenge ACK requests, including requests later rate-limited.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSYNChallenge gauge
 huatuo_bamai_netstat_TcpExt_TCPSYNChallenge{hostname="huatuo-dev",region="dev"} 1823
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackFailures Statistic TcpExtTCPSackFailures.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackFailures cumulative first TCP timeouts in Disorder or with SACKed data, with SACK enabled.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackFailures gauge
 huatuo_bamai_netstat_TcpExt_TCPSackFailures{hostname="huatuo-dev",region="dev"} 5
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackMerged Statistic TcpExtTCPSackMerged.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackMerged cumulative socket-buffer merges during SACK processing.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackMerged gauge
 huatuo_bamai_netstat_TcpExt_TCPSackMerged{hostname="huatuo-dev",region="dev"} 2782
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackRecovery Statistic TcpExtTCPSackRecovery.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackRecovery cumulative SACK fast-recovery entries.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackRecovery gauge
 huatuo_bamai_netstat_TcpExt_TCPSackRecovery{hostname="huatuo-dev",region="dev"} 265
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackRecoveryFail Statistic TcpExtTCPSackRecoveryFail.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackRecoveryFail cumulative first retransmission timeouts during SACK recovery.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackRecoveryFail gauge
 huatuo_bamai_netstat_TcpExt_TCPSackRecoveryFail{hostname="huatuo-dev",region="dev"} 2
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackShiftFallback Statistic TcpExtTCPSackShiftFallback.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackShiftFallback cumulative SACK shift or merge operations that fell back to regular processing.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackShiftFallback gauge
 huatuo_bamai_netstat_TcpExt_TCPSackShiftFallback{hostname="huatuo-dev",region="dev"} 1840
-# HELP huatuo_bamai_netstat_TcpExt_TCPSackShifted Statistic TcpExtTCPSackShifted.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSackShifted cumulative socket-buffer shifts during SACK processing.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSackShifted gauge
 huatuo_bamai_netstat_TcpExt_TCPSackShifted{hostname="huatuo-dev",region="dev"} 1656
-# HELP huatuo_bamai_netstat_TcpExt_TCPSlowStartRetrans Statistic TcpExtTCPSlowStartRetrans.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSlowStartRetrans cumulative queued TCP segments retransmitted in the Loss congestion-control state.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSlowStartRetrans gauge
 huatuo_bamai_netstat_TcpExt_TCPSlowStartRetrans{hostname="huatuo-dev",region="dev"} 32
-# HELP huatuo_bamai_netstat_TcpExt_TCPSpuriousRTOs Statistic TcpExtTCPSpuriousRTOs.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSpuriousRTOs cumulative spurious retransmission timeouts detected by F-RTO.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSpuriousRTOs gauge
 huatuo_bamai_netstat_TcpExt_TCPSpuriousRTOs{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPSpuriousRtxHostQueues Statistic TcpExtTCPSpuriousRtxHostQueues.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSpuriousRtxHostQueues cumulative retransmissions avoided because packets remained in host queues.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSpuriousRtxHostQueues gauge
 huatuo_bamai_netstat_TcpExt_TCPSpuriousRtxHostQueues{hostname="huatuo-dev",region="dev"} 1
-# HELP huatuo_bamai_netstat_TcpExt_TCPSynRetrans Statistic TcpExtTCPSynRetrans.
+# HELP huatuo_bamai_netstat_TcpExt_TCPSynRetrans cumulative SYN or SYN-ACK segments retransmitted.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPSynRetrans gauge
 huatuo_bamai_netstat_TcpExt_TCPSynRetrans{hostname="huatuo-dev",region="dev"} 306934
-# HELP huatuo_bamai_netstat_TcpExt_TCPTSReorder Statistic TcpExtTCPTSReorder.
+# HELP huatuo_bamai_netstat_TcpExt_TCPTSReorder cumulative packet reordering detections using TCP timestamps.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPTSReorder gauge
 huatuo_bamai_netstat_TcpExt_TCPTSReorder{hostname="huatuo-dev",region="dev"} 8
-# HELP huatuo_bamai_netstat_TcpExt_TCPTimeWaitOverflow Statistic TcpExtTCPTimeWaitOverflow.
+# HELP huatuo_bamai_netstat_TcpExt_TCPTimeWaitOverflow cumulative TCP TIME-WAIT allocations that failed or exceeded the limit.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPTimeWaitOverflow gauge
 huatuo_bamai_netstat_TcpExt_TCPTimeWaitOverflow{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPTimeouts Statistic TcpExtTCPTimeouts.
+# HELP huatuo_bamai_netstat_TcpExt_TCPTimeouts cumulative TCP retransmission timeout events.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPTimeouts gauge
 huatuo_bamai_netstat_TcpExt_TCPTimeouts{hostname="huatuo-dev",region="dev"} 253383
-# HELP huatuo_bamai_netstat_TcpExt_TCPToZeroWindowAdv Statistic TcpExtTCPToZeroWindowAdv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPToZeroWindowAdv cumulative advertised receive-window transitions to zero.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPToZeroWindowAdv gauge
 huatuo_bamai_netstat_TcpExt_TCPToZeroWindowAdv{hostname="huatuo-dev",region="dev"} 9
-# HELP huatuo_bamai_netstat_TcpExt_TCPWantZeroWindowAdv Statistic TcpExtTCPWantZeroWindowAdv.
+# HELP huatuo_bamai_netstat_TcpExt_TCPWantZeroWindowAdv cumulative receive-window updates that wanted to advertise zero but could not.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPWantZeroWindowAdv gauge
 huatuo_bamai_netstat_TcpExt_TCPWantZeroWindowAdv{hostname="huatuo-dev",region="dev"} 682
-# HELP huatuo_bamai_netstat_TcpExt_TCPWinProbe Statistic TcpExtTCPWinProbe.
+# HELP huatuo_bamai_netstat_TcpExt_TCPWinProbe cumulative TCP zero-window probes sent.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPWinProbe gauge
 huatuo_bamai_netstat_TcpExt_TCPWinProbe{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TCPWqueueTooBig Statistic TcpExtTCPWqueueTooBig.
+# HELP huatuo_bamai_netstat_TcpExt_TCPWqueueTooBig cumulative retransmission-buffer splits refused because the write queue used too much memory.
 # TYPE huatuo_bamai_netstat_TcpExt_TCPWqueueTooBig gauge
 huatuo_bamai_netstat_TcpExt_TCPWqueueTooBig{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TW Statistic TcpExtTW.
+# HELP huatuo_bamai_netstat_TcpExt_TW cumulative normal-timeout TCP TIME-WAIT accounting events; counting point depends on kernel version.
 # TYPE huatuo_bamai_netstat_TcpExt_TW gauge
 huatuo_bamai_netstat_TcpExt_TW{hostname="huatuo-dev",region="dev"} 8.5319584e+07
-# HELP huatuo_bamai_netstat_TcpExt_TWKilled Statistic TcpExtTWKilled.
+# HELP huatuo_bamai_netstat_TcpExt_TWKilled cumulative short-timeout TCP TIME-WAIT accounting events; counting point depends on kernel version.
 # TYPE huatuo_bamai_netstat_TcpExt_TWKilled gauge
 huatuo_bamai_netstat_TcpExt_TWKilled{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_TcpExt_TWRecycled Statistic TcpExtTWRecycled.
+# HELP huatuo_bamai_netstat_TcpExt_TWRecycled cumulative TIME-WAIT sockets reused by a new connection.
 # TYPE huatuo_bamai_netstat_TcpExt_TWRecycled gauge
 huatuo_bamai_netstat_TcpExt_TWRecycled{hostname="huatuo-dev",region="dev"} 1
-# HELP huatuo_bamai_netstat_Tcp_ActiveOpens Statistic TcpActiveOpens.
+# HELP huatuo_bamai_netstat_Tcp_ActiveOpens cumulative TCP active connection-open attempts; unit: connections.
 # TYPE huatuo_bamai_netstat_Tcp_ActiveOpens gauge
 huatuo_bamai_netstat_Tcp_ActiveOpens{hostname="huatuo-dev",region="dev"} 1.75147795e+08
-# HELP huatuo_bamai_netstat_Tcp_AttemptFails Statistic TcpAttemptFails.
+# HELP huatuo_bamai_netstat_Tcp_AttemptFails cumulative failed TCP connection attempts; unit: connections.
 # TYPE huatuo_bamai_netstat_Tcp_AttemptFails gauge
 huatuo_bamai_netstat_Tcp_AttemptFails{hostname="huatuo-dev",region="dev"} 1.5480479e+07
-# HELP huatuo_bamai_netstat_Tcp_CurrEstab Statistic TcpCurrEstab.
+# HELP huatuo_bamai_netstat_Tcp_CurrEstab current TCP connections in ESTABLISHED or CLOSE-WAIT.
 # TYPE huatuo_bamai_netstat_Tcp_CurrEstab gauge
 huatuo_bamai_netstat_Tcp_CurrEstab{hostname="huatuo-dev",region="dev"} 92
-# HELP huatuo_bamai_netstat_Tcp_EstabResets Statistic TcpEstabResets.
+# HELP huatuo_bamai_netstat_Tcp_EstabResets cumulative TCP connections reset from ESTABLISHED or CLOSE-WAIT; unit: connections.
 # TYPE huatuo_bamai_netstat_Tcp_EstabResets gauge
 huatuo_bamai_netstat_Tcp_EstabResets{hostname="huatuo-dev",region="dev"} 1.115723e+06
-# HELP huatuo_bamai_netstat_Tcp_InCsumErrors Statistic TcpInCsumErrors.
+# HELP huatuo_bamai_netstat_Tcp_InCsumErrors cumulative TCP segments with invalid checksums.
 # TYPE huatuo_bamai_netstat_Tcp_InCsumErrors gauge
 huatuo_bamai_netstat_Tcp_InCsumErrors{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_netstat_Tcp_InErrs Statistic TcpInErrs.
+# HELP huatuo_bamai_netstat_Tcp_InErrs cumulative TCP segments received with errors.
 # TYPE huatuo_bamai_netstat_Tcp_InErrs gauge
 huatuo_bamai_netstat_Tcp_InErrs{hostname="huatuo-dev",region="dev"} 1441
-# HELP huatuo_bamai_netstat_Tcp_InSegs Statistic TcpInSegs.
+# HELP huatuo_bamai_netstat_Tcp_InSegs cumulative TCP segments received after GRO aggregation, including erroneous segments.
 # TYPE huatuo_bamai_netstat_Tcp_InSegs gauge
 huatuo_bamai_netstat_Tcp_InSegs{hostname="huatuo-dev",region="dev"} 1.575417391e+09
-# HELP huatuo_bamai_netstat_Tcp_MaxConn Statistic TcpMaxConn.
+# HELP huatuo_bamai_netstat_Tcp_MaxConn maximum TCP connections supported; -1 means a dynamic limit.
 # TYPE huatuo_bamai_netstat_Tcp_MaxConn gauge
 huatuo_bamai_netstat_Tcp_MaxConn{hostname="huatuo-dev",region="dev"} -1
-# HELP huatuo_bamai_netstat_Tcp_OutRsts Statistic TcpOutRsts.
+# HELP huatuo_bamai_netstat_Tcp_OutRsts cumulative TCP reset transmission attempts, including failed attempts.
 # TYPE huatuo_bamai_netstat_Tcp_OutRsts gauge
 huatuo_bamai_netstat_Tcp_OutRsts{hostname="huatuo-dev",region="dev"} 8.950825e+06
-# HELP huatuo_bamai_netstat_Tcp_OutSegs Statistic TcpOutSegs.
+# HELP huatuo_bamai_netstat_Tcp_OutSegs cumulative TCP segments sent, including control segments but excluding retransmissions; counts GSO segments.
 # TYPE huatuo_bamai_netstat_Tcp_OutSegs gauge
 huatuo_bamai_netstat_Tcp_OutSegs{hostname="huatuo-dev",region="dev"} 1.715181741e+09
-# HELP huatuo_bamai_netstat_Tcp_PassiveOpens Statistic TcpPassiveOpens.
+# HELP huatuo_bamai_netstat_Tcp_PassiveOpens cumulative TCP passive connection-open attempts; unit: connections.
 # TYPE huatuo_bamai_netstat_Tcp_PassiveOpens gauge
 huatuo_bamai_netstat_Tcp_PassiveOpens{hostname="huatuo-dev",region="dev"} 8.6973644e+07
-# HELP huatuo_bamai_netstat_Tcp_RetransSegs Statistic TcpRetransSegs.
+# HELP huatuo_bamai_netstat_Tcp_RetransSegs cumulative TCP segments retransmitted.
 # TYPE huatuo_bamai_netstat_Tcp_RetransSegs gauge
 huatuo_bamai_netstat_Tcp_RetransSegs{hostname="huatuo-dev",region="dev"} 1.019884e+06
-# HELP huatuo_bamai_netstat_Tcp_RtoAlgorithm Statistic TcpRtoAlgorithm.
+# HELP huatuo_bamai_netstat_Tcp_RtoAlgorithm TCP retransmission-timeout algorithm code: 1 other, 2 constant, 3 RSRE, 4 Van Jacobson.
 # TYPE huatuo_bamai_netstat_Tcp_RtoAlgorithm gauge
 huatuo_bamai_netstat_Tcp_RtoAlgorithm{hostname="huatuo-dev",region="dev"} 1
-# HELP huatuo_bamai_netstat_Tcp_RtoMax Statistic TcpRtoMax.
+# HELP huatuo_bamai_netstat_Tcp_RtoMax maximum TCP retransmission timeout in milliseconds.
 # TYPE huatuo_bamai_netstat_Tcp_RtoMax gauge
 huatuo_bamai_netstat_Tcp_RtoMax{hostname="huatuo-dev",region="dev"} 120000
-# HELP huatuo_bamai_netstat_Tcp_RtoMin Statistic TcpRtoMin.
+# HELP huatuo_bamai_netstat_Tcp_RtoMin minimum TCP retransmission timeout in milliseconds.
 # TYPE huatuo_bamai_netstat_Tcp_RtoMin gauge
 huatuo_bamai_netstat_Tcp_RtoMin{hostname="huatuo-dev",region="dev"} 200

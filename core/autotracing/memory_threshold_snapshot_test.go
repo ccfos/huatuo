@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,7 +51,7 @@ func TestNewMemoryThresholdSnapshot(t *testing.T) {
 
 func TestMemoryThresholdSnapshotBlacklist(t *testing.T) {
 	// Disable all autotracers so this test only exercises registration.
-	blacklist := []string{"cpuidle", "cpusys", "dload", "iotracing", "irqtracing", "memburst", "memory_threshold_snapshot", "sched-blame"}
+	blacklist := []string{"cpuidle", "cpusys", "dload", "iotracing", "irqtracing", "memburst", "memory_threshold_snapshot", "sched_blame"}
 	registered, err := tracing.NewRegister(blacklist)
 	if err != nil {
 		t.Fatalf("initialize blacklisted autotracers: %v", err)
@@ -127,8 +126,12 @@ func newContainerSubscriptionForTest(t *testing.T) *pod.ContainerSubscription {
 		<-request.Context().Done()
 	}))
 	t.Cleanup(server.Close)
-	port := uint32(server.Listener.Addr().(*net.TCPAddr).Port)
-	if err := pod.InitManager(&pod.ManagerCtx{PodReadOnlyPort: port}); err != nil {
+	if err := pod.InitManager(pod.Config{
+		KubeletSync: pod.KubeletSyncConfig{
+			Mode:           pod.KubeletSyncReadOnly,
+			KubeletAddress: server.Listener.Addr().String(),
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pod.ReleaseManager)

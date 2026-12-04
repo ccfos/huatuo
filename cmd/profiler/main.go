@@ -23,6 +23,7 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -43,9 +44,15 @@ func main() {
 		Usage:         "Sample CPU and memory profiles for a process or container, with eBPF-based userland and Linux kernel stack collection",
 		AllowExtFlags: true,
 		Flags:         appFlags,
-		Before:        runBefore,
 		After:         closeLogging,
 		Action: func(cliCtx *cli.Context) error {
+			if cliCtx.IsSet(profcli.TUIOpenFlagName) {
+				return profcli.RunTUIOpen(cliCtx)
+			}
+
+			if err := runBefore(cliCtx); err != nil {
+				return err
+			}
 			return runAction(cliCtx, signalLog)
 		},
 	}

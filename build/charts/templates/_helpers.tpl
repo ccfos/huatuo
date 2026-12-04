@@ -34,3 +34,17 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "huatuo.configName" -}}
 {{- default (printf "%s-config" (include "huatuo.fullname" .)) .Values.config.name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
+
+{{- define "huatuo.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "huatuo.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "huatuo.rbacName" -}}
+{{- $releaseID := printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 12 -}}
+{{- $prefix := include "huatuo.fullname" . | trunc 42 | trimSuffix "-" -}}
+{{- printf "%s-kubelet-%s" $prefix $releaseID -}}
+{{- end -}}

@@ -450,17 +450,18 @@ assert_dload_events() {
 				and ([.nr_sleeping, .nr_running, .nr_stopped, .nr_uninterruptible, .nr_iowait] | all(.[]; count))
 				and (.load_avg | type == "number" and . >= 0)
 				and (.dload_avg | type == "number" and . >= 0)
-				and (if $debug then true else .dload_avg > $threshold and .nr_uninterruptible > 0 end)
-				and (.stack | if $debug then type == "string"
-					else contains("stacktrace of D task in cgroup:") and contains("Comm: stress-ng-hdd") end)))
+				and ($debug or .dload_avg > $threshold)
+				and (.stack | type == "string")))
 	' "${dload_work}/local.json" > /dev/null || fatal "invalid dload event metadata or data; inspect local.json"
 	if [[ ${dload_debug} != true ]]; then
 		jq -e --slurpfile blocked "${dload_work}/blocked.json" '
-			any(.[]; .tracer_data.stack | split("stacktrace of D task in host:") |
-				length == 2 and (.[1] as $host |
-					any($blocked[0].tasks[] | select(.state == "D");
-						.tid as $tid | $host | contains("Comm: stress-ng-hdd\tPid: \($tid)\n"))))
-		' "${dload_work}/local.json" > /dev/null || fatal "no stable event captured a stress-ng worker in host stacks"
+			any(.[]; .tracer_data |
+				.nr_uninterruptible > 0 and (.stack | split("stacktrace of D task in host:") |
+					length == 2 and (.[0] | contains("stacktrace of D task in cgroup:") and contains("Comm: stress-ng-hdd"))
+					and (.[1] as $host | any($blocked[0].tasks[] | select(.state == "D");
+						.tid as $tid | $host | contains("Comm: stress-ng-hdd\tPid: \($tid)\n")))))
+		' "${dload_work}/blocked-events.json" > /dev/null \
+			|| fatal "no pre-release event captured a blocked stress-ng worker in container and host stacks"
 	fi
 }
 
@@ -623,6 +624,7 @@ dload_run_case() (
 	if [[ ${name} == pod-lifecycle ]]; then
 		dload_reference_stop
 		dload_blocked || fatal "stress-ng workers were no longer blocked before Pod deletion"
+		dload_local_events > "${dload_work}/blocked-events.json"
 		old_id=${dload_id}
 		cp "${dload_work}/remote.json" "${dload_work}/before-delete.json"
 		started_ms=$(date +%s%3N)
@@ -649,7 +651,8 @@ dload_run_case() (
 		jq -se 'any(.[]; .stats.nr_uninterruptible == 4 and ([.tasks[] | select(.state == "D")] | length == 4))' \
 			"${dload_work}/samples.jsonl" > /dev/null || fatal "reference never observed four D tasks"
 	fi
-	# Release delayed reads before asking stress-ng to stop and reap its workers.
+	# EMA can stay above the threshold after delayed reads are released.
+	dload_local_events > "${dload_work}/blocked-events.json"
 	dload_delay 0
 	touch "${dload_work}/stop"
 	wait_until 10 0.5 dload_complete \

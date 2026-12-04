@@ -105,7 +105,8 @@ OPENAPI_GENERATED_FILES := $(OPENAPI_CODEGEN_FILES) $(OPENAPI_DERIVED_FILES)
 PORTABLE_GENERATED_FILES := $(OPENAPI_GENERATED_FILES) \
 	pkg/metric/mock_collector_test.go \
 	internal/toolstream/transport/event.capnp.go
-SKIP_PORTABLE_GENERATION ?= 0
+PORTABLE_GENERATION ?= 1
+PORTABLE_WORKTREE_CHECK ?= 1
 
 define generate-openapi
 	output_root="$(1)"; \
@@ -173,7 +174,7 @@ build: gen-build $(GO_SRCS)
 	@cp *.conf $(APP_CMD_OUTPUT)/conf/
 
 install-tools:
-	@build/install-tools.sh
+	@build/tools-deps/install-tools.sh
 
 $(APP_CMD_BIN_TARGETS): gen-build $(GO_SRCS)
 $(APP_CMD_OUTPUT)/bin/%:
@@ -211,10 +212,12 @@ clean:
 		$(FIND_EXCLUDE_PATHS) -delete
 
 gen-build: $(BPF_BUILD_STAMP)
-ifeq ($(SKIP_PORTABLE_GENERATION),1)
+ifeq ($(PORTABLE_GENERATION),0)
 	@test "$$(cat $(APP_CMD_OUTPUT)/portable-generated.commit)" = "$$(git rev-parse HEAD)" \
 		|| { echo 'portable generated sources do not match this revision' >&2; exit 1; }
+ifeq ($(PORTABLE_WORKTREE_CHECK),1)
 	@git diff HEAD --exit-code
+endif
 	@for file in $(PORTABLE_GENERATED_FILES); do \
 		test -f "$$file" || { echo "missing generated source: $$file" >&2; exit 1; }; \
 	done
@@ -224,15 +227,12 @@ else
 	@set -eu; $(generate-non-openapi)
 endif
 
-portable-generated: gen-build
-	@git diff HEAD --exit-code
-	@git rev-parse HEAD > $(APP_CMD_OUTPUT)/portable-generated.commit
-	@tar -cf $(APP_CMD_OUTPUT)/portable-generated.tar \
-		$(PORTABLE_GENERATED_FILES) $(APP_CMD_OUTPUT)/portable-generated.commit
+list-portable-generated-files:
+	@printf '%s\n' $(PORTABLE_GENERATED_FILES)
 
 TEST_BINARIES := \
-	_output/tests/apiserver-probe \
-	_output/tests/apiserver-go-workload \
+	_output/tests/profiling-probe \
+	_output/tests/profiling-workload \
 	_output/tests/sysbench
 
 test-build: $(TEST_BINARIES)
@@ -243,17 +243,14 @@ unit: gen-build
 	@go test -count=1 -v ./... -coverprofile=$(APP_CMD_OUTPUT)/unit-coverage.txt -timeout=5m
 	@go tool cover -html=$(APP_CMD_OUTPUT)/unit-coverage.txt -o $(APP_CMD_OUTPUT)/unit-coverage.html
 
-_output/tests/apiserver-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
-	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ $<
-
-_output/tests/apiserver-go-workload: integration/testdata/test_apiserver_profiling_workload.go
-	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ $<
-
+_output/tests/profiling-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
+_output/tests/profiling-workload: integration/testdata/test_profiling_workload.go
 _output/tests/sysbench: $(wildcard integration/testdata/sysbench/*.go) go.mod go.sum
+_output/tests/sysbench: private TEST_BUILD_INPUT := ./integration/testdata/sysbench
+
+$(TEST_BINARIES):
 	@mkdir -p $(@D)
-	CGO_ENABLED=0 go build -mod=vendor -o $@ ./integration/testdata/sysbench
+	CGO_ENABLED=0 go build -mod=vendor -o $@ $(or $(TEST_BUILD_INPUT),$<)
 
 integration: build test-build
 	go build -o $(PPROF_TOOL) ./build/pprof-tool
@@ -262,4 +259,4 @@ integration: build test-build
 e2e: build test-build
 	@bash e2e/run.sh
 
-.PHONY: build install-tools gen-build portable-generated check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down
+.PHONY: build install-tools gen-build list-portable-generated-files check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down

@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/procfs"
@@ -1717,6 +1718,48 @@ func TestMDWatcherReportsRemovedMemberFromActiveArray(t *testing.T) {
 	mdstatTarget = mdFileTarget(t, watcher, poller, "", "", mdStatField)
 	handleMDWatchEvent(t, watcher, poller, mdstatTarget)
 	assertNoMDChange(t, watcher)
+}
+
+func TestMDWatcherRetriesWhileMemberRemovalIsInProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fixture := setupMDFixture(t, map[string]map[string]string{
+			"md0": {
+				mdLevel:                    "raid1\n",
+				mdDegraded:                 "1\n",
+				"dev-sda/" + mdMemberState: "in_sync\n",
+				"dev-sdb/" + mdMemberState: "faulty\n",
+			},
+		})
+		watcher, poller, cancel := startMDWatcher(t, fixture)
+		defer stopMDWatcher(t, watcher, poller, cancel)
+		mdstatFD := mdFileFD(t, watcher, poller, "", "", mdStatField)
+
+		memberDir := filepath.Join(fixture.sysBlock, "md0", "md", "dev-sdb")
+		if err := os.Remove(filepath.Join(memberDir, mdMemberState)); err != nil {
+			t.Fatal(err)
+		}
+		poller.trigger(mdstatFD)
+		synctest.Wait()
+		select {
+		case <-watcher.done:
+			t.Fatalf("watcher stopped during member removal: %v", watcher.Wait())
+		default:
+		}
+		assertNoMDChange(t, watcher)
+
+		if err := os.Remove(memberDir); err != nil {
+			t.Fatal(err)
+		}
+		change := waitMDChange(t, watcher, func(change MDChange) bool {
+			return change.Field == MDFieldMemberState && change.NewState == MDMemberStateRemoved
+		})
+		if change.Array != "md0" || change.Member != "sdb" || change.OldState != "faulty" {
+			t.Fatalf("removed member change = %+v", change)
+		}
+		mdstatTarget := mdFileTarget(t, watcher, poller, "", "", mdStatField)
+		handleMDWatchEvent(t, watcher, poller, mdstatTarget)
+		assertNoMDChange(t, watcher)
+	})
 }
 
 func TestMDWatcherRejectsIncompleteArrayBaseline(t *testing.T) {

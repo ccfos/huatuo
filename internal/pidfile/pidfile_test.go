@@ -55,6 +55,7 @@ func TestLock_Success(t *testing.T) {
 	redirectPidDir(t)
 
 	name := "testapp"
+	require.NoError(t, os.WriteFile(path(name), []byte("12345678901234567890"), 0o600))
 	lk, err := Lock(name)
 	require.NoError(t, err)
 	t.Cleanup(lk.Unlock)
@@ -78,7 +79,10 @@ func TestLock_AlreadyLocked(t *testing.T) {
 
 	_, err = Lock(name)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already running")
+	assert.Contains(t, err.Error(), "pid="+strconv.Itoa(os.Getpid()))
+	pid, err := Read(path(name))
+	require.NoError(t, err)
+	assert.Equal(t, os.Getpid(), pid)
 }
 
 func TestUnlock_RemovesFile(t *testing.T) {

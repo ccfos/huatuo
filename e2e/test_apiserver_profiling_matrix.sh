@@ -5,12 +5,13 @@ set -euo pipefail
 
 APISERVER_PROFILE_INTERVAL=2
 source "${ROOT_DIR}/integration/lib_apiserver.sh"
+source "${ROOT_DIR}/integration/lib_container_image.sh"
 
 # Replace the runner baseline with the kubelet-enabled profiling daemon.
 huatuo_bamai_stop
 
 CURRENT_CASE=matrix-environment
-require_commands kubectl ip crictl python3
+require_commands kubectl ip crictl python3 timeout
 require_readable "$KUBELET_CERT" "$KUBELET_KEY"
 ip -j address > "${HUATUO_BAMAI_TEST_TMPDIR}/addresses.json"
 kubectl --request-timeout=30s get nodes -o json > "${HUATUO_BAMAI_TEST_TMPDIR}/nodes.json"
@@ -31,23 +32,18 @@ PYTHON
 ) || fatal 'cannot identify the local Kubernetes node'
 log_info "profiling matrix node: $APISERVER_TEST_NODE"
 
-native_image=${APISERVER_TEST_NATIVE_IMAGE:-gcc:14}
+native_image=$(bash "${ROOT_DIR}/e2e/prepare_apiserver_matrix_native_image.sh" "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-native.log") \
+	|| fatal 'cannot prepare the native profiling image'
 go_image=${APISERVER_TEST_GO_IMAGE:-golang:1.24}
 java_image=${APISERVER_TEST_JAVA_IMAGE:-eclipse-temurin:17-jdk}
 python_image=${APISERVER_TEST_PYTHON_IMAGE:-python:3.11-slim}
-mapfile -t images < <(printf '%s\n' "$native_image" "$go_image" "$java_image" "$python_image" | sort -u)
+mapfile -t images < <(printf '%s\n' "$go_image" "$java_image" "$python_image" | sort -u)
 for i in "${!images[@]}"; do
 	image=${images[$i]}
-	if ! crictl inspecti "$image" > /dev/null 2>&1; then
-		log_info "pulling matrix image: $image"
-		timeout 5m crictl pull "$image" > "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-${i}.log" 2>&1 || {
-			cat "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-${i}.log" >&2
-			fatal "cannot prepare matrix image: $image"
-		}
-	fi
-	crictl inspecti "$image" > /dev/null || fatal "matrix image unavailable through CRI: $image"
+	cri_image_prepare "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-${i}.log" "$image" > /dev/null \
+		|| fatal "cannot prepare matrix image: $image"
 done
-GO_WORKLOAD="$(cd "${ROOT_DIR}/_output/tests" && pwd)/apiserver-go-workload"
+GO_WORKLOAD="$(cd "${ROOT_DIR}/_output/tests" && pwd)/profiling-workload"
 [[ -x $GO_WORKLOAD ]] || fatal 'missing Go workload; run make test-build'
 for tool in "${PROFILER_TOOL_DIR}/bin/asprof" "${PROFILER_TOOL_DIR}/py-spy"; do
 	[[ -f $tool && -x $tool ]] || fatal "profiling tool missing or not executable: $tool; run make install-tools"
@@ -57,7 +53,7 @@ done
 POD_NAMESPACE="huatuo-apiserver-$(date +%s)-$$"
 kubectl --request-timeout=30s create namespace "$POD_NAMESPACE"
 kubectl --request-timeout=30s -n "$POD_NAMESPACE" create configmap workloads \
-	--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_apiserver_profiling_workload.c" \
+	--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_profiling_workload.c" \
 	--from-file="${ROOT_DIR}/integration/testdata/TestProfilerJavaMemory.java" \
 	--from-file="${ROOT_DIR}/integration/testdata/test_profiler_python_cpu.py"
 
@@ -86,8 +82,8 @@ for language in c c++ go java python; do
 		;;
 	go)
 		image=$go_image
-		matrix_prepare='test -x /fixtures/apiserver-go-workload'
-		command='exec /fixtures/apiserver-go-workload --cpu-worker'
+		matrix_prepare="test -x /fixtures/${GO_WORKLOAD##*/}"
+		command="exec /fixtures/${GO_WORKLOAD##*/} --cpu-worker"
 		;;
 	java)
 		image=$java_image
@@ -163,10 +159,25 @@ for language in c c++ go java python; do
 		case "$typ/$mode" in
 		cpu/oncpu) expected_type=process_cpu:cpu:nanoseconds:cpu:nanoseconds ;;
 		cpu/offcpu) expected_type=process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds ;;
-		memory/physical_usage) expected_type=memory:physical_usage:bytes:space:bytes ;;
-		memory/*) expected_type=memory:alloc_space:bytes:space:bytes ;;
+		memory/virtual_alloc | memory/physical_alloc | memory/physical_usage | memory/object_alloc | memory/object_usage)
+			expected_type="memory:${mode}:bytes:space:bytes"
+			;;
 		esac
-		verify_result "$JOB_ID" "$matrix_minimum_windows" "$expected_type"
+		wait_job "$JOB_ID" completed
+		profiling_results_fetch "$JOB_ID" "$HUATUO_BAMAI_TEST_TMPDIR" "$expected_type" \
+			|| fatal "failed to fetch profiling results"
+		jq -e .data "$HUATUO_BAMAI_TEST_TMPDIR/raw-$JOB_ID.json" | assert_profile_windows - "$matrix_minimum_windows" "$expected_type" \
+			|| fatal "invalid profiling windows; inspect $HUATUO_BAMAI_TEST_TMPDIR/raw-$JOB_ID.json"
+		assert_profile_flamegraph "$HUATUO_BAMAI_TEST_TMPDIR/flamegraph-$JOB_ID.json" \
+			|| fatal "profiling flamegraph validation failed"
+		if [[ $typ == memory ]]; then
+			jq -e --arg mode "$mode" '
+				all(.data.items[].profile; . as $profile |
+					any(.sample_type[]?; $profile.string_table[.type] == $mode and
+						$profile.string_table[.unit] == "bytes"))' \
+				"$HUATUO_BAMAI_TEST_TMPDIR/raw-$JOB_ID.json" > /dev/null \
+				|| fatal "expected pprof sample type $mode in bytes for task $JOB_ID"
+		fi
 		if [[ $typ/$mode == cpu/oncpu ]]; then
 			assert_matrix_oncpu_samples "${HUATUO_BAMAI_TEST_TMPDIR}/raw-${JOB_ID}.json"
 		fi

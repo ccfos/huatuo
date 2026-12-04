@@ -55,7 +55,8 @@ func NewProfileQueryService(profileStorage *profilingstore.Store) (*ProfileQuery
 //
 //	request: querierv1.SelectMergeStacktracesRequest
 //	response: querierv1.SelectMergeStacktracesResponse
-func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *querierv1.SelectMergeStacktracesRequest) (*querierv1.SelectMergeStacktracesResponse, error) {
+func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *querierv1.SelectMergeStacktracesRequest) (_ *querierv1.SelectMergeStacktracesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	if req == nil {
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
@@ -71,12 +72,12 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, errors.Join(ErrInvalidQuery, err)
 	}
 
-	selector, err := parseProfileSelector(req.LabelSelector, req.ProfileTypeID)
+	selector, err := ParseSelector(req.LabelSelector, req.ProfileTypeID)
 	if err != nil {
 		return nil, err
 	}
 
-	filter := &selector.documentFilter
+	filter := &selector.DocumentFilter
 	filter.StartTime = time.UnixMilli(req.Start)
 	filter.EndTime = time.UnixMilli(req.End)
 
@@ -104,8 +105,9 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
-	err = s.visitSelectedProfiles(ctx, filter, func(profile *googlev1.Profile) error {
-		if len(selector.sampleMatchers) > 0 {
+	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document) error {
+		profile := document.ProfileData.Profile
+		if len(selector.SampleMatchers) > 0 {
 			// The merger does not distinguish numeric label values. Filter before
 			// merging, using this query's exclusively owned decoded samples.
 			selected := profile.Sample[:0]
@@ -114,7 +116,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 					return err
 				}
 
-				matched, err := matchSampleLabels(profile, sample, selector.sampleMatchers)
+				matched, err := matchSampleLabels(profile, sample, selector.SampleMatchers)
 				if err != nil {
 					return err
 				}
@@ -212,7 +214,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		value := sample.Value[sampleTypeIndex]
 
 		// Build stack trace string from location ids
-		stack := make([]string, 0, len(sample.LocationId))
+		stack := make([]string, 0, len(sample.LocationId)+1)
 		for _, locId := range sample.LocationId {
 			loc, exists := locationMap[locId]
 			if !exists || len(loc.Line) == 0 {
@@ -241,6 +243,13 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 
 		// Insert stack into tree (leaf is at stack[0], so we need to reverse for phlaremodel.Tree)
 		if len(stack) > 0 {
+			if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
+				// IRQ roles are stored as labels; restore their display roots here.
+				if root := irqSampleRoot(profile, sample); root != "" && stack[len(stack)-1] != root {
+					stack = append(stack, root)
+				}
+			}
+
 			for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
 				stack[i], stack[j] = stack[j], stack[i]
 			}
@@ -253,6 +262,28 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	return &querierv1.SelectMergeStacktracesResponse{
 		Flamegraph: phlaremodel.NewFlameGraph(phlaremodelTree, req.GetMaxNodes()),
 	}, nil
+}
+
+func irqSampleRoot(profile *googlev1.Profile, sample *googlev1.Sample) string {
+	var legacyRoot string
+	for _, label := range sample.Label {
+		if label == nil {
+			continue
+		}
+		name, _ := profileString(profile.StringTable, label.Key)
+		if name != "irq_context" && name != "irq" {
+			continue
+		}
+		value, _ := profileString(profile.StringTable, label.Str)
+		if value != "source" && value != "victim" {
+			continue
+		}
+		if name == "irq_context" {
+			return value
+		}
+		legacyRoot = value
+	}
+	return legacyRoot
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {
@@ -269,8 +300,9 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 			return fmt.Errorf("%w: conflicting scope matchers", ErrInvalidQuery)
 		}
 		filter.Scope = scope
-	case "id":
+	case "id", "tracer_id":
 		filter.ID = matcher.Value
+		filter.TracerID = matcher.Value
 	case observation.FieldRegion:
 		filter.Region = matcher.Value
 	case observation.FieldHostname:
@@ -287,7 +319,7 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 		filter.ContainerType = matcher.Value
 	case observation.FieldContainerQoS:
 		filter.ContainerQoS = matcher.Value
-	case "__profile_type__":
+	case "__profile_type__", "profile_type":
 		filter.ProfileType = matcher.Value
 	default:
 		return fmt.Errorf("%w: invalid label %q", ErrInvalidQuery, matcher.Name)
@@ -304,7 +336,7 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 func resolveProfileMatchers(filter *profilingstore.Filter, matchers []*labels.Matcher, profileTypeID string) error {
 	matcherSet := newProfileMatcherSet(filter)
 	for _, matcher := range matchers {
-		if matcher.Name == "__profile_type__" {
+		if matcher.Name == "__profile_type__" || matcher.Name == "profile_type" {
 			if matcher.Type != labels.MatchEqual || matcher.Value != profileTypeID {
 				return fmt.Errorf("%w: __profile_type__ must equal ProfileTypeID %q", ErrInvalidQuery, profileTypeID)
 			}
@@ -382,7 +414,8 @@ func profileString(table []string, index int64) (string, bool) {
 //
 //	request: querierv1.ProfileTypesRequest
 //	response: querierv1.ProfileTypesResponse
-func (s *ProfileQueryService) ProfileTypes(ctx context.Context, req *querierv1.ProfileTypesRequest) (*querierv1.ProfileTypesResponse, error) {
+func (s *ProfileQueryService) ProfileTypes(ctx context.Context, req *querierv1.ProfileTypesRequest) (_ *querierv1.ProfileTypesResponse, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
 	filter := &profilingstore.Filter{
 		StartTime: time.UnixMilli(req.Start),
 		EndTime:   time.UnixMilli(req.End),

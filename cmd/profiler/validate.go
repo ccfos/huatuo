@@ -17,14 +17,13 @@ package main
 import (
 	"fmt"
 	"os"
-	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/pod"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
@@ -217,7 +216,7 @@ func validateCommonOptions(ctx *cli.Context) error {
 		}
 	}
 
-	if cpuidStr := ctx.String("cpuid"); cpuidStr != "" {
+	if cpuidStr := ctx.String("cpu-list"); cpuidStr != "" {
 		if _, err := parseCPUIDs(cpuidStr); err != nil {
 			return err
 		}
@@ -227,20 +226,24 @@ func validateCommonOptions(ctx *cli.Context) error {
 		return err
 	}
 
+	format, path := ctx.String("output-format"), ctx.String("output-path")
+	if format == string(output.FormatTUI) {
+		if err := output.ValidateTUIDestination(path); err != nil {
+			return err
+		}
+		return output.ValidateTUITerminal()
+	}
+
 	if !ctx.IsSet("output-path") || !ctx.IsSet("output-format") {
 		return fmt.Errorf("--output-path and --output-format must both be specified")
 	}
-	if err := output.ValidateDestination(ctx.String("output-path")); err != nil {
+	if err := output.ValidateDestination(path); err != nil {
 		return err
 	}
-	if ctx.String("output-format") == "remote-store" && ctx.String("task-id") == "" {
+	if format == string(output.FormatRemoteStore) && ctx.String("task-id") == "" {
 		return fmt.Errorf("--task-id must not be empty when --output-format=remote-store")
 	}
-	if err := validateOutputFormat(ctx.String("output-format"), profiling.Type(ctx.String("type"))); err != nil {
-		return err
-	}
-
-	return nil
+	return validateOutputFormat(format, profiling.Type(ctx.String("type")))
 }
 
 func validateNumericOptions(profileType profiling.Type, freq, maxProfilerProcesses int) error {
@@ -294,9 +297,15 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 	if lang == profiling.LanguageJava && typ == profiling.TypeCPU && ctx.Int("freq") > 1000 {
 		return fmt.Errorf("Java profiler frequency must not exceed 1000 samples per second")
 	}
-	if ctx.String("cpuid") != "" && !nativeCPU {
-		return fmt.Errorf("--cpuid is supported only by native CPU profiling")
+	spec := profiling.Spec{
+		Type:        typ,
+		Language:    lang,
+		HostCPUList: ctx.String("cpu-list"),
 	}
+	if _, err := spec.ParseHostCPUList(); err != nil {
+		return fmt.Errorf("--cpu-list: %w", err)
+	}
+
 	if ctx.Bool("log-bpf-debug") && !native {
 		return fmt.Errorf("--log-bpf-debug is supported only by native profilers")
 	}
@@ -322,7 +331,7 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 
 func validateOutputFormat(format string, profileType profiling.Type) error {
 	switch format {
-	case "collapsed", "flamegraph", "svg", "json", "speedscope", "remote-store":
+	case "collapsed", "flamegraph", "svg", "tui", "json", "speedscope", "remote-store":
 		return nil
 	case "chrometrace":
 		// The trace formatter derives event durations from the sample unit, and
@@ -382,73 +391,12 @@ func validateAggregationWindow(duration, interval int) error {
 }
 
 func parseCPUIDs(s string) ([]int, error) {
-	return parseCPUIDsWithLimit(s, runtime.NumCPU())
-}
-
-func parseCPUIDsWithLimit(s string, numCPU int) ([]int, error) {
-	if numCPU <= 0 {
-		return nil, fmt.Errorf("cpu count must be positive")
+	ids, err := cpuutil.ParseList(s)
+	if err != nil {
+		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
-
-	var cpuIDs []int
-	seen := make(map[int]bool)
-
-	parts := strings.Split(s, ",")
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-
-		if strings.Contains(part, "-") {
-			rangeParts := strings.Split(part, "-")
-			if len(rangeParts) != 2 {
-				return nil, fmt.Errorf("invalid cpuid range: %q", part)
-			}
-
-			start, err := strconv.Atoi(strings.TrimSpace(rangeParts[0]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid range start: %q", rangeParts[0])
-			}
-
-			end, err := strconv.Atoi(strings.TrimSpace(rangeParts[1]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid range end: %q", rangeParts[1])
-			}
-
-			if start > end {
-				return nil, fmt.Errorf("invalid cpuid range: start %d > end %d", start, end)
-			}
-
-			for i := start; i <= end; i++ {
-				if i < 0 || i >= numCPU {
-					return nil, fmt.Errorf("cpuid %d is out of range (available: 0-%d)", i, numCPU-1)
-				}
-				if !seen[i] {
-					seen[i] = true
-					cpuIDs = append(cpuIDs, i)
-				}
-			}
-		} else {
-			id, err := strconv.Atoi(part)
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid: %q", part)
-			}
-
-			if id < 0 || id >= numCPU {
-				return nil, fmt.Errorf("cpuid %d is out of range (available: 0-%d)", id, numCPU-1)
-			}
-
-			if !seen[id] {
-				seen[id] = true
-				cpuIDs = append(cpuIDs, id)
-			}
-		}
+	if err := cpuutil.ValidateOnline(ids, cpuutil.SystemCPUOnlinePath); err != nil {
+		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
-
-	if len(cpuIDs) == 0 {
-		return nil, fmt.Errorf("cpuid list is empty")
-	}
-
-	return cpuIDs, nil
+	return ids, nil
 }

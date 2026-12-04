@@ -89,25 +89,49 @@ continuous_profile_create_cpu() {
 		|| fatal "${description} failed: $(< "${response_file}")"
 }
 
-continuous_profile_status_is() {
-	local profile_id=$1 expected_status=$2 response_file=$3
+continuous_profile_fetch_status() {
+	local profile_id=$1 response_file=$2
 	local status curl_status=0 error_file="${response_file%.json}.curl-error"
 
 	# Truncate the previous response even if curl fails before receiving a body.
-	: > "${response_file}"
+	: > "${response_file}" || return 1
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${API_TOKEN}" \
 		-o "${response_file}" -w '%{http_code}' \
 		"${APISERVER_ADDR}/v1/profiling/${profile_id}" 2> "${error_file}") || curl_status=$?
 	continuous_profile_status_diagnostic="curl exit=${curl_status}, HTTP status=${status}"
-	[[ ${curl_status} -eq 0 && ${status} == 200 ]] || return 1
-	jq -e --arg expected_status "${expected_status}" \
-		'if ($expected_status == "completed" or
+	[[ ${curl_status} -eq 0 && ${status} == 200 ]]
+}
+
+continuous_profile_status_matches() {
+	local expected_status=$1 response_file=$2
+	jq -es --arg expected_status "${expected_status}" \
+		'length == 1 and (.[0] |
+		 if ($expected_status == "completed" or
 			$expected_status == "failed" or
 			$expected_status == "stopped")
 		 then .data.status == "terminal"
 			and .data.terminal.outcome == $expected_status
 		 else .data.status == $expected_status
-		 end' "${response_file}" > /dev/null
+		 end)' "${response_file}" > /dev/null 2>&1
+}
+
+continuous_profile_status_is() {
+	local profile_id=$1 expected_status=$2 response_file=$3
+	continuous_profile_fetch_status "${profile_id}" "${response_file}" || return 1
+	continuous_profile_status_matches "${expected_status}" "${response_file}"
+}
+
+continuous_profile_completed() {
+	local profile_id=$1 response_file=$2
+	continuous_profile_fetch_status "${profile_id}" "${response_file}" || return 1
+	continuous_profile_status_matches completed "${response_file}" && return 0
+	if continuous_profile_status_matches terminal "${response_file}"; then
+		# The public Job redacts execution errors; include the matching Node diagnostics.
+		grep -F "${profile_id}" "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
+			| tail -n 20 >&2 || true
+		fatal "profile ${profile_id} finished without completing: ${continuous_profile_status_diagnostic}; last response: $(< "${response_file}")"
+	fi
+	return 1
 }
 
 continuous_profile_windows_are_stored() {
@@ -151,4 +175,24 @@ continuous_profiling_start_stack() {
 	integration_huatuo_apiserver_start \
 		write_config_apiserver_continuous_profiling \
 		"$@"
+}
+
+profiling_publication_ready() {
+	local index_pattern=$1 task_id=$2 profile_type=$3 output_dir=$4
+	jq -nc --arg id "$task_id" '
+ {}, {query:{bool:{filter:[
+  {term:{"tracer_id.keyword":$id}}, {term:{"tracer_type.keyword":"profiling"}}
+ ]}}}, {}, {query:{ids:{values:["profiling-publication:"+$id]}}}' \
+		> "${output_dir}/profiling-publication-request.ndjson" || return 1
+	storage_curl --fail -H 'Content-Type: application/x-ndjson' \
+		"${STORAGE_ADDR}/${index_pattern}/_msearch" \
+		--data-binary "@${output_dir}/profiling-publication-request.ndjson" \
+		> "${output_dir}/profiling-publication.json" || return 1
+	jq -e --arg type "$profile_type" '
+ .responses | length == 2 and all(.[]; .error == null) and
+ (.[0].hits.hits | length > 0 and all(.[]._source;
+  .tracer_name == "profiler" and .profile_data.profile_type == $type and
+  .profile_data.profile.time_nanos > 0 and .profile_data.profile.duration_nanos > 0 and
+  (.profile_data.profile.sample | length > 0))) and
+ (.[1].hits.hits | length == 1)' "${output_dir}/profiling-publication.json" > /dev/null
 }

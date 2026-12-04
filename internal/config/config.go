@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml"
 )
@@ -39,6 +40,22 @@ func init() {
 		CoreBinDir = filepath.Dir(exePath)
 		CoreBpfDir = filepath.Join(filepath.Dir(CoreBinDir), "bpf")
 	}
+}
+
+// Duration accepts TOML duration strings with explicit units.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalTOML(value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return errors.New("duration must be a string with units")
+	}
+	parsed, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("parse duration %q: %w", text, err)
+	}
+	*d = Duration(parsed)
+	return nil
 }
 
 // Load decodes a toml file into dst using strict mode.

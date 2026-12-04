@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,7 +33,6 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
-	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -122,17 +120,17 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			})); err != nil {
 				t.Fatal(err)
 			}
-			pending := &pendingIOTracingReason{
-				reason: &reasonSnapshot{
+			pending := &pendingIOTracingCondition{
+				conditionSnapshot: &types.IOConditionSnapshot{
 					Type:     string(ioReasonUtil),
 					Device:   "sda",
-					IOStatus: diskStatus{IOUtil: 95},
+					IOStatus: types.IODiskStatus{IOUtil: 95},
 				},
 				startedTimestamp: timeutil.Now(),
 				received:         make(chan struct{}),
 				result:           make(chan error, 1),
 			}
-			pendingReasons.Store(taskID, pending)
+			pendingIOConditions.Store(taskID, pending)
 			report := &types.IOTracingSnapshot{
 				Processes: []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
 				StallStacks: []types.IOScheduleEvent{{
@@ -152,8 +150,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatalf("wait returned before snapshot delivery: %v", err)
 			case <-time.After(10 * time.Millisecond):
 			}
-			if value, ok := pendingReasons.Load(taskID); !ok || value != pending {
-				t.Fatal("child exit did not retain its pending reason")
+			if value, ok := pendingIOConditions.Load(taskID); !ok || value != pending {
+				t.Fatal("child exit did not retain its pending condition snapshot")
 			}
 			handlerDone := make(chan error, 1)
 			handlerStopped := make(chan struct{})
@@ -173,7 +171,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				case <-time.After(time.Second):
 					t.Error("handler did not stop after releasing save")
 				}
-				pendingReasons.Delete(taskID)
+				pendingIOConditions.Delete(taskID)
 			})
 			var record driver.Record
 			select {
@@ -185,7 +183,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				TracerName       string             `json:"tracer_name"`
 				TracerRunType    string             `json:"tracer_type"`
 				StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
-				TracerData       ioStatusData       `json:"tracer_data"`
+				TracerData       types.IOPayload    `json:"tracer_data"`
 			}
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
@@ -195,8 +193,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				!document.StartedTimestamp.Equal(pending.startedTimestamp.Time) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
-			wantData := ioStatusData{
-				Reason:        pending.reason,
+			wantData := types.IOPayload{
+				Condition:     pending.conditionSnapshot,
 				FailureReason: report.FailureReason,
 				Processes:     report.Processes,
 				StallStacks:   report.StallStacks,
@@ -204,8 +202,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if !reflect.DeepEqual(document.TracerData, wantData) {
 				t.Fatalf("saved snapshot = %+v, want %+v", document.TracerData, wantData)
 			}
-			if _, ok := pendingReasons.Load(taskID); ok {
-				t.Fatal("handler retained the delivered pending reason")
+			if _, ok := pendingIOConditions.Load(taskID); ok {
+				t.Fatal("handler retained the delivered pending condition snapshot")
 			}
 			select {
 			case <-pending.received:
@@ -267,15 +265,15 @@ func TestWaitForSnapshotExitConditions(t *testing.T) {
 			taskID := t.Name()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			pending := &pendingIOTracingReason{
+			pending := &pendingIOTracingCondition{
 				received: make(chan struct{}),
 				result:   make(chan error, 1),
 			}
 			if test.hasSnapshot {
 				close(pending.received)
 			} else {
-				pendingReasons.Store(taskID, pending)
-				t.Cleanup(func() { pendingReasons.Delete(taskID) })
+				pendingIOConditions.Store(taskID, pending)
+				t.Cleanup(func() { pendingIOConditions.Delete(taskID) })
 			}
 			if test.isCanceled {
 				cancel()
@@ -296,8 +294,8 @@ func TestWaitForSnapshotExitConditions(t *testing.T) {
 			} else if err == nil || err.Error() != test.wantError {
 				t.Fatalf("waitForSnapshotAfterExit() error = %v, want %q", err, test.wantError)
 			}
-			if _, ok := pendingReasons.Load(taskID); ok {
-				t.Fatal("snapshot wait retained its pending reason")
+			if _, ok := pendingIOConditions.Load(taskID); ok {
+				t.Fatal("snapshot wait retained its pending condition snapshot")
 			}
 		})
 	}
@@ -429,8 +427,6 @@ func validIOTracingConfig() *Config {
 	return config
 }
 
-// Disk window and exported metric contracts.
-
 func metricTestSnapshot(
 	at time.Time,
 	device string,
@@ -453,256 +449,57 @@ func metricTestSnapshot(
 	}
 }
 
-func assertDiskMetrics(t *testing.T, metrics []*metric.Data, device string, values []float64) {
-	t.Helper()
-	names := []string{
-		"read_bps",
-		"write_bps",
-		"read_iops",
-		"write_iops",
-		"read_await_ms",
-		"write_await_ms",
-		"io_util_percent",
-		"average_queue_size",
-	}
-	require.Len(t, metrics, len(names))
-	require.Len(t, values, len(names))
-	for i, name := range names {
-		require.NotNil(t, metrics[i], name)
-		assert.Equal(t, name, metrics[i].Name())
-		assert.Equal(t, metric.MetricTypeGauge, metrics[i].Type(), name)
-		assert.Equal(t, values[i], metrics[i].Value, name)
-		assert.NotEmpty(t, metrics[i].Help(), name)
-		labels := metrics[i].Labels()
-		delete(labels, observation.FieldHostname)
-		delete(labels, observation.FieldRegion)
-		assert.Equal(t, map[string]string{"disk": device}, labels, name)
-	}
-}
+func TestNewIOTracingRegistersDiagnosticsOnly(t *testing.T) {
+	previousConfig := configSnapshot()
+	t.Cleanup(func() { Set(previousConfig) })
+	Set(validIOTracingConfig())
 
-func TestNewIOTracingInitializesMetricBaseline(t *testing.T) {
-	for _, hasDiskstats := range []bool{false, true} {
-		t.Run(fmt.Sprintf("diskstats available=%t", hasDiskstats), func(t *testing.T) {
-			previousConfig := configSnapshot()
-			Set(validIOTracingConfig())
-			t.Cleanup(func() { Set(previousConfig) })
-			originalPrefix := filepath.Dir(procfs.DefaultPath())
-			root := t.TempDir()
-			procfs.RootPrefix(root)
-			t.Cleanup(func() { procfs.RootPrefix(originalPrefix) })
-			if hasDiskstats {
-				require.NoError(t, os.MkdirAll(filepath.Join(root, "sys", "dev", "block", "8:0"), 0o755))
-				require.NoError(t, os.MkdirAll(filepath.Join(root, "proc"), 0o755))
-				require.NoError(t, os.WriteFile(
-					filepath.Join(root, "proc", "diskstats"),
-					[]byte("8 0 sda 100 0 1000 100 0 0 0 0 0 100 100\n"),
-					0o600,
-				))
-			}
-
-			attr, err := newIOTracing()
-			require.NoError(t, err)
-			assert.Equal(t, tracing.FlagTracing|tracing.FlagMetric, attr.Flag)
-			tracer, ok := attr.TracingData.(*ioTracing)
-			require.True(t, ok)
-			if !hasDiskstats {
-				assert.Nil(t, tracer.metricPrevious)
-				return
-			}
-			require.NotNil(t, tracer.metricPrevious)
-			assert.Contains(t, tracer.metricPrevious.devices, "sda")
-		})
-	}
-}
-
-func TestIOTracingUpdateUsesConsecutiveMetricReads(t *testing.T) {
-	startedAt := time.Unix(100, 0)
-	previous := metricTestSnapshot(
-		startedAt,
-		"sda",
-		8,
-		0,
-		&promblockdevice.IOStats{
-			ReadIOs:         100,
-			ReadSectors:     1000,
-			ReadTicks:       1000,
-			WriteIOs:        50,
-			WriteSectors:    500,
-			WriteTicks:      500,
-			IOsTotalTicks:   100,
-			WeightedIOTicks: 200,
-		},
-	)
-	reads := []*rawDiskstatsSnapshot{
-		metricTestSnapshot(
-			startedAt.Add(2*time.Second),
-			"sda",
-			8,
-			0,
-			&promblockdevice.IOStats{
-				ReadIOs:         103,
-				ReadSectors:     1005,
-				ReadTicks:       4751,
-				WriteIOs:        55,
-				WriteSectors:    507,
-				WriteTicks:      13003,
-				IOsTotalTicks:   2000,
-				WeightedIOTicks: 446,
-			},
-		),
-		metricTestSnapshot(
-			startedAt.Add(3*time.Second),
-			"sda",
-			8,
-			0,
-			&promblockdevice.IOStats{
-				ReadIOs:         107,
-				ReadSectors:     1015,
-				ReadTicks:       6751,
-				WriteIOs:        57,
-				WriteSectors:    511,
-				WriteTicks:      14003,
-				IOsTotalTicks:   2500,
-				WeightedIOTicks: 646,
-			},
-		),
-	}
-
-	readIndex := 0
-	tracer := &ioTracing{
-		metricPrevious: previous,
-		readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-			if readIndex >= len(reads) {
-				return nil, errors.New("unexpected metric diskstats read")
-			}
-			current := reads[readIndex]
-			readIndex++
-			return current, nil
-		},
-	}
-
-	first, err := tracer.Update()
+	attr, err := newIOTracing()
 	require.NoError(t, err)
-	assertDiskMetrics(t, first, "sda", []float64{
-		1280,
-		1792,
-		1.5,
-		2.5,
-		1250.33,
-		2500.6,
-		95,
-		0.12,
-	})
-
-	second, err := tracer.Update()
-	require.NoError(t, err)
-	assertDiskMetrics(t, second, "sda", []float64{
-		5120,
-		2048,
-		4,
-		2,
-		500,
-		500,
-		50,
-		0.2,
-	})
-}
-
-func TestIOTracingUpdateRebuildsBaseline(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		hasBaseline  bool
-		readFailures int
-		major        uint32
-	}{
-		{name: "missing initial baseline", major: 8},
-		{name: "read failure", hasBaseline: true, readFailures: 2, major: 8},
-		{name: "device identity changed", hasBaseline: true, major: 9},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			startedAt := time.Unix(100, 0)
-			reads := []*rawDiskstatsSnapshot{
-				metricTestSnapshot(
-					startedAt.Add(2*time.Second),
-					"sda",
-					test.major,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 20},
-				),
-				metricTestSnapshot(
-					startedAt.Add(3*time.Second),
-					"sda",
-					test.major,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 24},
-				),
-			}
-			readFailure := errors.New("temporary diskstats failure")
-			readIndex := 0
-			tracer := &ioTracing{readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-				readIndex++
-				if readIndex <= test.readFailures {
-					return nil, readFailure
-				}
-				index := readIndex - test.readFailures - 1
-				if index >= len(reads) {
-					return nil, errors.New("unexpected metric diskstats read")
-				}
-				return reads[index], nil
-			}}
-			if test.hasBaseline {
-				tracer.metricPrevious = metricTestSnapshot(
-					startedAt,
-					"sda",
-					8,
-					0,
-					&promblockdevice.IOStats{ReadIOs: 10},
-				)
-			}
-
-			for range test.readFailures {
-				metrics, err := tracer.Update()
-				assert.Nil(t, metrics)
-				assert.ErrorIs(t, err, readFailure)
-			}
-			metrics, err := tracer.Update()
-			assert.Nil(t, metrics)
-			assert.ErrorIs(t, err, metric.ErrNoData)
-
-			metrics, err = tracer.Update()
-			require.NoError(t, err)
-			assert.Equal(t, float64(4), metrics[2].Value)
-		})
-	}
-}
-
-func TestIOTracingUpdateExportsMDSnapshot(t *testing.T) {
-	startedAt := time.Unix(100, 0)
-	tracer := &ioTracing{
-		metricPrevious: metricTestSnapshot(
-			startedAt,
-			"md0",
-			9,
-			0,
-			&promblockdevice.IOStats{},
-		),
-		readMetricSnapshot: func() (*rawDiskstatsSnapshot, error) {
-			return metricTestSnapshot(
-				startedAt.Add(time.Second),
-				"md0",
-				9,
-				0,
-				&promblockdevice.IOStats{},
-			), nil
-		},
-	}
-
-	metrics, err := tracer.Update()
-	require.NoError(t, err)
-	assertDiskMetrics(t, metrics, "md0", make([]float64, 8))
+	assert.Equal(t, tracing.FlagTracing, attr.Flag)
 }
 
 // Diskstats snapshots, elapsed time, and counter transitions.
+
+func TestBuildDiskMetricConvertsDiskstatsDeltas(t *testing.T) {
+	previous := blockdevice.Diskstats{
+		IOStats: promblockdevice.IOStats{
+			ReadIOs:         10,
+			ReadSectors:     100,
+			ReadTicks:       20,
+			WriteIOs:        15,
+			WriteSectors:    200,
+			WriteTicks:      30,
+			IOsTotalTicks:   250,
+			WeightedIOTicks: 200,
+		},
+	}
+	current := blockdevice.Diskstats{
+		IOStats: promblockdevice.IOStats{
+			ReadIOs:         15,
+			ReadSectors:     112,
+			ReadTicks:       45,
+			WriteIOs:        22,
+			WriteSectors:    222,
+			WriteTicks:      72,
+			IOsTotalTicks:   2150,
+			WeightedIOTicks: 5200,
+		},
+	}
+
+	got, ok := buildDiskMetric(&previous, &current, 2*time.Second)
+	require.True(t, ok)
+	assert.Equal(t, diskMetricStatus{
+		ReadBPS:    3072,
+		ReadIOPS:   2.5,
+		ReadAwait:  5,
+		WriteBPS:   5632,
+		WriteIOPS:  3.5,
+		WriteAwait: 6,
+		IOUtil:     95,
+		QueueSize:  2.5,
+	}, got)
+}
 
 func TestBuildDiskMetricRejectsInvalidWindows(t *testing.T) {
 	previous := blockdevice.Diskstats{
@@ -918,14 +715,14 @@ func TestMDSnapshotDoesNotTriggerDiagnostic(t *testing.T) {
 	}
 
 	lastMetrics := map[string]diskMetricStatus{"md0": status}
-	reason := evaluateThresholds(
+	conditionSnapshot := evaluateThresholds(
 		raw,
 		snapshot,
 		lastMetrics,
 		ioThresholds{UtilThreshold: 90},
 	)
 
-	assert.Nil(t, reason)
+	assert.Nil(t, conditionSnapshot)
 	assert.Contains(t, lastMetrics, "md0")
 }
 
@@ -991,14 +788,14 @@ func TestIOTracingThresholdsRequireConsecutiveWindows(t *testing.T) {
 					devices: map[string]diskMetricStatus{test.device: status},
 					order:   []string{test.device},
 				}
-				reason := evaluateThresholds(raw, snapshot, lastMetrics, thresholds)
+				conditionSnapshot := evaluateThresholds(raw, snapshot, lastMetrics, thresholds)
 				if i == 0 || test.want == ioReasonNone {
-					assert.Nil(t, reason)
+					assert.Nil(t, conditionSnapshot)
 					continue
 				}
-				require.NotNil(t, reason)
-				assert.Equal(t, string(test.want), reason.Type)
-				assert.Equal(t, test.device, reason.Device)
+				require.NotNil(t, conditionSnapshot)
+				assert.Equal(t, string(test.want), conditionSnapshot.Type)
+				assert.Equal(t, test.device, conditionSnapshot.Device)
 			}
 		})
 	}
@@ -1029,15 +826,15 @@ func TestIOTracingDiagnosticRestartsAfterInvalidWindow(t *testing.T) {
 				}
 				current := metricTestSnapshot(previous.timestamp.Add(time.Second),
 					"sda", stat.MajorNumber, stat.MinorNumber, &stat.IOStats)
-				reason := evaluateThresholds(current,
+				conditionSnapshot := evaluateThresholds(current,
 					buildDiskStatusSnapshot(previous, current), lastMetrics,
 					ioThresholds{UtilThreshold: 90})
 				if step < 3 {
-					assert.Nil(t, reason, "step %d", step)
+					assert.Nil(t, conditionSnapshot, "step %d", step)
 				} else {
-					require.NotNil(t, reason)
-					assert.Equal(t, "ioutil", reason.Type)
-					assert.Equal(t, "sda", reason.Device)
+					require.NotNil(t, conditionSnapshot)
+					assert.Equal(t, "ioutil", conditionSnapshot.Type)
+					assert.Equal(t, "sda", conditionSnapshot.Device)
 				}
 				if step == 1 {
 					assert.NotContains(t, lastMetrics, "sda")
@@ -1048,7 +845,7 @@ func TestIOTracingDiagnosticRestartsAfterInvalidWindow(t *testing.T) {
 	}
 }
 
-func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
+func TestIOConditionSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 	status := persistedDiskStatus(diskMetricStatus{
 		ReadBPS:    1.75,
 		ReadIOPS:   2.5,
@@ -1060,11 +857,12 @@ func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 		QueueSize:  8.5,
 	})
 
-	raw, err := json.Marshal(reasonSnapshot{
+	conditionSnapshot := types.IOConditionSnapshot{
 		Type:     string(ioReasonUtil),
 		Device:   "sda",
 		IOStatus: status,
-	})
+	}
+	raw, err := json.Marshal(conditionSnapshot)
 	require.NoError(t, err)
 	assert.JSONEq(
 		t,
@@ -1074,4 +872,10 @@ func TestReasonSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 			`"io_util":7,"queue_size":8},"summary":""}`,
 		string(raw),
 	)
+
+	payload, err := json.Marshal(types.IOPayload{Condition: &conditionSnapshot})
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(payload, &fields))
+	assert.JSONEq(t, string(raw), string(fields["reason_snapshot"]))
 }

@@ -101,9 +101,9 @@ func (c *tcpMemory) Update() ([]*metric.Data, error) {
 	}
 
 	return []*metric.Data{
-		metric.NewGaugeData("usage_pages", stats.memoryPages, "tcp memory pages usage", nil),
-		metric.NewGaugeData("usage_bytes", stats.memoryBytes, "tcp memory bytes usage", nil),
-		metric.NewGaugeData("limit_pages", stats.memoryLimit, "tcp memory pages limit", nil),
-		metric.NewGaugeData("usage_percent", usagePercent, "tcp memory usage percent", nil),
+		metric.NewGaugeData("usage_pages", stats.memoryPages, "current host TCP socket memory allocation in pages.", nil),
+		metric.NewGaugeData("usage_bytes", stats.memoryBytes, "current host TCP socket memory allocation in bytes.", nil),
+		metric.NewGaugeData("limit_pages", stats.memoryLimit, "host TCP memory high watermark in pages, from the third tcp_mem value.", nil),
+		metric.NewGaugeData("usage_percent", usagePercent, "host TCP memory allocation as a percentage of the tcp_mem high watermark; 0 when the watermark is zero.", nil),
 	}, nil
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/core/autotracing"
+	"github.com/ccfos/huatuo/internal/pod"
 )
 
 type standaloneConfig struct {
@@ -30,12 +31,7 @@ type standaloneConfig struct {
 		Level string `default:"Info"`
 		File  string
 	}
-	Pod struct {
-		KubeletReadOnlyPort   uint32 `default:"10255"`
-		KubeletAuthorizedPort uint32 `default:"10250"`
-		KubeletClientCertPath string
-		DockerAPIVersion      string `default:"1.24"`
-	}
+	Pod         pod.Config
 	AutoTracing autotracing.Config
 }
 
@@ -61,9 +57,8 @@ func loadStandaloneConfig(cliCtx *cli.Context) (*standaloneConfig, error) {
 	if _, err := logrus.ParseLevel(config.Log.Level); err != nil {
 		return nil, fmt.Errorf("invalid log level: %w", err)
 	}
-	if config.Pod.KubeletReadOnlyPort > 65535 ||
-		config.Pod.KubeletAuthorizedPort > 65535 {
-		return nil, fmt.Errorf("kubelet ports must not exceed 65535")
+	if err := config.Pod.KubeletSync.Validate(); err != nil {
+		return nil, fmt.Errorf("validate kubelet sync config: %w", err)
 	}
 	if err := config.AutoTracing.SchedBlame.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid SchedBlame config: %w", err)

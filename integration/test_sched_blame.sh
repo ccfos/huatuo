@@ -14,17 +14,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Exercise the built command with real scheduler hooks, perf transport, and
-# kubelet discovery. Exact attribution and anomaly decisions have unit coverage.
+# Exercise the standalone command and daemon metrics with real scheduler hooks,
+# perf transport, and kubelet discovery. Exact attribution has unit coverage.
 
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/config.sh"
 
 kernel_version_le 6 5 || skip "SchedBlame requires Linux 4.18 through 6.5"
 kernel_version_le 4 17 && skip "SchedBlame requires Linux 4.18 through 6.5"
 # Check concrete prerequisites, not container identity or root filesystem type.
-require_commands kubectl crictl jq python3 gcc ip curl
+require_commands kubectl crictl jq python3 gcc ip curl awk
 require_readable /sys/kernel/btf/vmlinux "${KUBELET_CERT}" "${KUBELET_KEY}"
 for event in sched_switch sched_wakeup sched_wakeup_new sched_migrate_task; do
 	tracepoint_available sched "${event}" || skip "sched/${event} is unavailable"
@@ -61,6 +62,7 @@ cleanup() {
 		stop_by_pid "${tracer_pid}" 2
 		wait "${tracer_pid}" 2> /dev/null || true
 	fi
+	huatuo_bamai_stop || status=1
 	if [[ ${namespace_created} == true ]]; then
 		if [[ ${status} -ne 0 ]]; then
 			kubectl --request-timeout=10s -n "${TEST_NAMESPACE}" get pods -o yaml \
@@ -147,10 +149,9 @@ start_workload "${COMPETITOR_POD}" competitor
 cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
 [Log]
     Level = "debug"
-[Pod]
-    KubeletReadOnlyPort = 0
-    KubeletAuthorizedPort = 10250
-    KubeletClientCertPath = "${KUBELET_CERT},${KUBELET_KEY}"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "${KUBELET_CERT},${KUBELET_KEY}"
 [AutoTracing.SchedBlame]
     TargetContainerScope = "normal"
     SliceDropPercent = 0
@@ -203,6 +204,10 @@ start_workload "${TARGET_POD}" target
 replacement_container_id=${workload_container_id}
 [[ ${replacement_container_id} != "${target_container_id}" ]] \
 	|| fatal "recreated pod retained the old container ID"
+# Kubelet discovery can lag Pod readiness. Start sampling after assignment.
+wait_until 70 1 grep -Fq \
+	"assigned target dense_id=0 container=${TARGET_POD} id=${replacement_container_id:0:13}" "${TRACER_LOG}" \
+	|| fatal "sched-blame did not assign the replacement container ${replacement_container_id:0:13}"
 capture_phase replacement "${replacement_container_id}"
 
 assert_process_shutdown_by_pid "${tracer_pid}" 15 || fatal "sched-blame did not shut down cleanly"
@@ -211,3 +216,59 @@ assert_log_has_no_failure "${TRACER_LOG}" sched-blame
 [[ -f ${HUATUO_BAMAI_TEST_TMPDIR}/events.txt ]] || fatal "command did not create its output file"
 python3 "${CHECKER}" verify "${RATIO_FILE}" "${PHASE_FILE}" "${TRACER_LOG}" "${TARGET_POD}"
 log_info "sched-blame live collection verified"
+
+write_config_bamai_sched_blame_metrics() {
+	write_config_blacklist_except sched_blame
+	write_config_bamai_http
+	write_config_bamai_auth
+	write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}"
+	cat << EOF
+
+[AutoTracing.SchedBlame]
+    HighlightContainer = "${TARGET_POD}"
+    # A nonmatching QoS excludes every candidate except the highlight.
+    TargetQos = ["integration-highlight-only"]
+EOF
+}
+
+check_sched_blame_scrape() {
+	local id=${1:-}
+	huatuo_bamai_collect_metrics || return 1
+	awk -v id="${id}" -v ns="${TEST_NAMESPACE}" '
+		/^huatuo_bamai_sched_blame_container_(external|internal)_contention_percent\{/ {
+			if (index($0, "container_id=\"" id "\"") == 0 ||
+			    index($0, "container_namespace=\"" ns "\"") == 0 ||
+			    $2 !~ /^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/ || $2 + 0 > 100)
+				bad = 1
+			if ($1 ~ /^huatuo_bamai_sched_blame_container_external_/)
+				external++
+			else
+				internal++
+		}
+		/^huatuo_bamai_scrape_collector_success\{/ && /[{,]collector="sched_blame"[,}]/ {
+			status++
+			if ($2 != (id != "" ? 1 : 0))
+				bad = 1
+		}
+		END {
+			expected = (id != "")
+			exit (bad || status != 1 || external != expected || internal != expected)
+		}
+	' "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt"
+}
+
+integration_huatuo_bamai_start write_config_bamai_sched_blame_metrics \
+	--region integration --disable-storage
+wait_until 30 1 check_sched_blame_scrape "${replacement_container_id}" \
+	|| fatal "expected both SchedBlame gauges and a successful scrape; see metrics.txt"
+
+kubectl --request-timeout=40s -n "${TEST_NAMESPACE}" delete pod "${TARGET_POD}" \
+	--wait=true --timeout=30s
+wait_until 70 1 grep -Fq \
+	"removed target dense_id=0 container=${TARGET_POD} id=${replacement_container_id:0:13}" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
+	|| fatal "daemon did not remove the deleted target"
+wait_until 15 1 check_sched_blame_scrape \
+	|| fatal "expected no SchedBlame gauges and no-data scrape status; see metrics.txt"
+assert_huatuo_bamai_shutdown
+log_info "sched-blame daemon metrics verified"

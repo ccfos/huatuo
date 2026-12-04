@@ -15,12 +15,9 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/urfave/cli/v2"
@@ -28,6 +25,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/version"
 )
@@ -50,8 +48,11 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		return err
 	}
 
+	ctx, signals, stopSignals := profile.SubscribeRunSignals(cliCtx.Context, nil)
+	defer stopSignals()
+
 	if cliCtx.Bool(cliFlagEnablePProf) {
-		server, err := serverpprof.StartDefault(cliCtx.Context)
+		server, err := serverpprof.StartDefault(ctx)
 		if err != nil {
 			return err
 		}
@@ -67,27 +68,10 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	ctx, cancel := context.WithCancelCause(cliCtx.Context)
-	defer cancel(nil)
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	go func() {
-		select {
-		case <-ctx.Done():
-		case sig := <-signals:
-			if sig == syscall.SIGINT {
-				cancel(profile.ErrStopRequested)
-			} else {
-				cancel(context.Canceled)
-			}
-		}
-	}()
-
 	duration := time.Duration(cfg.duration) * time.Second
 	task := newIRQProfiler(&collector{
 		bpfPath:                  cfg.bpfPath,
-		cpuId:                    cfg.targetCPU,
+		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
 	})
 	return profile.Run(ctx, profile.RunConfig{
@@ -95,6 +79,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		Duration:          duration,
 		OutputFormat:      cfg.output,
 		OutputDestination: cliCtx.String(cliFlagOutputPath),
+		Signals:           signals,
 	}, task)
 }
 
@@ -104,13 +89,19 @@ func main() {
 	app.Usage = "collect and export irq/softirq source and victim stack profiles"
 	app.Flags = appFlags()
 
-	app.Before = func(ctx *cli.Context) error {
+	app.Action = func(ctx *cli.Context) error {
+		if ctx.IsSet(profcli.TUIOpenFlagName) {
+			return profcli.RunTUIOpen(ctx)
+		}
+		if ctx.String(cliFlagBPFPath) == "" {
+			return fmt.Errorf("--bpf-path is required for collection")
+		}
 		if err := validateFlags(ctx); err != nil {
 			return err
 		}
 		log.SetOutput(ctx.App.ErrWriter)
 		log.SetLevel("warn")
-		return nil
+		return mainAction(ctx)
 	}
 
 	version.Wire(app, version.Seed{
@@ -120,7 +111,6 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 
-	app.Action = mainAction
 	if err := app.Run(os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, "irqtracing:", err)
 		os.Exit(1)

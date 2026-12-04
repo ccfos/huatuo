@@ -62,7 +62,7 @@ func fetch(method, url string, body []byte) ([]byte, error) {
 
 func run() error {
 	if len(os.Args) < 3 {
-		return fmt.Errorf("usage: probe flamegraph URL JOB RAW_JSON PROFILE_TYPE")
+		return fmt.Errorf("usage: profiling-probe flamegraph URL JOB RAW_JSON PROFILE_TYPE")
 	}
 	base := os.Args[2]
 	switch os.Args[1] {

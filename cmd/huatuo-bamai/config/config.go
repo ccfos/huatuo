@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/core/events"
 	collector "github.com/ccfos/huatuo/core/metrics"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/pod"
 )
 
 // LogConfig controls process logging.
@@ -86,14 +87,6 @@ type ProfilingConfig struct {
 	ToolDir string
 }
 
-// PodConfig controls Pod metadata discovery.
-type PodConfig struct {
-	KubeletReadOnlyPort   uint32 `default:"10255"`
-	KubeletAuthorizedPort uint32 `default:"10250"`
-	KubeletClientCertPath string
-	DockerAPIVersion      string `default:"1.24"`
-}
-
 // Config is the global huatuo-bamai configuration.
 type Config struct {
 	BlackList []string
@@ -105,7 +98,7 @@ type Config struct {
 	Operations OperationsConfig
 	Profiling  ProfilingConfig
 
-	Pod PodConfig
+	Pod pod.Config
 
 	AutoTracing     autotracing.Config
 	EventTracing    events.Config
@@ -168,7 +161,7 @@ func (c *Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return fmt.Errorf("validating storage config: %w", err)
 	}
-	if err := c.Pod.Validate(); err != nil {
+	if err := c.Pod.KubeletSync.Validate(); err != nil {
 		return fmt.Errorf("validating pod config: %w", err)
 	}
 	if err := c.AutoTracing.Validate(); err != nil {
@@ -273,17 +266,6 @@ func (c *StorageConfig) Validate() error {
 	}
 	if c.LocalFile.MaxRotatedFiles <= 0 {
 		return errors.New("maximum rotated local files must be greater than zero")
-	}
-	return nil
-}
-
-// Validate rejects invalid kubelet ports.
-func (c PodConfig) Validate() error {
-	if c.KubeletReadOnlyPort > 65535 {
-		return errors.New("kubelet read-only port must not exceed 65535")
-	}
-	if c.KubeletAuthorizedPort > 65535 {
-		return errors.New("kubelet authorized port must not exceed 65535")
 	}
 	return nil
 }

@@ -14,7 +14,11 @@
 
 package main
 
-import "github.com/urfave/cli/v2"
+import (
+	"github.com/urfave/cli/v2"
+
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+)
 
 var appFlags = []cli.Flag{
 	&cli.StringFlag{
@@ -37,7 +41,7 @@ var appFlags = []cli.Flag{
 		Usage:   "Target PID(s), comma-separated for Java and Python; native supports one PID",
 	},
 	&cli.StringFlag{
-		Name:  "cpuid",
+		Name:  "cpu-list",
 		Usage: "CPU IDs to profile: comma-separated list and ranges (e.g., 1,3,5-10). Empty for all CPUs",
 	},
 	&cli.StringFlag{
@@ -94,7 +98,7 @@ var appFlags = []cli.Flag{
 	&cli.IntFlag{
 		Name:    "duration",
 		Aliases: []string{"d"},
-		Usage:   "Profiling duration in seconds",
+		Usage:   "Collection duration in seconds",
 		Value:   10,
 	},
 	&cli.StringFlag{
@@ -103,9 +107,10 @@ var appFlags = []cli.Flag{
 	},
 	&cli.StringFlag{
 		Name:  "output-format",
-		Usage: "Output format: collapsed|flamegraph|svg|json|speedscope|chrometrace|remote-store",
+		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, remote-store",
 		Value: "collapsed",
 	},
+	profcli.TUIOpenFlag(),
 	&cli.StringFlag{
 		Name:  "log-level",
 		Usage: "Log level: trace|debug|info|warn|error",

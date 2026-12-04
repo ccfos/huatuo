@@ -34,7 +34,7 @@ func setupMetrics(_ context.Context, d *Daemon) (func(context.Context) error, er
 		promNamespace,
 		runtime.BuildInOpts{
 			Name:   "build_info",
-			Help:   "Build information for the application.",
+			Help:   "API server build information in labels; always 1.",
 			Labels: d.opts.VersionInfo.Labels(),
 		},
 	)
@@ -42,13 +42,13 @@ func setupMetrics(_ context.Context, d *Daemon) (func(context.Context) error, er
 		Namespace: promNamespace,
 		Subsystem: "agent",
 		Name:      "requests_total",
-		Help:      "Total Agent HTTP requests.",
+		Help:      "cumulative API-server HTTP requests to Agents, by operation and success.",
 	}, []string{"operation", "success"})
 	agentDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Namespace: promNamespace,
 		Subsystem: "agent",
 		Name:      "request_duration_seconds",
-		Help:      "Agent HTTP request latency.",
+		Help:      "API-server HTTP request duration to Agents in seconds, by operation.",
 		Buckets:   prometheus.DefBuckets,
 	}, []string{"operation"})
 	registry.MustRegister(agentRequests, agentDuration)
@@ -74,20 +74,20 @@ func newJobManagerCollector(manager *job.Manager) *jobManagerCollector {
 		manager: manager,
 		active: prometheus.NewDesc(
 			promNamespace+"_jobs_active",
-			"Active Jobs by kind and status.",
+			"current active jobs by kind and status.",
 			[]string{"kind", "status"}, nil,
 		),
 		quotaRejections: prometheus.NewDesc(
 			promNamespace+"_job_quota_rejections_total",
-			"Total jobs rejected by quota limits.", nil, nil,
+			"cumulative jobs rejected because a quota limit was reached.", nil, nil,
 		),
 		persistenceFailures: prometheus.NewDesc(
 			promNamespace+"_job_persistence_failures_total",
-			"Total job persistence failures.", nil, nil,
+			"cumulative failed job persistence operations.", nil, nil,
 		),
 		recoveredJobs: prometheus.NewDesc(
 			promNamespace+"_jobs_recovered_total",
-			"Total active jobs recovered at startup.", nil, nil,
+			"cumulative active jobs recovered at API-server startup.", nil, nil,
 		),
 	}
 }

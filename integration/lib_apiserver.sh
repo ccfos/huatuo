@@ -74,8 +74,8 @@ APISERVER_PORT=$(allocate_available_port)
 APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
 export APISERVER_ADDR API_TOKEN
 
-PROBE="${ROOT_DIR}/_output/tests/apiserver-probe"
-[[ -x $PROBE ]] || fatal 'missing apiserver probe; run make test-build'
+PROBE="${ROOT_DIR}/_output/tests/profiling-probe"
+[[ -x $PROBE ]] || fatal "missing profiling probe at $PROBE. Run make test-build."
 
 start_server() {
 	[[ ! -f "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" ]] || cp "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver-${APISERVER_GENERATION}.log"
@@ -92,7 +92,7 @@ start_node() {
 request() {
 	local method=$1 path=$2 expected=$3 body=${4:-}
 	REQUEST_NO=$((REQUEST_NO + 1))
-	RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/request-${REQUEST_NO}.json"
+	RESPONSE=${5:-"${HUATUO_BAMAI_TEST_TMPDIR}/request-${REQUEST_NO}.json"}
 	local args=() status curl_status=0 error_file="${RESPONSE%.json}.curl-error"
 	[[ -z "$body" ]] || args=(-H 'Content-Type: application/json' --data-binary "$body")
 	printf '%s %s\n%s\n' "$method" "$path" "$body" > "${RESPONSE%.json}.request"
@@ -116,8 +116,9 @@ create() {
 }
 job_reached() {
 	local id=$1 outcome=$2 file="${HUATUO_BAMAI_TEST_TMPDIR}/status-$1.json"
-	continuous_profile_status_is "$id" "$outcome" "$file" && return 0
-	if jq -e '.data.status == "terminal"' "$file" > /dev/null 2>&1; then
+	continuous_profile_fetch_status "$id" "$file" || return 1
+	continuous_profile_status_matches "$outcome" "$file" && return 0
+	if continuous_profile_status_matches terminal "$file"; then
 		fatal "job $id reached an unexpected terminal state: $(cat "$file")"
 	fi
 	return 1
@@ -130,18 +131,18 @@ wait_job() {
 	[[ $status -eq 0 ]] || fatal "job $id did not reach $outcome"
 }
 
-assert_error() { jq -e --arg code "$1" '.error.code == $code' "$RESPONSE" > /dev/null || fatal "unexpected error: $(cat "$RESPONSE")"; }
-assert_reason() { jq -e --arg reason "$2" '.data.terminal.reason == $reason' "${HUATUO_BAMAI_TEST_TMPDIR}/status-$1.json" > /dev/null || fatal "job $1 did not fail with $2"; }
-verify_result() {
-	local id=$1 minimum=${2:-2} expected_type=${3:-process_cpu:cpu:nanoseconds:cpu:nanoseconds}
-	wait_job "$id" completed
-	request GET "/v1/profiling/$id/raw?limit=100" 200
-	cp "$RESPONSE" "${HUATUO_BAMAI_TEST_TMPDIR}/raw-${id}.json"
-	jq -e --argjson minimum "$minimum" '(.data.items | length) >= $minimum and all(.data.items[]; .profile != null and .profile_type != null)' "$RESPONSE" > /dev/null || fatal "missing profiling windows for $id"
-	jq -e --arg expected "$expected_type" 'all(.data.items[]; .profile_type == $expected)' "$RESPONSE" > /dev/null || fatal "unexpected profile type for $id: expected $expected_type"
-	"$PROBE" flamegraph "$APISERVER_ADDR" "$id" "$RESPONSE" "$expected_type" > "${HUATUO_BAMAI_TEST_TMPDIR}/flamegraph-${id}.json"
-	jq -e '.flamegraph | (.total | tonumber) > 0 and (.names | length) > 0 and (.levels | length) > 0' \
-		"${HUATUO_BAMAI_TEST_TMPDIR}/flamegraph-${id}.json" > /dev/null || fatal "empty flamegraph for $id"
+assert_error_code() {
+	jq -e --arg code "$1" '.error.code == $code' "$RESPONSE" > /dev/null || return 1
+}
+assert_terminal_reason() {
+	jq -e --arg reason "$2" '.data.terminal.reason == $reason' \
+		"${HUATUO_BAMAI_TEST_TMPDIR}/status-$1.json" > /dev/null || return 1
+}
+profiling_results_fetch() {
+	local id=$1 output_dir=$2 expected_type=$3
+	request GET "/v1/profiling/$id/raw?limit=100" 200 '' "${output_dir}/raw-${id}.json" || return 1
+	"$PROBE" flamegraph "$APISERVER_ADDR" "$id" "$RESPONSE" "$expected_type" \
+		> "${output_dir}/flamegraph-${id}.json" || return 1
 }
 stop_job() {
 	request POST "/v1/profiling/$1/stop" 200
@@ -153,3 +154,22 @@ start_test_storage() {
 	# Keep ES data on the report filesystem rather than Docker's writable layer.
 	storage_start default "${HUATUO_BAMAI_TEST_TMPDIR}/elasticsearch-data"
 }
+
+assert_no_runtime_panics() (
+	shopt -s nullglob
+	local status=0
+	# Failure scenarios intentionally emit error logs.
+	grep -Ein 'panic:|fatal error:' "${HUATUO_BAMAI_TEST_TMPDIR}"/apiserver*.log \
+		"${HUATUO_BAMAI_TEST_TMPDIR}"/bamai-*.log "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" >&2 || status=$?
+	case $status in
+	1) ;;
+	0)
+		log_error "runtime panic found in service logs"
+		return 1
+		;;
+	*)
+		log_error "cannot scan service logs: grep exited $status"
+		return 1
+		;;
+	esac
+)

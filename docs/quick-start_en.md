@@ -88,11 +88,12 @@ See [Node Configuration](/docs/configuration/huatuo-bamai-configuration_en.md) f
 
 ### Container Information
 
-HUATUO retrieves Pod and container information through kubelet. Set ports and certificates for your environment. Setting both `KubeletAuthorizedPort` and `KubeletReadOnlyPort` to `0` disables this feature.
+HUATUO synchronizes Pod and container information through kubelet. Choose a mode in `[Pod.KubeletSync]`. To turn off synchronization, set `Mode` to `"Disabled"` and clear or remove `CredentialFile`.
 
 ```toml
-  [Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 ### Storage

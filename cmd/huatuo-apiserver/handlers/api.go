@@ -127,9 +127,10 @@ func (h *APIHandler) CreateProfilingJob(
 		ContainerID:     optionalValue(request.Body.ContainerID),
 		Spec: profilingdomain.Spec{
 			Type:            profilingdomain.Type(request.Body.Type),
-			Language:        profilingdomain.Language(request.Body.Language),
+			Language:        profilingdomain.Language(optionalValue(request.Body.Language)),
 			Mode:            profilingdomain.Mode(request.Body.Mode),
 			BinaryMatchPath: optionalValue(request.Body.BinaryMatchPath),
+			HostCPUList:     optionalValue(request.Body.HostCPUList),
 		},
 	})
 	if err != nil {
@@ -454,9 +455,10 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 		StartedAt:       common.StartedAt,
 		EndedAt:         common.EndedAt,
 		Type:            serverapi.ProfilingType(source.Spec.Profiling.Type),
-		Language:        serverapi.ProfilingLanguage(source.Spec.Profiling.Language),
+		Language:        optionalString(serverapi.ProfilingLanguage(source.Spec.Profiling.Language)),
 		Mode:            serverapi.ProfilingMode(source.Spec.Profiling.Mode),
 		BinaryMatchPath: optionalString(source.Spec.Profiling.BinaryMatchPath),
+		HostCPUList:     optionalString(source.Spec.Profiling.HostCPUList),
 	}
 }
 
@@ -531,7 +533,7 @@ func profilingCapability(capability *profilingdomain.Capability) serverapi.Profi
 	}
 	return serverapi.ProfilingCapability{
 		Type:                serverapi.ProfilingType(capability.Type),
-		Language:            serverapi.ProfilingLanguage(capability.Language),
+		Language:            optionalString(serverapi.ProfilingLanguage(capability.Language)),
 		Modes:               modes,
 		SupportsBinaryMatch: capability.SupportsBinaryMatch,
 		SupportedScopes:     scopes,
@@ -554,6 +556,10 @@ func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, int
 	if err != nil {
 		return serverapi.RawProfile{}, 0, fmt.Errorf("map raw Profile: encode payload: %w", err)
 	}
+	var droppedSamples *map[string]uint64
+	if len(profile.DroppedSamples) > 0 {
+		droppedSamples = &profile.DroppedSamples
+	}
 	return serverapi.RawProfile{
 		Hostname:          profile.Hostname,
 		Region:            profile.Region,
@@ -564,6 +570,7 @@ func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, int
 		ContainerType:     optionalString(profile.ContainerType),
 		ContainerQos:      optionalString(profile.ContainerQoS),
 		ProfileType:       profile.ProfileType,
+		DroppedSamples:    droppedSamples,
 		Profile:           json.RawMessage(data),
 	}, len(data), nil
 }
@@ -636,10 +643,16 @@ func invokeProfileQuery[Request, Result proto.Message](
 
 func profileQueryError(err error) error {
 	switch {
+	case errors.Is(err, profilequery.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, profilequery.ErrInvalidQuery):
 		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilequery.ErrProfilesAbsent):
-		return response.ErrNotFound.WithMessage("profiles not found")
+		return response.NewAPIError(serverapi.ErrorCodeResultNotFound, "profiles not found")
+	case errors.Is(err, profilequery.ErrQueryTimeout), errors.Is(err, profilequery.ErrShardFailure),
+		errors.Is(err, profilequery.ErrBackendAccessDenied), errors.Is(err, profilequery.ErrUnsupported),
+		errors.Is(err, profilequery.ErrBackendUnavailable):
+		return response.NewAPIError(apiv1.ErrorCodeServiceUnavailable, "Profile query is unavailable; retry or check server diagnostics")
 	default:
 		return err
 	}
@@ -659,6 +672,8 @@ func requestPrincipal(ctx context.Context) auth.Principal {
 
 func serverAPIError(err error) error {
 	switch {
+	case errors.Is(err, profilinghandler.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
 		return response.NewAPIError(serverapi.ErrorCodeJobNotFound, "Job not found")
 	case errors.Is(err, auth.ErrPermissionDenied):
@@ -697,14 +712,14 @@ func serverAPIError(err error) error {
 	}
 }
 
-func optionalValue(value *string) string {
+func optionalValue[T ~string](value *T) T {
 	if value == nil {
 		return ""
 	}
 	return *value
 }
 
-func optionalString(value string) *string {
+func optionalString[T ~string](value T) *T {
 	if value == "" {
 		return nil
 	}

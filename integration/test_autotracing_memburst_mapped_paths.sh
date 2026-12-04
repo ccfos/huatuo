@@ -17,7 +17,24 @@
 # Real Go PIE, HotSpot and CPython snapshots from copied paths in private namespaces.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib_memburst.sh"
-require_commands go jq mount umount awk timeout python3 readelf readlink
+require_commands go jq mount umount awk timeout python3 readelf readlink getconf
+# Each detector replaces /proc/meminfo and ranks processes by RSS. Keep both
+# views private to its runtime group, and reserve ports through the parent worker.
+if (($# == 0)); then
+	declare -A burst_group_names=()
+	for group in go python java; do
+		workspace="${HUATUO_BAMAI_TEST_TMPDIR}/${group}"
+		mkdir -p "${workspace}"
+		HUATUO_BAMAI_TEST_TMPDIR="${workspace}" unshare --mount --propagation private \
+			--pid --fork --kill-child=KILL --mount-proc bash "$0" "${group}" &
+		burst_group_names[$!]=${group}
+	done
+	burst_wait_groups
+	exit 0
+fi
+mount -t tmpfs tmpfs /var/run
+unset HUATUO_BAMAI_DEFAULT_ADDR
+huatuo_bamai_initialize_address
 burst_setup
 readonly MEMBURST_PIE_FIXTURE="${MEMSNAP_ACCEPTANCE_ARTIFACTS}/go-snapshot-pie"
 trap burst_cleanup EXIT
@@ -29,12 +46,13 @@ assert_burst_mapped_path() {
 	cp "/proc/${burst_runtime_pid}/maps" "${HUATUO_BAMAI_TEST_TMPDIR}/maps"
 	python3 - "${HUATUO_BAMAI_TEST_TMPDIR}/maps" << 'PYTHON' > "${HUATUO_BAMAI_TEST_TMPDIR}/mapped-paths.json"
 import json
-import os
 import sys
 
 with open(sys.argv[1], "rb") as source:
     fields = (line.split(None, 5) for line in source.read().split(b"\n"))
-    print(json.dumps([os.fsdecode(entry[5]) for entry in fields if len(entry) == 6]))
+    # The fixtures use UTF-8 even when Python starts with an ASCII locale.
+    paths = [entry[5].decode("utf-8", "surrogateescape") for entry in fields if len(entry) == 6]
+    print(json.dumps(paths))
 PYTHON
 	jq -e --arg expected "${expected}" 'index($expected) != null' \
 		"${HUATUO_BAMAI_TEST_TMPDIR}/mapped-paths.json" > /dev/null || {
@@ -48,6 +66,27 @@ assert_burst_executable_path() {
 	actual=$(readlink "/proc/${burst_runtime_pid}/exe") || fatal "cannot read executable for ${burst_runtime_pid}"
 	assert_eq "${actual}" "${expected}" "target executable path" || fatal "target started from an unexpected executable"
 	assert_burst_mapped_path "${expected}"
+}
+
+assert_burst_pie_mapping() {
+	local mode=$1 expected=$2 page_size=$3
+	local range permissions offset device inode path
+	local header_start="" executable_start="" executable_offset=""
+	while read -r range permissions offset device inode path; do
+		[[ ${path} == "${expected}" ]] || continue
+		if [[ ${permissions} == r--p ]] && ((16#${offset} == 0)); then
+			header_start=${range%-*}
+		elif [[ ${permissions} == r-xp && -z ${executable_start} ]]; then
+			executable_start=${range%-*}
+			executable_offset=${offset}
+		fi
+	done < "${HUATUO_BAMAI_TEST_TMPDIR}/maps"
+	[[ -n ${header_start} && -n ${executable_start} ]] || return 1
+	case ${mode} in
+	data) ((16#${header_start} < 16#${executable_start} && 16#${executable_offset} == 0)) ;;
+	split) ((16#${executable_start} == 16#${header_start} + page_size && 16#${executable_offset} == page_size)) ;;
+	*) return 1 ;;
+	esac
 }
 
 assert_burst_mapped_jvm() {
@@ -122,7 +161,7 @@ except ImportError:
 
 with open("/proc/self/maps", "rb") as source:
     fields = (line.split(None, 5) for line in source.read().split(b"\n"))
-    paths = [os.fsdecode(entry[5]) for entry in fields if len(entry) == 6]
+    paths = [entry[5].decode("utf-8", "surrogateescape") for entry in fields if len(entry) == 6]
 print(json.dumps({
     "implementation": sys.implementation.name,
     "version": list(sys.version_info[:3]),
@@ -149,57 +188,101 @@ assert_burst_pie_fixture() {
 }
 
 mkdir -p "${MEMBURST_RUNTIME_DIR}"
-HUATUO_BAMAI_TEST_TMPDIR="${MEMBURST_RUNTIME_DIR}" snapshot_build_managed_runtime_fixtures
-go build -mod=vendor -buildmode=pie -o "${MEMBURST_PIE_FIXTURE}" ./integration/testdata/test_memory_threshold_snapshot_golang.go
-LC_ALL=C readelf -h "${MEMBURST_PIE_FIXTURE}" > "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-header.txt"
-assert_burst_pie_fixture
-for memburst_path_case in ordinary consecutive_spaces tab unicode_space trailing_space trailing_cr; do
-	HUATUO_BAMAI_TEST_TMPDIR="${MEMBURST_ROOT_WORKSPACE}/mapped-go-${memburst_path_case}"
-	mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
-	case ${memburst_path_case} in
-	ordinary) memburst_path_name=heap ;;
-	consecutive_spaces) memburst_path_name='heap  fixture' ;;
-	tab) memburst_path_name=$'heap\tfixture' ;;
-	unicode_space) memburst_path_name=$'heap\xc2\xa0fixture' ;;
-	trailing_space) memburst_path_name='heap ' ;;
-	trailing_cr) memburst_path_name=$'heap\r' ;;
-	esac
-	memburst_path_executable="${HUATUO_BAMAI_TEST_TMPDIR}/${memburst_path_name}"
-	cp "${MEMBURST_PIE_FIXTURE}" "${memburst_path_executable}"
-	burst_start_runtime go "${memburst_path_executable}"
-	assert_burst_executable_path "${memburst_path_executable}"
-	burst_capture_mapped_path go
-	log_info "PASS: Go PIE mapped pathname ${memburst_path_case}"
-done
-
-burst_inspect_python python3 > "${MEMBURST_RUNTIME_DIR}/python-runtime.json"
-memburst_python_venv_metadata=""
-if burst_python_supported "${MEMBURST_RUNTIME_DIR}/python-runtime.json"; then
-	if python3 -c 'import venv' > /dev/null 2>&1; then
-		python3 -m venv --without-pip "${MEMBURST_RUNTIME_DIR}/python-venv"
-		memburst_python_venv_metadata="${MEMBURST_RUNTIME_DIR}/python-venv.json"
-		burst_inspect_python "${MEMBURST_RUNTIME_DIR}/python-venv/bin/python3" > "${memburst_python_venv_metadata}"
+case $1 in
+go)
+	go build -mod=vendor -buildmode=pie -o "${MEMBURST_PIE_FIXTURE}" ./integration/testdata/test_memory_threshold_snapshot_golang.go
+	LC_ALL=C readelf -h "${MEMBURST_PIE_FIXTURE}" > "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-header.txt"
+	assert_burst_pie_fixture
+	memburst_page_size=$(getconf PAGESIZE) || fatal "cannot determine the host page size"
+	LC_ALL=C readelf -lSW "${MEMBURST_PIE_FIXTURE}" > "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt" \
+		|| fatal "cannot read Go PIE program and section headers"
+	memburst_pie_header_address=$(awk '
+		$1 == "LOAD" && $2 ~ /^0x0+$/ && $(NF - 1) ~ /E/ {
+			sub(/^0x/, "", $3); print $3; exit
+		}
+	' "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt") || fatal "cannot parse Go PIE executable header address"
+	memburst_pie_text_address=$(awk '
+		{ for (field = 1; field + 2 <= NF; field++) {
+			if ($field == ".text") { print $(field + 2); exit }
+		} }
+	' "${MEMSNAP_ACCEPTANCE_ARTIFACTS}/pie-layout.txt") || fatal "cannot parse Go PIE .text address"
+	for memburst_path_case in ordinary consecutive_spaces tab unicode_space trailing_space trailing_cr data_mapping split_mapping; do
+		# Large pages can contain both the ELF headers and executing instructions.
+		if [[ ${memburst_path_case} == split_mapping ]] && {
+			[[ -z ${memburst_pie_header_address} || -z ${memburst_pie_text_address} ]] \
+				|| ((16#${memburst_pie_text_address} < 16#${memburst_pie_header_address} + memburst_page_size))
+		}; then
+			log_info "SKIP: Go PIE split_mapping is unverified: no separate executable header page (page_size_bytes=${memburst_page_size}, header=${memburst_pie_header_address:-missing}, text=${memburst_pie_text_address:-missing})"
+			continue
+		fi
+		HUATUO_BAMAI_TEST_TMPDIR="${MEMBURST_ROOT_WORKSPACE}/mapped-go-${memburst_path_case}"
+		mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
+		memburst_pie_mapping=""
+		case ${memburst_path_case} in
+		ordinary) memburst_path_name=heap ;;
+		consecutive_spaces) memburst_path_name='heap  fixture' ;;
+		tab) memburst_path_name=$'heap\tfixture' ;;
+		unicode_space) memburst_path_name=$'heap\xc2\xa0fixture' ;;
+		trailing_space) memburst_path_name='heap ' ;;
+		trailing_cr) memburst_path_name=$'heap\r' ;;
+		data_mapping | split_mapping)
+			memburst_path_name=heap
+			memburst_pie_mapping=${memburst_path_case%_mapping}
+			;;
+		esac
+		memburst_path_executable="${HUATUO_BAMAI_TEST_TMPDIR}/${memburst_path_name}"
+		cp "${MEMBURST_PIE_FIXTURE}" "${memburst_path_executable}"
+		MEMSNAPSHOT_PIE_MAPPING=${memburst_pie_mapping} burst_start_runtime go "${memburst_path_executable}"
+		assert_burst_executable_path "${memburst_path_executable}"
+		if [[ -n ${memburst_pie_mapping} ]]; then
+			assert_burst_pie_mapping "${memburst_pie_mapping}" "${memburst_path_executable}" "${memburst_page_size}" || {
+				cat "${HUATUO_BAMAI_TEST_TMPDIR}/maps" >&2
+				fatal "Go PIE ${memburst_pie_mapping} mapping was not established"
+			}
+		fi
+		burst_capture_mapped_path go
+		log_info "PASS: Go PIE mapped pathname ${memburst_path_case}"
+	done
+	exit 0
+	;;
+python)
+	cp "${ROOT_DIR}/integration/testdata/test_memsnapshot.py" "${MEMBURST_RUNTIME_DIR}/snapshot.py"
+	burst_inspect_python python3 > "${MEMBURST_RUNTIME_DIR}/python-runtime.json"
+	memburst_python_venv_metadata=""
+	if burst_python_supported "${MEMBURST_RUNTIME_DIR}/python-runtime.json"; then
+		if python3 -c 'import venv' > /dev/null 2>&1; then
+			python3 -m venv --without-pip "${MEMBURST_RUNTIME_DIR}/python-venv"
+			memburst_python_venv_metadata="${MEMBURST_RUNTIME_DIR}/python-venv.json"
+			burst_inspect_python "${MEMBURST_RUNTIME_DIR}/python-venv/bin/python3" > "${memburst_python_venv_metadata}"
+		else
+			log_info 'SKIP: Python venv mapped-path cases require the venv module'
+		fi
 	else
-		log_info 'SKIP: Python venv mapped-path cases require the venv module'
+		log_info "SKIP: Python mapped-path cases require GIL-enabled CPython 3.8-3.14 with _PyRuntime and version metadata: $(< "${MEMBURST_RUNTIME_DIR}/python-runtime.json")"
 	fi
-else
-	log_info "SKIP: Python mapped-path cases require GIL-enabled CPython 3.8-3.14 with _PyRuntime and version metadata: $(< "${MEMBURST_RUNTIME_DIR}/python-runtime.json")"
-fi
-memburst_java_home=""
-if [[ -f ${MEMBURST_RUNTIME_DIR}/HeapFixture.class ]]; then
-	memburst_java_executable=$(readlink -f "$(command -v java)")
-	memburst_java_home="${MEMBURST_RUNTIME_DIR}/mapped-jdk"
-	cp -a "${memburst_java_executable%/bin/java}" "${memburst_java_home}"
-else
-	log_info 'SKIP: Java mapped-path cases require java and javac'
-fi
+	modes=(python python_venv)
+	;;
+java)
+	HUATUO_BAMAI_TEST_TMPDIR="${MEMBURST_RUNTIME_DIR}" snapshot_build_managed_runtime_fixtures
+	memburst_java_home=""
+	if [[ -f ${MEMBURST_RUNTIME_DIR}/HeapFixture.class ]]; then
+		memburst_java_executable=$(readlink -f "$(command -v java)")
+		memburst_java_home="${MEMBURST_RUNTIME_DIR}/mapped-jdk"
+		cp -a "${memburst_java_executable%/bin/java}" "${memburst_java_home}"
+	else
+		log_info 'SKIP: Java mapped-path cases require java and javac'
+	fi
+	modes=(java)
+	;;
+*) fatal "unknown mapped-path group: $1" ;;
+esac
 for memburst_path_case in ordinary consecutive_spaces tab; do
 	case ${memburst_path_case} in
 	ordinary) memburst_path_name=runtime ;;
 	consecutive_spaces) memburst_path_name='runtime  name' ;;
 	tab) memburst_path_name=$'runtime\tname' ;;
 	esac
-	for memburst_path_mode in python python_venv java; do
+	for memburst_path_mode in "${modes[@]}"; do
 		memburst_path_language=${memburst_path_mode%_venv}
 		if [[ ${memburst_path_language} == java && -z ${memburst_java_home} ]]; then continue; fi
 		if [[ ${memburst_path_language} == python ]]; then

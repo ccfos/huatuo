@@ -88,11 +88,12 @@ $ ./huatuo-bamai --region example --config huatuo-bamai.conf
 
 ### 容器信息
 
-HUATUO 通过 kubelet 接口获取 Pod 和容器信息。按实际环境设置端口与证书；`KubeletAuthorizedPort` 和 `KubeletReadOnlyPort` 均为 `0` 时关闭该功能。
+华佗通过 kubelet 同步 Pod 和容器信息。在 `[Pod.KubeletSync]` 下选择同步方式。要关闭同步，将 `Mode` 设为 `"Disabled"`，并清空或删除 `CredentialFile`。
 
 ```toml
-  [Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 ### 存储

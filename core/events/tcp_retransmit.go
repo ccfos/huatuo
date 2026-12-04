@@ -34,13 +34,10 @@ import (
 
 type tcpRetransmitTracing struct{}
 
-const (
-	tcpRetransmitTracerName = "tcp_retransmit"
-	tcpSharkToolName        = "tcpshark"
-)
+const tcpSharkToolName = "tcpshark"
 
 func init() {
-	tracing.RegisterEventTracing(tcpRetransmitTracerName, newTCPRetransmit)
+	tracing.RegisterEventTracing(types.TracerNameTCPRetransmit, newTCPRetransmit)
 	toolstream.RegisterDefault[types.TCPRetransmitTracing](tcpSharkToolName, handleTCPRetransmitEvent)
 }
 
@@ -139,7 +136,7 @@ func handleTCPRetransmitEvent(_ context.Context, request *toolstream.Request[typ
 	tracerData.ObservedTimestamp = timeutil.Timestamp{}
 	tracerData.KernelObservedTimestamp = nil
 	return tracing.Save(&tracing.WriteRequest{
-		TracerName:              tcpRetransmitTracerName,
+		TracerName:              types.TracerNameTCPRetransmit,
 		ContainerID:             ev.ContainerID,
 		ObservedTimestamp:       ev.ObservedTimestamp,
 		KernelObservedTimestamp: kernelObservedTimestamp,

@@ -1283,6 +1283,20 @@ func (response SelectMergeStacktraces403JSONResponse) VisitSelectMergeStacktrace
 	return err
 }
 
+type SelectMergeStacktraces404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SelectMergeStacktraces404JSONResponse) VisitSelectMergeStacktracesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SelectMergeStacktraces413JSONResponse struct{ RequestTooLargeJSONResponse }
 
 func (response SelectMergeStacktraces413JSONResponse) VisitSelectMergeStacktracesResponse(w http.ResponseWriter) error {

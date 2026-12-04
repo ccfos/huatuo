@@ -67,6 +67,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `system_percent_threshold` | 系统态占用率触发阈值（%） |
 | `system_percent_delta` | 相邻两次采样的系统态占用率增量（百分点） |
 | `system_percent_delta_threshold` | 系统态增量触发阈值（百分点） |
+| `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
 | `flamedata` | `perf`：火焰图帧列表，帧字段见下文；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
 | `flamedata.level` | 调用栈层级深度 |
 | `flamedata.value` | 该帧（含子帧）的采样计数 |
@@ -121,6 +122,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `system_percent_delta` / `system_percent_delta_threshold` | 系统态占用率增量（百分点）及其阈值 |
 | `total_percent` / `total_percent_threshold` | 触发时容器 CPU 总占用率（%）及其阈值 |
 | `total_percent_delta` / `total_percent_delta_threshold` | 总占用率增量（百分点）及其阈值 |
+| `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
 | `flamedata` | `perf`：容器火焰图帧列表，帧字段同 `cpusys`；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
 
 ### 容器 D 状态负载

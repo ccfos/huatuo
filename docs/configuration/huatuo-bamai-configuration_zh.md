@@ -31,7 +31,7 @@ weight: 4
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "blk_iostat", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | 字段 | 说明 |
@@ -49,7 +49,6 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 | `net_conntrack` | 连接跟踪统计 |
 | `metax_gpu` | Metax GPU 指标 |
 | `ascend_npu` | Ascend NPU 指标 |
-| `blk_iostat` | 磁盘 I/O 指标 |
 | `tcp_retransmit` | TCP 重传追踪 |
 | `mthreads_gpu` | 摩尔线程 GPU 指标 |
 | `mthreads_xid` | 摩尔线程 GPU XID 事件 |
@@ -767,6 +766,9 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 超过该目标基于历史数据计算的自适应阈值时，生成
 `sched-blame-external` 事件。
 
+要同时关闭事件追踪和指标采集，将 `sched_blame` 加入 `BlackList` 后重启
+`huatuo-bamai`，或在启动时传入 `--disable-tracing sched_blame`。
+
 ```toml
 [AutoTracing.SchedBlame]
     # TargetContainerScope = "normal"
@@ -1281,44 +1283,21 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 
 ### 10. Pod 容器信息
 
-本节配置从 kubelet 获取 Pod 信息的端口和凭证，用于关联容器与 Pod 标签。
+在本节选择华佗如何从 kubelet 获取 Pod 元数据，并将其与容器关联。
 
 ```toml
-# Pod Configuration
-#
-# Configure these parameters for fetching pods from kubelet.
-#
-# - KubeletReadOnlyPort
-# The KubeletReadOnlyPort is kubelet read-only port for the Kubelet to serve on with
-# no authentication/authorization. The port number must be between 1 and 65535, inclusive.
-# Setting this field to 0 disables fetching pods from kubelet read-only service.
-# Default: 10255
-#
-# - KubeletAuthorizedPort
-# The port is the HTTPs port of the kubelet. The port number must be between 1 and 65535,
-# inclusive. Setting this field to 0 disables fetching pods from kubelet HTTPS port.
-# Default: 10250
-#
-# - KubeletClientCertPath
-# https://kubernetes.io/docs/setup/best-practices/certificates/
-#
-# Client certificate and private key file name. One file or two files:
-# "/path/to/xxx-kubelet-client.crt,/path/to/xxx-kubelet-client.key",
-# "/path/to/kubelet-client-current.pem"
-# Default: "". The assignment below supplies explicit deployment paths.
-#
-# You can disable this kubelet fetching pods, for bare metal service, by
-# KubeletReadOnlyPort = 0, and KubeletAuthorizedPort = 0.
-#
-[Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `KubeletReadOnlyPort` | kubelet 只读端口，默认 `10255`，通过无认证方式获取 Pod 列表。端口范围为 `1–65535`，设为 `0` 时禁用该方式。 |
-| `KubeletAuthorizedPort` | kubelet HTTPS 端口，默认 `10250`，使用证书认证获取 Pod 信息。端口范围为 `1–65535`，设为 `0` 时禁用该方式。生产环境建议使用此方式。 |
-| `KubeletClientCertPath` | kubelet 客户端证书及私钥路径，内置默认值为 `""`。支持逗号分隔的证书、私钥两条路径，或包含两者的单个 PEM 文件。配置文件显式使用上方 `/etc/kubernetes/pki/` 下的路径，部署时需核对。非 Kubernetes 环境可将两个 kubelet 端口都设为 `0`，禁用 Pod 获取。 |
+| `Mode` | `ReadOnly` 通过 HTTP 读取 Pod 列表，从节点文件读取 kubelet 配置。 `ClientCertificate` 和 `ServiceAccount` 使用 HTTPS。 `Disabled` 关闭同步，也是内置默认值。随附配置显式选择 `ClientCertificate`。 |
+| `KubeletAddress` | kubelet 的 `host:port` 地址。主机可用域名或 IP，IPv6 地址用方括号包裹，端口范围为 `1–65535`。显式地址优先于 `KUBELET_HOST` 和默认值。留空时，`ReadOnly` 使用 `127.0.0.1:10255`，`ClientCertificate` 使用 `127.0.0.1:10250`，`ServiceAccount` 使用 `KUBELET_HOST` 或 `127.0.0.1`，端口为 `10250`。 |
+| `CredentialFile` | `ClientCertificate` 模式下指定包含证书和私钥的 PEM，或用逗号分隔证书和私钥路径。此模式跳过服务端证书校验。 `ServiceAccount` 模式下指定 kubelet 服务端 CA，默认使用 Pod 挂载的 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`。每次请求都从 `/var/run/secrets/kubernetes.io/serviceaccount/token` 读取 Token。 `ReadOnly` 和 `Disabled` 模式留空。 |
+
+Docker 运行时 API 版本在 `[Pod]` 下通过 `DockerAPIVersion` 配置，默认值为 `1.24`。修改 kubelet 同步配置后需重启采集器。
 
 ### 11. 命令行参数
 

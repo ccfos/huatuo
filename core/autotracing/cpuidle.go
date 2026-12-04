@@ -35,10 +35,8 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const cpuIdleTracerName = "cpuidle"
-
 func init() {
-	tracing.RegisterEventTracing(cpuIdleTracerName, newCPUIdle)
+	tracing.RegisterEventTracing(types.TracerNameCPUIdle, newCPUIdle)
 }
 
 func newCPUIdle() (*tracing.EventTracingAttr, error) {
@@ -110,6 +108,7 @@ type cpuIdleTracingData struct {
 	TotalPercentDelta           int64                  `json:"total_percent_delta"`
 	TotalPercentDeltaThreshold  int64                  `json:"total_percent_delta_threshold"`
 	FlameData                   []flamegraph.FrameData `json:"flamedata"`
+	ProfileTool                 string                 `json:"profile_tool,omitempty"`
 }
 
 func newCPUIdleTracing(
@@ -141,7 +140,7 @@ func newCPUIdleTracing(
 	if err != nil {
 		return nil, fmt.Errorf("build container filter: %w", err)
 	}
-	hostCPUCount, err := cpuutil.ParseOnlineCores(cpuutil.SystemCPUOnlinePath)
+	hostCPUCount, err := cpuutil.ReadListCount(cpuutil.SystemCPUOnlinePath)
 	if err != nil {
 		return nil, fmt.Errorf("read online CPUs: %w", err)
 	}
@@ -399,6 +398,7 @@ func (c *cpuIdleTracing) selectTraceTarget(sampledAt time.Time) *containerCPUSta
 func (c *cpuIdleTracing) saveCPUIdleTrace(
 	state *containerCPUState,
 	traceTime timeutil.Timestamp,
+	tool string,
 	result profileResult,
 ) error {
 	tracerData := cpuIdleTracingData{
@@ -415,10 +415,11 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 		TotalPercentDelta:           state.percentDelta.total,
 		TotalPercentDeltaThreshold:  c.threshold.delta.total,
 		FlameData:                   result.flameData,
+		ProfileTool:                 tool,
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       cpuIdleTracerName,
+		TracerName:       types.TracerNameCPUIdle,
 		ContainerID:      state.containerID,
 		StartedTimestamp: traceTime,
 		TracerID:         result.taskID,
@@ -472,7 +473,7 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := c.saveCPUIdleTrace(traceTarget, traceTime, result); err != nil {
+			if err := c.saveCPUIdleTrace(traceTarget, traceTime, tool, result); err != nil {
 				return err
 			}
 			traceTarget.lastTraceAt = traceTime.Time

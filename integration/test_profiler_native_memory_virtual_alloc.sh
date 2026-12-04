@@ -95,7 +95,7 @@ PROFILER_PID=$!
 kill -0 "${PROFILER_PID}" 2> /dev/null || fatal "failed to launch profiler"
 
 wait_until "${PROFILER_READY_TIMEOUT}" "${PROFILER_READY_INTERVAL}" \
-	profiler_ready "${TOOL_OUT}" || fatal "profiler did not start the read loop"
+	profiler_read_loop_started "${TOOL_OUT}" || fatal "profiler did not start the read loop"
 
 log_info "sending SIGUSR1 to target pid=${TARGET_PID}"
 kill -USR1 "${TARGET_PID}" || fatal "failed to signal fixture pid=${TARGET_PID}"
@@ -157,6 +157,13 @@ fi
 
 log_info "fixture reported ${ACTUAL_ALLOCATED_BYTES} bytes"
 
+if ! awk '/^occupied_mmap_failed=/ {
+	count++
+	if ($0 != "occupied_mmap_failed=1 errno=17") bad++
+} END {exit (count != 500 || bad != 0)}' "${FIXTURE_ERR}"; then
+	fatal "occupied mmap did not consistently fail with EEXIST"
+fi
+
 if [[ ${TOTAL_CAPTURED_BYTES} -ne ${ACTUAL_ALLOCATED_BYTES} ]]; then
 	log_error "captured memory (${TOTAL_CAPTURED_BYTES} bytes) does not match actual allocated bytes (${ACTUAL_ALLOCATED_BYTES})"
 	fatal "memory verification failed"
@@ -176,7 +183,7 @@ TARGET_PID=$!
 	--output-format collapsed --output-path "${WORK_DIR}/final/result.folded" --verbose \
 	> "${WORK_DIR}/final/profiler.out" 2> "${WORK_DIR}/final/profiler.err" &
 PROFILER_PID=$!
-wait_until 15 0.01 profiler_ready "${WORK_DIR}/final/profiler.out" \
+wait_until 15 0.01 profiler_read_loop_started "${WORK_DIR}/final/profiler.out" \
 	|| fatal "final-burst profiler did not become ready"
 kill -USR1 "${TARGET_PID}" || fatal "failed to start final allocation burst"
 wait_until 5 0.01 grep -qx 'final allocation complete' "${WORK_DIR}/final/fixture.out" \

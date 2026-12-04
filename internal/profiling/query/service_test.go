@@ -21,10 +21,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
@@ -34,14 +36,20 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestApplyProfileMatcherRegion(t *testing.T) {
 	filter := &profilingstore.Filter{}
-	matcher := &labels.Matcher{Name: "region", Value: "cn-beijing", Type: labels.MatchEqual}
+	matcher := &labels.Matcher{
+		Name:  "region",
+		Value: "cn-beijing",
+		Type:  labels.MatchEqual,
+	}
 
 	if err := applyProfileMatcher(filter, matcher); err != nil {
 		t.Fatalf("applyProfileMatcher() error = %v", err)
@@ -53,7 +61,11 @@ func TestApplyProfileMatcherRegion(t *testing.T) {
 
 func TestApplyProfileMatcherRejectsUnknownLabel(t *testing.T) {
 	filter := &profilingstore.Filter{}
-	matcher := &labels.Matcher{Name: "unknown", Value: "x", Type: labels.MatchEqual}
+	matcher := &labels.Matcher{
+		Name:  "unknown",
+		Value: "x",
+		Type:  labels.MatchEqual,
+	}
 
 	if err := applyProfileMatcher(filter, matcher); err == nil {
 		t.Fatal("applyProfileMatcher() error = nil, want error for unknown label")
@@ -111,15 +123,26 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 		}
 		hits := make([]map[string]any, 0, size)
 		for len(hits) < size && position < total {
-			hits = append(hits, map[string]any{"_id": fmt.Sprint(position), "_source": documents[position%len(documents)]})
+			hits = append(hits, map[string]any{
+				"_id":     fmt.Sprint(position),
+				"_source": documents[position%len(documents)],
+			})
 			position++
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"_scroll_id": "profiles", "timed_out": false, "_shards": map[string]any{"failed": 0}, "hits": map[string]any{"hits": hits}}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"_scroll_id": "profiles",
+			"timed_out":  false,
+			"_shards":    map[string]any{"failed": 0},
+			"hits":       map[string]any{"hits": hits},
+		}); err != nil {
 			t.Error(err)
 		}
 	}))
 	t.Cleanup(server.Close)
-	store, err := profilingstore.NewFromConfig(context.Background(), profilingstore.Config{Addresses: []string{server.URL}, Index: "profiles"})
+	store, err := profilingstore.NewFromConfig(context.Background(), profilingstore.Config{
+		Addresses: []string{server.URL},
+		Index:     "profiles",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +177,10 @@ func TestSelectMergeStacktracesConsumesAllBatches(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := service.SelectMergeStacktraces(context.Background(), &querierv1.SelectMergeStacktracesRequest{LabelSelector: `{scope="host",id="job-1"}`, ProfileTypeID: "process_cpu:cpu:nanoseconds:cpu:nanoseconds"})
+			result, err := service.SelectMergeStacktraces(context.Background(), &querierv1.SelectMergeStacktracesRequest{
+				LabelSelector: `{scope="host",id="job-1"}`,
+				ProfileTypeID: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			})
 			if tc.wantErr {
 				if err == nil || result != nil {
 					t.Fatalf("result=%v, error=%v; want error without partial flamegraph", result, err)
@@ -185,78 +211,98 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 		declaredType        string
 		sampleName          string
 		sampleUnit          string
-		wantErr             string
+		wantErr             error
 	}{
 		{name: "periodless CPU", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds"},
 		{name: "periodless off-CPU", profileType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"},
-		{name: "periodless memory bytes", profileType: "memory:alloc_space:bytes:space:bytes"},
+		{name: "periodless virtual allocation", profileType: "memory:virtual_alloc:bytes:space:bytes"},
+		{name: "periodless physical allocation", profileType: "memory:physical_alloc:bytes:space:bytes"},
+		{name: "periodless Java object allocation", profileType: "memory:object_alloc:bytes:space:bytes"},
+		{name: "periodless Java live objects", profileType: "memory:object_usage:bytes:space:bytes"},
 		{name: "periodless memory count", profileType: "memory:alloc_objects:count:space:bytes"},
 		{
-			name: "legacy CPU", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			legacy: [2]bool{true, true},
+			name:        "legacy CPU",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			legacy:      [2]bool{true, true},
 		},
 		{
-			name: "legacy then periodless", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			legacy: [2]bool{true, false},
+			name:        "legacy then periodless",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			legacy:      [2]bool{true, false},
 		},
 		{
-			name: "periodless then legacy", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			legacy: [2]bool{false, true},
+			name:        "periodless then legacy",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			legacy:      [2]bool{false, true},
 		},
 		{
-			name: "different period metadata", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			legacy: [2]bool{false, true}, differentPeriodUnit: true,
+			name:                "different period metadata",
+			profileType:         "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			legacy:              [2]bool{false, true},
+			differentPeriodUnit: true,
 		},
 		{
-			name: "different legacy periods", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			legacy: [2]bool{true, true}, differentPeriodUnit: true,
+			name:                "different legacy periods",
+			profileType:         "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			legacy:              [2]bool{true, true},
+			differentPeriodUnit: true,
 		},
 		{
-			name: "mixed memory count windows", profileType: "memory:alloc_objects:count:space:bytes",
-			legacy: [2]bool{true, false},
+			name:        "mixed memory count windows",
+			profileType: "memory:alloc_objects:count:space:bytes",
+			legacy:      [2]bool{true, false},
 		},
 		{
-			name: "empty period metadata", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			name:        "empty period metadata",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			emptyPeriod: true,
 		},
 		{
-			name: "matching selector", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			selector: `{scope="host",id="job-1",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
+			name:        "matching selector",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			selector:    `{scope="host",id="job-1",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
 		},
 		{
-			name: "matching repeated selector", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			name:        "matching repeated selector",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			selector: `{scope="host",id="job-1",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds",` +
 				`__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
 		},
 		{
-			name: "wrong document type", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			declaredType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", wantErr: "does not match query type",
+			name:         "wrong document type",
+			profileType:  "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			declaredType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",
+			wantErr:      ErrBackendUnavailable,
 		},
 		{
-			name: "wrong sample name", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			sampleName: "offcpu", wantErr: "stored profile lacks sample type",
+			name:        "wrong sample name",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			sampleName:  "offcpu",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
-			name: "wrong sample unit", profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			sampleUnit: "milliseconds", wantErr: "stored profile lacks sample type",
+			name:        "wrong sample unit",
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+			sampleUnit:  "milliseconds",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name:         "physical usage wrong document type",
 			profileType:  "memory:physical_usage:bytes:space:bytes",
-			declaredType: "memory:alloc_space:bytes:space:bytes",
-			wantErr:      "does not match query type",
+			declaredType: "memory:physical_alloc:bytes:space:bytes",
+			wantErr:      ErrBackendUnavailable,
 		},
 		{
 			name:        "physical usage wrong sample name",
 			profileType: "memory:physical_usage:bytes:space:bytes",
-			sampleName:  "alloc_space",
-			wantErr:     "stored profile lacks sample type",
+			sampleName:  "physical_alloc",
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name:        "physical usage wrong sample unit",
 			profileType: "memory:physical_usage:bytes:space:bytes",
 			sampleUnit:  "count",
-			wantErr:     "stored profile lacks sample type",
+			wantErr:     ErrBackendUnavailable,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +315,10 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 						DurationNanos: 100,
 						Frames:        []types.ProfileFrame{{Name: "work"}},
 						Stacks:        [][]uint32{{0}},
-						Samples:       []types.AggregatedSample{{UserStack: 1, Value: value}},
+						Samples: []types.AggregatedSample{{
+							UserStack: 1,
+							Value:     value,
+						}},
 					},
 				})
 				if err != nil {
@@ -303,11 +352,16 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 					}
 				}
 				document, err := json.Marshal(map[string]any{
-					"hostname": "node-1", "region": "test", "tracer_id": "job-1",
+					"hostname":           "node-1",
+					"region":             "test",
+					"tracer_id":          "job-1",
 					"uploaded_timestamp": "2026-10-08T00:00:00Z",
 					"started_timestamp":  "2026-10-08T00:00:00Z",
 					"tracer_type":        "profiling",
-					"profile_data":       profilingstore.ProfileData{ProfileType: declaredType, Profile: profile},
+					"profile_data": profilingstore.ProfileData{
+						ProfileType: declaredType,
+						Profile:     profile,
+					},
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -332,10 +386,10 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 				LabelSelector: selector,
 				ProfileTypeID: tc.profileType,
 			})
-			if tc.wantErr != "" {
-				matchesError := err != nil && strings.Contains(err.Error(), tc.wantErr)
+			if tc.wantErr != nil {
+				matchesError := errors.Is(err, tc.wantErr)
 				if !matchesError || result != nil {
-					t.Errorf("result=%v, error=%v; want %q without partial flamegraph", result, err, tc.wantErr)
+					t.Errorf("result=%v, error=%v; want %v without partial flamegraph", result, err, tc.wantErr)
 				}
 				if errors.Is(err, ErrInvalidQuery) {
 					t.Errorf("stored data error classified as invalid query: %v", err)
@@ -360,30 +414,39 @@ func TestSelectMergeStacktracesRejectsConflictingProfileTypes(t *testing.T) {
 		profileType string
 		selector    string
 	}{
-		{name: "empty request type", selector: `{scope="host",id="job-1"}`},
 		{
-			name: "conflicting selector", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__="` + offCPUType + `"}`,
+			name:     "empty request type",
+			selector: `{scope="host",id="job-1"}`,
 		},
 		{
-			name: "conflicting repeated selector", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__="` + offCPUType + `",__profile_type__="` + cpuType + `"}`,
+			name:        "conflicting selector",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__="` + offCPUType + `"}`,
 		},
 		{
-			name: "empty selector type", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__=""}`,
+			name:        "conflicting repeated selector",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__="` + offCPUType + `",__profile_type__="` + cpuType + `"}`,
 		},
 		{
-			name: "wildcard selector type", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__="*"}`,
+			name:        "empty selector type",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__=""}`,
 		},
 		{
-			name: "regex selector type", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__=~".*"}`,
+			name:        "wildcard selector type",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__="*"}`,
 		},
 		{
-			name: "negative selector type", profileType: cpuType,
-			selector: `{scope="host",id="job-1",__profile_type__!="` + cpuType + `"}`,
+			name:        "regex selector type",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__=~".*"}`,
+		},
+		{
+			name:        "negative selector type",
+			profileType: cpuType,
+			selector:    `{scope="host",id="job-1",__profile_type__!="` + cpuType + `"}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -534,7 +597,11 @@ func TestSelectMergeStacktracesRejectsInvalidScope(t *testing.T) {
 // equalMatcher builds an equality matcher, the only operator the profile query
 // accepts.
 func equalMatcher(label, value string) *labels.Matcher {
-	return &labels.Matcher{Name: label, Value: value, Type: labels.MatchEqual}
+	return &labels.Matcher{
+		Name:  label,
+		Value: value,
+		Type:  labels.MatchEqual,
+	}
 }
 
 func TestProfileMatcherSetAppliesEverySupportedLabel(t *testing.T) {
@@ -739,7 +806,11 @@ func TestProfileMatcherSetConflictDoesNotDependOnOrder(t *testing.T) {
 
 func TestProfileMatcherSetRejectsUnsupportedOperator(t *testing.T) {
 	filter := &profilingstore.Filter{}
-	matcher := &labels.Matcher{Name: "hostname", Value: "host-.*", Type: labels.MatchRegexp}
+	matcher := &labels.Matcher{
+		Name:  "hostname",
+		Value: "host-.*",
+		Type:  labels.MatchRegexp,
+	}
 
 	err := newProfileMatcherSet(filter).apply(matcher)
 	if !errors.Is(err, ErrInvalidQuery) {
@@ -915,6 +986,123 @@ func TestLabelValuesRejectsHostScopeWithContainerMetadata(t *testing.T) {
 	}
 }
 
+func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
+	for _, tc := range []struct {
+		name, label, profileType, selector string
+		existingRoots, bothLabels          bool
+		wantRoots                          map[string]int64
+	}{
+		{name: "current labels", label: "irq_context", wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "legacy labels", label: "irq", wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "current label takes precedence", label: "irq_context", bothLabels: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "existing roots", label: "irq_context", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "historical rooted stacks", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
+		{name: "source filter", label: "irq_context", selector: `,irq_context="source"`, wantRoots: map[string]int64{"source": 7}},
+		{name: "legacy victim filter", label: "irq", selector: `,irq="victim"`, wantRoots: map[string]int64{"victim": 11}},
+		{name: "missing classification", wantRoots: map[string]int64{"work": 18}},
+		{name: "other profile type", label: "irq_context", profileType: profiling.ProfileTypeCpuSample, wantRoots: map[string]int64{"work": 18}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profileType := tc.profileType
+			if profileType == "" {
+				profileType = profiling.ProfileTypeIRQTracingSample
+			}
+			aggregated := types.AggregatedProfile{
+				Frames: []types.ProfileFrame{{Name: "work"}, {Name: "source"}, {Name: "victim"}},
+				Stacks: [][]uint32{{0}, {0}},
+				Samples: []types.AggregatedSample{
+					{UserStack: 1, Value: 7},
+					{UserStack: 2, Value: 11},
+				},
+			}
+			if tc.existingRoots {
+				aggregated.Stacks = [][]uint32{{1, 0}, {2, 0}}
+			}
+			if tc.label != "" {
+				for i, role := range []string{"source", "victim"} {
+					labels := []types.ProfileLabel{types.ProfileStringLabel(tc.label, role)}
+					if tc.bothLabels {
+						labels = append(labels, types.ProfileStringLabel("irq", []string{"victim", "source"}[i]))
+					}
+					labels, err := types.NormalizeLabels(labels)
+					if err != nil {
+						t.Fatal(err)
+					}
+					aggregated.LabelSets = append(aggregated.LabelSets, labels)
+					aggregated.Samples[i].LabelSet = uint32(i + 1)
+				}
+			}
+			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
+				ProfileType: profileType,
+				Aggregated:  aggregated,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			document, err := json.Marshal(map[string]any{
+				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
+				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z",
+				"tracer_type":  "profiling",
+				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, document))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: `{scope="host",id="job-1"` + tc.selector + `}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			graph := response.Flamegraph
+			if len(graph.Levels) < 2 {
+				t.Fatalf("flame graph has %d levels, want sample roots", len(graph.Levels))
+			}
+			roots := make(map[string]int64)
+			for i := 0; i < len(graph.Levels[1].Values); i += 4 {
+				values := graph.Levels[1].Values[i:]
+				roots[graph.Names[values[3]]] += values[1]
+			}
+			if len(roots) != len(tc.wantRoots) {
+				t.Fatalf("roots=%v, want %v", roots, tc.wantRoots)
+			}
+			var total int64
+			for root, weight := range tc.wantRoots {
+				if roots[root] != weight {
+					t.Errorf("root %q weight=%d, want %d", root, roots[root], weight)
+				}
+				total += weight
+			}
+			if graph.Total != total {
+				t.Errorf("total=%d, want %d", graph.Total, total)
+			}
+			wantDepth := 3
+			if _, flat := tc.wantRoots["work"]; flat {
+				wantDepth = 2
+			}
+			if len(graph.Levels) != wantDepth {
+				t.Fatalf("flame graph depth=%d, want %d", len(graph.Levels), wantDepth)
+			}
+			leafWeight := int64(0)
+			leaf := graph.Levels[len(graph.Levels)-1].Values
+			for i := 0; i < len(leaf); i += 4 {
+				if name := graph.Names[leaf[i+3]]; name != "work" {
+					t.Errorf("leaf=%q, want original function work", name)
+				}
+				leafWeight += leaf[i+1]
+			}
+			if leafWeight != total {
+				t.Errorf("leaf weight=%d, want %d", leafWeight, total)
+			}
+		})
+	}
+}
+
 func labelQueryDocument(t testing.TB, profileType string, observed int64) json.RawMessage {
 	t.Helper()
 	profile := &googlev1.Profile{
@@ -1001,8 +1189,12 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 		}
 	}
 	data, err := json.Marshal(map[string]any{
-		"hostname": "node-1", "region": "test", "tracer_id": "job-1",
-		"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z", "tracer_type": "profiling",
+		"hostname":           "node-1",
+		"region":             "test",
+		"tracer_id":          "job-1",
+		"uploaded_timestamp": "2026-10-08T00:00:00Z",
+		"started_timestamp":  "2026-10-08T00:00:00Z",
+		"tracer_type":        "profiling",
 		"profile_data": profilingstore.ProfileData{
 			ProfileType: profileType,
 			Profile:     profile,
@@ -1227,8 +1419,10 @@ func TestProfileQueryOffCPUReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Contains(names.Names, "offcpu_reason") {
-		t.Fatalf("label names = %v, missing offcpu_reason", names.Names)
+	for _, name := range []string{"pid", "comm", "cpu", "offcpu_reason"} {
+		if !slices.Contains(names.Names, name) {
+			t.Fatalf("label names = %v, missing %s", names.Names, name)
+		}
 	}
 
 	values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
@@ -1265,6 +1459,26 @@ func TestProfileQueryOffCPUReasons(t *testing.T) {
 			name:     "runqueue regexp",
 			selector: `,offcpu_reason=~"runqueue.*"`,
 			total:    24,
+		},
+		{
+			name:     "CPU zero excludes missing CPU",
+			selector: `,cpu="0"`,
+			total:    7,
+		},
+		{
+			name:     "CPU regexp excludes missing CPU",
+			selector: `,cpu=~"0|1"`,
+			total:    18,
+		},
+		{
+			name:     "CPU regexp includes missing CPU",
+			selector: `,cpu=~".*"`,
+			total:    31,
+		},
+		{
+			name:     "combined process CPU and reason",
+			selector: `,pid="123",comm="worker",cpu="0",offcpu_reason="blocked"`,
+			total:    7,
 		},
 		{
 			name:     "absent",
@@ -1318,7 +1532,7 @@ func TestProfileQuerySampleLabelsUseLatestSnapshot(t *testing.T) {
 
 func TestProfileQueryRejectsInvalidSampleLabels(t *testing.T) {
 	for _, expression := range []string{`{scope="host",id="job-1",__future__="x"}`, `{scope="host",id="job-1",pid!="123"}`} {
-		if _, err := parseProfileSelector(expression, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
+		if _, err := ParseSelector(expression, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
 			t.Errorf("selector=%s, error=%v, want invalid query", expression, err)
 		}
 	}
@@ -1344,13 +1558,13 @@ func BenchmarkMatchSampleLabels(b *testing.B) {
 	}
 	for _, expression := range []string{`{pid="123",cpu="0"}`, `{comm=~"work.*",cpu=~".*"}`} {
 		b.Run(expression, func(b *testing.B) {
-			selector, err := parseProfileSelector(expression, "")
+			selector, err := ParseSelector(expression, "")
 			if err != nil {
 				b.Fatal(err)
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				matched, err := matchSampleLabels(document.ProfileData.Profile, document.ProfileData.Profile.Sample[0], selector.sampleMatchers)
+				matched, err := matchSampleLabels(document.ProfileData.Profile, document.ProfileData.Profile.Sample[0], selector.SampleMatchers)
 				if err != nil || !matched {
 					b.Fatalf("matched=%v,error=%v", matched, err)
 				}
@@ -1519,16 +1733,18 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 }
 
 func TestProfileSelectorPublicMetadata(t *testing.T) {
-	for _, field := range documentLabelNames[2:] {
+	metadata, _ := observation.MetadataLabels(observation.ScopeTypeUnknown)
+	for _, definition := range metadata {
+		field := definition.Name
 		t.Run(field, func(t *testing.T) {
-			selector, err := parseProfileSelector(fmt.Sprintf(`{%s="value"}`, field), "")
+			selector, err := ParseSelector(fmt.Sprintf(`{%s="value"}`, field), "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(selector.sampleMatchers) != 0 {
+			if len(selector.SampleMatchers) != 0 {
 				t.Fatalf("public metadata %q classified as sample label", field)
 			}
-			_, err = parseProfileSelector(fmt.Sprintf(`{%s=~"value.*"}`, field), "")
+			_, err = ParseSelector(fmt.Sprintf(`{%s=~"value.*"}`, field), "")
 			if !errors.Is(err, ErrInvalidQuery) {
 				t.Fatalf("public metadata regexp error = %v, want invalid query", err)
 			}
@@ -1550,5 +1766,355 @@ func TestLabelNamesRejectsHostScopeWithContainerMetadata(t *testing.T) {
 				t.Fatalf("LabelNames() error = %v, want host scope conflict before storage access", err)
 			}
 		})
+	}
+}
+
+func TestCompareStacksUsesIdentityAndCompleteSamples(t *testing.T) {
+	frame := Frame{
+		ID:       "frame-a",
+		Function: "work",
+		File:     "main.go",
+		Line:     10,
+	}
+	baseline := StackResult{
+		SampleType:  "cpu",
+		Unit:        "nanoseconds",
+		SampleCount: 1,
+		TotalWeight: 100,
+		Stacks: []Stack{{
+			Frames: []Frame{frame},
+			Weight: 100,
+		}},
+	}
+	target := StackResult{
+		SampleType:  "cpu",
+		Unit:        "nanoseconds",
+		SampleCount: 1,
+		TotalWeight: 200,
+		Stacks: []Stack{{
+			Frames: []Frame{frame},
+			Weight: 200,
+		}},
+	}
+	differences, err := CompareStacks(&baseline, &target, "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(differences) != 1 || differences[0].Delta != 100 || differences[0].ChangeRatio == nil || *differences[0].ChangeRatio != 1 {
+		t.Fatalf("differences=%+v", differences)
+	}
+	differences[0].Frames[0].Function = "modified"
+	if baseline.Stacks[0].Frames[0].Function != "work" {
+		t.Fatal("comparison returned caller-owned frame storage")
+	}
+	normalized, err := CompareStacks(&baseline, &target, "total")
+	if err != nil || normalized[0].Delta != 0 {
+		t.Fatalf("normalized=%+v error=%v", normalized, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*StackResult)
+	}{
+		{"reported loss", func(r *StackResult) { r.HasReportedLoss = true }},
+		{"no samples", func(r *StackResult) { r.SampleCount = 0 }},
+		{"different unit", func(r *StackResult) { r.Unit = "bytes" }},
+		{"unknown symbol identity", func(r *StackResult) {
+			r.Stacks = []Stack{{
+				Frames: []Frame{{
+					ID:       "unknown",
+					Function: "work",
+				}},
+				Weight: 200,
+			}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := target
+			tc.mutate(&candidate)
+			if _, err := CompareStacks(&baseline, &candidate, "none"); !errors.Is(err, ErrInvalidQuery) {
+				t.Fatalf("comparison error=%v", err)
+			}
+		})
+	}
+}
+
+func TestHotspotsPreserveDistinctFunctionIdentities(t *testing.T) {
+	input := StackResult{Stacks: []Stack{
+		{
+			Frames: []Frame{{
+				ID:       "module-a-work",
+				Function: "work",
+				Module:   "module-a",
+			}},
+			Weight: 100,
+		},
+		{
+			Frames: []Frame{{
+				ID:       "module-b-work",
+				Function: "work",
+				Module:   "module-b",
+			}},
+			Weight: 200,
+		},
+	}}
+	hotspots := AggregateHotspots(&input, "total")
+	if len(hotspots) != 2 || hotspots[0].Frame.Module != "module-b" || hotspots[0].TotalWeight != 200 {
+		t.Fatalf("distinct modules merged or ordered incorrectly: %+v", hotspots)
+	}
+}
+
+func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
+	service := &ProfileQueryService{}
+	names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNames := []string{"id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
+	if !slices.Equal(names.Names, wantNames) {
+		t.Fatalf("legacy empty LabelNames order = %v, want %v", names.Names, wantNames)
+	}
+	declarations, err := QueryLabels("process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", observation.ScopeTypeHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := make(map[string]QueryLabel)
+	for i := range declarations {
+		declaration := &declarations[i]
+		found[declaration.Name] = *declaration
+	}
+	if found["hostname"].Level != LabelQueryLevelDocument || found["offcpu_reason"].Level != LabelQueryLevelSample {
+		t.Fatalf("incorrect matching levels: %+v", declarations)
+	}
+	if len(found["hostname"].Operators) != 1 || found["hostname"].Operators[0] != "eq" {
+		t.Fatalf("unsupported document operators advertised: %+v", found["hostname"])
+	}
+	if _, ok := found["container_id"]; ok {
+		t.Fatal("host scope advertised container-only filters")
+	}
+	if _, ok := found["java_entry"]; ok {
+		t.Fatal("off-CPU advertised unsupported runtime entry labels")
+	}
+	allocationLabels, err := QueryLabels("memory:object_alloc:bytes:space:bytes", observation.ScopeTypeHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	javaEntry := false
+	for i := range allocationLabels {
+		if allocationLabels[i].Name == "java_entry" {
+			javaEntry = true
+		}
+	}
+	if !javaEntry {
+		t.Fatal("allocation labels omitted the Java producer entry label")
+	}
+	declarations[0].Operators[0] = "modified"
+	again, err := QueryLabels("process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", observation.ScopeTypeHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range again {
+		for _, operator := range again[i].Operators {
+			if operator == "modified" {
+				t.Fatal("caller modified shared operators")
+			}
+		}
+	}
+	selector, err := ParseSelector(`{region="test",hostname="node-a",id="task-a",tracer_id="task-a",offcpu_reason="blocked"}`, "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selector.DocumentFilter.TracerID != "task-a" || len(selector.SampleMatchers) != 1 {
+		t.Fatalf("incorrect selector split: %+v", selector)
+	}
+	if _, err := ParseSelector(`{id="task-a",tracer_id="task-b"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("conflicting aliases were accepted: %v", err)
+	}
+}
+
+func TestHotspotsMergeLinesWithoutCountingRecursionTwice(t *testing.T) {
+	root := Frame{
+		ID:       "root",
+		Function: "root",
+		Module:   "app",
+		File:     "main.go",
+		Line:     1,
+	}
+	first := Frame{
+		ID:       "work-10",
+		Function: "work",
+		Module:   "app",
+		File:     "main.go",
+		Line:     10,
+	}
+	second := first
+	second.ID, second.Line = "work-20", 20
+	input := StackResult{
+		TotalWeight: 150,
+		Stacks: []Stack{
+			{
+				Frames: []Frame{root, first, second},
+				Weight: 100,
+			},
+			{
+				Frames: []Frame{root},
+				Weight: 50,
+			},
+		},
+	}
+	nodes := AggregateHotspots(&input, "self")
+	if len(nodes) != 2 || nodes[0].Frame.Function != "work" || nodes[0].TotalWeight != 100 || nodes[0].SelfWeight != 100 || nodes[0].Frame.Line != 0 {
+		t.Fatalf("function grouping or recursive accounting is incorrect: %+v", nodes)
+	}
+	byTotal := AggregateHotspots(&input, "total")
+	if byTotal[0].Frame.Function != "root" || byTotal[0].TotalWeight != 150 {
+		t.Fatalf("total sorting is incorrect: %+v", byTotal)
+	}
+	if input.Stacks[0].Frames[1].Line != 10 {
+		t.Fatal("hotspot aggregation mutated input frames")
+	}
+}
+
+func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
+	selection, err := ParseSelector(`{region="test",hostname="node-a",scope="host",id="task-a",comm="worker,\"one\""}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection.DocumentFilter.StartTime = time.UnixMilli(1000)
+	selection.DocumentFilter.EndTime = time.UnixMilli(2000)
+	raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters := parsed.Query()
+	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
+		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
+	}
+	selection.SampleMatchers = nil
+	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-task_id=old", ViewPanelContinuousProfiling, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err = url.Parse(raw)
+	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-task_id") != "task-a" {
+		t.Fatalf("view URL retained stale selection parameters: %q, %v", raw, err)
+	}
+	selection.DocumentFilter.Window = &observation.TimeRange{
+		Start: time.UnixMilli(1000),
+		End:   time.UnixMilli(2000),
+	}
+	if raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection); err != nil || raw != "" {
+		t.Fatalf("observation window returned a link with upload-time semantics = %q, %v", raw, err)
+	}
+	selection.DocumentFilter.Window = nil
+	selection.DocumentFilter.ContainerNamespace = "cannot-express"
+	if raw, err := BuildViewURL("https://profiles.example/d", ViewPanelContinuousProfiling, selection); err != nil || raw != "" {
+		t.Fatalf("unrepresentable selection returned a broader link = %q, %v", raw, err)
+	}
+}
+
+func TestBuildViewURLDashboardBases(t *testing.T) {
+	selection, err := ParseSelector(`{region="test",hostname="node-a",scope="host"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tracerID = "trace a&b"
+	selection.DocumentFilter.TracerID = tracerID
+	selection.DocumentFilter.StartTime = time.UnixMilli(1000)
+	selection.DocumentFilter.EndTime = time.UnixMilli(2000)
+	for _, panel := range []struct {
+		kind    ViewPanel
+		path    string
+		idParam string
+	}{
+		{ViewPanelPerf, "/autotracing-flame-redirect", "var-id"},
+		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-task_id"},
+	} {
+		t.Run(string(panel.kind), func(t *testing.T) {
+			for _, base := range []struct {
+				input  string
+				prefix string
+			}{
+				{"https://profiles.example", "/d"},
+				{"https://profiles.example/", "/d"},
+				{"https://profiles.example/d", "/d"},
+				{"https://profiles.example/grafana/d/", "/grafana/d"},
+			} {
+				raw, err := BuildViewURL(base.input, panel.kind, selection)
+				if err != nil {
+					t.Fatalf("base %q: %v", base.input, err)
+				}
+				parsed, err := url.Parse(raw)
+				if err != nil || parsed.Path != base.prefix+panel.path || parsed.Query().Get(panel.idParam) != tracerID {
+					t.Fatalf("base %q: dashboard URL = %q, %v", base.input, raw, err)
+				}
+			}
+			if raw, err := BuildViewURL("", panel.kind, selection); err != nil || raw != "" {
+				t.Fatalf("unconfigured view = %q, %v", raw, err)
+			}
+			if raw, err := BuildViewURL("ftp://profiles.example", panel.kind, selection); err == nil || raw != "" {
+				t.Fatalf("invalid base returned %q, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestProfileQueryErrorContract(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  []error
+	}{
+		{
+			name:  "window",
+			cause: driver.ErrResultWindowExceeded,
+			want:  []error{ErrResultWindowExceeded},
+		},
+		{
+			name:  "timeout and shard",
+			cause: errors.Join(driver.ErrQueryTimeout, driver.ErrShardFailure),
+			want:  []error{ErrQueryTimeout, ErrShardFailure},
+		},
+		{
+			name:  "backend credentials",
+			cause: driver.ErrAccessDenied,
+			want:  []error{ErrBackendAccessDenied},
+		},
+		{
+			name:  "backend invalid query",
+			cause: driver.ErrInvalidQuery,
+			want:  []error{ErrBackendUnavailable},
+		},
+		{
+			name:  "backend unsupported",
+			cause: driver.ErrUnsupported,
+			want:  []error{ErrUnsupported},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := fmt.Errorf("private-index private backend diagnostics: %w", tc.cause)
+			err := normalizeQueryError(t.Context(), cause)
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("query error=%v, want %v", err, want)
+				}
+			}
+			if errors.Is(err, tc.cause) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("backend error escaped: %v", err)
+			}
+		})
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	err := normalizeQueryError(ctx, fmt.Errorf("private diagnostics: %w", ctx.Err()))
+	if !errors.Is(err, ErrQueryTimeout) || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "private") {
+		t.Fatalf("query deadline=%v", err)
+	}
+	err = normalizeQueryError(t.Context(), fmt.Errorf("private diagnostics: %w", context.DeadlineExceeded))
+	if !errors.Is(err, ErrQueryTimeout) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("backend deadline misclassified as caller deadline: %v", err)
 	}
 }

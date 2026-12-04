@@ -15,15 +15,15 @@
 package pod
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/log"
 )
 
@@ -32,11 +32,21 @@ const (
 	containerResyncInterval = 30 * time.Second
 )
 
+type kubeletConfigState uint8
+
+const (
+	kubeletConfigCurrent kubeletConfigState = iota
+	kubeletConfigProvisional
+	kubeletConfigReloadPending
+)
+
 type containerController struct {
 	store             *containerStore
+	kubelet           *kubeletSyncClient
 	fetch             func(context.Context) (corev1.PodList, error)
 	resolve           func(string, *corev1.Container, *corev1.ContainerStatus, *corev1.Pod) (*containerRecord, error)
 	initialize        func(context.Context) error
+	kubeletConfig     kubeletConfigState
 	resyncInterval    time.Duration
 	wake              chan struct{}
 	mu                sync.Mutex
@@ -64,36 +74,20 @@ var (
 // InitManager starts one shared producer before any initial container lookup.
 // Transient startup failures are visible to subscribers and retried by the
 // controller; getters never perform network I/O or start background work.
-func InitManager(config *ManagerCtx) error {
+func InitManager(config Config) error {
 	containerManagerMu.Lock()
 	defer containerManagerMu.Unlock()
-	if containerManager != nil {
+	if containerManager != nil || config.KubeletSync.Mode == KubeletSyncDisabled {
 		return nil
 	}
-	if config.PodReadOnlyPort == 0 && config.PodAuthorizedPort == 0 {
-		return nil
+
+	kubelet, err := newKubeletSyncClient(config.KubeletSync)
+	if err != nil {
+		return fmt.Errorf("kubelet sync %s: %w", config.KubeletSync.Mode, err)
 	}
-	if config.PodReadOnlyPort == 0 && config.PodClientCertPath == "" {
-		return errors.New("authorized kubelet port requires a client certificate")
-	}
-	managerConfig := *config
-	certs := strings.Split(config.PodClientCertPath, ",")
-	managerConfig.podClientCertPath = strings.TrimSpace(certs[0])
-	managerConfig.podClientCertKey = managerConfig.podClientCertPath
-	if len(certs) > 1 {
-		managerConfig.podClientCertKey = strings.TrimSpace(certs[1])
-	}
+
 	dockerAPIVersion = config.DockerAPIVersion
-	controller := newContainerController(containerView)
-	controller.initialize = func(ctx context.Context) error {
-		if err := kubeletPodListPortCacheUpdate(ctx, &managerConfig); err != nil {
-			return err
-		}
-		if err := kubeletConfigCacheMustUpdate(&managerConfig); err != nil {
-			return err
-		}
-		return initCgroupLifecycle()
-	}
+	controller := newContainerController(containerView, kubelet)
 	containerManager = controller
 	controller.start()
 	return nil
@@ -115,13 +109,54 @@ func ReleaseManager() {
 	releaseCgroupLifecycle()
 }
 
-func newContainerController(store *containerStore) *containerController {
-	return &containerController{
-		store: store, fetch: kubeletGetPodList, resolve: resolveContainerRecord,
+func newContainerController(store *containerStore, kubelet *kubeletSyncClient) *containerController {
+	controller := &containerController{
+		store:          store,
+		kubelet:        kubelet,
+		resolve:        resolveContainerRecord,
 		resyncInterval: containerResyncInterval,
-		wake:           make(chan struct{}, 1), hints: make(map[string]bool), full: true,
-		done: make(chan struct{}), retries: make(map[string]*containerRefreshRetry),
+		wake:           make(chan struct{}, 1),
+		hints:          make(map[string]bool),
+		full:           true,
+		done:           make(chan struct{}),
+		retries:        make(map[string]*containerRefreshRetry),
 	}
+	if kubelet != nil {
+		controller.fetch = kubelet.fetchPods
+		controller.initialize = controller.initializeKubelet
+	}
+
+	return controller
+}
+
+func (c *containerController) initializeKubelet(ctx context.Context) error {
+	if err := c.loadKubeletConfiguration(ctx); err != nil {
+		return err
+	}
+
+	if err := initCgroupLifecycle(); err != nil {
+		return fmt.Errorf("initialize kubelet cgroup lifecycle: %w", err)
+	}
+
+	kubeletPodListRunningEnabled.Store(true)
+	return nil
+}
+
+func (c *containerController) loadKubeletConfiguration(ctx context.Context) error {
+	config, fromNodeFile, err := c.kubelet.loadConfiguration(ctx)
+	if err != nil {
+		return fmt.Errorf("kubelet sync %s: load node configuration: %w", c.kubelet.mode, err)
+	}
+
+	kubeletPodCgroupDriver = cmp.Or(config.CgroupDriver, defaultKubeletCgroupDriver)
+	kubeletRuntimeEndpoint = cmp.Or(config.ContainerRuntimeEndpoint, defaultKubeletRuntimeEndpoint)
+	c.kubeletConfig = kubeletConfigCurrent
+	if fromNodeFile && c.kubelet.mode != KubeletSyncReadOnly {
+		c.kubeletConfig = kubeletConfigProvisional
+	}
+	log.Debugf("kubelet config loaded, cgroup driver: %s, runtime: %s",
+		kubeletPodCgroupDriver, kubeletRuntimeEndpoint)
+	return nil
 }
 
 func (c *containerController) start() {
@@ -159,6 +194,9 @@ func (c *containerController) request(id string, removed bool) {
 
 func (c *containerController) run(ctx context.Context) {
 	defer close(c.done)
+	if c.kubelet != nil {
+		defer c.kubelet.close()
+	}
 	defer func() {
 		c.store.mu.Lock()
 		defer c.store.mu.Unlock()
@@ -172,7 +210,6 @@ func (c *containerController) run(ctx context.Context) {
 	defer timer.Stop()
 	delay := time.Second
 	due := time.Now()
-	initialized := c.initialize == nil
 	for {
 		select {
 		case <-ctx.Done():
@@ -185,17 +222,6 @@ func (c *containerController) run(ctx context.Context) {
 				timer.Reset(containerRefreshDelay)
 			}
 		case <-timer.C:
-			if !initialized {
-				if err := c.initialize(ctx); err != nil {
-					c.store.commit(containerSnapshot{}, err)
-					log.WithError(err).Warn("initialize container state producer")
-					due = time.Now().Add(delay)
-					timer.Reset(delay)
-					delay = min(2*delay, c.resyncInterval)
-					continue
-				}
-				initialized = true
-			}
 			c.mu.Lock()
 			hints, full := c.hints, c.full
 			c.hints, c.full = make(map[string]bool), false
@@ -242,7 +268,22 @@ func (c *containerController) refresh(ctx context.Context, hints map[string]bool
 	if err != nil {
 		return containerSnapshot{}, err, true
 	}
+	if c.initialize != nil {
+		if err := c.initialize(ctx); err != nil {
+			return containerSnapshot{}, err, true
+		}
+		c.initialize = nil
+	}
+	if c.kubeletConfig == kubeletConfigReloadPending {
+		// The runtime may recover on the previous socket even if both config sources fail.
+		if err := c.loadKubeletConfiguration(ctx); err != nil {
+			log.WithError(err).Debug("reload kubelet configuration")
+		}
+	}
+
 	records := make(map[string]*containerRecord)
+	// Retry runtime discovery on the next refresh without repeating it for every container.
+	runtimeProbes := make(map[containerProvider]error, 2)
 	var syncErr error
 	retry := false
 	malformed := false
@@ -263,6 +304,11 @@ func (c *containerController) refresh(ctx context.Context, hints map[string]bool
 		} {
 			for j := range group.statuses {
 				status := &group.statuses[j]
+				if status.Name == "" {
+					syncErr = fmt.Errorf("pod %s/%s: container status at index %d is missing a name", p.Namespace, p.Name, j)
+					malformed = true
+					continue
+				}
 				if status.State.Running == nil {
 					continue
 				}
@@ -281,9 +327,26 @@ func (c *containerController) refresh(ctx context.Context, hints map[string]bool
 				if group.init && (spec.RestartPolicy == nil || *spec.RestartPolicy != corev1.ContainerRestartPolicyAlways) {
 					continue
 				}
-				id, err := parseContainerIDInPodStatus(status.ContainerID)
+				provider, id, err := parsePodStatusContainerID(status.ContainerID)
 				if err != nil {
 					syncErr = err
+					malformed = true
+					continue
+				}
+				probeErr, attempted := runtimeProbes[provider]
+				if !attempted {
+					if err := initContainerProviderEnv(ctx, provider, dockerAPIVersion); err != nil {
+						probeErr = fmt.Errorf("initialize %s runtime: %w", provider, err)
+						if provider == containerProviderContainerd && c.kubeletConfig == kubeletConfigProvisional {
+							c.kubeletConfig = kubeletConfigReloadPending
+						}
+					} else {
+						c.kubeletConfig = kubeletConfigCurrent
+					}
+					runtimeProbes[provider] = probeErr
+				}
+				if probeErr != nil {
+					syncErr = probeErr
 					malformed = true
 					continue
 				}
@@ -353,13 +416,18 @@ func (c *containerController) refresh(ctx context.Context, hints map[string]bool
 }
 
 func resolveContainerRecord(id string, spec *corev1.Container, status *corev1.ContainerStatus, p *corev1.Pod) (*containerRecord, error) {
-	container, err := kubeletContainer(id, spec, status, p)
+	container, err := runningContainerMetadata(id, spec, p, status.State.Running.StartedAt.Time)
 	if err != nil {
 		return nil, err
 	}
 	record, err := containerMemoryBinding(container)
 	if err != nil {
 		return &containerRecord{container: container, ref: ContainerRef{Key: ContainerKey{ID: id}, InitPID: container.InitPid}}, err
+	}
+	// On v2 all controllers share the live hierarchy, which can differ from
+	// the layout implied by the current kubelet driver.
+	if cgroups.CgroupMode() == cgroups.Unified {
+		container.CgroupPath = record.ref.MemoryCgroupPath
 	}
 	return record, nil
 }

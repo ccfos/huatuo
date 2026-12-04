@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 )
 
@@ -42,16 +43,16 @@ type RuntimeConfig struct {
 	MemoryLimitMiB int64
 }
 
-// RateLimitConfig controls the process-wide HTTP token bucket.
-type RateLimitConfig struct {
+// RequestRateLimitConfig controls HTTP request rates per user or source address.
+type RequestRateLimitConfig struct {
 	RequestsPerSecond int
 	Burst             int
 }
 
 // APIServerConfig controls the HTTP server.
 type APIServerConfig struct {
-	ListenAddress string
-	RateLimit     RateLimitConfig
+	ListenAddress    string
+	RequestRateLimit RequestRateLimitConfig
 }
 
 // UserConfig defines one authenticated principal.
@@ -101,8 +102,12 @@ type AgentConfig struct {
 	Auth     AgentAuthConfig
 }
 
+// MCPConfig configures the shared read-only query service.
+type MCPConfig = mcp.MCPConfig
+
 // Config contains API server configuration.
 type Config struct {
+	MCP           MCPConfig
 	Log           LogConfig
 	Runtime       RuntimeConfig
 	APIServer     APIServerConfig
@@ -115,6 +120,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
+		MCP: mcp.DefaultConfig(),
 		Log: LogConfig{
 			Level: "Info",
 		},
@@ -124,7 +130,7 @@ func defaultConfig() Config {
 		},
 		APIServer: APIServerConfig{
 			ListenAddress: ":12740",
-			RateLimit: RateLimitConfig{
+			RequestRateLimit: RequestRateLimitConfig{
 				RequestsPerSecond: 200,
 				Burst:             200,
 			},
@@ -156,6 +162,9 @@ func defaultConfig() Config {
 
 // Validate rejects invalid or incomplete API server configuration.
 func (c *Config) Validate() error {
+	if err := c.MCP.Validate(); err != nil {
+		return fmt.Errorf("validating MCP config: %w", err)
+	}
 	if err := c.Log.Validate(); err != nil {
 		return err
 	}
@@ -223,8 +232,8 @@ func (c *APIServerConfig) Validate() error {
 		name  string
 		value int
 	}{
-		{name: "rate limit requests per second", value: c.RateLimit.RequestsPerSecond},
-		{name: "rate limit burst", value: c.RateLimit.Burst},
+		{name: "rate limit requests per second", value: c.RequestRateLimit.RequestsPerSecond},
+		{name: "rate limit burst", value: c.RequestRateLimit.Burst},
 	}
 	for _, item := range values {
 		if item.value <= 0 {

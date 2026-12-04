@@ -17,22 +17,36 @@ package pod
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
-
-	"github.com/ccfos/huatuo/internal/log"
+	"time"
 
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/ccfos/huatuo/internal/log"
 )
 
 // TestHTTPRequestContextPropagatesBodyReadError reproduces issue #258: when a kubelet
@@ -270,14 +284,71 @@ func TestKubeletDecodersBoundMalformedBodyDiagnostics(t *testing.T) {
 	if podErr == nil || !strings.Contains(podErr.Error(), "[truncated after 8192 bytes]") {
 		t.Fatalf("kubeletFetchPodList() error=%v, want bounded diagnostic", podErr)
 	}
-	_, configErr := kubeletConfigDoRequest(client, "http://test.kubelet.invalid/configz")
+	_, configErr := fetchKubeletConfiguration(t.Context(), client, "http://test.kubelet.invalid/configz")
 	if configErr == nil || !strings.Contains(configErr.Error(), "[truncated after 8192 bytes]") {
-		t.Fatalf("kubeletConfigDoRequest() error=%v, want bounded diagnostic", configErr)
+		t.Fatalf("fetchKubeletConfiguration() error=%v, want bounded diagnostic", configErr)
 	}
 	for name, err := range map[string]error{"pods": podErr, "configz": configErr} {
 		if len(err.Error()) > maxKubeletErrorBodyBytes+512 {
 			t.Errorf("%s error length=%d, want bounded diagnostic", name, len(err.Error()))
 		}
+	}
+}
+
+func TestKubeletConfigzFallsBackWhenConfigurationMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("cgroupDriver: systemd\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths := kubeletDefaultConfigPath
+	kubeletDefaultConfigPath = []string{path}
+	t.Cleanup(func() { kubeletDefaultConfigPath = paths })
+
+	for _, tc := range []struct {
+		name         string
+		body         string
+		wantDriver   string
+		wantNodeFile bool
+	}{
+		{
+			name:         "missing configuration",
+			body:         `{}`,
+			wantDriver:   "systemd",
+			wantNodeFile: true,
+		},
+		{
+			name:         "null configuration",
+			body:         `{"kubeletconfig":null}`,
+			wantDriver:   "systemd",
+			wantNodeFile: true,
+		},
+		{
+			name: "empty configuration",
+			body: `{"kubeletconfig":{}}`,
+		},
+		{
+			name:       "remote configuration",
+			body:       `{"kubeletconfig":{"cgroupDriver":"cgroupfs"}}`,
+			wantDriver: "cgroupfs",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			syncer := kubeletSyncClient{
+				mode:    KubeletSyncClientCertificate,
+				baseURL: server.URL,
+				client:  server.Client(),
+			}
+			config, fromNodeFile, err := syncer.loadConfiguration(t.Context())
+			if err != nil || config.CgroupDriver != tc.wantDriver || fromNodeFile != tc.wantNodeFile {
+				t.Fatalf("load configuration = %+v, node file=%t, err=%v; want cgroup driver %q, node file=%t",
+					config, fromNodeFile, err, tc.wantDriver, tc.wantNodeFile)
+			}
+		})
 	}
 }
 
@@ -497,4 +568,589 @@ func (t bodyReadErrorTransport) RoundTrip(_ *http.Request) (*http.Response, erro
 			iotest.ErrReader(t.readErr),
 		)),
 	}, nil
+}
+
+func setupServiceAccountFilesForTest(t *testing.T, token string, caCert *x509.Certificate) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "token")
+	caPath := filepath.Join(dir, "ca.crt")
+	if token != "" {
+		if err := os.WriteFile(tokenPath, []byte(token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if caCert != nil {
+		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caCert.Raw})
+		if err := os.WriteFile(caPath, pemBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldToken, oldCA := serviceAccountTokenPath, serviceAccountCACertPath
+	serviceAccountTokenPath, serviceAccountCACertPath = tokenPath, caPath
+	t.Cleanup(func() {
+		serviceAccountTokenPath = oldToken
+		serviceAccountCACertPath = oldCA
+	})
+	return tokenPath, caPath
+}
+
+func TestKubeletTokenClientReReadsRotatedToken(t *testing.T) {
+	var seen []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer srv.Close()
+
+	tokenPath, _ := setupServiceAccountFilesForTest(t, "", srv.Certificate())
+	syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+		Mode:           KubeletSyncServiceAccount,
+		KubeletAddress: srv.Listener.Addr().String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(syncer.close)
+	if _, err := syncer.fetchPods(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("request without token error = %v, want missing token file", err)
+	}
+	if err := os.WriteFile(tokenPath, []byte("first\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncer.fetchPods(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tokenPath, []byte("second"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncer.fetchPods(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0] != "Bearer first" || seen[1] != "Bearer second" {
+		t.Fatalf("authorization headers = %q", seen)
+	}
+}
+
+func TestKubeletTokenClientRejectsUntrustedServerCert(t *testing.T) {
+	otherCA, _ := newTestKubeletCA(t)
+
+	var rogueHits atomic.Int32
+	rogue := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rogueHits.Add(1)
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer rogue.Close()
+
+	setupServiceAccountFilesForTest(t, "secret-token\n", otherCA)
+	syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+		Mode:           KubeletSyncServiceAccount,
+		KubeletAddress: rogue.Listener.Addr().String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(syncer.close)
+	if _, err := syncer.fetchPods(t.Context()); err == nil {
+		t.Fatal("sent service account token to an untrusted TLS endpoint")
+	}
+	if got := rogueHits.Load(); got != 0 {
+		t.Fatalf("untrusted server received %d request(s), want 0", got)
+	}
+}
+
+func TestKubeletTokenClientDoesNotFollowRedirects(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		newTarget func(http.Handler) *httptest.Server
+	}{
+		{name: "https_to_http", newTarget: httptest.NewServer},
+		{name: "https_to_https", newTarget: httptest.NewTLSServer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			target := tc.newTarget(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer target.Close()
+
+			src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+"/leak", http.StatusFound)
+			}))
+			defer src.Close()
+
+			setupServiceAccountFilesForTest(t, "test-secret\n", src.Certificate())
+			syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+				Mode:           KubeletSyncServiceAccount,
+				KubeletAddress: src.Listener.Addr().String(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(syncer.close)
+			_, err = syncer.fetchPods(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "status: 302") {
+				t.Fatalf("err = %v, want HTTP 302 error", err)
+			}
+			if got := hits.Load(); got != 0 {
+				t.Fatalf("redirect target received %d request(s), want 0", got)
+			}
+		})
+	}
+}
+
+func TestKubeletSyncAddress(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		mode    KubeletSyncMode
+		envHost string
+		address string
+		want    string
+	}{
+		{
+			name:    "read only ignores node IP",
+			mode:    KubeletSyncReadOnly,
+			envHost: "fd00::1",
+			want:    "127.0.0.1:10255",
+		},
+		{
+			name:    "client certificate ignores node IP",
+			mode:    KubeletSyncClientCertificate,
+			envHost: "fd00::1",
+			want:    "127.0.0.1:10250",
+		},
+		{
+			name:    "service account node IP",
+			mode:    KubeletSyncServiceAccount,
+			envHost: "fd00::1",
+			want:    "[fd00::1]:10250",
+		},
+		{
+			name: "service account loopback",
+			mode: KubeletSyncServiceAccount,
+			want: "127.0.0.1:10250",
+		},
+		{
+			name:    "explicit address",
+			mode:    KubeletSyncServiceAccount,
+			envHost: "https://node",
+			address: "worker-1.cluster.local:10251",
+			want:    "worker-1.cluster.local:10251",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("KUBELET_HOST", test.envHost)
+			config := KubeletSyncConfig{
+				Mode:           test.mode,
+				KubeletAddress: test.address,
+			}
+			if got, err := config.resolveAddress(); err != nil || got != test.want {
+				t.Fatalf("kubelet address = %q, %v, want %q", got, err, test.want)
+			}
+		})
+	}
+
+	t.Setenv("KUBELET_HOST", "node:10250")
+	if _, err := (KubeletSyncConfig{Mode: KubeletSyncServiceAccount}).resolveAddress(); err == nil {
+		t.Error("accepted KUBELET_HOST containing a port")
+	}
+
+	for _, address := range []string{"https://10.0.0.1:10250", "node:0", "node:65536", "node:10250/pods", "node", ":10250", "[node]:10250", "user@node:10250", "fd00::1:10250"} {
+		if err := validateKubeletAddress(address); err == nil {
+			t.Errorf("accepted invalid address %q", address)
+		}
+	}
+}
+
+func TestKubeletSyncCredentialFiles(t *testing.T) {
+	for _, value := range []string{"", ",", "cert,", ",key", "cert,key,ca"} {
+		if _, _, err := clientCertificateFiles(value); err == nil {
+			t.Errorf("accepted invalid credential files %q", value)
+		}
+	}
+
+	for value, expectedKey := range map[string]string{"cert.pem": "cert.pem", "cert.pem, key.pem": "key.pem"} {
+		cert, key, err := clientCertificateFiles(value)
+		if cert != "cert.pem" || key != expectedKey || err != nil {
+			t.Errorf("credential files %q = %q, %q, %v", value, cert, key, err)
+		}
+	}
+}
+
+func TestKubeletDefaultConfigPathsIncludesEtcAndHostEtc(t *testing.T) {
+	// Verify default paths include both /etc and /host/etc variants.
+	// This addresses issue #75 where AWS EKS users had kubelet config at
+	// /etc/kubernetes/kubelet/config.json which was not in the search path.
+	foundEtc := false
+	foundHostEtc := false
+	for _, p := range kubeletDefaultConfigPath {
+		if p == "/etc/kubernetes/kubelet/config.json" {
+			foundEtc = true
+		}
+		if p == "/host/etc/kubernetes/kubelet/config.json" {
+			foundHostEtc = true
+		}
+	}
+	if !foundEtc {
+		t.Error("kubeletDefaultConfigPath should include /etc/kubernetes/kubelet/config.json")
+	}
+	if !foundHostEtc {
+		t.Error("kubeletDefaultConfigPath should include /host/etc/kubernetes/kubelet/config.json")
+	}
+}
+
+func TestMissingKubeletClientCertificateDoesNotStopManager(t *testing.T) {
+	err := InitManager(Config{
+		KubeletSync: KubeletSyncConfig{
+			Mode:           KubeletSyncClientCertificate,
+			CredentialFile: filepath.Join(t.TempDir(), "client.pem"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("init manager with temporarily missing credentials: %v", err)
+	}
+	t.Cleanup(ReleaseManager)
+}
+
+func TestKubeletClientCertificateRecoversBeforeFirstSync(t *testing.T) {
+	acceptedCert, acceptedKey := newTestKubeletCA(t)
+	rejectedCert, rejectedKey := newTestKubeletCA(t)
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	server.TLS = &tls.Config{
+		ClientAuth: tls.RequireAnyClientCert,
+		MinVersion: tls.VersionTLS12,
+		VerifyPeerCertificate: func(certs [][]byte, _ [][]*x509.Certificate) error {
+			if len(certs) == 1 && bytes.Equal(certs[0], acceptedCert.Raw) {
+				return nil
+			}
+			return errors.New("unexpected client certificate")
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	path := filepath.Join(t.TempDir(), "client.pem")
+	syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+		Mode:           KubeletSyncClientCertificate,
+		KubeletAddress: server.Listener.Addr().String(),
+		CredentialFile: path,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(syncer.close)
+
+	controller := newContainerController(newTestContainerStore(), syncer)
+	initializations := 0
+	controller.initialize = func(context.Context) error {
+		initializations++
+		return nil
+	}
+	if _, err, retry := controller.refresh(t.Context(), nil, true); !errors.Is(err, os.ErrNotExist) || !retry {
+		t.Fatalf("refresh before credential mount: error = %v, retry = %t", err, retry)
+	}
+
+	writeCredential := func(cert *x509.Certificate, key *ecdsa.PrivateKey) {
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		if err := os.WriteFile(path, append(certPEM, keyPEM...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeCredential(rejectedCert, rejectedKey)
+	if _, err, retry := controller.refresh(t.Context(), nil, true); err == nil || !retry {
+		t.Fatalf("refresh with rejected credentials: error = %v, retry = %t", err, retry)
+	}
+	writeCredential(acceptedCert, acceptedKey)
+
+	snapshot, err, retry := controller.refresh(t.Context(), nil, true)
+	if err != nil || retry || !snapshot.isComplete || initializations != 1 || requests.Load() != 1 {
+		t.Fatalf("refresh after mount: complete = %t, error = %v, retry = %t, initializations = %d, requests = %d",
+			snapshot.isComplete, err, retry, initializations, requests.Load())
+	}
+}
+
+func TestReadOnlyKubeletLoadsConfigurationFromNodeFile(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/pods" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty.yaml")
+	nullPath := filepath.Join(dir, "null.yaml")
+	brokenPath := filepath.Join(dir, "broken.yaml")
+	path := filepath.Join(dir, "config.yaml")
+	for name, body := range map[string]string{
+		emptyPath: "", nullPath: "---\n# no configuration\n",
+		brokenPath: "cgroupDriver: [", path: "cgroupDriver: systemd\n",
+	} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missingPath := filepath.Join(dir, "missing.yaml")
+	paths := kubeletDefaultConfigPath
+	kubeletDefaultConfigPath = []string{emptyPath, nullPath, brokenPath, missingPath, path}
+	t.Cleanup(func() { kubeletDefaultConfigPath = paths })
+
+	syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+		Mode:           KubeletSyncReadOnly,
+		KubeletAddress: server.Listener.Addr().String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncer.fetchPods(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	config, fromNodeFile, err := syncer.loadConfiguration(t.Context())
+	if err != nil || !fromNodeFile || config.CgroupDriver != "systemd" || requests.Load() != 1 {
+		t.Fatalf("node config = %+v, err = %v, HTTP requests = %d", config, err, requests.Load())
+	}
+
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, _, err = syncer.loadConfiguration(t.Context())
+	if err != nil || config != (kubeletConfiguration{}) {
+		t.Fatalf("node config without optional fields = %+v, err = %v", config, err)
+	}
+
+	kubeletDefaultConfigPath = kubeletDefaultConfigPath[:4]
+	_, _, err = syncer.loadConfiguration(t.Context())
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file cause: %v", err)
+	}
+	for _, name := range kubeletDefaultConfigPath {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("missing path %q in error: %v", name, err)
+		}
+	}
+}
+
+func newTestKubeletCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-kubelet-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return cert, key
+}
+
+func newTestKubeletTLSServer(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Certificates issued to nodes normally omit loopback addresses.
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "worker-1.cluster.local"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     []string{"worker-1.cluster.local"},
+		IPAddresses:  []net.IP{net.ParseIP("10.20.30.40"), net.ParseIP("fd00::1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/pods":
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case "/configz":
+			_, _ = w.Write([]byte(`{"kubeletconfig":{"cgroupDriver":"systemd"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	server.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{
+			{
+				Certificate: [][]byte{der},
+				PrivateKey:  key,
+			},
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func newTestKubeletSyncClientWithToken(t *testing.T, server *httptest.Server, host, caPath string) *kubeletSyncClient {
+	t.Helper()
+
+	port := strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
+	syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+		Mode:           KubeletSyncServiceAccount,
+		KubeletAddress: net.JoinHostPort(host, port),
+		CredentialFile: caPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := syncer.newHTTPClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := client.Transport.(*kubeletTokenTransport)
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, network, server.Listener.Addr().String())
+	}
+	syncer.client = client
+	t.Cleanup(syncer.close)
+
+	return syncer
+}
+
+func TestKubeletTokenClientVerifiesNodeSANForPodsAndConfigz(t *testing.T) {
+	ca, key := newTestKubeletCA(t)
+	var hits atomic.Int32
+	server := newTestKubeletTLSServer(t, ca, key, &hits)
+	setupServiceAccountFilesForTest(t, "fixture-token", ca)
+
+	for _, tc := range []struct {
+		name   string
+		host   string
+		wantOK bool
+	}{
+		{name: "matching_node_ip_san", host: "10.20.30.40", wantOK: true},
+		{name: "matching_node_ipv6_san", host: "fd00::1", wantOK: true},
+		{name: "matching_node_dns_san", host: "worker-1.cluster.local", wantOK: true},
+		{name: "loopback_not_in_san", host: "127.0.0.1", wantOK: false},
+		{name: "wrong_node_ip_same_ca", host: "10.20.30.99", wantOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits.Store(0)
+			syncer := newTestKubeletSyncClientWithToken(t, server, tc.host, "")
+			_, podsErr := syncer.fetchPods(t.Context())
+			cfg, configzErr := fetchKubeletConfiguration(t.Context(), syncer.client, syncer.baseURL+"/configz")
+			if tc.wantOK {
+				if podsErr != nil || configzErr != nil {
+					t.Fatalf("podsErr=%v configzErr=%v, want nil", podsErr, configzErr)
+				}
+				if cfg.CgroupDriver != "systemd" {
+					t.Fatalf("cgroupDriver = %q, want systemd", cfg.CgroupDriver)
+				}
+				if got := hits.Load(); got != 2 {
+					t.Fatalf("hits = %d, want 2 (/pods and /configz)", got)
+				}
+				return
+			}
+			if podsErr == nil || configzErr == nil {
+				t.Fatalf("podsErr=%v configzErr=%v, want TLS hostname errors", podsErr, configzErr)
+			}
+			if got := hits.Load(); got != 0 {
+				t.Fatalf("mismatched host sent %d request(s) with token, want 0", got)
+			}
+		})
+	}
+}
+
+func TestKubeletTokenClientUsesCustomKubeletCA(t *testing.T) {
+	apiServerCA, _ := newTestKubeletCA(t)
+	kubeletCA, key := newTestKubeletCA(t)
+	var hits atomic.Int32
+	server := newTestKubeletTLSServer(t, kubeletCA, key, &hits)
+	setupServiceAccountFilesForTest(t, "fixture-token", apiServerCA)
+	caPath := filepath.Join(t.TempDir(), "kubelet-ca.crt")
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kubeletCA.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("default_sa_ca_rejects_separate_kubelet_ca", func(t *testing.T) {
+		hits.Store(0)
+		syncer := newTestKubeletSyncClientWithToken(t, server, "10.20.30.40", "")
+		if _, err := syncer.fetchPods(t.Context()); err == nil {
+			t.Fatal("expected TLS failure when kubelet cert is signed by a CA different from serviceaccount/ca.crt")
+		}
+		if _, err := fetchKubeletConfiguration(t.Context(), syncer.client, syncer.baseURL+"/configz"); err == nil {
+			t.Fatal("expected TLS failure on /configz when kubelet cert is signed by a CA different from serviceaccount/ca.crt")
+		}
+		if got := hits.Load(); got != 0 {
+			t.Fatalf("separate-CA server received %d request(s), want 0", got)
+		}
+	})
+
+	t.Run("custom_kubelet_ca_accepts_separate_kubelet_ca", func(t *testing.T) {
+		hits.Store(0)
+		syncer := newTestKubeletSyncClientWithToken(t, server, "10.20.30.40", caPath)
+		if _, err := syncer.fetchPods(t.Context()); err != nil {
+			t.Fatalf("kubeletFetchPodList error = %v", err)
+		}
+		cfg, err := fetchKubeletConfiguration(t.Context(), syncer.client, syncer.baseURL+"/configz")
+		if err != nil {
+			t.Fatalf("fetchKubeletConfiguration error = %v", err)
+		}
+		if cfg.CgroupDriver != "systemd" {
+			t.Fatalf("cgroupDriver = %q, want systemd", cfg.CgroupDriver)
+		}
+		if got := hits.Load(); got != 2 {
+			t.Fatalf("hits = %d, want 2 (/pods and /configz)", got)
+		}
+	})
+
+	t.Run("missing_custom_kubelet_ca_fails_fetch", func(t *testing.T) {
+		syncer, err := newKubeletSyncClient(KubeletSyncConfig{
+			Mode:           KubeletSyncServiceAccount,
+			CredentialFile: filepath.Join(t.TempDir(), "missing.crt"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = syncer.fetchPods(t.Context())
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("missing kubelet CA error = %v, want os.ErrNotExist", err)
+		}
+	})
 }

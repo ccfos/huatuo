@@ -22,7 +22,7 @@ You can contribute to HUATUO in several ways:
 
 | Tool | Requirement | Purpose |
 |------|------|------|
-| **Go** | As specified in `go.mod` (currently 1.24.3) | Main implementation language |
+| **Go** | As specified in `go.mod` (currently 1.25.0) | Main implementation language |
 | **Linux** | Kernel 4.18+ | Required for eBPF programs |
 | **Clang/LLVM** | A recent version | Compile eBPF C programs |
 | **Docker** | Optional | Containerized development environment |

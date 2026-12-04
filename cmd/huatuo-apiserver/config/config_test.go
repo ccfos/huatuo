@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const requiredConfig = `
@@ -41,7 +42,7 @@ func TestLoadFileDefaults(t *testing.T) {
 		t.Fatalf("Runtime = %+v", config.Runtime)
 	}
 	if config.APIServer.ListenAddress != ":12740" ||
-		config.APIServer.RateLimit != (RateLimitConfig{200, 200}) {
+		config.APIServer.RequestRateLimit != (RequestRateLimitConfig{200, 200}) {
 		t.Fatalf("APIServer = %+v", config.APIServer)
 	}
 	if config.Jobs.Profiling != (JobQuotaConfig{3, 500}) ||
@@ -71,6 +72,10 @@ func TestLoadFileDefaults(t *testing.T) {
 
 func TestLoadFileCanonicalOverrides(t *testing.T) {
 	config := loadTestConfig(t, `
+[APIServer.RequestRateLimit]
+RequestsPerSecond = 80
+Burst = 120
+
 [Jobs]
 StoreDSN = "state/jobs.db"
 
@@ -108,6 +113,9 @@ Permissions = ["GET /v1/profiling/**"]
 		config.Jobs.Tracing != (JobQuotaConfig{4, 200}) {
 		t.Fatalf("Jobs quotas = %+v", config.Jobs)
 	}
+	if config.APIServer.RequestRateLimit != (RequestRateLimitConfig{RequestsPerSecond: 80, Burst: 120}) {
+		t.Fatalf("RequestRateLimit = %+v", config.APIServer.RequestRateLimit)
+	}
 	wantController := JobControllerConfig{7, 40, 80, 50, 48}
 	if config.Jobs.Controller != wantController || config.Jobs.StoreDSN != "state/jobs.db" {
 		t.Fatalf("Jobs lifecycle = %+v", config.Jobs)
@@ -122,6 +130,10 @@ Permissions = ["GET /v1/profiling/**"]
 
 func TestLoadFileRejectsRemovedConfiguration(t *testing.T) {
 	removed := []string{
+		`[APIServer.RateLimit]
+RequestsPerSecond = 80
+Burst = 120
+`,
 		`TaskConfig = { JobStoreDSN = "jobs.db" }`,
 		`[Agent.StatusPolling]
 IntervalSeconds = 5`,
@@ -224,4 +236,66 @@ func writeTestConfig(t *testing.T, contents string) string {
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 	return path
+}
+
+func TestMCPConfigLimitsAndStorage(t *testing.T) {
+	defaults := loadTestConfig(t, requiredConfig).MCP
+	if time.Duration(defaults.MaxQueryTimeRange) != 12*time.Hour || defaults.MaxRegionsPerQuery != 1 || defaults.MaxOutputPerQuery != 1<<20 || time.Duration(defaults.ToolTimeout) != 30*time.Second {
+		t.Fatalf("MCP defaults=%+v", defaults)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"zero window", `MaxQueryTimeRange = "0s"`},
+		{"long window", `MaxQueryTimeRange = "12h1ns"`},
+		{"numeric window", `MaxQueryTimeRange = 1`},
+		{"unitless window", `MaxQueryTimeRange = "100"`},
+		{"multiple regions", `MaxRegionsPerQuery = 2`},
+		{"zero regions", `MaxRegionsPerQuery = 0`},
+		{"small output", `MaxOutputPerQuery = 4095`},
+		{"numeric timeout", `ToolTimeout = 1`},
+		{"negative timeout", `ToolTimeout = "-1s"`},
+		{"overflow timeout", `ToolTimeout = "9223372036854775807h"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := LoadFile(writeTestConfig(t, requiredConfig+"\n[MCP]\n"+tc.value)); err == nil {
+				t.Fatal("invalid MCP configuration accepted")
+			}
+		})
+	}
+	for _, tc := range []struct{ name, storage string }{
+		{"invalid regex", `[[MCP.Storage.Prometheus]]
+RegionPattern = "["
+Address = "http://localhost:9090"`},
+		{"credentials in url", `[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://user:secret@localhost:9090"`},
+		{"duplicate pattern", `[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://localhost:9090"
+[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://localhost:9091"`},
+		{"incomplete elasticsearch", `[[MCP.Storage.Elasticsearch]]
+RegionPattern = ".*"
+Address = "http://localhost:9200"
+Index = "observations"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := LoadFile(writeTestConfig(t, requiredConfig+"\n"+tc.storage)); err == nil {
+				t.Fatal("invalid storage configuration accepted")
+			}
+		})
+	}
+	config := loadTestConfig(t, requiredConfig+`
+[MCP]
+MaxQueryTimeRange = "12h"
+MaxRegionsPerQuery = 1
+MaxOutputPerQuery = 4096
+ToolTimeout = "90s"
+[[MCP.Storage.Prometheus]]
+RegionPattern = "test-.*"
+Address = "http://localhost:9090"
+`)
+	if time.Duration(config.MCP.ToolTimeout) != 90*time.Second || len(config.MCP.Storage.Prometheus) != 1 {
+		t.Fatalf("MCP=%+v", config.MCP)
+	}
 }

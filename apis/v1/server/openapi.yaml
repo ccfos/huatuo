@@ -213,6 +213,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '413':
           $ref: '#/components/responses/RequestTooLarge'
         '415':
@@ -467,7 +469,7 @@ x-error-codes:
     description: The Job state does not permit result access.
   result_not_found:
     httpStatus: 404
-    description: The published Profiling result does not exist or has expired.
+    description: The requested Profiling result does not exist or has expired.
   result_too_large:
     httpStatus: 413
     description: The requested raw Profiling result page exceeds the response limit.
@@ -596,8 +598,8 @@ components:
       format: binary
     ProfilingType:
       type: string
-      enum: [cpu, memory]
-      x-enum-varnames: [ProfilingTypeCPU, ProfilingTypeMemory]
+      enum: [cpu, memory, irq]
+      x-enum-varnames: [ProfilingTypeCPU, ProfilingTypeMemory, ProfilingTypeIRQ]
     ProfilingLanguage:
       type: string
       enum: [c, c++, go, java, python]
@@ -612,6 +614,7 @@ components:
       enum:
         - oncpu
         - offcpu
+        - softirq
         - object_alloc
         - object_usage
         - virtual_alloc
@@ -620,6 +623,7 @@ components:
       x-enum-varnames:
         - ProfilingModeOnCPU
         - ProfilingModeOffCPU
+        - ProfilingModeSoftIRQ
         - ProfilingModeObjectAlloc
         - ProfilingModeObjectUsage
         - ProfilingModeVirtualAlloc
@@ -662,7 +666,7 @@ components:
     CreateProfilingJobRequest:
       type: object
       additionalProperties: false
-      required: [hostname, duration_seconds, scope, type, language, mode]
+      required: [hostname, duration_seconds, scope, type, mode]
       properties:
         hostname:
           type: string
@@ -679,9 +683,14 @@ components:
         type:
           $ref: '#/components/schemas/ProfilingType'
         language:
+          description: Required for CPU and memory profiling; omit for IRQ profiling.
           $ref: '#/components/schemas/ProfilingLanguage'
         mode:
           $ref: '#/components/schemas/ProfilingMode'
+        host_cpu_list:
+          type: string
+          maxLength: 65536
+          description: Host logical CPU list for both host and container scopes, for example "1,3-10"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.
         binary_match_path:
           type: string
           minLength: 1
@@ -690,14 +699,19 @@ components:
         - $ref: '#/components/schemas/Job'
         - type: object
           additionalProperties: false
-          required: [type, language, mode]
+          required: [type, mode]
           properties:
             type:
               $ref: '#/components/schemas/ProfilingType'
             language:
+              description: Present for CPU and memory profiling; omitted for IRQ profiling.
               $ref: '#/components/schemas/ProfilingLanguage'
             mode:
               $ref: '#/components/schemas/ProfilingMode'
+            host_cpu_list:
+              type: string
+              maxLength: 65536
+              description: Host logical CPU list for both host and container scopes, for example "1,3-10"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.
             binary_match_path:
               type: string
     CreateTracingJobRequest:
@@ -781,11 +795,12 @@ components:
     ProfilingCapability:
       type: object
       additionalProperties: false
-      required: [type, language, modes, supports_binary_match, supported_scopes]
+      required: [type, modes, supports_binary_match, supported_scopes]
       properties:
         type:
           $ref: '#/components/schemas/ProfilingType'
         language:
+          description: Required for CPU and memory profiling; omit for IRQ profiling.
           $ref: '#/components/schemas/ProfilingLanguage'
         modes:
           type: array
@@ -859,6 +874,13 @@ components:
           type: string
         profile_type:
           type: string
+        dropped_samples:
+          type: object
+          description: Dropped sample counts by reason; nonzero values indicate incomplete collection.
+          additionalProperties:
+            type: integer
+            format: uint64
+            minimum: 0
         profile: {}
     RawProfilePage:
       type: object

@@ -39,7 +39,7 @@ func newSoftirq() (*tracing.EventTracingAttr, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fetch possible cpu num")
 	}
-	maxOnlineCPUID := cpuutil.MaxOnlineCPU(cpuutil.SystemCPUOnlinePath)
+	maxOnlineCPUID := cpuutil.ReadListMaxID(cpuutil.SystemCPUOnlinePath)
 	if maxOnlineCPUID < 0 {
 		return nil, fmt.Errorf("fetch maximum online CPU ID")
 	}
@@ -162,7 +162,7 @@ func (s *softirqLatency) Update() ([]*metric.Data, error) {
 			labels["cpuid"] = strconv.Itoa(cpuid)
 			for zoneid, zone := range lat.LatencyCounts {
 				labels["zone"] = strconv.Itoa(zoneid)
-				metricData = append(metricData, metric.NewCounterData("latency", float64(zone), "softirq latency", labels))
+				metricData = append(metricData, metric.NewCounterData("latency", float64(zone), "cumulative softirq raise-to-execution delay observations by CPU and type; zones 0/1/2/3 denote [0,10)/[10,100)/[100,1000)/[1000,+Inf) microseconds.", labels))
 			}
 		}
 	}

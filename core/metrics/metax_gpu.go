@@ -85,7 +85,7 @@ func metaxCollectMetrics(ctx context.Context) ([]*metric.Data, error) {
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("sdk_info", 1, "GPU SDK info.", map[string]string{
+			metric.NewGaugeData("sdk_info", 1, "MetaX SML SDK version in labels; always 1.", map[string]string{
 				"version": sdkVersion,
 			}),
 		)
@@ -118,7 +118,7 @@ func metaxCollectMetrics(ctx context.Context) ([]*metric.Data, error) {
 		} else {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("driver_info", 1, "GPU driver info.", map[string]string{
+				metric.NewGaugeData("driver_info", 1, "MetaX GPU driver version in labels; always 1.", map[string]string{
 					"version": driverVersion,
 				}),
 			)
@@ -161,7 +161,7 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 	}
 	metrics = append(
 		metrics,
-		metric.NewGaugeData("info", 1, "GPU info.", map[string]string{
+		metric.NewGaugeData("info", 1, "MetaX GPU identity and topology in labels; always 1.", map[string]string{
 			"gpu":          strconv.Itoa(int(gpuId)),
 			"model":        gpuInfo.Model,
 			"uuid":         gpuInfo.UUID,
@@ -188,7 +188,7 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("board_power_watts", totalPower/1000, "GPU board power.", map[string]string{
+			metric.NewGaugeData("board_power_watts", totalPower/1000, "current MetaX GPU board power consumption in watts.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 			}),
 		)
@@ -205,10 +205,10 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("pcie_link_speed_gt_per_second", float64(pcieLinkInfo.Speed), "GPU PCIe current link speed.", map[string]string{
+			metric.NewGaugeData("pcie_link_speed_gt_per_second", float64(pcieLinkInfo.Speed), "current MetaX GPU PCIe link speed in gigatransfers per second.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 			}),
-			metric.NewGaugeData("pcie_link_width_lanes", float64(pcieLinkInfo.Width), "GPU PCIe current link width.", map[string]string{
+			metric.NewGaugeData("pcie_link_width_lanes", float64(pcieLinkInfo.Width), "current MetaX GPU PCIe link width in lanes.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 			}),
 		)
@@ -225,10 +225,10 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("pcie_receive_bytes_per_second", float64(pcieThroughputInfo.ReceiveRate)*1000*1000, "GPU PCIe receive throughput.", map[string]string{
+			metric.NewGaugeData("pcie_receive_bytes_per_second", float64(pcieThroughputInfo.ReceiveRate)*1000*1000, "MetaX GPU PCIe receive throughput in bytes per second, as reported by SML.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 			}),
-			metric.NewGaugeData("pcie_transmit_bytes_per_second", float64(pcieThroughputInfo.TransmitRate)*1000*1000, "GPU PCIe transmit throughput.", map[string]string{
+			metric.NewGaugeData("pcie_transmit_bytes_per_second", float64(pcieThroughputInfo.TransmitRate)*1000*1000, "MetaX GPU PCIe transmit throughput in bytes per second, as reported by SML.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 			}),
 		)
@@ -246,11 +246,11 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 		for i, info := range metaxlinkLinkInfos {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("metaxlink_link_speed_gt_per_second", float64(info.Speed), "GPU MetaXLink current link speed.", map[string]string{
+				metric.NewGaugeData("metaxlink_link_speed_gt_per_second", float64(info.Speed), "current MetaX GPU MetaXLink link speed in gigatransfers per second.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
-				metric.NewGaugeData("metaxlink_link_width_lanes", float64(info.Width), "GPU MetaXLink current link width.", map[string]string{
+				metric.NewGaugeData("metaxlink_link_width_lanes", float64(info.Width), "current MetaX GPU MetaXLink link width in lanes.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
@@ -270,11 +270,11 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 		for i, info := range metaxlinkThroughputInfos {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("metaxlink_receive_bytes_per_second", float64(info.ReceiveRate)*1000*1000, "GPU MetaXLink receive throughput.", map[string]string{
+				metric.NewGaugeData("metaxlink_receive_bytes_per_second", float64(info.ReceiveRate)*1000*1000, "MetaX GPU MetaXLink receive throughput in bytes per second, as reported by SML.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
-				metric.NewGaugeData("metaxlink_transmit_bytes_per_second", float64(info.TransmitRate)*1000*1000, "GPU MetaXLink transmit throughput.", map[string]string{
+				metric.NewGaugeData("metaxlink_transmit_bytes_per_second", float64(info.TransmitRate)*1000*1000, "MetaX GPU MetaXLink transmit throughput in bytes per second, as reported by SML.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
@@ -294,11 +294,11 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 		for i, info := range metaxlinkTrafficStatInfos {
 			metrics = append(
 				metrics,
-				metric.NewCounterData("metaxlink_receive_bytes_total", float64(info.Receive), "GPU MetaXLink receive data size.", map[string]string{
+				metric.NewCounterData("metaxlink_receive_bytes_total", float64(info.Receive), "cumulative MetaXLink bytes received, as reported by SML.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
-				metric.NewCounterData("metaxlink_transmit_bytes_total", float64(info.Transmit), "GPU MetaXLink transmit data size.", map[string]string{
+				metric.NewCounterData("metaxlink_transmit_bytes_total", float64(info.Transmit), "cumulative MetaXLink bytes transmitted, as reported by SML.", map[string]string{
 					"gpu":       strconv.Itoa(int(gpuId)),
 					"metaxlink": strconv.Itoa(i + 1),
 				}),
@@ -318,12 +318,12 @@ func metaxCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, 
 		for i, info := range metaxlinkAerErrorsInfos {
 			metrics = append(
 				metrics,
-				metric.NewCounterData("metaxlink_aer_errors_total", float64(info.CorrectableErrorsCount), "GPU MetaXLink AER errors count.", map[string]string{
+				metric.NewCounterData("metaxlink_aer_errors_total", float64(info.CorrectableErrorsCount), "cumulative MetaXLink PCIe advanced error reports by correctability, as reported by SML.", map[string]string{
 					"gpu":        strconv.Itoa(int(gpuId)),
 					"metaxlink":  strconv.Itoa(i + 1),
 					"error_type": "ce",
 				}),
-				metric.NewCounterData("metaxlink_aer_errors_total", float64(info.UncorrectableErrorsCount), "GPU MetaXLink AER errors count.", map[string]string{
+				metric.NewCounterData("metaxlink_aer_errors_total", float64(info.UncorrectableErrorsCount), "cumulative MetaXLink PCIe advanced error reports by correctability, as reported by SML.", map[string]string{
 					"gpu":        strconv.Itoa(int(gpuId)),
 					"metaxlink":  strconv.Itoa(i + 1),
 					"error_type": "ue",
@@ -372,7 +372,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("status", float64(dieStatus), "GPU status, 0 means normal, other values means abnormal. Check the documentation to see the exceptions corresponding to each value.", map[string]string{
+			metric.NewGaugeData("status", float64(dieStatus), "MetaX GPU die health code: 0 for normal; other codes identify SDK-defined faults.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 				"die": strconv.Itoa(int(dieId)),
 			}),
@@ -390,7 +390,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("temperature_celsius", value, "GPU temperature.", map[string]string{
+			metric.NewGaugeData("temperature_celsius", value, "current MetaX GPU die temperature in degrees Celsius.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 				"die": strconv.Itoa(int(dieId)),
 			}),
@@ -409,7 +409,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 		} else {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("utilization_percent", float64(value), "GPU utilization, ranging from 0 to 100.", map[string]string{
+				metric.NewGaugeData("utilization_percent", float64(value), "MetaX GPU die utilization reported by SML; percent (0-100), by IP block.", map[string]string{
 					"gpu": strconv.Itoa(int(gpuId)),
 					"die": strconv.Itoa(int(dieId)),
 					"ip":  ip,
@@ -429,11 +429,11 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("memory_total_bytes", float64(memoryInfo.Total)*1024, "Total vram.", map[string]string{
+			metric.NewGaugeData("memory_total_bytes", float64(memoryInfo.Total)*1024, "total MetaX GPU die memory capacity in bytes.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 				"die": strconv.Itoa(int(dieId)),
 			}),
-			metric.NewGaugeData("memory_used_bytes", float64(memoryInfo.Used)*1024, "Used vram.", map[string]string{
+			metric.NewGaugeData("memory_used_bytes", float64(memoryInfo.Used)*1024, "current allocated MetaX GPU die memory in bytes.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 				"die": strconv.Itoa(int(dieId)),
 			}),
@@ -457,7 +457,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 		} else if len(values) > 0 {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("clock_mhz", float64(values[0]), "GPU clock.", map[string]string{
+				metric.NewGaugeData("clock_mhz", float64(values[0]), "current MetaX GPU die clock frequency in megahertz, by IP block.", map[string]string{
 					"gpu": strconv.Itoa(int(gpuId)),
 					"die": strconv.Itoa(int(dieId)),
 					"ip":  ip,
@@ -492,7 +492,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("clocks_throttling", float64(v), "Reason(s) for GPU clocks throttling.", map[string]string{
+				metric.NewGaugeData("clocks_throttling", float64(v), "active MetaX GPU clock-throttling reason in labels; 1 while reported, omitted when inactive.", map[string]string{
 					"gpu":    strconv.Itoa(int(gpuId)),
 					"die":    strconv.Itoa(int(dieId)),
 					"reason": gpu.ClocksThrottleBitReasonMap[bit],
@@ -513,7 +513,7 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 		} else {
 			metrics = append(
 				metrics,
-				metric.NewGaugeData("dpm_performance_level", float64(value), "GPU DPM performance level.", map[string]string{
+				metric.NewGaugeData("dpm_performance_level", float64(value), "current MetaX GPU dynamic power-management performance level, using SML codes by IP block.", map[string]string{
 					"gpu": strconv.Itoa(int(gpuId)),
 					"die": strconv.Itoa(int(dieId)),
 					"ip":  ip,
@@ -533,31 +533,31 @@ func metaxCollectDieMetrics(ctx context.Context, gpuId, dieId uint32, series gpu
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.SramCorrectableErrorsCount), "GPU ECC memory errors count.", map[string]string{
+			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.SramCorrectableErrorsCount), "cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML.", map[string]string{
 				"gpu":         strconv.Itoa(int(gpuId)),
 				"die":         strconv.Itoa(int(dieId)),
 				"memory_type": "sram",
 				"error_type":  "ce",
 			}),
-			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.SramUncorrectableErrorsCount), "GPU ECC memory errors count.", map[string]string{
+			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.SramUncorrectableErrorsCount), "cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML.", map[string]string{
 				"gpu":         strconv.Itoa(int(gpuId)),
 				"die":         strconv.Itoa(int(dieId)),
 				"memory_type": "sram",
 				"error_type":  "ue",
 			}),
-			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.DramCorrectableErrorsCount), "GPU ECC memory errors count.", map[string]string{
+			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.DramCorrectableErrorsCount), "cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML.", map[string]string{
 				"gpu":         strconv.Itoa(int(gpuId)),
 				"die":         strconv.Itoa(int(dieId)),
 				"memory_type": "dram",
 				"error_type":  "ce",
 			}),
-			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.DramUncorrectableErrorsCount), "GPU ECC memory errors count.", map[string]string{
+			metric.NewCounterData("ecc_memory_errors_total", float64(eccMemoryInfo.DramUncorrectableErrorsCount), "cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML.", map[string]string{
 				"gpu":         strconv.Itoa(int(gpuId)),
 				"die":         strconv.Itoa(int(dieId)),
 				"memory_type": "dram",
 				"error_type":  "ue",
 			}),
-			metric.NewCounterData("ecc_memory_retired_pages_total", float64(eccMemoryInfo.RetiredPagesCount), "GPU ECC memory retired pages count.", map[string]string{
+			metric.NewCounterData("ecc_memory_retired_pages_total", float64(eccMemoryInfo.RetiredPagesCount), "cumulative MetaX GPU memory pages retired because of ECC errors, as reported by SML.", map[string]string{
 				"gpu": strconv.Itoa(int(gpuId)),
 				"die": strconv.Itoa(int(dieId)),
 			}),
