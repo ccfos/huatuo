@@ -19,7 +19,7 @@ FROM golang:1.25-alpine3.22 AS base
 # To accelerate the build process, you may uncomment this section.
 # RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
 #
-RUN apk add --no-cache make clang15 libbpf-dev curl git jq \
+RUN apk add --no-cache make clang15 libbpf-dev curl git \
     musl-dev capnproto-dev binutils-gold # for golangci-lint, capnp compile
 
 ENV GOPATH="/go"
@@ -55,3 +55,4 @@ WORKDIR ${RUN_PATH}
 
 # Keep the default target as the interactive development toolchain image.
 FROM base AS devel
+RUN apk add --no-cache jq
