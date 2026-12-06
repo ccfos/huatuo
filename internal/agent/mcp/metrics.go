@@ -312,7 +312,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 }
 
 func (s *Queries) discoverMetricNames(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest) ([]string, []QueryIssue, error) {
-	expression, at, err := statisticsExpression("", request.Filters, "last", request.Window)
+	expression, at, err := statisticsExpression("", request.Filters, "last", request.Window, request.labelMatchers...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -365,9 +365,19 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 	completed := 0
 	var firstErr error
 	for _, name := range names {
-		expression, err := labelSelector(name, request.Filters)
+		expression, err := labelSelector(name, request.Filters, request.labelMatchers...)
 		if err != nil {
 			return nil, nil, err
+		}
+		isRate := false
+		if request.rateScrapeSeconds > 0 && name != "" {
+			metadata, err := backend.Metadata(ctx, request.Regions[0], name)
+			isRate = err == nil && supportsMetricRate(&metadata)
+			if isRate {
+				scrape := int64(request.rateScrapeSeconds)
+				lookback := max(int64(request.StepSeconds)+scrape, 4*scrape)
+				expression = fmt.Sprintf("rate(%s[%ds])", expression, lookback)
+			}
 		}
 		result, err := backend.QueryRange(ctx, &mcpstorage.PrometheusRangeQueryRequest{
 			Region:     request.Regions[0],
@@ -399,6 +409,9 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 				return nil, nil, fmt.Errorf("Prometheus result region does not match query region")
 			}
 			metricName := string(stream.Metric[model.MetricNameLabel])
+			if isRate && metricName == "" {
+				metricName = name
+			}
 			if metricName == "" {
 				return nil, nil, fmt.Errorf("Prometheus selector result omitted metric name")
 			}
@@ -449,6 +462,18 @@ func (s *Queries) fetchMetricTimeSeries(ctx context.Context, backend *mcpstorage
 	return series, issues, ctx.Err()
 }
 
+func supportsMetricRate(metadata *mcpstorage.PrometheusMetadataResponse) bool {
+	if len(metadata.Definitions) == 0 || len(metadata.Warnings) != 0 || len(metadata.Infos) != 0 {
+		return false
+	}
+	for _, definition := range metadata.Definitions {
+		if string(definition.Type) != "counter" {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, functions []string, path string, limits metricQueryLimits, used, usedPoints *int) (_ []metricSeriesStatistics, _ []QueryIssue, returnedErr error) {
 	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	var statistics []metricSeriesStatistics
@@ -465,7 +490,7 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 				}
 				return statistics, issues, nil
 			}
-			expression, at, err := statisticsExpression(name, request.Filters, function, request.Window)
+			expression, at, err := statisticsExpression(name, request.Filters, function, request.Window, request.labelMatchers...)
 			if err != nil {
 				return nil, nil, err
 			}

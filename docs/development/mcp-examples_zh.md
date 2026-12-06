@@ -23,14 +23,14 @@ bash build/docker/run_test_mcp_cpuidle.sh
 
 脚本还运行其余 MCP 工具的查询，覆盖指标的四种模式。运行时实时打印日志，并在同一个 `/tmp/huatuo-mcp.*` 目录保存 `mcp.log`、请求和响应 JSON。`workload.json` 指向负载日志，`query_traces.response.json` 保存最近一次查询的响应。如果该次请求未收到响应体，文件为空。若负载失败或未查到有效的 `cpuidle` 记录，脚本退出非零，保留已产生的文件。
 
-打开指标响应中的 `metrics_view_url` 可查看对应的 Grafana 面板。点击 Grafana 的 **Refresh** 可重查当前窗口。开发栈已为 `pre-test` 配好数据源，并使用开发配置中预设的 `grafana-mcp` 账号。
+打开指标响应中的 `metrics_view_url` 可查看 Grafana 的 **MCP** 仪表板。用 **Mode** 切换视图，右上角选择主窗口。**Step (seconds)** 显示链接指定的步长或当前默认值，可以输入正整数覆盖。**Period-over-Period** 自动使用主窗口之前的等长时间段作为基线，悬停曲线可查看差值。未指定步长的短对比窗口优先使用已配置的抓取间隔。开发栈已为 `pre-test` 配好数据源，并使用开发配置中预设的 `grafana-mcp` 账号。
 
-其他部署需安装 Business Charts 和 Infinity 插件，预置四个指标 Dashboard 和 Infinity 数据源。为 Grafana 设置 `HUATUO_GRAFANA_MCP_URL` 和 `HUATUO_GRAFANA_MCP_TOKEN`，并在 apiserver 配置用户可访问的 `Grafana.DashboardBaseURL`。该令牌对应的 `Auth.Users` 账号需要 `POST /v1/mcp` 权限。
+其他部署需安装 Infinity 插件，预置 `mcp-metrics.json` 和 Infinity 数据源。为 Grafana 设置 `HUATUO_GRAFANA_MCP_URL` 和 `HUATUO_GRAFANA_MCP_TOKEN`，并在 apiserver 配置用户可访问的 `Grafana.DashboardBaseURL`。该令牌对应的 `Auth.Users` 账号需要 `POST /v1/grafana/metrics` 权限。
 
-为其他 region 启用 Counter 速率视图时，用已配置的 Prometheus 数据源 UID 和该 region 的实际抓取间隔生成 Dashboard。例如，将以下内容保存到 `rate-sources.json`。
+为其他 region 启用 Counter 速率视图时，用该 region 的实际 Prometheus 抓取间隔生成仪表板。例如，将以下内容保存到 `rate-sources.json`。
 
 ```json
-{"production":{"uid":"production-prometheus","scrapeIntervalSeconds":30}}
+{"production":{"scrapeIntervalSeconds":30}}
 ```
 
 将 `./grafana-dashboards` 换成 Grafana Dashboard provisioning 使用的输出目录。
@@ -41,7 +41,7 @@ bash build/docker/grafana/generate_mcp_metrics_dashboards.sh \
   --rate-sources rate-sources.json --output-dir ./grafana-dashboards
 ```
 
-浏览器集成测试需要 Docker、Node.js、Python 3 和 Chromium。若 Chromium 不在 `PATH`，用 `HUATUO_GRAFANA_CHROMIUM` 指定其路径。测试默认在线安装 Grafana 插件，也可通过 `HUATUO_GRAFANA_PLUGIN_VOLUME` 复用含有所需插件的 Docker 卷。
+浏览器集成测试需要 Docker、Node.js 和 Chromium。若 Chromium 不在 `PATH`，用 `HUATUO_GRAFANA_CHROMIUM` 指定其路径。测试默认在线安装 Grafana 插件，也可通过 `HUATUO_GRAFANA_PLUGIN_VOLUME` 复用含有所需插件的 Docker 卷。
 
 ```bash
 make build

@@ -14,7 +14,11 @@
 
 package mcp
 
-import "time"
+import (
+	"time"
+
+	"github.com/prometheus/prometheus/model/labels"
+)
 
 type QueryMode string
 
@@ -36,6 +40,9 @@ type QueryMetricsRequest struct {
 
 	StepSeconds int `json:"step_seconds,omitempty"`
 	MaxSeries   int `json:"max_series,omitempty"`
+
+	rateScrapeSeconds int
+	labelMatchers     []labels.Matcher
 }
 
 type BaselineRequest struct {

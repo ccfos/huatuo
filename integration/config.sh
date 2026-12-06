@@ -752,7 +752,7 @@ EOF
 [[Auth.Users]]
     ID = "mcp-reader"
     BearerToken = "${MCP_READER_TOKEN}"
-    Permissions = ["POST /v1/mcp"]
+    Permissions = ["POST /v1/mcp", "POST /v1/grafana/metrics"]
 EOF
 	if [[ -n ${MCP_DENIED_TOKEN:-} ]]; then
 		cat << EOF

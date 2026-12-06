@@ -81,6 +81,7 @@ mcp_prometheus_ready() {
 }
 
 mcp_start_prometheus() {
+	local fixture=${1:-"${ROOT_DIR}/integration/testdata/test_mcp_metrics.om"}
 	if ! docker image inspect "${MCP_PROMETHEUS_IMAGE}" > /dev/null 2>&1; then
 		timeout 5m docker pull "${MCP_PROMETHEUS_IMAGE}" > "${HUATUO_BAMAI_TEST_TMPDIR}/prometheus-pull.log" 2>&1 || {
 			cat "${HUATUO_BAMAI_TEST_TMPDIR}/prometheus-pull.log" >&2
@@ -91,7 +92,7 @@ mcp_start_prometheus() {
 	mcp_import_container=$(docker create --user 0 --entrypoint /bin/promtool \
 		--volume "${mcp_prometheus_volume}:/prometheus" "${MCP_PROMETHEUS_IMAGE}" \
 		tsdb create-blocks-from openmetrics /tmp/mcp.om /prometheus)
-	docker cp "${ROOT_DIR}/integration/testdata/test_mcp_metrics.om" "${mcp_import_container}:/tmp/mcp.om"
+	docker cp "${fixture}" "${mcp_import_container}:/tmp/mcp.om"
 	docker start -a "${mcp_import_container}" > "${HUATUO_BAMAI_TEST_TMPDIR}/prometheus-import.log" 2>&1 \
 		|| {
 			cat "${HUATUO_BAMAI_TEST_TMPDIR}/prometheus-import.log" >&2

@@ -341,8 +341,8 @@ func TestMCPMetricQueries(t *testing.T) {
 				t.Fatal(err)
 			}
 			view, replay := decodeMetricsView(t, response.MetricsViewURL)
-			expectedPath := "/grafana/d/huatuo-mcp-metrics-" + strings.ReplaceAll(string(mode), "_", "-")
-			if view.Host != "grafana.example" || view.Path != expectedPath || view.Query().Get("orgId") != "2" ||
+			if view.Host != "grafana.example" || view.Path != "/grafana/d/huatuo-mcp-metrics" || view.Query().Get("orgId") != "2" ||
+				view.Query().Get("var-mode") != string(mode) ||
 				view.Query().Get("from") != strconv.FormatInt(request.Window.Start.UnixMilli(), 10) ||
 				view.Query().Get("to") != strconv.FormatInt(request.Window.End.UnixMilli(), 10) {
 				t.Fatalf("metrics view URL = %s", view)

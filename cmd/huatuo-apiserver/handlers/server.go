@@ -125,6 +125,15 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 
 	if opts.Queries != nil {
 		registerMCPHandler(httpServer, mcp.NewHandler(opts.Queries))
+		metrics := mcp.NewGrafanaMetricsHandler(opts.Queries)
+		httpServer.MustRegisterRoutes("", []httpserver.Route{{
+			Method: http.MethodPost,
+			Path:   mcp.GrafanaMetricsPath,
+			Handler: func(ctx *httpserver.Context) error {
+				metrics.ServeHTTP(ctx.Writer(), ctx.Request())
+				return nil
+			},
+		}})
 	}
 
 	if err := httpServer.Start(opts.Addr); err != nil {

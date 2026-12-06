@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	"github.com/prometheus/prometheus/model/labels"
 )
 
 var (
@@ -36,7 +37,7 @@ var (
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
-func labelSelector(name string, filters []LabelFilter) (string, error) {
+func labelSelector(name string, filters []LabelFilter, matchers ...labels.Matcher) (string, error) {
 	if name != "" && !metricNamePattern.MatchString(name) {
 		return "", invalid("invalid exact metric name %q", name)
 	}
@@ -51,6 +52,9 @@ func labelSelector(name string, filters []LabelFilter) (string, error) {
 			return "", err
 		}
 		parts = append(parts, filter.Name+"="+strconv.Quote(value))
+	}
+	for i := range matchers {
+		parts = append(parts, matchers[i].String())
 	}
 	if name == "" {
 		parts = append(parts, `__name__!=""`)
@@ -77,13 +81,13 @@ func millisecondWindow(window TimeRange) (time.Time, time.Time, error) {
 	return start, end, nil
 }
 
-func statisticsExpression(name string, labels []LabelFilter, function string, window TimeRange) (string, time.Time, error) {
+func statisticsExpression(name string, filters []LabelFilter, function string, window TimeRange, matchers ...labels.Matcher) (string, time.Time, error) {
 	switch function {
 	case "min", "max", "count", "avg", "stddev", "last":
 	default:
 		return "", time.Time{}, invalid("unsupported statistic %q", function)
 	}
-	selector, err := labelSelector(name, labels)
+	selector, err := labelSelector(name, filters, matchers...)
 	if err != nil {
 		return "", time.Time{}, err
 	}

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { once } = require("node:events");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
@@ -15,9 +16,8 @@ const browser = spawn(chromium, [
 ], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
 const browserClosed = once(browser, "close").catch(() => {});
 const pending = new Map();
-const calls = [];
-const rates = [];
-const exceptions = [];
+const responses = new Map();
+const comparisons = [];
 let sequence = 0;
 let sessionId;
 let buffer = "";
@@ -47,22 +47,15 @@ browser.stdio[4].setEncoding("utf8").on("data", (chunk) => {
       pending.delete(id);
       if (error) request.reject(new Error(error.message));
       else request.resolve(result);
-    } else if (method === "Runtime.exceptionThrown") {
-      exceptions.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
-    } else if (method === "Network.requestWillBeSent") {
-      const request = params.request;
-      const url = new URL(request.url);
-      if (url.pathname.endsWith("/api/ds/query") && request.postData) {
-        for (const query of JSON.parse(request.postData).queries || []) {
-          if (query.url_options?.data) {
-            const rpc = JSON.parse(query.url_options.data);
-            if (rpc.params?.name === "query_metrics") calls.push(rpc.params.arguments);
-          }
-        }
-      }
-      if (url.pathname.endsWith("/api/v1/query_range") && url.searchParams.get("query")?.startsWith("rate(")) {
-        rates.push(Object.fromEntries(url.searchParams));
-      }
+    } else if (method === "Network.responseReceived" && new URL(params.response.url).pathname.endsWith("/api/ds/query")) {
+      responses.set(params.requestId, params.response.status);
+    } else if (method === "Network.loadingFinished" && responses.get(params.requestId) === 200) {
+      send("Network.getResponseBody", {requestId: params.requestId}, sessionId).then((reply) => {
+	const frames = Object.values(JSON.parse(reply.body).results || {}).flatMap(({ frames = [] }) => frames);
+	for (const frame of frames) {
+	  comparisons.push(Object.fromEntries(frame.schema.fields.map((field, i) => [field.name, frame.data.values[i]])));
+	}
+      }).catch(() => {});
     }
   }
 });
@@ -76,91 +69,57 @@ async function evaluate(fn, ...args) {
   return reply.result.value;
 }
 
-function pageState() {
-  const owner = [...document.querySelectorAll("[_echarts_instance_]")].find((node) => node.huatuoMetrics);
-  const options = owner?.huatuoMetrics.chartOptions();
-  const controls = owner ? [...owner.querySelectorAll("button[aria-pressed=true]")] : [];
-  const selectedRate = controls.some((button) => button.textContent === "Per-second rate");
-  return {
-    cards: owner ? [...owner.querySelectorAll("strong")].map(({ textContent }) => textContent) : [],
-    lines: options?.series.filter(({ type }) => type === "line").map(({ data }) => data.map(([, value]) => value)) || [],
-    bars: options?.series.find(({ type }) => type === "bar")?.data.map(({ value }) => value) || [],
-    bands: options?.series[0]?.markArea?.data.length || 0,
-    previousIntervalControl: !!owner?.querySelector("[data-before-interval-click]"),
-    axes: options?.yAxis.map(({ name }) => name) || [],
-    selectedRate,
-    status: owner?.querySelector("[role=status]")?.textContent || document.body?.innerText.slice(-1000),
-  };
-}
 
-async function waitFor(label, condition) {
-  const deadline = Date.now() + 12000;
+async function waitFor(label, check) {
+  const deadline = Date.now() + 20000;
+  let state;
   while (Date.now() < deadline) {
-    const state = await evaluate(pageState).catch(() => null);
-    if (state && condition(state)) return state;
+    state = await evaluate(() => ({
+      text: document.body?.innerText || "",
+      charts: document.querySelectorAll(".uplot canvas").length,
+      markers: [...document.querySelectorAll("[data-testid*='annotation-marker']")]
+	.map((item) => {
+	  const box = item.getBoundingClientRect();
+	  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	}),
+    })).catch(() => null);
+    const value = state && check(state);
+    if (value) return value;
     await delay(100);
   }
-  throw new Error(label + " timed out. " + JSON.stringify({
-    state: await evaluate(pageState).catch(() => null),
-    calls, rates, exceptions: exceptions.slice(-3),
-  }));
+  throw new Error(label + " did not render: " + JSON.stringify({ state, comparisons }).slice(-5000));
 }
 
-function click(label) {
-  return evaluate((text) => {
-    const button = [...document.querySelectorAll("button")].find((node) => node.textContent.trim() === text);
-    if (!button) throw new Error("Button not found: " + text);
-    button.click();
-  }, label);
-}
-
-function select(label, value) {
-  return evaluate((text, option) => {
-    const control = [...document.querySelectorAll("label")].find((node) => node.firstChild?.textContent === text)
-      ?.querySelector("select");
-    control.value = option;
-    control.dispatchEvent(new Event("change"));
-  }, label, value);
-}
-
-function shiftWindowBoundary(label, boundary, minutes) {
-  return evaluate((name, edge, offset) => {
-    const control = [...document.querySelectorAll("label")].find((node) => node.firstChild?.textContent === name + " " + edge)
-      .querySelector("input");
-    const date = new Date(control.value);
-    date.setMinutes(date.getMinutes() + offset);
-    control.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, -1);
-    [...document.querySelectorAll("button")].find((button) =>
-      button.textContent === "Apply " + name.toLowerCase()).click();
-  }, label, boundary, minutes);
-}
-
-async function clickFirstChange() {
-  const point = await evaluate(() => {
-    const owner = [...document.querySelectorAll("[_echarts_instance_]")].find((node) => node.huatuoMetrics);
-    const options = owner.huatuoMetrics.chartOptions();
-    const { left, right, top, height } = options.grid[0];
-    const { min, max } = options.xAxis[0];
-    const [start, end] = options.series[0].markArea.data[0];
-    const offset = ((start.xAxis + end.xAxis) / 2 - min) / (max - min);
-    const rect = owner.getBoundingClientRect();
-    const control = [...owner.querySelectorAll("label")].find((node) => node.firstChild?.textContent === "Change interval");
-    control.setAttribute("data-before-interval-click", "");
-    return {
-      x: rect.left + left + (rect.width - left - right) * offset,
-      y: rect.top + top + height / 2,
-    };
-  });
-  await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point }, sessionId);
-  await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point }, sessionId);
-}
-
-async function visit(mode, condition) {
-  const { metrics_view_url } = JSON.parse(readFileSync(join(workspace, mode + ".json"), "utf8"));
-  calls.length = rates.length = exceptions.length = 0;
-  const { errorText } = await send("Page.navigate", { url: metrics_view_url }, sessionId);
+async function visit(mode, changeURL = () => {}, responseName = mode) {
+  const { metrics_view_url } = JSON.parse(readFileSync(join(workspace, responseName + ".json"), "utf8"));
+  const url = new URL(metrics_view_url);
+  if (!url.pathname.endsWith("/d/huatuo-mcp-metrics") || url.searchParams.get("var-mode") !== mode) {
+    throw new Error("Expected the shared MCP dashboard in mode " + mode);
+  }
+  changeURL(url);
+  responses.clear();
+  comparisons.length = 0;
+  const { errorText } = await send("Page.navigate", { url: url.href }, sessionId);
   if (errorText) throw new Error(errorText);
-  return waitFor(mode, (state) => calls.some((call) => call.mode === mode) && condition(state));
+}
+
+function seriesFrame(length) {
+  return comparisons.find((frame) => Array.isArray(frame.Time) && frame.Time.length === length && Array.isArray(frame.Value));
+}
+
+function seriesValues(frame, name) {
+  return frame?.Value?.filter((_, i) => frame.Series?.[i] === name);
+}
+
+async function targetValues(filters, expected) {
+  await visit("time_series", (url) => {
+    for (const [name, value] of Object.entries(filters)) url.searchParams.set("var-" + name, value);
+  }, "targets");
+  return waitFor("metric label filters " + JSON.stringify(filters), (state) => {
+    if (state.charts !== 1 || !state.text.includes("Container hostname")) return;
+    const values = [...new Set(comparisons.flatMap((frame) => frame.Value || []))].sort((a, b) => a - b);
+    if (values.join(",") === expected.join(",")) return values;
+  });
 }
 
 async function main() {
@@ -168,79 +127,73 @@ async function main() {
   ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
-  await send("Network.enable", { maxPostDataSize: 200000 }, sessionId);
+  await send("Network.enable", {}, sessionId);
 
-  const report = {};
-  const timeSeries = await visit("time_series", (state) => state.lines[0]?.length);
-  const initial = calls[0];
-  let before = calls.length;
-  await click("Refresh");
-  await waitFor("fixed-window refresh", (state) => calls.length > before && state.lines[0]?.length);
-  const refreshed = calls[before];
-  before = calls.length;
-  await shiftWindowBoundary("Window", "start", 1);
-  await waitFor("new time window", (state) => calls.length > before && state.lines[0]?.length);
-  const edited = calls[before];
-  await click("Per-second rate");
-  const rate = await waitFor("Counter rate", (state) => rates.length && state.selectedRate && state.lines[0]?.length);
-  let beforeRates = rates.length;
-  await click("Restore original windows");
-  await waitFor("original Counter window", (state) => rates.length > beforeRates && state.selectedRate && state.lines[0]?.length);
-  beforeRates = rates.length;
-  // Only the first raw sample is inside the first minute, so rate has no values.
-  await shiftWindowBoundary("Window", "end", -7);
-  const emptyRate = await waitFor("empty rate window", (state) => rates.length > beforeRates && state.selectedRate &&
-    state.lines.length === 1 && !state.status.includes("Loading curves"));
-  report.time_series = {
-    initial, refreshed, edited, raw: timeSeries.lines[0], rate: rate.lines[0], rate_unit: rate.axes[0],
-    empty_rate_points: emptyRate.lines[0].length, empty_rate_status: emptyRate.status,
+  await visit("time_series");
+  const points = await waitFor("two native time series panels", (state) =>
+    state.charts === 2 && state.text.includes("mcp_counter_total") && state.text.includes("mcp_percent") && seriesFrame(8)?.Time.length);
+  await visit("time_series", (url) => url.searchParams.set("from", String(Date.parse("2025-01-01T00:01:00Z"))));
+  const shorterPoints = await waitFor("shorter native time series window", (state) =>
+    state.charts === 2 && seriesFrame(7)?.Time.length);
+
+  const node = Buffer.from("node-a").toString("base64url");
+  const containerHostname = ["web", "prod"].map((part) => Buffer.from(part).toString("base64url")).join(".");
+  const legacySeries = createHash("sha256").update(JSON.stringify({
+    metric_id: "", labels: { hostname: "node-a", region: "test" },
+  })).digest().subarray(0, 16).toString("base64url");
+  const targets = {
+    node: await targetValues({ node }, [100, 301, 302, 401]),
+    host: await targetValues({ node, scope: "host" }, [100]),
+    container: await targetValues({ node, scope: "container" }, [301, 302, 401]),
+    container_hostname: await targetValues({ node, scope: "container", container_hostname: containerHostname }, [301, 302]),
+    legacy_series: await targetValues({ series: legacySeries }, [100]),
   };
 
-  await visit("summary", (state) => state.cards.length > 1);
-  await select("Statistic", "avg");
-  const summary = await waitFor("Average card", (state) => state.cards.length === 1);
-  report.summary = { cards: summary.cards, calls: calls.length };
+  await visit("summary");
+  const average = await waitFor("native summary reference lines", (state) =>
+    state.charts === 1 && ["Average", "Minimum", "Maximum"].every((name) => state.text.includes(name)) &&
+      comparisons.flatMap((frame) => seriesValues(frame, "Average · node-a") || []).find((value) => value === 30));
 
-  const changes = await visit("changes", (state) => state.bands > 0);
-  await clickFirstChange();
-  const changeDetails = await waitFor("change interval click", (state) => state.bands > 0 && !state.previousIntervalControl);
-  report.changes = { bands: changes.bands, detail: changeDetails.status };
+  await visit("changes");
+  const marker = await waitFor("native change interval", (state) => state.charts === 1 && state.markers[0]);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...marker }, sessionId);
+  const intervalText = await waitFor("change annotation tooltip", (state) => state.text.includes("jump up") && state.text);
 
-  await visit("comparison", (state) => state.bars.length === 2);
-  const comparison = calls[0];
-  await click("Show curves");
-  const curves = await waitFor("comparison curves", (state) => state.lines.filter((line) => line.length).length === 2);
-  await select("Baseline", JSON.stringify(["halves", 1]));
-  before = calls.length;
-  await shiftWindowBoundary("Baseline", "start", 1);
-  await waitFor("independent baseline edit", (state) => calls.slice(before).some((call) => call.mode === "comparison") &&
-    state.lines.filter((line) => line.length).length === 2);
-  const baselineEdited = calls.slice(before).find((call) => call.mode === "comparison");
-  await click("Per-second rate");
-  const comparisonRate = await waitFor("comparison rates", (state) => rates.length >= 2 && state.selectedRate &&
-    state.lines.filter((line) => line.length).length === 2);
-  const comparisonRateRequests = rates.slice();
-  before = calls.length;
-  beforeRates = rates.length;
-  await click("Refresh");
-  await waitFor("comparison refresh", (state) => calls.slice(before).some((call) => call.mode === "comparison") &&
-    rates.length >= beforeRates + 2 && state.selectedRate && state.lines.filter((line) => line.length).length === 2);
-  const comparisonRefreshed = calls.slice(before).find((call) => call.mode === "comparison");
-  const refreshedRateCount = rates.length - beforeRates;
-  await select("Baseline", JSON.stringify(["halves", 0]));
-  await waitFor("first baseline rates", (state) => state.lines.filter((line) => line.length).length === 2);
-  beforeRates = rates.length;
-  await shiftWindowBoundary("Baseline", "end", -3);
-  const emptyBaseline = await waitFor("empty baseline rate", (state) => rates.length >= beforeRates + 2 && state.selectedRate &&
-    state.lines.length === 2 && !state.status.includes("Loading curves"));
-  report.comparison = {
-    initial: comparison, curves: curves.lines.map((line) => line.length), baseline_edited: baselineEdited,
-    rate_requests: comparisonRateRequests, rate_lengths: comparisonRate.lines.map((line) => line.length),
-    refreshed: comparisonRefreshed, refresh_rate_count: refreshedRateCount,
-    empty_baseline_points: emptyBaseline.lines[1].length, primary_points: emptyBaseline.lines[0].length,
-    empty_baseline_status: emptyBaseline.status,
-  };
-  console.log(JSON.stringify(report, null, 2));
+  await visit("changes", (url) => url.searchParams.set("from", String(Date.parse("2024-12-31T23:56:00Z"))));
+  const coveredMarker = await waitFor("change interval with missing leading samples", (state) =>
+    state.charts === 1 && state.markers[0]);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...coveredMarker }, sessionId);
+  await waitFor("covered analysis tooltip", (state) =>
+    state.text.includes("jump up") && state.text.includes("Analysis limited to sample-covered time"));
+
+  await visit("comparison");
+  const comparison = await waitFor("native aligned comparison", (state) =>
+    state.charts === 1 && !state.text.includes("Baseline window") &&
+      comparisons.find((frame) => seriesValues(frame, "Difference")?.[0] === 40));
+  const point = await evaluate(() => {
+    const plot = document.querySelector(".uplot .u-over").getBoundingClientRect();
+    return { x: plot.left + plot.width / 2, y: plot.top + plot.height / 2 };
+  });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point }, sessionId);
+  await waitFor("comparison difference tooltip", (state) =>
+    [/Baseline\s+10(?:\.0+)?\s*%/, /Current\s+50(?:\.0+)?\s*%/, /Difference\s+40(?:\.0+)?\s+pp/]
+      .every((pattern) => pattern.test(state.text)));
+
+  await visit("comparison", (url) => {
+    url.searchParams.set("from", String(Date.parse("2025-01-01T00:05:00Z")));
+    url.searchParams.set("var-baseline", "1");
+  });
+  const shorter = await waitFor("baseline follows the selected time range", (state) =>
+    state.charts === 1 && comparisons.find((frame) =>
+      seriesValues(frame, "Difference")?.join(",") === "40,40,0"));
+  console.log(JSON.stringify({
+    time_series: { metrics: ["mcp_percent", "mcp_counter_total"], points, shorter_points: shorterPoints },
+    targets,
+    summary: { average },
+    changes: { interval_text: intervalText },
+    comparison: { baseline: seriesValues(comparison, "Baseline"), current: seriesValues(comparison, "Current"),
+      difference: seriesValues(comparison, "Difference"), shorter_difference: seriesValues(shorter, "Difference") },
+  }));
 }
 
 main().catch((error) => {

@@ -171,6 +171,36 @@ func prometheusOptions(ctx context.Context) []prometheusv1.Option {
 }
 
 func (b *PrometheusBackend) Query(ctx context.Context, request PrometheusQueryRequest) (PrometheusQueryResponse, error) {
+	response, err := b.queryInstant(ctx, request)
+	if err != nil {
+		return PrometheusQueryResponse{}, err
+	}
+	vector, ok := response.Value.(model.Vector)
+	if !ok {
+		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus instant query requires a vector result")
+	}
+	if len(vector) > request.MaxSeries {
+		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, request.MaxSeries)
+	}
+	return response, nil
+}
+
+// QuerySamples reads a range selector at one evaluation time, preserving the sample timestamps.
+func (b *PrometheusBackend) QuerySamples(ctx context.Context, request PrometheusQueryRequest, maxPoints int) (PrometheusQueryResponse, error) {
+	if maxPoints <= 0 {
+		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus sample query requires a positive point limit")
+	}
+	response, err := b.queryInstant(ctx, request)
+	if err != nil {
+		return PrometheusQueryResponse{}, err
+	}
+	if err := validateMatrix(response.Value, request.MaxSeries, maxPoints); err != nil {
+		return PrometheusQueryResponse{}, err
+	}
+	return response, nil
+}
+
+func (b *PrometheusBackend) queryInstant(ctx context.Context, request PrometheusQueryRequest) (PrometheusQueryResponse, error) {
 	if request.Time.IsZero() || request.MaxSeries <= 0 {
 		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus query requires an explicit time and positive series limit")
 	}
@@ -183,13 +213,6 @@ func (b *PrometheusBackend) Query(ctx context.Context, request PrometheusQueryRe
 	value, warnings, err := b.api.Query(ctx, expression, request.Time, prometheusOptions(ctx)...)
 	if err != nil {
 		return PrometheusQueryResponse{}, fmt.Errorf("query Prometheus: %w", err)
-	}
-	vector, ok := value.(model.Vector)
-	if !ok {
-		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus instant query requires a vector result")
-	}
-	if len(vector) > request.MaxSeries {
-		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, request.MaxSeries)
 	}
 	return PrometheusQueryResponse{
 		Region:   request.Region,
@@ -220,20 +243,8 @@ func (b *PrometheusBackend) QueryRange(ctx context.Context, request *PrometheusR
 	if err != nil {
 		return PrometheusQueryResponse{}, fmt.Errorf("query Prometheus range: %w", err)
 	}
-	matrix, ok := value.(model.Matrix)
-	if !ok {
-		return PrometheusQueryResponse{}, fmt.Errorf("Prometheus range query requires a matrix result")
-	}
-	if len(matrix) > request.MaxSeries {
-		return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, request.MaxSeries)
-	}
-	points := 0
-	for _, series := range matrix {
-		count := len(series.Values) + len(series.Histograms)
-		if count > request.MaxPoints-points {
-			return PrometheusQueryResponse{}, fmt.Errorf("%w: Prometheus result exceeds %d points; increase step", ErrEvaluationLimitExceeded, request.MaxPoints)
-		}
-		points += count
+	if err := validateMatrix(value, request.MaxSeries, request.MaxPoints); err != nil {
+		return PrometheusQueryResponse{}, err
 	}
 	return PrometheusQueryResponse{
 		Region:   request.Region,
@@ -241,6 +252,25 @@ func (b *PrometheusBackend) QueryRange(ctx context.Context, request *PrometheusR
 		Warnings: warnings,
 		Infos:    hints.infos,
 	}, ctx.Err()
+}
+
+func validateMatrix(value model.Value, maxSeries, maxPoints int) error {
+	matrix, ok := value.(model.Matrix)
+	if !ok {
+		return fmt.Errorf("Prometheus query requires a matrix result")
+	}
+	if len(matrix) > maxSeries {
+		return fmt.Errorf("%w: Prometheus series exceed %d; narrow names or labels", ErrEvaluationLimitExceeded, maxSeries)
+	}
+	points := 0
+	for _, series := range matrix {
+		count := len(series.Values) + len(series.Histograms)
+		if count > maxPoints-points {
+			return fmt.Errorf("%w: Prometheus result exceeds %d points; narrow the time range or increase step", ErrEvaluationLimitExceeded, maxPoints)
+		}
+		points += count
+	}
+	return nil
 }
 
 // PrometheusMetadataResponse describes definitions of an already selected name.

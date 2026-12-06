@@ -62,7 +62,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 确认指标定义且两侧数值有效时，基线为 0 会保留差值、标记 `missing_reason` 为 `zero_baseline` 并省略比例。指标定义不可用时，保留两侧数值并标记 `comparison_incompatible`。主时序无法唯一匹配时，`query_status.issues[]` 通过 `request_path` 标明对应的基线窗口。
 
-配置 `Grafana.DashboardBaseURL` 和指标 Infinity 数据源后，`metrics_view_url` 打开对应模式的 Grafana 面板。链接保存原请求参数，面板按绝对查询窗口重查。链接超过 8,000 字节或使响应超过大小上限时，响应省略该字段。主窗口和基线窗口可在面板中分别调整。Counter 默认展示累计值。为所在 region 配置 Prometheus 数据源映射后，时序和比较视图可切换到每秒速率。某条曲线在窗口内没有速率样本时，面板会标明该曲线。原生 Histogram 样本在曲线上显示为缺口，并提示样本类型不受支持。Grafana 数据源账号使用现有 `POST /v1/mcp` 权限，可调用入口上启用的全部 MCP 工具。
+配置 `Grafana.DashboardBaseURL` 和 Infinity 数据源后，`metrics_view_url` 打开 **MCP** 仪表板并预选对应的 **Mode**。链接保存原始请求，超过 8,000 字节或响应预算时省略。**Region** 继承链接的查询范围。**Node** 按节点名筛选，**Scope** 可选 **All**、**Host** 或 **Container**。选择 **Container** 后，可按 **Container hostname** 缩小范围。同名容器主机名按 namespace 区分。右上角控制主窗口，**Step (seconds)** 显示绘图的步长，可以输入整数覆盖。**Aggregation** 使用原始样本统计绘制参考线，**Trends & Fluctuations** 标注检测到的区间。**Period-over-Period** 自动使用当前主窗口之前的等长窗口作为基线，按各自起点对齐曲线。横轴显示主窗口时间，悬停显示两侧数值和差值。Counter 默认显示累计值。**Time Series** 和 **Period-over-Period** 在选中至少一个可计算速率的 Counter 且已配置抓取间隔时提供 **Rate · per second**，Gauge 保留原值。Histogram 样本显示为缺口。Grafana 数据源需要 `POST /v1/grafana/metrics` 权限。
 
 ### 调用示例
 
@@ -121,6 +121,8 @@ curl -sS --max-time 40 http://localhost:12740/v1/mcp \
 ```
 
 时序点的 `time` 是求值时间，可能重复使用旧样本。`sample_time` 未知时，通过 `sample_timestamp_unavailable` 表达限制；这些点可用于趋势展示，不能据此断言与事件的先后。变化区间为近似范围。
+
+Grafana 的 **Trends & Fluctuations** 会在首尾分段完全缺样且无法定位变化时，按实际采样覆盖范围重试检测。色带仍显示在主窗口中，注释标明检测范围受限。
 
 指标定义不可用时，以 `definition_unavailable` 标明，类型保留未知。指标比较按 region、指标名、统计函数及两侧请求指定标签名称的实际值配对。多候选、缺样、定义未知或零基线等原因记录在对应的比较项中。Profile 比较要求双方有完整样本和可识别的调用栈帧；`total` 将各侧权重归一化为总量占比。
 

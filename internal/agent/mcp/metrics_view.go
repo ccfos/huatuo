@@ -30,16 +30,8 @@ import (
 const maxMetricsViewURLBytes = 8_000
 
 func buildMetricsViewURL(base *url.URL, request *QueryMetricsRequest) (string, error) {
-	var uid string
 	switch request.Mode {
-	case QueryModeTimeSeries:
-		uid = "huatuo-mcp-metrics-time-series"
-	case QueryModeSummary:
-		uid = "huatuo-mcp-metrics-summary"
-	case QueryModeChanges:
-		uid = "huatuo-mcp-metrics-changes"
-	case QueryModeComparison:
-		uid = "huatuo-mcp-metrics-comparison"
+	case QueryModeTimeSeries, QueryModeSummary, QueryModeChanges, QueryModeComparison:
 	default:
 		return "", fmt.Errorf("unknown metrics dashboard mode %q", request.Mode)
 	}
@@ -50,8 +42,9 @@ func buildMetricsViewURL(base *url.URL, request *QueryMetricsRequest) (string, e
 	params := base.Query()
 	params.Set("from", strconv.FormatInt(request.Window.Start.UnixMilli(), 10))
 	params.Set("to", strconv.FormatInt(request.Window.End.UnixMilli(), 10))
+	params.Set("var-mode", string(request.Mode))
 	params.Set("var-request", base64.RawURLEncoding.EncodeToString(data))
-	view := grafana.DashboardURL(base, uid, params)
+	view := grafana.DashboardURL(base, "huatuo-mcp-metrics", params)
 	if len(view) > maxMetricsViewURLBytes {
 		return "", nil
 	}
