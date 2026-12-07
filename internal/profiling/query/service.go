@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -214,7 +215,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		value := sample.Value[sampleTypeIndex]
 
 		// Build stack trace string from location ids
-		stack := make([]string, 0, len(sample.LocationId)+1)
+		stack := make([]string, 0, len(sample.LocationId)+2)
 		for _, locId := range sample.LocationId {
 			loc, exists := locationMap[locId]
 			if !exists || len(loc.Line) == 0 {
@@ -244,8 +245,12 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		// Insert stack into tree (leaf is at stack[0], so we need to reverse for phlaremodel.Tree)
 		if len(stack) > 0 {
 			if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
-				// IRQ roles are stored as labels; restore their display roots here.
-				if root := irqSampleRoot(profile, sample); root != "" && stack[len(stack)-1] != root {
+				// Restore identity labels before merging otherwise identical stacks.
+				// Raw function names may match these display nodes and must be preserved.
+				if root, group := irqSamplePrefixes(profile, sample); root != "" {
+					if group != "" {
+						stack = append(stack, group)
+					}
 					stack = append(stack, root)
 				}
 			}
@@ -264,26 +269,55 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	}, nil
 }
 
-func irqSampleRoot(profile *googlev1.Profile, sample *googlev1.Sample) string {
-	var legacyRoot string
+func irqSamplePrefixes(profile *googlev1.Profile, sample *googlev1.Sample) (string, string) {
+	var root, legacyRoot, comm, pid, irqType, vector, legacyVector string
 	for _, label := range sample.Label {
 		if label == nil {
 			continue
 		}
 		name, _ := profileString(profile.StringTable, label.Key)
-		if name != "irq_context" && name != "irq" {
-			continue
-		}
 		value, _ := profileString(profile.StringTable, label.Str)
-		if value != "source" && value != "victim" {
-			continue
+		switch name {
+		case "irq_context", "irq":
+			if value == "source" || value == "victim" {
+				if name == "irq_context" {
+					root = value
+				} else {
+					legacyRoot = value
+				}
+			}
+		case "comm":
+			comm = value
+		case "pid":
+			pid = value
+		case "irq_type":
+			irqType = value
+		case "irq_vector":
+			vector = value
+		case "softirq_vector":
+			legacyVector = value
 		}
-		if name == "irq_context" {
-			return value
-		}
-		legacyRoot = value
 	}
-	return legacyRoot
+	if root == "" {
+		root = legacyRoot
+	}
+	if vector == "" && legacyVector != "" {
+		vector = legacyVector
+		irqType = "softirq"
+	}
+	if root == "" || comm == "" || vector == "" || (root == "victim" && pid == "") {
+		return root, ""
+	}
+	if irqType == "softirq" {
+		names := [...]string{"HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "IRQ_POLL", "TASKLET", "SCHED", "HRTIMER", "RCU"}
+		if n, err := strconv.ParseUint(vector, 10, 32); err == nil && n < uint64(len(names)) {
+			vector = names[n]
+		}
+	}
+	if root == "victim" {
+		return root, fmt.Sprintf("victim[%s(%s),%s]", comm, pid, vector)
+	}
+	return root, fmt.Sprintf("source[%s,%s]", comm, vector)
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {

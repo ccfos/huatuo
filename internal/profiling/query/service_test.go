@@ -988,27 +988,265 @@ func TestLabelValuesRejectsHostScopeWithContainerMetadata(t *testing.T) {
 
 func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 	for _, tc := range []struct {
-		name, label, profileType, selector string
-		existingRoots, bothLabels          bool
-		wantRoots                          map[string]int64
+		name, label, profileType, selector     string
+		existingRoots, bothLabels              bool
+		details, existingGroups, distinct      bool
+		splitSources                           bool
+		missingComm, missingPID, missingVector bool
+		vector, irqType                        string
+		function                               string
+		wantDepth                              int
+		wantRoots                              map[string]int64
+		wantGroups                             map[string]int64
 	}{
-		{name: "current labels", label: "irq_context", wantRoots: map[string]int64{"source": 7, "victim": 11}},
-		{name: "legacy labels", label: "irq", wantRoots: map[string]int64{"source": 7, "victim": 11}},
-		{name: "current label takes precedence", label: "irq_context", bothLabels: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
-		{name: "existing roots", label: "irq_context", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
-		{name: "historical rooted stacks", existingRoots: true, wantRoots: map[string]int64{"source": 7, "victim": 11}},
-		{name: "source filter", label: "irq_context", selector: `,irq_context="source"`, wantRoots: map[string]int64{"source": 7}},
-		{name: "legacy victim filter", label: "irq", selector: `,irq="victim"`, wantRoots: map[string]int64{"victim": 11}},
-		{name: "missing classification", wantRoots: map[string]int64{"work": 18}},
-		{name: "other profile type", label: "irq_context", profileType: profiling.ProfileTypeCpuSample, wantRoots: map[string]int64{"work": 18}},
+		{
+			name:      "current labels",
+			label:     "irq_context",
+			wantRoots: map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:      "legacy labels",
+			label:     "irq",
+			wantRoots: map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:       "current label takes precedence",
+			label:      "irq_context",
+			bothLabels: true,
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:          "preserve raw category names",
+			label:         "irq_context",
+			existingRoots: true,
+			wantDepth:     4,
+			wantRoots:     map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:          "historical rooted stacks",
+			existingRoots: true,
+			wantRoots:     map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:      "source filter",
+			label:     "irq_context",
+			selector:  `,irq_context="source"`,
+			wantRoots: map[string]int64{"source": 7},
+		},
+		{
+			name:      "legacy victim filter",
+			label:     "irq",
+			selector:  `,irq="victim"`,
+			wantRoots: map[string]int64{"victim": 11},
+		},
+		{
+			name:      "missing classification",
+			wantRoots: map[string]int64{"work": 18},
+		},
+		{
+			name:        "other profile type",
+			label:       "irq_context",
+			profileType: profiling.ProfileTypeCpuSample,
+			wantRoots:   map[string]int64{"work": 18},
+		},
+		{
+			name:       "current detail labels",
+			label:      "irq_context",
+			details:    true,
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "legacy detail labels",
+			label:      "irq",
+			details:    true,
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "current detail labels take precedence",
+			label:      "irq_context",
+			details:    true,
+			bothLabels: true,
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:          "preserve raw category names below details",
+			label:         "irq_context",
+			details:       true,
+			existingRoots: true,
+			wantDepth:     5,
+			wantRoots:     map[string]int64{"source": 7, "victim": 11},
+			wantGroups:    map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:           "preserve raw category and detail names",
+			label:          "irq_context",
+			details:        true,
+			existingRoots:  true,
+			existingGroups: true,
+			wantDepth:      6,
+			wantRoots:      map[string]int64{"source": 7, "victim": 11},
+			wantGroups:     map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:           "preserve raw detail names",
+			label:          "irq",
+			details:        true,
+			existingGroups: true,
+			wantDepth:      5,
+			wantRoots:      map[string]int64{"source": 7, "victim": 11},
+			wantGroups:     map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:           "historical grouped stacks",
+			existingRoots:  true,
+			existingGroups: true,
+			wantRoots:      map[string]int64{"source": 7, "victim": 11},
+			wantGroups:     map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "source function matches category",
+			label:      "irq_context",
+			details:    true,
+			function:   "source",
+			selector:   `,irq_context="source"`,
+			wantRoots:  map[string]int64{"source": 7},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7},
+		},
+		{
+			name:       "source function matches detail",
+			label:      "irq_context",
+			details:    true,
+			function:   "source[raiser,NET_RX]",
+			selector:   `,irq_context="source"`,
+			wantRoots:  map[string]int64{"source": 7},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7},
+		},
+		{
+			name:       "victim function matches category",
+			label:      "irq",
+			details:    true,
+			function:   "victim",
+			selector:   `,irq="victim"`,
+			wantRoots:  map[string]int64{"victim": 11},
+			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "victim function matches detail",
+			label:      "irq",
+			details:    true,
+			function:   "victim[worker(22),NET_RX]",
+			selector:   `,irq="victim"`,
+			wantRoots:  map[string]int64{"victim": 11},
+			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "different victim PIDs retain separate stacks",
+			label:      "irq_context",
+			details:    true,
+			distinct:   true,
+			wantRoots:  map[string]int64{"source": 7, "victim": 24},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11, "victim[worker(33),NET_RX]": 13},
+		},
+		{
+			name:         "source groups by comm and vector rather than PID",
+			label:        "irq_context",
+			details:      true,
+			splitSources: true,
+			wantRoots:    map[string]int64{"source": 56, "victim": 11},
+			wantGroups:   map[string]int64{"source[raiser,NET_RX]": 26, "source[other,NET_RX]": 13, "source[raiser,TIMER]": 17, "victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "detail source filter",
+			label:      "irq_context",
+			details:    true,
+			selector:   `,irq_context="source"`,
+			wantRoots:  map[string]int64{"source": 7},
+			wantGroups: map[string]int64{"source[raiser,NET_RX]": 7},
+		},
+		{
+			name:       "detail victim filter",
+			label:      "irq",
+			details:    true,
+			selector:   `,irq="victim"`,
+			wantRoots:  map[string]int64{"victim": 11},
+			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+		},
+		{
+			name:       "first unknown softirq vector",
+			label:      "irq_context",
+			details:    true,
+			vector:     "10",
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,10]": 7, "victim[worker(22),10]": 11},
+		},
+		{
+			name:       "unknown softirq vector",
+			label:      "irq_context",
+			details:    true,
+			vector:     "99",
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,99]": 7, "victim[worker(22),99]": 11},
+		},
+		{
+			name:       "legacy unknown softirq vector",
+			label:      "irq",
+			details:    true,
+			vector:     "99",
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,99]": 7, "victim[worker(22),99]": 11},
+		},
+		{
+			name:       "other IRQ type preserves vector",
+			label:      "irq_context",
+			details:    true,
+			irqType:    "hardirq",
+			wantRoots:  map[string]int64{"source": 7, "victim": 11},
+			wantGroups: map[string]int64{"source[raiser,3]": 7, "victim[worker(22),3]": 11},
+		},
+		{
+			name:        "missing comm retains classification",
+			label:       "irq_context",
+			details:     true,
+			missingComm: true,
+			wantRoots:   map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:          "missing vector retains classification",
+			label:         "irq_context",
+			details:       true,
+			missingVector: true,
+			wantRoots:     map[string]int64{"source": 7, "victim": 11},
+		},
+		{
+			name:       "missing victim PID retains classification",
+			label:      "irq",
+			details:    true,
+			missingPID: true,
+			selector:   `,irq="victim"`,
+			wantRoots:  map[string]int64{"victim": 11},
+		},
+		{
+			name:        "other profile ignores detail labels",
+			label:       "irq_context",
+			details:     true,
+			profileType: profiling.ProfileTypeCpuSample,
+			wantRoots:   map[string]int64{"work": 18},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profileType := tc.profileType
 			if profileType == "" {
 				profileType = profiling.ProfileTypeIRQTracingSample
 			}
+			function := tc.function
+			if function == "" {
+				function = "work"
+			}
 			aggregated := types.AggregatedProfile{
-				Frames: []types.ProfileFrame{{Name: "work"}, {Name: "source"}, {Name: "victim"}},
+				Frames: []types.ProfileFrame{{Name: function}, {Name: "source"}, {Name: "victim"}},
 				Stacks: [][]uint32{{0}, {0}},
 				Samples: []types.AggregatedSample{
 					{UserStack: 1, Value: 7},
@@ -1018,11 +1256,66 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			if tc.existingRoots {
 				aggregated.Stacks = [][]uint32{{1, 0}, {2, 0}}
 			}
+			if tc.existingGroups {
+				aggregated.Frames = append(aggregated.Frames, types.ProfileFrame{Name: "source[raiser,NET_RX]"}, types.ProfileFrame{Name: "victim[worker(22),NET_RX]"})
+				aggregated.Stacks = [][]uint32{{3, 0}, {4, 0}}
+				if tc.existingRoots {
+					aggregated.Stacks = [][]uint32{{1, 3, 0}, {2, 4, 0}}
+				}
+			}
+			roles := []string{"source", "victim"}
+			if tc.distinct {
+				roles = append(roles, "victim")
+				aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
+				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: 13})
+			}
+			if tc.splitSources {
+				for _, weight := range []int64{13, 17, 19} {
+					roles = append(roles, "source")
+					aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
+					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: uint32(len(roles)), Value: weight})
+				}
+			}
 			if tc.label != "" {
-				for i, role := range []string{"source", "victim"} {
+				for i, role := range roles {
 					labels := []types.ProfileLabel{types.ProfileStringLabel(tc.label, role)}
 					if tc.bothLabels {
 						labels = append(labels, types.ProfileStringLabel("irq", []string{"victim", "source"}[i]))
+					}
+					if tc.details {
+						comm := "worker"
+						if role == "source" {
+							comm = "raiser"
+						}
+						if tc.splitSources && i == 2 {
+							comm = "other"
+						}
+						if !tc.missingComm {
+							labels = append(labels, types.ProfileStringLabel("comm", comm))
+						}
+						if !tc.missingPID {
+							labels = append(labels, types.ProfilePIDLabel(uint32(11*(i+1))))
+						}
+						if !tc.missingVector {
+							vector, irqType := tc.vector, tc.irqType
+							if vector == "" {
+								vector = "3"
+							}
+							if tc.splitSources && i == 3 {
+								vector = "1"
+							}
+							if irqType == "" {
+								irqType = "softirq"
+							}
+							if tc.label == "irq" {
+								labels = append(labels, types.ProfileStringLabel("softirq_vector", vector))
+							} else {
+								labels = append(labels, types.ProfileStringLabel("irq_vector", vector), types.ProfileStringLabel("irq_type", irqType))
+								if tc.bothLabels {
+									labels = append(labels, types.ProfileStringLabel("softirq_vector", "1"))
+								}
+							}
+						}
 					}
 					labels, err := types.NormalizeLabels(labels)
 					if err != nil {
@@ -1082,22 +1375,47 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				t.Errorf("total=%d, want %d", graph.Total, total)
 			}
 			wantDepth := 3
+			if len(tc.wantGroups) > 0 {
+				wantDepth = 4
+			}
 			if _, flat := tc.wantRoots["work"]; flat {
 				wantDepth = 2
+			}
+			if tc.wantDepth != 0 {
+				wantDepth = tc.wantDepth
 			}
 			if len(graph.Levels) != wantDepth {
 				t.Fatalf("flame graph depth=%d, want %d", len(graph.Levels), wantDepth)
 			}
-			leafWeight := int64(0)
+			if len(tc.wantGroups) > 0 {
+				groups := make(map[string]int64)
+				values := graph.Levels[2].Values
+				for i := 0; i < len(values); i += 4 {
+					groups[graph.Names[values[i+3]]] += values[i+1]
+				}
+				if len(groups) != len(tc.wantGroups) || len(values) != 4*len(tc.wantGroups) {
+					t.Fatalf("groups=%v, want %v", groups, tc.wantGroups)
+				}
+				for group, weight := range tc.wantGroups {
+					if groups[group] != weight {
+						t.Errorf("group %q weight=%d, want %d", group, groups[group], weight)
+					}
+				}
+			}
+			var leafWeight, leafSelfWeight int64
 			leaf := graph.Levels[len(graph.Levels)-1].Values
 			for i := 0; i < len(leaf); i += 4 {
-				if name := graph.Names[leaf[i+3]]; name != "work" {
-					t.Errorf("leaf=%q, want original function work", name)
+				if name := graph.Names[leaf[i+3]]; name != function {
+					t.Errorf("leaf=%q, want original function %q", name, function)
 				}
 				leafWeight += leaf[i+1]
+				leafSelfWeight += leaf[i+2]
 			}
 			if leafWeight != total {
 				t.Errorf("leaf weight=%d, want %d", leafWeight, total)
+			}
+			if leafSelfWeight != total {
+				t.Errorf("leaf self weight=%d, want %d", leafSelfWeight, total)
 			}
 		})
 	}
