@@ -129,8 +129,8 @@ Redis runs mixed reads and writes with a 30-second profile. Each PostgreSQL mode
 60 seconds. CPU modes initialize temporary data and run read-only queries; memory modes reconnect
 and materialize queries to allocate, touch, and briefly retain memory. Tasks are created through the apiserver;
 the scripts stop the benchmark after task completion, then generate the flame graph link.
-Success exits with code 0; the JSON output contains the flame graph link in `grafana_url` and the
-results and benchmark log directory in `output_dir`. Failure exits with a nonzero code and
+Successful profiling exits with code 0. The JSON output contains the flame graph link in `grafana_url`
+and the results and benchmark log directory in `output_dir`. Failure exits with a nonzero code and
 `grafana_url: null`. Temporary services, data, and benchmark containers are removed on exit;
 the development stack and collected results remain available.
 Selecting multiple PostgreSQL modes returns a `results` array with a separate `output_dir` and
@@ -139,5 +139,16 @@ PostgreSQL `--irq` keeps pgbench running and generates loopback UDP traffic whil
 softirq activity. It requires `python3`, `taskset`, and `timeout`; results include host activity
 beyond PostgreSQL on the selected CPU.
 Off-CPU uses the same read-only pgbench workload and does not guarantee a particular wait reason.
+
+PostgreSQL can wait for sustained low container CPU usage before starting pgbench. This command
+waits for a 30-second idle baseline and then runs a 60-second read-only benchmark.
+
+```bash
+./build/docker/run_test_postgres_profiling.sh --load-only --with-idle-time 30
+```
+
+`--load-only` runs just the benchmark and returns `grafana_url: null`. The successful result
+includes `region`, `hostname`, `container_id`, and `window` for MCP queries. You can also use
+`--with-idle-time` with profiling modes. Each trial waits for its own baseline.
 
 After the trial, run `make compose-dev-down` to stop and remove the development stack.

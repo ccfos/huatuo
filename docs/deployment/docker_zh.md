@@ -123,10 +123,19 @@ PostgreSQL 服务端使用 `ubuntu/postgres:18-26.04_edge`，压测端使用
 无需在宿主机安装压测工具。Redis 使用混合读写，采样 30 秒；PostgreSQL 每种模式采样 60 秒，
 CPU 模式初始化临时数据后执行只读查询，内存模式通过重连和物化查询持续分配、触碰并短暂保留内存。
 采样任务由 apiserver 创建，完成后停止压测，再生成火焰图地址。
-成功时退出码为 0，输出 JSON 的 `grafana_url` 为火焰图地址，`output_dir` 为结果和压测日志目录；
+采样成功时退出码为 0，输出 JSON 的 `grafana_url` 为火焰图地址，`output_dir` 为结果和压测日志目录。
 失败时退出码非 0，`grafana_url` 为 `null`。退出时清理临时服务、数据和压测容器，保留开发栈和采集结果。
 PostgreSQL 同时选择多种模式时，输出 `results` 数组，每项有独立的 `output_dir` 和 `grafana_url`；
 任一模式失败时退出码非 0。PostgreSQL 的 `--irq` 保持 pgbench 压测，同时产生环回 UDP 流量并采集宿主机 softirq；
 需要 `python3`、`taskset`、`timeout`，结果包含该 CPU 上 PostgreSQL 之外的宿主机活动。off-CPU 沿用只读 pgbench 负载，不保证出现特定等待原因。
+
+PostgreSQL 支持在启动 pgbench 前等待容器 CPU 持续处于低负载。以下命令等待 30 秒的空闲基线，再运行 60 秒只读压测。
+
+```bash
+./build/docker/run_test_postgres_profiling.sh --load-only --with-idle-time 30
+```
+
+`--load-only` 仅运行压测，`grafana_url` 为 `null`。成功输出中的 `region`、`hostname`、`container_id` 和 `window` 可用于 MCP 查询。
+`--with-idle-time` 也可与采样模式一起使用，多模式运行时每轮都会等待。
 
 试用结束后运行 `make compose-dev-down` 停止并移除开发栈。

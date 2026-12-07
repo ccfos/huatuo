@@ -129,45 +129,6 @@ rally_start() {
 	kubernetes_pod_wait_ready "$output_dir" "$namespace" rally > /dev/null
 }
 
-elasticsearch_wait_idle() {
-	local output_dir=$1 container_id=$2 idle_seconds=$3 sample sampled_at cpu_time cpu_percent
-	local previous_time=0 previous_cpu=0 idle_since=0 deadline=$((SECONDS + idle_seconds + 60))
-	local -a cri=(crictl --runtime-endpoint "$ELASTICSEARCH_CRI_ENDPOINT" --timeout=5s)
-
-	# Use cumulative container CPU time so startup work resets the idle measurement.
-	printf 'time_nanoseconds,cpu_nanoseconds,cpu_percent\n' > "${output_dir}/idle-cpu.csv"
-	while ((SECONDS < deadline)); do
-		if ! "${cri[@]}" stats -o json "$container_id" > "${output_dir}/idle-cpu.response.json" \
-			|| ! sample=$(jq -er --arg id "$container_id" '
- .stats[] | select(.attributes.id == $id) | .cpu
- | [.timestamp, .usageCoreNanoSeconds.value]
- | select(all(.[]; type == "string" and test("^[0-9]+$"))) | @tsv' "${output_dir}/idle-cpu.response.json"); then
-			printf 'Cannot sample CPU for container %s; inspect %s/idle-cpu.response.json.\n' "$container_id" "$output_dir" >&2
-			return 1
-		fi
-		read -r sampled_at cpu_time <<< "$sample"
-		if ((sampled_at > previous_time)); then
-			if ((previous_time > 0 && cpu_time >= previous_cpu)); then
-				cpu_percent=$(((cpu_time - previous_cpu) * 100 / ((sampled_at - previous_time) * ELASTICSEARCH_CPU_LIMIT)))
-				printf '%s,%s,%s\n' "$sampled_at" "$cpu_time" "$cpu_percent" >> "${output_dir}/idle-cpu.csv"
-				if ((cpu_percent <= ELASTICSEARCH_IDLE_PERCENT)); then
-					if ((idle_since == 0)); then idle_since=$previous_time; fi
-					if (((sampled_at - idle_since) / 1000000000 >= idle_seconds)); then return 0; fi
-				else
-					idle_since=0
-				fi
-			else
-				idle_since=0
-			fi
-			previous_time=$sampled_at previous_cpu=$cpu_time
-		fi
-		sleep 5
-	done
-	printf 'Container %s did not stay at or below %s%% CPU for %ss; inspect %s/idle-cpu.csv.\n' \
-		"$container_id" "$ELASTICSEARCH_IDLE_PERCENT" "$idle_seconds" "$output_dir" >&2
-	return 1
-}
-
 elasticsearch_query_count_read() {
 	local output_dir=$1 address=$2
 	http_request "$output_dir" benchmark-stats "http://${address}/huatuo-benchmark/_stats/search" --noproxy '*' > /dev/null || return 1
@@ -344,7 +305,8 @@ main() {
 	http_request "$output_dir" service-info "http://${address}/" --noproxy '*' > /dev/null
 	node_container_wait_discovered "$output_dir" "$ELASTICSEARCH_NODE_BASE" "$ELASTICSEARCH_NODE_TOKEN" "$container_id"
 	if ((elasticsearch_idle_seconds > 0)); then
-		elasticsearch_wait_idle "$output_dir" "$container_id" "$elasticsearch_idle_seconds"
+		cri_container_wait_idle "$output_dir" "$ELASTICSEARCH_CRI_ENDPOINT" "$container_id" "$elasticsearch_idle_seconds" \
+			"$ELASTICSEARCH_CPU_LIMIT" "$ELASTICSEARCH_IDLE_PERCENT"
 	fi
 	elasticsearch_workload_start=$(date -u +%FT%TZ)
 	rally_start "$output_dir" "$namespace" "$node" "$address" "$duration"
