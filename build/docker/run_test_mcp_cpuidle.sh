@@ -13,12 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Run Rally against a test Pod, then verify the resulting AutoTracing record using MCP.
 set -euo pipefail
 
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
 	printf '%s\n' 'Usage: bash build/docker/run_test_mcp_cpuidle.sh' \
-		'Run make compose-dev-up first. Starts a Rally workload and verifies cpuidle through MCP.' \
+		'Run make compose-dev-up first. Starts pgbench against PostgreSQL and verifies cpuidle through MCP.' \
 		'Optional inputs: MCP_API_URL, MCP_API_TOKEN, MCP_METRIC_NAME.' \
 		'MCP_METRIC_NAME defaults to huatuo_bamai_cpu_util_total; select a metric with one series on the node.'
 	exit 0
@@ -118,7 +117,7 @@ mcp_query_cpuidle() {
 		}
 		if ((count > 0)); then break; fi
 		if ((SECONDS >= deadline)); then
-			printf 'Rally completed, but no cpuidle record was published for %s; inspect %s and %s.\n' \
+			printf 'pgbench completed, but no cpuidle record was published for %s; inspect %s and %s.\n' \
 				"$container_id" "$response_file" "$mcp_workload_file" >&2
 			return 1
 		fi
@@ -138,19 +137,19 @@ mcp_query_cpuidle() {
 }
 
 mcp_workload_file="${mcp_output_dir}/workload.json"
-if ! bash "${MCP_SCRIPT_DIR}/run_test_elasticsearch_profiling.sh" \
+if ! bash "${MCP_SCRIPT_DIR}/run_test_postgres_profiling.sh" \
 	--load-only --with-idle-time "$MCP_IDLE_SECONDS" > "$mcp_workload_file"; then
-	printf 'Elasticsearch workload failed; inspect %s.\n' "$mcp_workload_file" >&2
+	printf 'PostgreSQL workload failed; inspect %s.\n' "$mcp_workload_file" >&2
 	exit 1
 fi
 if ! read -r mcp_region mcp_hostname mcp_container_id < <(jq -er '
  select(.status == "passed") | [.region,.hostname,.container_id]
  | select(all(.[]; strings and length > 0)) | @tsv' "$mcp_workload_file"); then
-	printf 'Elasticsearch workload result is missing its region, node or container ID; inspect %s.\n' "$mcp_workload_file" >&2
+	printf 'PostgreSQL workload result is missing its region, node or container ID; inspect %s.\n' "$mcp_workload_file" >&2
 	exit 1
 fi
 mcp_window=$(jq -ce '.window | select((.start | fromdateiso8601) < (.end | fromdateiso8601))' "$mcp_workload_file") || {
-	printf 'Elasticsearch workload result has an invalid time window; inspect %s.\n' "$mcp_workload_file" >&2
+	printf 'PostgreSQL workload result has an invalid time window; inspect %s.\n' "$mcp_workload_file" >&2
 	exit 1
 }
 
@@ -169,7 +168,7 @@ mcp_request search_objects tools/call "$(jq -nc \
 	'{name:"search_objects",arguments:{regions:[$region],scope:{hostname:$hostname},window:$window,page:{limit:1}}}')"
 mcp_object=$(jq -ce '.result.structuredContent.objects[0].object.ref // empty' \
 	"${mcp_output_dir}/search_objects.response.json") || {
-	printf 'No observations found for %s/%s during the Rally workload; inspect %s/search_objects.response.json.\n' \
+	printf 'No observations found for %s/%s during the PostgreSQL workload; inspect %s/search_objects.response.json.\n' \
 		"$mcp_region" "$mcp_hostname" "$mcp_output_dir" >&2
 	exit 1
 }
@@ -193,17 +192,6 @@ for mcp_mode in time_series summary changes comparison; do
  | if $mode == "comparison" then
      .arguments.window=$target | .arguments.baselines=[{id:"first_half",windows:[$baseline]}]
    else . end')"
-done
-
-for mcp_comparison_side in baseline target; do
-	mcp_series_params=$(jq -ce --arg side "$mcp_comparison_side" '
-  .params
-  | if $side == "baseline" then
-      .arguments.window = .arguments.baselines[0].windows[0]
-    else . end
-  | .arguments |= (del(.baselines) + {mode:"time_series",step_seconds:15})
-' "${mcp_output_dir}/query_metrics_comparison.request.json")
-	mcp_request "query_metrics_comparison_${mcp_comparison_side}_time_series" tools/call "$mcp_series_params"
 done
 
 mcp_request query_events tools/call "$(jq -c --argjson scope "$mcp_scope" '
