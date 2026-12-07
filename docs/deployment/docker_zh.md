@@ -64,6 +64,8 @@ Compose 自动安装 IO 周期总览和性能剖析标签过滤使用的 Busines
 make compose-dev-up
 ```
 
+开发栈的 `cpuidle` 和 `cpusys` 自动追踪默认使用 `profiler` 采集 CPU 剖析数据。
+
 固定凭据仅用于开发环境；修改 `build/docker/.env` 的 ES 密码时，同步修改
 `build/docker/devconf/` 下两份服务配置和 Grafana ES 数据源。
 

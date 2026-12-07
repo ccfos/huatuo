@@ -63,6 +63,8 @@ and Grafana data sources configured:
 make compose-dev-up
 ```
 
+In the development stack, `cpuidle` and `cpusys` autotracing use `profiler` for CPU captures.
+
 Fixed credentials are for development only. When changing the ES password in `build/docker/.env`,
 update both service configurations under `build/docker/devconf/` and the Grafana ES data source.
 
