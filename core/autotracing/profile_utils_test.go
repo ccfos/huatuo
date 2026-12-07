@@ -246,11 +246,20 @@ func TestRunProfileCommandCancellation(t *testing.T) {
 
 func TestProfileToolConfiguration(t *testing.T) {
 	for _, section := range []string{"CPUIdle", "CPUSys"} {
+		t.Run(section+"/retired key", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bamai.conf")
+			if err := os.WriteFile(path, []byte("["+section+"]\nTool = \"profiler\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := internalconfig.Load(path, &Config{}); err == nil {
+				t.Fatalf("Load accepted the retired %s.Tool key", section)
+			}
+		})
 		for _, value := range []string{"", "perf", "profiler", "unknown"} {
 			t.Run(section+"/"+strconv.Quote(value), func(t *testing.T) {
 				cfg := &Config{}
 				path := filepath.Join(t.TempDir(), "bamai.conf")
-				if err := os.WriteFile(path, []byte("["+section+"]\nTool = "+strconv.Quote(value)+"\n"), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte("["+section+"]\nToolName = "+strconv.Quote(value)+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if err := internalconfig.Load(path, cfg); err != nil {
@@ -261,7 +270,7 @@ func TestProfileToolConfiguration(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-				} else if err == nil || !strings.Contains(err.Error(), "AutoTracing."+section+".Tool") {
+				} else if err == nil || !strings.Contains(err.Error(), "AutoTracing."+section+".ToolName") {
 					t.Fatalf("Validate() error = %v, want invalid tool", err)
 				}
 			})
@@ -275,7 +284,7 @@ func TestProfileToolConfiguration(t *testing.T) {
 	if err := internalconfig.Load(path, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.CPUIdle.Tool != cpuToolPerf || cfg.CPUSys.Tool != cpuToolPerf {
-		t.Fatalf("default tools: cpuidle=%q cpusys=%q", cfg.CPUIdle.Tool, cfg.CPUSys.Tool)
+	if cfg.CPUIdle.ToolName != cpuToolPerf || cfg.CPUSys.ToolName != cpuToolPerf {
+		t.Fatalf("default tools: cpuidle=%q cpusys=%q", cfg.CPUIdle.ToolName, cfg.CPUSys.ToolName)
 	}
 }

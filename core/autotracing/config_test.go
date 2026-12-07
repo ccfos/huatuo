@@ -49,7 +49,7 @@ func TestConfigValidate(t *testing.T) {
 			name: "CPUSys threshold checked before CPUIdle tool",
 			configure: func(cfg *Config) {
 				cfg.CPUSys.UserThreshold = 101
-				cfg.CPUIdle.Tool = "invalid"
+				cfg.CPUIdle.ToolName = "invalid"
 			},
 			wantError: "CPUSys.UserThreshold",
 		},
@@ -110,8 +110,8 @@ func TestConfigValidate(t *testing.T) {
 					DumpProcessMaxNum:   10,
 				},
 			}
-			cfg.CPUIdle.Tool = cpuToolPerf
-			cfg.CPUSys.Tool = cpuToolPerf
+			cfg.CPUIdle.ToolName = cpuToolPerf
+			cfg.CPUSys.ToolName = cpuToolPerf
 			cfg.MemoryThresholdSnapshot.ThresholdPercent = 90
 			cfg.MemoryThresholdSnapshot.IntervalTracing = 300
 			cfg.MemoryThresholdSnapshot.RunTracingToolTimeout = 2

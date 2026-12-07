@@ -37,7 +37,7 @@ Records contain these common fields. Container fields are provided only when a c
 
 ### Host CPU
 
-Tracer: `cpusys`. Select `perf` (default) or `profiler` with `AutoTracing.CPUSys.Tool`.
+Tracer: `cpusys`. Select `perf` (default) or `profiler` with `AutoTracing.CPUSys.ToolName`.
 
 Periodically reads `/proc/stat` to detect host system, user (`user + nice`), and executing-total (`user + nice + system + irq + softirq`) CPU bursts, including container work. Any group triggers profiling when both utilization and its increase strictly exceed its thresholds. Default utilization/increase thresholds are system 45%/20 percentage points, user 75%/45 percentage points, and total 90%/55 percentage points.
 
@@ -76,7 +76,7 @@ Example with some common fields omitted:
 
 ### Container CPU
 
-Tracer: `cpuidle`. Select `perf` (default) or `profiler` with `AutoTracing.CPUIdle.Tool`.
+Tracer: `cpuidle`. Select `perf` (default) or `profiler` with `AutoTracing.CPUIdle.ToolName`.
 
 Periodically reads container cgroup CPU statistics. Container-level CPU sampling starts when user, system, or total utilization exceeds both its utilization threshold and its increase threshold between consecutive samples.
 

@@ -334,7 +334,7 @@ func (c *cpuSysTracing) Start(ctx context.Context) error {
 			}
 
 			traceTime := timeutil.Now()
-			tool := configSnapshot().CPUSys.Tool
+			tool := configSnapshot().CPUSys.ToolName
 			log.WithField("cpu_system_percent", state.systemPercent).
 				WithField("tool", tool).
 				WithField("cpu_system_delta", state.systemPercentDelta).

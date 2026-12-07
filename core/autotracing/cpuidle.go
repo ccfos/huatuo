@@ -453,7 +453,7 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 			}
 
 			traceTime := timeutil.Now()
-			tool := configSnapshot().CPUIdle.Tool
+			tool := configSnapshot().CPUIdle.ToolName
 			log.WithField("container_id", traceTarget.containerID).
 				WithField("tool", tool).
 				WithField("cgroup_path", traceTarget.cgroupPath).

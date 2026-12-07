@@ -37,7 +37,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 ### 宿主机 CPU
 
-追踪器：`cpusys`。通过 `AutoTracing.CPUSys.Tool` 选择 `perf`（默认）或 `profiler`。
+追踪器：`cpusys`。通过 `AutoTracing.CPUSys.ToolName` 选择 `perf`（默认）或 `profiler`。
 
 周期性读取 `/proc/stat`，检测宿主机 system、user（`user + nice`）和总执行 CPU（`user + nice + system + irq + softirq`）突增，包含容器工作。任一组使用率及其增量同时严格超过阈值时触发采样。默认使用率／增量阈值分别为 system 45%／20 个百分点、user 75%／45 个百分点、total 90%／55 个百分点。
 
@@ -76,7 +76,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 ### 容器 CPU
 
-追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.Tool` 选择 `perf`（默认）或 `profiler`。
+追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.ToolName` 选择 `perf`（默认）或 `profiler`。
 
 周期性读取容器 cgroup CPU 统计。用户态、系统态或总占用率中的任一项同时超过占用率阈值和相邻采样增量阈值时，触发容器级 CPU 采样。
 

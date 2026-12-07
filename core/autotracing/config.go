@@ -67,10 +67,10 @@ func (c *Config) Validate() error {
 	if err := c.CPUSys.validateUserAndTotalThresholds(); err != nil {
 		return err
 	}
-	if err := validateCPUProfileTool("CPUIdle", c.CPUIdle.Tool); err != nil {
+	if err := validateCPUProfileTool("CPUIdle", c.CPUIdle.ToolName); err != nil {
 		return err
 	}
-	if err := validateCPUProfileTool("CPUSys", c.CPUSys.Tool); err != nil {
+	if err := validateCPUProfileTool("CPUSys", c.CPUSys.ToolName); err != nil {
 		return err
 	}
 

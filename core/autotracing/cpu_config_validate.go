@@ -84,7 +84,7 @@ func validateCPUPercentage(value int64) error {
 
 func validateCPUProfileTool(section, tool string) error {
 	if tool != cpuToolPerf && tool != cpuToolProfiler {
-		return fmt.Errorf("AutoTracing.%s.Tool must be %q or %q, got %q",
+		return fmt.Errorf("AutoTracing.%s.ToolName must be %q or %q, got %q",
 			section, cpuToolPerf, cpuToolProfiler, tool)
 	}
 

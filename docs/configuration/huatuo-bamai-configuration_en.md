@@ -305,7 +305,7 @@ Java uses `bin/asprof` and `lib/libasyncProfiler.so` under `ToolDir`; Python use
 
 Automatic tracing triggers performance collection based on resource usage and configured thresholds.
 
-`AutoTracing.CPUIdle.Tool` and `AutoTracing.CPUSys.Tool` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
+`AutoTracing.CPUIdle.ToolName` and `AutoTracing.CPUSys.ToolName` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
 
 - `perf`: preserves inline event `flamedata`; visualization does not require huatuo-apiserver.
 - `profiler`: uses native CPU on-CPU collection, stores profiles separately in Elasticsearch, and displays them through the huatuo-apiserver Pyroscope-compatible interface. Enable bamai Elasticsearch storage and do not use `--disable-storage`. Events retain trigger metrics with `flamedata: null`.
@@ -368,8 +368,8 @@ To view profiler results, open the Continuous Profiling host or container dashbo
 # 3. UsageThreshold and DeltaUsageThreshold
 #
 [AutoTracing.CPUIdle]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # SysThreshold = 45
     # UsageThreshold = 90
@@ -479,8 +479,8 @@ To view profiler results, open the Continuous Profiling host or container dashbo
 # SysThreshold and DeltaSysThreshold are true.
 #
 [AutoTracing.CPUSys]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # DeltaUserThreshold = 45
     # UsageThreshold = 90

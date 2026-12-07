@@ -306,7 +306,7 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 
 自动追踪根据资源使用情况和配置阈值触发性能采集。
 
-`AutoTracing.CPUIdle.Tool` 和 `AutoTracing.CPUSys.Tool` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
+`AutoTracing.CPUIdle.ToolName` 和 `AutoTracing.CPUSys.ToolName` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
 
 - `perf`：沿用事件中的 `flamedata`，展示无需 huatuo-apiserver。
 - `profiler`：使用原生 CPU on-CPU 采集，将 profile 独立存入 Elasticsearch，通过 huatuo-apiserver 的 Pyroscope 兼容接口展示。需要启用 bamai 的 Elasticsearch 存储，且不能使用 `--disable-storage`。事件保留触发指标，`flamedata` 为 `null`。
@@ -369,8 +369,8 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 # 3. UsageThreshold and DeltaUsageThreshold
 #
 [AutoTracing.CPUIdle]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # SysThreshold = 45
     # UsageThreshold = 90
@@ -480,8 +480,8 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 # SysThreshold and DeltaSysThreshold are true.
 #
 [AutoTracing.CPUSys]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # DeltaUserThreshold = 45
     # UsageThreshold = 90

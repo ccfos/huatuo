@@ -57,7 +57,7 @@ CPU 采集使用 `perf` 时，火焰图数据内嵌在事件中；使用 `profil
 
 ### 宿主机系统态 CPU
 
-追踪器：`cpusys`。通过 `AutoTracing.CPUSys.Tool` 选择采集工具，默认 `perf`。
+追踪器：`cpusys`。通过 `AutoTracing.CPUSys.ToolName` 选择采集工具，默认 `perf`。
 
 系统态 CPU 占用率及其相邻采样增量同时超过阈值时，启动宿主机 CPU 采样。默认阈值分别为 45% 和 20 个百分点，冷却时间为 30 分钟。
 
@@ -67,7 +67,7 @@ CPU 采集使用 `perf` 时，火焰图数据内嵌在事件中；使用 `profil
 
 ### 容器 CPU
 
-追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.Tool` 选择采集工具，默认 `perf`。
+追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.ToolName` 选择采集工具，默认 `perf`。
 
 容器用户态、系统态或总 CPU 占用率中的任一项，同时超过占用率阈值和增量阈值时，启动容器级 CPU 采样。默认冷却时间为 30 分钟，目标范围由 `AutoTracing.CPUIdle.Filter` 控制。
 

@@ -22,7 +22,7 @@ type CPUSysConfig struct {
 	DeltaUserThreshold    int64  `default:"45"`
 	UsageThreshold        int64  `default:"90"`
 	DeltaUsageThreshold   int64  `default:"55"`
-	Tool                  string `default:"perf"`
+	ToolName              string `default:"perf"`
 	SysThreshold          int64  `default:"45"`
 	DeltaSysThreshold     int64  `default:"20"`
 	Interval              int64  `default:"10"`

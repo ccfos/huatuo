@@ -597,11 +597,11 @@ ExcludedOnContainer = "writeback"
 	}
 
 	if err := UpdateAndSync(map[string]any{
-		"BlackList":                []string{"netdev_hw", "metax_gpu"},
-		"AutoTracing.IssuesList":   [][]string{{"cpuidle", "perf"}},
-		"AutoTracing.CPUIdle.Tool": "profiler",
-		"AutoTracing.CPUSys.Tool":  "perf",
-		"EventTracing.IssuesList":  [][]string{{"dropwatch", "kfree_skb"}},
+		"BlackList":                                                  []string{"netdev_hw", "metax_gpu"},
+		"AutoTracing.IssuesList":                                     [][]string{{"cpuidle", "perf"}},
+		"AutoTracing.CPUIdle.ToolName":                               "profiler",
+		"AutoTracing.CPUSys.ToolName":                                "perf",
+		"EventTracing.IssuesList":                                    [][]string{{"dropwatch", "kfree_skb"}},
 		"AutoTracing.MemoryThresholdSnapshot.ThresholdPercent":       85,
 		"AutoTracing.MemoryThresholdSnapshot.IntervalTracing":        60,
 		"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":  3,
@@ -620,9 +620,9 @@ ExcludedOnContainer = "writeback"
 	if len(Get().BlackList) != 2 {
 		t.Errorf("unexpected BlackList length after reload: %d", len(Get().BlackList))
 	}
-	if Get().AutoTracing.CPUIdle.Tool != "profiler" || Get().AutoTracing.CPUSys.Tool != "perf" {
+	if Get().AutoTracing.CPUIdle.ToolName != "profiler" || Get().AutoTracing.CPUSys.ToolName != "perf" {
 		t.Fatalf("CPU tools were not independently persisted: cpuidle=%q cpusys=%q",
-			Get().AutoTracing.CPUIdle.Tool, Get().AutoTracing.CPUSys.Tool)
+			Get().AutoTracing.CPUIdle.ToolName, Get().AutoTracing.CPUSys.ToolName)
 	}
 	if got := Get().EventTracing.TCPRetransmit.Filter; got != "tcp port 443" {
 		t.Errorf("TCPRetransmit.Filter after reload = %q, want TCP port 443", got)
@@ -737,7 +737,7 @@ func TestUpdateRollsBackInvalidBatch(t *testing.T) {
 }
 
 func TestUpdateRejectsInvalidCPUProfileTool(t *testing.T) {
-	for _, key := range []string{"AutoTracing.CPUIdle.Tool", "AutoTracing.CPUSys.Tool"} {
+	for _, key := range []string{"AutoTracing.CPUIdle.ToolName", "AutoTracing.CPUSys.ToolName"} {
 		for _, value := range []string{"", "unknown"} {
 			t.Run(key+"/"+value, func(t *testing.T) {
 				loadConfigDefaults(t)

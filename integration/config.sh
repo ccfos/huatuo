@@ -344,7 +344,7 @@ write_config_bamai_cpusys_autotracing() {
 	cat << EOF
 
 [AutoTracing.CPUSys]
-    Tool = "${tool}"
+    ToolName = "${tool}"
     SysThreshold = 45
     DeltaSysThreshold = 20
     Interval = 1
@@ -646,6 +646,7 @@ write_config_bamai_cpuidle_autotracing() {
 	cat << EOF
 
 [AutoTracing.CPUIdle]
+    ToolName = "perf"
     UserThreshold = ${cpuidle_thresholds[0]}
     SysThreshold = ${cpuidle_thresholds[1]}
     UsageThreshold = ${cpuidle_thresholds[2]}

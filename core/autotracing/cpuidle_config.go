@@ -22,7 +22,7 @@ import (
 
 // CPUIdleConfig holds container CPU autotracing configuration.
 type CPUIdleConfig struct {
-	Tool                  string                 `default:"perf"`
+	ToolName              string                 `default:"perf"`
 	UserThreshold         int64                  `default:"75"`
 	SysThreshold          int64                  `default:"45"`
 	UsageThreshold        int64                  `default:"90"`
