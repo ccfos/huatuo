@@ -3,20 +3,25 @@
 
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
-const { once } = require("node:events");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const [chromium, workspace] = process.argv.slice(2);
 const profile = mkdtempSync(join(workspace, "chromium."));
+const commandTimeoutMs = 10000;
+const browserCloseTimeoutMs = 3000;
 const browser = spawn(chromium, [
+  // The dashboard uses 2D canvas. Both 3D paths can try to load GLES in CI.
+  "--disable-gpu", "--disable-software-rasterizer",
   "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking",
   "--remote-debugging-pipe", "--window-size=1440,1100", "--user-data-dir=" + profile,
 ], { stdio: ["ignore", "ignore", "inherit", "pipe", "pipe"] });
-const browserClosed = once(browser, "close").catch(() => {});
+const cdpInput = browser.stdio[3];
+const cdpOutput = browser.stdio[4];
+const browserClosed = new Promise((resolve) => browser.once("close", resolve));
 const pending = new Map();
-const responses = new Map();
+const queryResponses = new Set();
 const comparisons = [];
 let sequence = 0;
 let sessionId;
@@ -25,43 +30,52 @@ let buffer = "";
 function send(method, params, session) {
   const id = ++sequence;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId: session }) + "\0");
+    const timer = setTimeout(() => finish(`no response in ${commandTimeoutMs} ms`), commandTimeoutMs);
+    function finish(reason, result) {
+      if (!pending.delete(id)) return;
+      clearTimeout(timer);
+      if (reason !== undefined) reject(new Error(`CDP ${method}: ${reason}`));
+      else resolve(result);
+    }
+    pending.set(id, finish);
+    cdpInput.write(JSON.stringify({ id, method, params, sessionId: session }) + "\0", (error) => {
+      if (error) finish(error.message);
+    });
   });
 }
 
-browser.on("exit", (code) => {
-  for (const { reject } of pending.values()) reject(new Error("Chromium exited with status " + code));
-});
-browser.on("error", (error) => {
-  for (const { reject } of pending.values()) reject(error);
-});
-browser.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+function failPending(reason) {
+  for (const finish of pending.values()) finish(reason);
+}
+
+browser.once("exit", (code, signal) => failPending(`Chromium exited (${signal ?? code})`));
+for (const stream of [browser, cdpInput, cdpOutput]) {
+  stream.on("error", (error) => failPending(error.message));
+}
+cdpOutput.setEncoding("utf8").on("data", (chunk) => {
   buffer += chunk;
   let end;
   while ((end = buffer.indexOf("\0")) !== -1) {
     const { id, result, error, method, params } = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
     if (id) {
-      const request = pending.get(id);
-      pending.delete(id);
-      if (error) request.reject(new Error(error.message));
-      else request.resolve(result);
-    } else if (method === "Network.responseReceived" && new URL(params.response.url).pathname.endsWith("/api/ds/query")) {
-      responses.set(params.requestId, params.response.status);
-    } else if (method === "Network.loadingFinished" && responses.get(params.requestId) === 200) {
+      pending.get(id)?.(error?.message, result);
+    } else if (method === "Network.responseReceived" && params.response.status === 200 &&
+      new URL(params.response.url).pathname.endsWith("/api/ds/query")) {
+      queryResponses.add(params.requestId);
+    } else if (method === "Network.loadingFinished" && queryResponses.delete(params.requestId)) {
       send("Network.getResponseBody", {requestId: params.requestId}, sessionId).then((reply) => {
 	const frames = Object.values(JSON.parse(reply.body).results || {}).flatMap(({ frames = [] }) => frames);
 	for (const frame of frames) {
 	  comparisons.push(Object.fromEntries(frame.schema.fields.map((field, i) => [field.name, frame.data.values[i]])));
 	}
-      }).catch(() => {});
+      }).catch((error) => console.error("Read Grafana data source response:", error.message));
     }
   }
 });
 
-async function evaluate(fn, ...args) {
-  const expression = "(" + fn.toString() + ")(" + args.map((arg) => JSON.stringify(arg)).join(",") + ")";
+async function evaluate(fn) {
+  const expression = `(${fn})()`;
   const reply = await send("Runtime.evaluate", { expression, returnByValue: true }, sessionId);
   if (reply.exceptionDetails) {
     throw new Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
@@ -69,8 +83,9 @@ async function evaluate(fn, ...args) {
   return reply.result.value;
 }
 
-
 async function waitFor(label, check) {
+  // Navigation can invalidate the execution context between polls.
+  const navigationError = /^CDP Runtime\.evaluate: (Execution context was destroyed|Cannot find (default )?(execution )?context|Inspected target navigated or closed)/;
   const deadline = Date.now() + 20000;
   let state;
   while (Date.now() < deadline) {
@@ -82,7 +97,10 @@ async function waitFor(label, check) {
 	  const box = item.getBoundingClientRect();
 	  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 	}),
-    })).catch(() => null);
+    })).catch((error) => {
+      if (!navigationError.test(error.message)) throw error;
+      return null;
+    });
     const value = state && check(state);
     if (value) return value;
     await delay(100);
@@ -90,14 +108,14 @@ async function waitFor(label, check) {
   throw new Error(label + " did not render: " + JSON.stringify({ state, comparisons }).slice(-5000));
 }
 
-async function visit(mode, changeURL = () => {}, responseName = mode) {
+async function visit(mode, changeURL, responseName = mode) {
   const { metrics_view_url } = JSON.parse(readFileSync(join(workspace, responseName + ".json"), "utf8"));
   const url = new URL(metrics_view_url);
   if (!url.pathname.endsWith("/d/huatuo-mcp-metrics") || url.searchParams.get("var-mode") !== mode) {
     throw new Error("Expected the shared MCP dashboard in mode " + mode);
   }
-  changeURL(url);
-  responses.clear();
+  changeURL?.(url);
+  queryResponses.clear();
   comparisons.length = 0;
   const { errorText } = await send("Page.navigate", { url: url.href }, sessionId);
   if (errorText) throw new Error(errorText);
@@ -125,8 +143,6 @@ async function targetValues(filters, expected) {
 async function main() {
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
-  await send("Page.enable", {}, sessionId);
-  await send("Runtime.enable", {}, sessionId);
   await send("Network.enable", {}, sessionId);
 
   await visit("time_series");
@@ -200,9 +216,16 @@ main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 }).finally(async () => {
-  if (browser.exitCode === null && browser.signalCode === null) {
-    await send("Browser.close").catch(() => browser.kill());
-  }
+  const closeTimer = setTimeout(() => {
+    console.error(`Chromium did not close in ${browserCloseTimeoutMs} ms`);
+    process.exitCode = 1;
+    browser.kill("SIGKILL");
+    cdpInput.destroy();
+    cdpOutput.destroy();
+  }, browserCloseTimeoutMs);
+  // Chromium can close the pipe before replying to Browser.close.
+  if (cdpInput.writable) send("Browser.close").catch(() => {});
   await browserClosed;
+  clearTimeout(closeTimer);
   rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

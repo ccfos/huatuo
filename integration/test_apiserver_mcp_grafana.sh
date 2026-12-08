@@ -106,9 +106,9 @@ jq -e '[.rows[].text] == ["All", "web (prod)", "web (staging)"]' "${MCP_GRAFANA_
 	|| fatal "Expected one option per container hostname and namespace on node-a. Inspect ${MCP_GRAFANA_LABELS}"
 
 readonly MCP_GRAFANA_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/grafana-browser.json"
-timeout 100s node "${ROOT_DIR}/integration/testdata/test_mcp_grafana_browser.cjs" \
+timeout --kill-after=5s 100s node "${ROOT_DIR}/integration/testdata/test_mcp_grafana_browser.cjs" \
 	"${mcp_grafana_chrome}" "${HUATUO_BAMAI_TEST_TMPDIR}" > "${MCP_GRAFANA_REPORT}" \
-	|| fatal "Grafana browser interaction failed. Inspect ${MCP_GRAFANA_REPORT} and grafana.log"
+	|| fatal "Grafana browser exited with status $?. Inspect stderr.log, grafana.log and ${MCP_GRAFANA_REPORT}"
 
 jq -e '
   (.time_series.metrics | sort == ["mcp_counter_total", "mcp_percent"])
