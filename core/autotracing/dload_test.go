@@ -478,8 +478,8 @@ func TestDloadProfileContainerNames(t *testing.T) {
 func TestDloadTextAndEventPublication(t *testing.T) {
 	config := &Config{}
 	config.Dload.Interval = 1
-	for _, state := range []string{dloadProfileReady, dloadProfileEmpty, dloadProfileFailed, dloadProfileDisabled} {
-		t.Run(state, func(t *testing.T) {
+	for _, state := range []dloadProfileStatus{dloadProfileReady, dloadProfileEmpty, dloadProfileFailed, dloadProfileDisabled} {
+		t.Run(string(state), func(t *testing.T) {
 			d, err := newDloadTracing(config)
 			if err != nil {
 				t.Fatal(err)
@@ -557,11 +557,15 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if data.Stack != wantText || data.NrUninterruptible != 1 || data.ProfileStatus != state || data.ProfileType != profiling.ProfileTypeDloadSample {
 				t.Fatalf("saved data = %+v", data)
 			}
-			if state == dloadProfileReady && (data.ProfileID != saved.TracerID || published != saved.TracerID) {
-				t.Fatal("event and published profile do not share a task ID")
-			}
-			if state != dloadProfileReady &&
-				(data.ProfileID != "" || data.ProfileFromMS != 0 || data.ProfileToMS != 0) {
+			if state == dloadProfileReady {
+				if data.ProfileID != saved.TracerID || published != saved.TracerID {
+					t.Fatal("event and published profile do not share a task ID")
+				}
+				started := saved.StartedTimestamp.Time
+				if data.ProfileFromMS != started.Add(-time.Second).UnixMilli() || data.ProfileToMS <= started.UnixMilli() {
+					t.Fatalf("profile query range [%d, %d] does not cover capture at %d", data.ProfileFromMS, data.ProfileToMS, started.UnixMilli())
+				}
+			} else if data.ProfileID != "" || data.ProfileFromMS != 0 || data.ProfileToMS != 0 {
 				t.Fatal("unconfirmed profile has a display link")
 			}
 

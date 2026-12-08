@@ -33,45 +33,32 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
+type dloadProfileStatus string
+
 const (
-	dloadProfileDisabled = "disabled"
-	dloadProfileReady    = "ready"
-	dloadProfileEmpty    = "empty"
-	dloadProfileFailed   = "failed"
+	dloadProfileDisabled dloadProfileStatus = "disabled"
+	dloadProfileReady    dloadProfileStatus = "ready"
+	dloadProfileEmpty    dloadProfileStatus = "empty"
+	dloadProfileFailed   dloadProfileStatus = "failed"
 )
 
 func publishDloadSnapshot(
 	ctx context.Context, publish func(context.Context, string, *types.AggregationWindow) error,
-	data *DloadTracingData, taskID string,
+	taskID string,
 	container *observation.Metadata, started time.Time, cgroupTasks, hostTasks []dloadTaskStack,
-) {
-	data.ProfileStatus = dloadProfileEmpty
+) (bool, error) {
 	containerName := container.ContainerHostname
 	if containerName == "" {
 		containerName = container.ContainerName
 	}
 
 	profile, err := buildDloadProfile(ctx, container.ContainerID, containerName, started, cgroupTasks, hostTasks)
-	if err == nil && len(profile.Aggregated.Samples) > 0 {
-		err = publish(ctx, taskID, profile)
-		if err == nil {
-			data.ProfileStatus = dloadProfileReady
-			data.ProfileID = taskID
-			data.ProfileFromMS = started.Add(-time.Second).UnixMilli()
-			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
-		}
+	if err != nil || len(profile.Aggregated.Samples) == 0 {
+		return false, err
 	}
 
-	if err != nil {
-		data.ProfileStatus = dloadProfileFailed
-		data.ProfileError = err.Error()
-		entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
-		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			entry.Info("dload profile publication canceled")
-		} else {
-			entry.Warn("dload profile publication failed")
-		}
-	}
+	err = publish(ctx, taskID, profile)
+	return err == nil, err
 }
 
 func buildDloadProfile(ctx context.Context, containerID, containerName string, started time.Time,

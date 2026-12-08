@@ -83,12 +83,13 @@ type DloadTracingData struct {
 	DLoadAvg          float64 `json:"dload_avg"`
 	KnownIssue        string  `json:"known_issue"`
 	Stack             string  `json:"stack"`
-	ProfileType       string  `json:"profile_type"`
-	ProfileStatus     string  `json:"profile_status"`
-	ProfileID         string  `json:"profile_id,omitempty"`
-	ProfileError      string  `json:"profile_error,omitempty"`
-	ProfileFromMS     int64   `json:"profile_from_ms,omitempty"`
-	ProfileToMS       int64   `json:"profile_to_ms,omitempty"`
+
+	ProfileType   string             `json:"profile_type"`
+	ProfileStatus dloadProfileStatus `json:"profile_status"`
+	ProfileID     string             `json:"profile_id,omitempty"`
+	ProfileError  string             `json:"profile_error,omitempty"`
+	ProfileFromMS int64              `json:"profile_from_ms,omitempty"`
+	ProfileToMS   int64              `json:"profile_to_ms,omitempty"`
 }
 
 const (
@@ -290,7 +291,25 @@ func (d *dloadTracing) buildAndSave(
 	data.KnownIssue = knownIssue
 
 	if publish != nil {
-		publishDloadSnapshot(ctx, publish, data, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
+		published, err := publishDloadSnapshot(ctx, publish, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
+		switch {
+		case err != nil:
+			data.ProfileStatus = dloadProfileFailed
+			data.ProfileError = err.Error()
+			entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				entry.Info("dload profile publication canceled")
+			} else {
+				entry.Warn("dload profile publication failed")
+			}
+		case published:
+			data.ProfileStatus = dloadProfileReady
+			data.ProfileID = taskID
+			data.ProfileFromMS = startedTimestamp.Time.Add(-time.Second).UnixMilli()
+			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
+		default:
+			data.ProfileStatus = dloadProfileEmpty
+		}
 	}
 
 	if err := d.save(&tracing.WriteRequest{
