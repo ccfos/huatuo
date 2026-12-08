@@ -53,7 +53,7 @@ write_config_postgres_pod() {
 }
 
 write_config_pgbench_pod() {
-	local mode=$3 setup options clients=8 hold=0.25 progress=1 duration=$POSTGRES_DURATION
+	local mode=$3 setup options launcher='' clients=8 hold=0.25 progress=1 duration=$POSTGRES_DURATION
 	if [[ $mode != load_only ]]; then
 		# Keep the load running through profiling readiness and API deadlines.
 		duration=$((duration + 600))
@@ -83,8 +83,17 @@ SQL"
 		clients=4
 		;;
 	esac
+	if [[ $mode == irq ]]; then
+		# Select a CPU allowed by the Pod and report it for host IRQ collection.
+		setup+='
+cpu_list=$(taskset -pc "$$")
+cpu_list=${cpu_list##*: }
+irq_cpu=${cpu_list%%[-,]*}
+printf "pgbench CPU: %s\n" "$irq_cpu"'
+		launcher='taskset -c "$irq_cpu" '
+	fi
 	jq -n --arg node "$1" --arg address "$2" --arg image "$POSTGRES_PGBENCH_IMAGE" --argjson duration "$duration" \
-		--arg setup "$setup" --arg options "$options" --argjson clients "$clients" --argjson progress "$progress" '{
+		--arg setup "$setup" --arg launcher "$launcher" --arg options "$options" --argjson clients "$clients" --argjson progress "$progress" '{
  apiVersion:"v1",kind:"Pod",metadata:{name:"pgbench"},
  spec:{nodeName:$node,restartPolicy:"Never",terminationGracePeriodSeconds:2,
  containers:[{name:"pgbench",image:$image,imagePullPolicy:"Never",
@@ -92,7 +101,7 @@ SQL"
  {name:"PGPASSWORD",value:"huatuo-benchmark"},{name:"PGCONNECT_TIMEOUT",value:"5"},{name:"LC_ALL",value:"C"}],
  command:["bash","-euo","pipefail","-c"],args:[
  "\($setup)
- pgbench -n \($options) -c \($clients) -j 2 --exit-on-abort -P \($progress) --progress-timestamp -T \($duration) 2>&1 | tee /tmp/pgbench.log"],
+ \($launcher)pgbench -n \($options) -c \($clients) -j 2 --exit-on-abort -P \($progress) --progress-timestamp -T \($duration) 2>&1 | tee /tmp/pgbench.log"],
  resources:{requests:{cpu:"100m",memory:"64Mi"},limits:{cpu:"2",memory:"512Mi"}},
  startupProbe:{exec:{command:["grep","-q","^progress:","/tmp/pgbench.log"]},periodSeconds:2,failureThreshold:150}}]}}
  '
@@ -118,6 +127,29 @@ assert_pgbench_progress() {
  END { exit (failed || latest+0 < since) }
  ' "${output_dir}/benchmark.log" || {
 		printf 'Expected recent pgbench progress with positive TPS and no failed transactions; inspect %s/benchmark.log.\n' "$output_dir" >&2
+		return 1
+	}
+}
+
+assert_postgres_irq_profile() {
+	local output_dir=$1 cpu=$2
+	assert_profile_windows "${output_dir}/raw.json" 1 'irqtracing:irq:count:irq:count' || return 1
+	jq -e --arg cpu "$cpu" '
+ [.items[].profile | . as $p | .sample[]? | {value:.value,labels:
+   [.label[]? | {key:$p.string_table[.key],value:$p.string_table[.str]}] | from_entries}] as $samples
+ |
+ (.has_more|not) and (.items|length)==1 and all(.items[];
+   (.container_id // "")=="" and .profile.duration_nanos>0 and
+   ((.dropped_samples // {}) | type=="object" and all(.[]; type=="number" and .>=0 and floor==.))) and
+ all($samples[];
+   (.value|length>0 and all(.[];.>0)) and .labels.cpu==$cpu and .labels.irq_type=="softirq" and
+   (.labels.irq_context|IN("source","victim")) and
+   (.labels.irq_vector|type=="string" and length>0) and
+   (.labels.pid|type=="string" and test("^(0|[1-9][0-9]*)$")) and (.labels.comm|type=="string")) and
+ any($samples[];
+   .labels.comm=="pgbench" and .labels.irq_context=="source" and .labels.irq_vector=="3")' \
+		"${output_dir}/raw.json" > /dev/null || {
+		printf 'Expected a valid host IRQ window for CPU %s with NET_RX raised by pgbench; inspect %s/raw.json.\n' "$cpu" "$output_dir" >&2
 		return 1
 	}
 }
@@ -176,7 +208,6 @@ cleanup() {
 	local pods=(postgres)
 	set +e
 	if ! profiling_task_stop_if_active "$postgres_run_dir" "$POSTGRES_API_BASE" "$POSTGRES_API_TOKEN" "$postgres_job_id" >> "${postgres_run_dir}/cleanup.log" 2>&1; then status=1; fi
-	if ! profiling_irq_load_stop "$postgres_run_dir" >> "${postgres_run_dir}/cleanup.log" 2>&1; then status=1; fi
 	[[ $postgres_benchmark_saved == true ]] || pods+=(pgbench:benchmark)
 	if ! kubernetes_namespace_cleanup "$postgres_run_dir" "$postgres_namespace" "${pods[@]}"; then status=1; fi
 	if ! postgres_result_write "$postgres_run_dir" "$status" "$postgres_job_id" "$((SECONDS - postgres_started))" > "${postgres_run_dir}/result.json"; then
@@ -226,9 +257,11 @@ main() {
 	fi
 	assert_pgbench_progress "$output_dir" "$namespace" || return 1
 	if [[ $postgres_mode == irq ]]; then
-		profiling_irq_load_start "$output_dir" "$POSTGRES_DURATION"
-		cpu=$(cat "${output_dir}/irq-cpu.txt")
-		assert_irq_load_active "$output_dir"
+		cpu=$(awk '/^pgbench CPU: [0-9]+$/ { print $3; exit }' "${output_dir}/benchmark.log")
+		if [[ -z $cpu ]]; then
+			printf 'Cannot determine the pgbench CPU for IRQ profiling; inspect %s/benchmark.log.\n' "$output_dir" >&2
+			return 1
+		fi
 	fi
 	write_config_profiling_request "$POSTGRES_TARGET_HOST" "$container_id" "$POSTGRES_DURATION" "$postgres_mode" "$cpu" > "${output_dir}/create.request.json"
 	postgres_job_id=$(profiling_task_create "$output_dir" "$POSTGRES_API_BASE" "$POSTGRES_API_TOKEN" "${output_dir}/create.request.json" | jq -er .request_id)
@@ -239,8 +272,7 @@ main() {
 	kubernetes_pod_delete "$output_dir" "$namespace" pgbench
 	profiling_raw_query_all "$output_dir" "$POSTGRES_API_BASE" "$POSTGRES_API_TOKEN" "$postgres_job_id" > "${output_dir}/raw.json"
 	if [[ $postgres_mode == irq ]]; then
-		assert_irq_load_active "$output_dir"
-		assert_irq_profile "$output_dir"
+		assert_postgres_irq_profile "$output_dir" "$cpu"
 	else
 		assert_native_profile "$output_dir" "$container_id" "$postgres_mode" 3
 	fi

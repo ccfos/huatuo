@@ -69,8 +69,9 @@ make compose-dev-up
 固定凭据仅用于开发环境；修改 `build/docker/.env` 的 ES 密码时，同步修改
 `build/docker/devconf/` 下两份服务配置和 Grafana ES 数据源。
 
-采集脚本需要 Bash、`curl` 和 `jq`。容器模式还需要 `kubectl`、`ip`、`crictl`，以及本机可用的 Kubernetes
-节点和 `gcc:14` 镜像访问权限。IRQ 模式需要 `python3`、`taskset` 和 `timeout`，无需 Kubernetes。启动后，在另一个终端从仓库根目录选择模式，每个任务持续 20 秒：
+采集脚本需要 Bash、`curl`、`jq`、`kubectl`、`ip`、`crictl` 以及本机 Kubernetes 节点。
+容器模式需要 `gcc:14` 镜像，每次采集 20 秒。IRQ 模式使用下文的 PostgreSQL 和 pgbench 镜像，采集 60 秒。
+启动后，在另一个终端从仓库根目录选择模式。
 
 ```bash
 # 默认采集临时容器的 on-CPU
@@ -88,8 +89,8 @@ IRQ 仅采集宿主机，其余五种模式仅采集容器；不接受 `--with-h
 六种模式开关可组合，顺序不限，重复开关只生效一次；省略模式时选择 on-CPU。
 `--virtual-alloc`、`--physical-alloc` 分别观测虚拟地址空间和物理页分配，
 `--physical-usage` 观测本次采样跟踪的存活物理页，不是进程总 RSS。
-容器模式使用独立负载 Pod；IRQ 在一个可用 CPU 上产生环回 UDP 流量，采集该 CPU 的 softirq，
-输出一个计数窗口及 `irq_context`、`irq_type`、`irq_vector` 等标签。IRQ 采集受节点端采样限流影响；
+容器模式使用独立负载 Pod。IRQ 采集 pgbench 所在 CPU 的 softirq，验证样本中包含 pgbench 触发的 `NET_RX`，
+并输出一个计数窗口和 `irq_context`、`irq_type`、`irq_vector` 等标签。IRQ 采集受节点端采样限流影响。
 `raw.json` 中的 `dropped_samples` 记录丢弃样本，火焰图计数不代表中断总次数。
 两类模式均验证原始数据和 Grafana 火焰图。
 
@@ -97,7 +98,7 @@ Grafana 的 **Profile type** 分别显示两种分配模式，类型为
 `memory:virtual_alloc:bytes:space:bytes` 和 `memory:physical_alloc:bytes:space:bytes`。
 
 完成后打开输出中的 Grafana 地址查看火焰图，首次登录为 `admin / admin`。
-结果和诊断文件保存在输出的 `output_dir`（位于 `_output/profiling/run.XXXXXX/`）。
+每个采集任务的结果和诊断文件保存在 `results` 中该任务的 `output_dir`。
 容器临时负载在退出时清理，已采集结果仍可查询。标签过滤操作见
 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)。
 
@@ -126,8 +127,8 @@ CPU 模式初始化临时数据后执行只读查询，内存模式通过重连�
 采样成功时退出码为 0，输出 JSON 的 `grafana_url` 为火焰图地址，`output_dir` 为结果和压测日志目录。
 失败时退出码非 0，`grafana_url` 为 `null`。退出时清理临时服务、数据和压测容器，保留开发栈和采集结果。
 PostgreSQL 同时选择多种模式时，输出 `results` 数组，每项有独立的 `output_dir` 和 `grafana_url`；
-任一模式失败时退出码非 0。PostgreSQL 的 `--irq` 保持 pgbench 压测，同时产生环回 UDP 流量并采集宿主机 softirq；
-需要 `python3`、`taskset`、`timeout`，结果包含该 CPU 上 PostgreSQL 之外的宿主机活动。off-CPU 沿用只读 pgbench 负载，不保证出现特定等待原因。
+任一模式失败时退出码非 0。PostgreSQL 的 `--irq` 将 pgbench 绑定到一个可用 CPU，在 TCP 压测期间采集该 CPU 的宿主机 softirq。
+结果也包含同一 CPU 上的其他宿主机活动。off-CPU 沿用只读 pgbench 负载，不保证出现特定等待原因。
 
 PostgreSQL 支持在启动 pgbench 前等待容器 CPU 持续处于低负载。以下命令等待 30 秒的空闲基线，再运行 60 秒只读压测。
 

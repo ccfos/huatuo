@@ -375,7 +375,7 @@ write_config_profiling_request() {
 	local hostname=$1 container_id=$2 duration=$3 mode=$4 cpu=${5:-} metadata
 	metadata=$(profiling_mode_metadata "$mode") || return 1
 	if [[ $mode == irq && ! $cpu =~ ^[0-9]+$ ]]; then
-		printf 'IRQ profiling requires the CPU selected for its loopback workload.\n' >&2
+		printf 'IRQ profiling requires a single numeric host CPU.\n' >&2
 		return 1
 	fi
 	jq -n --arg host "$hostname" --arg container "$container_id" --argjson duration "$duration" \
@@ -391,73 +391,6 @@ write_config_profile_query() {
  from_ms:(.created_at|sub("\\.[0-9]+Z$";"Z")|fromdateiso8601*1000),
  to_ms:(.ended_at|sub("\\.[0-9]+Z$";"Z")|(fromdateiso8601+1)*1000)}}
  + (if .scope=="host" then {host_cpu_list} else {container_id} end)' "$task"
-}
-
-profiling_irq_load_start() {
-	local output_dir=$1 duration=$2 cpu
-	require_commands python3 taskset timeout || return 1
-	cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))') || return 1
-	printf '%s\n' "$cpu" > "${output_dir}/irq-cpu.txt" || return 1
-	# A single CPU bounds collection cost and keeps the load and IRQ selection aligned.
-	timeout --kill-after=5 "$((duration + 150))" taskset -c "$cpu" python3 -u -c '
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(("127.0.0.1", 0))
-s.settimeout(2)
-destination = s.getsockname()
-print("ready", flush=True)
-while True:
-    s.sendto(b"irq", destination)
-    s.recvfrom(16)
-' > "${output_dir}/irq-load.log" 2>&1 &
-	printf '%s\n' "$!" > "${output_dir}/irq-load.pid"
-}
-
-assert_irq_load_active() {
-	local output_dir=$1 pid
-	pid=$(cat "${output_dir}/irq-load.pid") || return 1
-	if ! kill -0 "$pid" 2> /dev/null; then
-		printf 'IRQ loopback workload exited; inspect %s/irq-load.log.\n' "$output_dir" >&2
-		return 1
-	fi
-}
-
-profiling_irq_load_stop() {
-	local output_dir=$1 pid status=0
-	[[ -s ${output_dir}/irq-load.pid ]] || return 0
-	pid=$(cat "${output_dir}/irq-load.pid") || return 1
-	kill -TERM "$pid" 2> /dev/null || true
-	wait "$pid" || status=$?
-	: > "${output_dir}/irq-load.pid" || return 1
-	case $status in
-	0 | 124 | 137 | 143) return 0 ;;
-	*)
-		printf 'IRQ workload failed (exit=%s); inspect %s/irq-load.log.\n' "$status" "$output_dir" >&2
-		return 1
-		;;
-	esac
-}
-
-assert_irq_profile() {
-	local output_dir=$1 cpu
-	cpu=$(cat "${output_dir}/irq-cpu.txt") || return 1
-	assert_profile_windows "${output_dir}/raw.json" 1 'irqtracing:irq:count:irq:count' || return 1
-	jq -e --arg cpu "$cpu" '
- [.items[].profile | . as $p | .sample[]? | {value:.value,labels:
-   [.label[]? | {key:$p.string_table[.key],value:$p.string_table[.str]}] | from_entries}] as $samples
- |
- (.has_more|not) and (.items|length)==1 and all(.items[];
-   (.container_id // "")=="" and .profile.duration_nanos>0 and
-   ((.dropped_samples // {}) | type=="object" and all(.[]; type=="number" and .>=0 and floor==.))) and
- ($samples|length)>0 and all($samples[];
-   (.value|length>0 and all(.[];.>0)) and .labels.cpu==$cpu and .labels.irq_type=="softirq" and
-   (.labels.irq_context|IN("source","victim")) and
-   (.labels.irq_vector|type=="string" and length>0) and
-   (.labels.pid|type=="string" and test("^(0|[1-9][0-9]*)$")) and (.labels.comm|type=="string"))' \
-		"${output_dir}/raw.json" > /dev/null || {
-		printf 'Expected a host IRQ window with positive counts and IRQ labels for CPU %s; inspect %s/raw.json.\n' "$cpu" "$output_dir" >&2
-		return 1
-	}
 }
 
 profiling_task_stop_if_active() {

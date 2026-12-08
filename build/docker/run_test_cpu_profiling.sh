@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Exercise an existing development stack with container workloads or host IRQ load.
+# Exercise an existing development stack with container workloads and pgbench IRQ profiling.
 set -euo pipefail
 
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -36,7 +36,7 @@ usage() {
 	printf '%s\n' \
 		'Usage: run_test_cpu_profiling.sh [MODE...]' \
 		'Modes: --oncpu --offcpu --virtual-alloc --physical-alloc --physical-usage --irq' \
-		'Default: --oncpu, 20s per mode. Modes can be combined.' \
+		'Default: --oncpu. Container modes sample for 20s, --irq for 60s. Modes can be combined.' \
 		'Scope: --irq = host (one CPU); others = container.' \
 		'Setup: make compose-dev-up'
 }
@@ -82,7 +82,6 @@ cleanup() {
 	trap - EXIT INT TERM
 	set +e
 	if ! profiling_task_stop_if_active "$cpu_profiler_directory" "$CPU_PROFILER_API_BASE" "$CPU_PROFILER_API_TOKEN" "$cpu_profiler_job_id" >> "${cpu_profiler_directory}/cleanup.log" 2>&1; then status=1; fi
-	if ! profiling_irq_load_stop "$cpu_profiler_directory" >> "${cpu_profiler_directory}/cleanup.log" 2>&1; then status=1; fi
 	if ! kubernetes_namespace_cleanup "$cpu_profiler_directory" "$cpu_profiler_workload_namespace" workload; then status=1; fi
 	if ! cpu_profiler_result_write "$cpu_profiler_directory" "$status" "$((SECONDS - cpu_profiler_started))" > "${cpu_profiler_directory}/result.json"; then
 		status=1
@@ -93,49 +92,43 @@ cleanup() {
 }
 
 main() {
-	local output_dir=$1 node namespace pod_file container_id='' cpu=''
-	require_commands curl
+	local output_dir=$1 node namespace pod_file container_id
+	require_commands curl kubectl ip crictl
 	require_endpoints_ready "$output_dir" "${CPU_PROFILER_NODE_BASE}/readyz" "${CPU_PROFILER_API_BASE}/readyz"
-	if [[ $cpu_profiler_mode == irq ]]; then
-		profiling_irq_load_start "$output_dir" "$CPU_PROFILER_DURATION_SECONDS"
-		cpu=$(cat "${output_dir}/irq-cpu.txt")
-		assert_irq_load_active "$output_dir"
-	else
-		require_commands kubectl ip crictl
-		node=$(require_local_kubernetes_node "$output_dir")
-		cri_images_ensure_present "$output_dir" "$CPU_PROFILER_CRI_ENDPOINT" "$CPU_PROFILER_WORKLOAD_IMAGE"
-		namespace="huatuo-profiling-${cpu_profiler_directory##*/}-${cpu_profiler_started}-$$"
-		namespace=${namespace//_/-}
-		namespace=${namespace,,}
-		kubectl --request-timeout=10s create namespace "$namespace" > "${output_dir}/namespace.log"
-		cpu_profiler_workload_namespace=$namespace
-		kubectl --request-timeout=10s -n "$namespace" create configmap workload \
-			--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_profiling_workload.c" >> "${output_dir}/kubernetes.log"
-		write_config_cpu_profiler_workload_pod "$node" "$cpu_profiler_mode" > "${output_dir}/workload.request.json"
-		kubernetes_pod_create "$output_dir" "$namespace" "${output_dir}/workload.request.json"
-		pod_file=$(kubernetes_pod_wait_ready "$output_dir" "$namespace" workload)
-		kubernetes_pod_container_get "$pod_file" workload > "${output_dir}/target.json"
-		container_id=$(jq -er .container_id "${output_dir}/target.json")
-		node_container_wait_discovered "$output_dir" "$CPU_PROFILER_NODE_BASE" "$CPU_PROFILER_NODE_TOKEN" "$container_id"
-		assert_kubernetes_pod_running "$namespace" workload "${output_dir}/workload.response.json"
-	fi
-	write_config_profiling_request "$CPU_PROFILER_TARGET_HOST" "$container_id" "$CPU_PROFILER_DURATION_SECONDS" "$cpu_profiler_mode" "$cpu" > "${output_dir}/create.request.json"
+	node=$(require_local_kubernetes_node "$output_dir")
+	cri_images_ensure_present "$output_dir" "$CPU_PROFILER_CRI_ENDPOINT" "$CPU_PROFILER_WORKLOAD_IMAGE"
+	namespace="huatuo-profiling-${cpu_profiler_directory##*/}-${cpu_profiler_started}-$$"
+	namespace=${namespace//_/-}
+	namespace=${namespace,,}
+	kubectl --request-timeout=10s create namespace "$namespace" > "${output_dir}/namespace.log"
+	cpu_profiler_workload_namespace=$namespace
+	kubectl --request-timeout=10s -n "$namespace" create configmap workload \
+		--from-file="workload.c=${ROOT_DIR}/integration/testdata/test_profiling_workload.c" >> "${output_dir}/kubernetes.log"
+	write_config_cpu_profiler_workload_pod "$node" "$cpu_profiler_mode" > "${output_dir}/workload.request.json"
+	kubernetes_pod_create "$output_dir" "$namespace" "${output_dir}/workload.request.json"
+	pod_file=$(kubernetes_pod_wait_ready "$output_dir" "$namespace" workload)
+	kubernetes_pod_container_get "$pod_file" workload > "${output_dir}/target.json"
+	container_id=$(jq -er .container_id "${output_dir}/target.json")
+	node_container_wait_discovered "$output_dir" "$CPU_PROFILER_NODE_BASE" "$CPU_PROFILER_NODE_TOKEN" "$container_id"
+	assert_kubernetes_pod_running "$namespace" workload "${output_dir}/workload.response.json"
+	write_config_profiling_request "$CPU_PROFILER_TARGET_HOST" "$container_id" "$CPU_PROFILER_DURATION_SECONDS" "$cpu_profiler_mode" > "${output_dir}/create.request.json"
 	cpu_profiler_job_id=$(profiling_task_create "$output_dir" "$CPU_PROFILER_API_BASE" "$CPU_PROFILER_API_TOKEN" "${output_dir}/create.request.json" | jq -er .request_id)
 	profiling_task_wait_completed "$output_dir" "$CPU_PROFILER_API_BASE" "$CPU_PROFILER_API_TOKEN" "$cpu_profiler_job_id" "$((CPU_PROFILER_DURATION_SECONDS + 120))" > "${output_dir}/task.json"
-	if [[ $cpu_profiler_mode == irq ]]; then
-		assert_irq_load_active "$output_dir"
-	else
-		assert_kubernetes_pod_running "$namespace" workload "${output_dir}/workload.response.json"
-	fi
+	assert_kubernetes_pod_running "$namespace" workload "${output_dir}/workload.response.json"
 	profiling_raw_query_all "$output_dir" "$CPU_PROFILER_API_BASE" "$CPU_PROFILER_API_TOKEN" "$cpu_profiler_job_id" > "${output_dir}/raw.json"
-	if [[ $cpu_profiler_mode == irq ]]; then
-		assert_irq_profile "$output_dir"
-	else
-		assert_native_profile "$output_dir" "$container_id" "$cpu_profiler_mode" 2
-	fi
+	assert_native_profile "$output_dir" "$container_id" "$cpu_profiler_mode" 2
 	write_config_profile_query "${output_dir}/task.json" "$cpu_profiler_mode" > "${output_dir}/profile.json"
 	grafana_flamegraph_query "$output_dir" "$CPU_PROFILER_GRAFANA_BASE" "$CPU_PROFILER_GRAFANA_AUTH" "$CPU_PROFILER_REGION" "${output_dir}/profile.json" > "${output_dir}/flamegraph.json"
 	assert_grafana_flamegraph "${output_dir}/flamegraph.json"
+}
+
+cpu_profiler_batch_cancel() {
+	trap ':' INT TERM
+	cpu_profiler_result=$1
+	if [[ -n $cpu_profiler_trial_pid ]]; then
+		kill -TERM -- "-$cpu_profiler_trial_pid" 2> /dev/null || true
+		cpu_profiler_trial_pid=''
+	fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
@@ -156,18 +149,31 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 		cpu_profiler_started=$SECONDS
 		mkdir -p "${ROOT_DIR}/_output/profiling"
 		cpu_profiler_run_dir=$(mktemp -d "${ROOT_DIR}/_output/profiling/run.XXXXXX")
-		cpu_profiler_result=0
-		trap 'cpu_profiler_result=130' INT
-		trap 'cpu_profiler_result=143' TERM
+		cpu_profiler_result=0 cpu_profiler_trial_pid=''
+		trap 'cpu_profiler_batch_cancel 130' INT
+		trap 'cpu_profiler_batch_cancel 143' TERM
 		cpu_profiler_files=()
+		# Give each trial its own process group so cancellation reaches its active commands.
+		set -m
 		for cpu_profiler_mode in "${cpu_profiler_modes[@]}"; do
+			((cpu_profiler_result < 128)) || break
 			cpu_profiler_scope=$(profiling_mode_metadata "$cpu_profiler_mode" | jq -er .scope)
 			cpu_profiler_directory="${cpu_profiler_run_dir}/${cpu_profiler_scope}/${cpu_profiler_mode}"
 			mkdir -p "$cpu_profiler_directory"
 			cpu_profiler_files+=("${cpu_profiler_directory}/result.json")
-			# Each child owns its API task, namespace and cancellation cleanup.
-			if ! CPU_PROFILER_TRIAL_DIR="$cpu_profiler_directory" bash "${BASH_SOURCE[0]}" "--${cpu_profiler_mode//_/-}" > /dev/null; then
+			CPU_PROFILER_TRIAL_DIR="$cpu_profiler_directory" bash "${BASH_SOURCE[0]}" "--${cpu_profiler_mode//_/-}" > /dev/null &
+			cpu_profiler_wait_pid=$!
+			cpu_profiler_trial_pid=$cpu_profiler_wait_pid
+			# Cancellation can arrive before the trial PID is recorded.
+			if ((cpu_profiler_result >= 128)); then cpu_profiler_batch_cancel "$cpu_profiler_result"; fi
+			if ! wait -f "$cpu_profiler_wait_pid"; then
 				if ((cpu_profiler_result == 0)); then cpu_profiler_result=1; fi
+			fi
+			cpu_profiler_trial_pid=''
+			if ((cpu_profiler_result >= 128)); then
+				# Wait for the child's EXIT trap before reading its result.
+				trap '' INT TERM
+				wait -f "$cpu_profiler_wait_pid" 2> /dev/null || true
 			fi
 			if [[ ! -s ${cpu_profiler_directory}/result.json ]]; then
 				if ((cpu_profiler_result == 0)); then cpu_profiler_result=1; fi
@@ -186,6 +192,9 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	fi
 	cpu_profiler_directory=$CPU_PROFILER_TRIAL_DIR
 	cpu_profiler_mode=${cpu_profiler_modes[0]}
+	if [[ $cpu_profiler_mode == irq ]]; then
+		exec bash "${ROOT_DIR}/build/docker/run_test_postgres_profiling.sh" --irq > "${cpu_profiler_directory}/result.json"
+	fi
 	cpu_profiler_started=$SECONDS cpu_profiler_job_id='' cpu_profiler_workload_namespace=''
 	: > "${cpu_profiler_directory}/error.log"
 	exec 4>&2
