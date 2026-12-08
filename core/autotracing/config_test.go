@@ -38,6 +38,22 @@ func TestConfigValidate(t *testing.T) {
 			name: "valid config",
 		},
 		{
+			name: "CPUIdle threshold checked before CPUSys threshold",
+			configure: func(cfg *Config) {
+				cfg.CPUIdle.UserThreshold = 101
+				cfg.CPUSys.UserThreshold = 101
+			},
+			wantError: "CPUIdle.UserThreshold",
+		},
+		{
+			name: "CPUSys threshold checked before CPUIdle tool",
+			configure: func(cfg *Config) {
+				cfg.CPUSys.UserThreshold = 101
+				cfg.CPUIdle.Tool = "invalid"
+			},
+			wantError: "CPUSys.UserThreshold",
+		},
+		{
 			name: "invalid issues list",
 			configure: func(cfg *Config) {
 				cfg.IssuesList = [][]string{{"missing-expression"}}
@@ -121,13 +137,13 @@ func TestConfigValidate(t *testing.T) {
 func TestMemoryThresholdSnapshotConfigRejectsOverflowAndUnboundedEntries(t *testing.T) {
 	for _, field := range []string{"interval", "tracing timeout", "entries"} {
 		t.Run(field, func(t *testing.T) {
-			config := &Config{}
-			cfg := &config.MemoryThresholdSnapshot
-			cfg.ThresholdPercent = 90
-			cfg.IntervalTracing = 300
-			cfg.RunTracingToolTimeout = 2
-			cfg.MaxMemoryObjectEntries = 10
-			if err := validateMemoryThresholdSnapshotConfig(config); err != nil {
+			cfg := MemoryThresholdSnapshotConfig{
+				ThresholdPercent:       90,
+				IntervalTracing:        300,
+				RunTracingToolTimeout:  2,
+				MaxMemoryObjectEntries: 10,
+			}
+			if err := cfg.validate(); err != nil {
 				t.Fatal(err)
 			}
 			if field != "entries" && strconv.IntSize != 64 {
@@ -143,7 +159,7 @@ func TestMemoryThresholdSnapshotConfigRejectsOverflowAndUnboundedEntries(t *test
 			case "entries":
 				cfg.MaxMemoryObjectEntries = memsnapshot.MaxMemoryObjectEntries + 1
 			}
-			if err := validateMemoryThresholdSnapshotConfig(config); err == nil {
+			if err := cfg.validate(); err == nil {
 				t.Fatalf("unbounded %s accepted", field)
 			}
 		})

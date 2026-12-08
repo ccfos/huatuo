@@ -55,7 +55,7 @@ func newCPUSys() (*tracing.EventTracingAttr, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("validate cpu system config: %w", err)
 	}
-	if err := cfg.validateCPUSysAdditionalThresholds(); err != nil {
+	if err := cfg.CPUSys.validateAdditionalThresholds(); err != nil {
 		return nil, err
 	}
 

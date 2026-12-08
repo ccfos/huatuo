@@ -21,6 +21,24 @@ import (
 
 const maxIRQTracingEventsPerSecond = uint64(math.MaxUint32) * 2
 
+// IRQTracingConfig holds irq spike tracing configuration.
+type IRQTracingConfig struct {
+	Interval              int64  `default:"2"`
+	RunTracingToolTimeout int64  `default:"3"`
+	IntervalTracing       int64  `default:"300"`
+	MaxEventsPerSecond    uint64 `default:"1000"`
+	// Spike rule: fires when >= MinCPUs cpus simultaneously rise by
+	// >= DeltaUsageThreshold percentage points and >=
+	// RelativeIncreaseThreshold% relative to the previous sample.
+	MinCPUs                   int   `default:"3"`
+	DeltaUsageThreshold       int64 `default:"20"`
+	RelativeIncreaseThreshold int64 `default:"30"`
+	// Sustained rule: fires when a single cpu's irq+softirq util stays
+	// >= UsageThreshold for SustainedIntervals consecutive samples.
+	SustainedIntervals int64 `default:"10"`
+	UsageThreshold     int64 `default:"80"`
+}
+
 func validateIRQTracingConfig(config IRQTracingConfig) error {
 	if err := validateTimerSeconds(config.Interval); err != nil {
 		return fmt.Errorf("sampling interval: %w", err)

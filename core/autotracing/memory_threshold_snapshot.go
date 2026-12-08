@@ -61,7 +61,7 @@ func (s *memoryThresholdSnapshot) Start(ctx context.Context) (retErr error) {
 			WithField("context_error", ctx.Err()).
 			Info("memory threshold snapshot watcher stopped")
 	}()
-	if err := validateMemoryThresholdSnapshotConfig(config); err != nil {
+	if err := cfg.validate(); err != nil {
 		return fmt.Errorf("invalid memory threshold snapshot config: %w", err)
 	}
 	source, err := newCgroupSource()
