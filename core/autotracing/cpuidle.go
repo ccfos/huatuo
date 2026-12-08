@@ -115,28 +115,25 @@ func newCPUIdleTracing(
 	cgroupReader cgroups.Cgroup,
 	config *Config,
 ) (*cpuIdleTracing, error) {
-	threshold := cpuIdleThreshold{
-		percent: cpuUsageBreakdown[int64]{
-			user:   config.CPUIdle.UserThreshold,
-			system: config.CPUIdle.SysThreshold,
-			total:  config.CPUIdle.UsageThreshold,
-		},
-		delta: cpuUsageBreakdown[int64]{
-			user:   config.CPUIdle.DeltaUserThreshold,
-			system: config.CPUIdle.DeltaSysThreshold,
-			total:  config.CPUIdle.DeltaUsageThreshold,
-		},
-	}
-	if err := validateCPUIdleConfig(
-		config.CPUIdle.Interval,
-		config.CPUIdle.IntervalTracing,
-		config.CPUIdle.RunTracingToolTimeout,
-		threshold,
-	); err != nil {
+	cfg := &config.CPUIdle
+	if err := cfg.validateTimingAndThresholds(); err != nil {
 		return nil, fmt.Errorf("validate container cpu config: %w", err)
 	}
 
-	filter, err := config.CPUIdle.Filter.Build()
+	threshold := cpuIdleThreshold{
+		percent: cpuUsageBreakdown[int64]{
+			user:   cfg.UserThreshold,
+			system: cfg.SysThreshold,
+			total:  cfg.UsageThreshold,
+		},
+		delta: cpuUsageBreakdown[int64]{
+			user:   cfg.DeltaUserThreshold,
+			system: cfg.DeltaSysThreshold,
+			total:  cfg.DeltaUsageThreshold,
+		},
+	}
+
+	filter, err := cfg.Filter.Build()
 	if err != nil {
 		return nil, fmt.Errorf("build container filter: %w", err)
 	}
@@ -150,9 +147,9 @@ func newCPUIdleTracing(
 
 	return &cpuIdleTracing{
 		cgroupReader:     cgroupReader,
-		interval:         time.Duration(config.CPUIdle.Interval) * time.Second,
-		traceDuration:    time.Duration(config.CPUIdle.RunTracingToolTimeout) * time.Second,
-		minTraceInterval: time.Duration(config.CPUIdle.IntervalTracing) * time.Second,
+		interval:         time.Duration(cfg.Interval) * time.Second,
+		traceDuration:    time.Duration(cfg.RunTracingToolTimeout) * time.Second,
+		minTraceInterval: time.Duration(cfg.IntervalTracing) * time.Second,
 		threshold:        threshold,
 		filter:           filter,
 		containers:       make(map[string]*containerCPUState),

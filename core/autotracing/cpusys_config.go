@@ -30,7 +30,22 @@ type CPUSysConfig struct {
 	RunTracingToolTimeout int64  `default:"10"`
 }
 
-func (c *CPUSysConfig) validateAdditionalThresholds() error {
+func (c *CPUSysConfig) validateTimingAndThresholds() error {
+	config := cpuTracingConfig{
+		intervalSeconds:         c.Interval,
+		minTraceIntervalSeconds: c.IntervalTracing,
+		traceDurationSeconds:    c.RunTracingToolTimeout,
+		systemThreshold:         c.SysThreshold,
+		systemDeltaThreshold:    c.DeltaSysThreshold,
+	}
+	if err := config.validate(); err != nil {
+		return fmt.Errorf("validate cpu system config: %w", err)
+	}
+
+	return c.validateUserAndTotalThresholds()
+}
+
+func (c *CPUSysConfig) validateUserAndTotalThresholds() error {
 	for _, threshold := range []struct {
 		name  string
 		value int64

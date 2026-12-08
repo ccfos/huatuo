@@ -38,40 +38,27 @@ func init() {
 }
 
 func newCPUSys() (*tracing.EventTracingAttr, error) {
-	cfg := configSnapshot()
-	intervalSeconds := cfg.CPUSys.Interval
-	minTraceIntervalSeconds := cfg.CPUSys.IntervalTracing
-	traceDurationSeconds := cfg.CPUSys.RunTracingToolTimeout
-	threshold := cpuSysThreshold{
-		delta: cfg.CPUSys.DeltaSysThreshold,
-		usage: cfg.CPUSys.SysThreshold,
-	}
-	if err := validateCPUConfig(cpuTracingConfig{
-		intervalSeconds:         intervalSeconds,
-		minTraceIntervalSeconds: minTraceIntervalSeconds,
-		traceDurationSeconds:    traceDurationSeconds,
-		systemThreshold:         threshold.usage,
-		systemDeltaThreshold:    threshold.delta,
-	}); err != nil {
-		return nil, fmt.Errorf("validate cpu system config: %w", err)
-	}
-	if err := cfg.CPUSys.validateAdditionalThresholds(); err != nil {
+	cfg := &configSnapshot().CPUSys
+	if err := cfg.validateTimingAndThresholds(); err != nil {
 		return nil, err
 	}
 
 	return &tracing.EventTracingAttr{
 		TracingData: &cpuSysTracing{
-			interval:         time.Duration(intervalSeconds) * time.Second,
-			minTraceInterval: time.Duration(minTraceIntervalSeconds) * time.Second,
-			traceDuration:    time.Duration(traceDurationSeconds) * time.Second,
-			threshold:        threshold,
+			interval:         time.Duration(cfg.Interval) * time.Second,
+			minTraceInterval: time.Duration(cfg.IntervalTracing) * time.Second,
+			traceDuration:    time.Duration(cfg.RunTracingToolTimeout) * time.Second,
+			threshold: cpuSysThreshold{
+				delta: cfg.DeltaSysThreshold,
+				usage: cfg.SysThreshold,
+			},
 			userThreshold: cpuSysThreshold{
-				usage: cfg.CPUSys.UserThreshold,
-				delta: cfg.CPUSys.DeltaUserThreshold,
+				usage: cfg.UserThreshold,
+				delta: cfg.DeltaUserThreshold,
 			},
 			totalThreshold: cpuSysThreshold{
-				usage: cfg.CPUSys.UsageThreshold,
-				delta: cfg.CPUSys.DeltaUsageThreshold,
+				usage: cfg.UsageThreshold,
+				delta: cfg.DeltaUsageThreshold,
 			},
 		},
 		Interval: 20,

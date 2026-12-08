@@ -96,53 +96,43 @@ func TestNewCPUIdleTracingBindsConfig(t *testing.T) {
 	}
 }
 
-func TestValidateCPUIdleConfig(t *testing.T) {
+func TestCPUIdleConfigValidateTimingAndThresholds(t *testing.T) {
 	t.Parallel()
 
-	validThreshold := cpuIdleThreshold{
-		percent: cpuUsageBreakdown[int64]{user: 75, system: 45, total: 90},
-		delta:   cpuUsageBreakdown[int64]{user: 40, system: 20, total: 50},
+	valid := CPUIdleConfig{
+		Interval:              10,
+		IntervalTracing:       1800,
+		RunTracingToolTimeout: 10,
+		SysThreshold:          45,
+		DeltaSysThreshold:     20,
+		UserThreshold:         75,
+		UsageThreshold:        90,
+		DeltaUserThreshold:    40,
+		DeltaUsageThreshold:   50,
 	}
 	tests := []struct {
 		name      string
-		config    cpuTracingConfig
-		threshold cpuIdleThreshold
+		modify    func(*CPUIdleConfig)
 		wantError string
 	}{
+		{name: "valid"},
 		{
-			name: "valid",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				traceDurationSeconds:    10,
-				systemThreshold:         45,
-				systemDeltaThreshold:    20,
-			},
-			threshold: validThreshold,
-		},
-		{
-			name: "negative user threshold",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				traceDurationSeconds:    10,
-			},
-			threshold: cpuIdleThreshold{
-				percent: cpuUsageBreakdown[int64]{user: -1},
-			},
+			name:      "negative user threshold",
+			modify:    func(c *CPUIdleConfig) { c.UserThreshold = -1 },
 			wantError: "user threshold: cpu percentage must be between 0 and 100",
 		},
 		{
-			name: "total delta threshold above maximum",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				traceDurationSeconds:    10,
-			},
-			threshold: cpuIdleThreshold{
-				delta: cpuUsageBreakdown[int64]{total: 101},
-			},
+			name:      "total delta threshold above maximum",
+			modify:    func(c *CPUIdleConfig) { c.DeltaUsageThreshold = 101 },
 			wantError: "total delta threshold: cpu percentage must be between 0 and 100",
+		},
+		{
+			name: "sampling interval checked before user threshold",
+			modify: func(c *CPUIdleConfig) {
+				c.Interval = 0
+				c.UserThreshold = -1
+			},
+			wantError: "sampling interval: timer duration must be positive",
 		},
 	}
 
@@ -150,20 +140,20 @@ func TestValidateCPUIdleConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateCPUIdleConfig(
-				tt.config.intervalSeconds,
-				tt.config.minTraceIntervalSeconds,
-				tt.config.traceDurationSeconds,
-				tt.threshold,
-			)
+			cfg := valid
+			if tt.modify != nil {
+				tt.modify(&cfg)
+			}
+
+			err := cfg.validateTimingAndThresholds()
 			if tt.wantError == "" {
 				if err != nil {
-					t.Fatalf("validateCPUIdleConfig() error = %v", err)
+					t.Fatalf("validateTimingAndThresholds() error = %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("validateCPUIdleConfig() error = %v, want contain %q", err, tt.wantError)
+				t.Fatalf("validateTimingAndThresholds() error = %v, want containing %q", err, tt.wantError)
 			}
 		})
 	}

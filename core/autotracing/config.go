@@ -61,10 +61,10 @@ func configSnapshot() *Config {
 
 // Validate rejects invalid autotracing settings.
 func (c *Config) Validate() error {
-	if err := c.CPUIdle.validateAdditionalThresholds(); err != nil {
+	if err := c.CPUIdle.validateUserAndTotalThresholds(); err != nil {
 		return err
 	}
-	if err := c.CPUSys.validateAdditionalThresholds(); err != nil {
+	if err := c.CPUSys.validateUserAndTotalThresholds(); err != nil {
 		return err
 	}
 	if err := validateCPUProfileTool("CPUIdle", c.CPUIdle.Tool); err != nil {
@@ -74,7 +74,7 @@ func (c *Config) Validate() error {
 		return err
 	}
 
-	if err := validateMemBurst(&c.MemoryBurst); err != nil {
+	if err := c.MemoryBurst.validate(); err != nil {
 		return fmt.Errorf("validating memory burst: %w", err)
 	}
 	if err := matcher.ValidateClassifications(c.IssuesList); err != nil {
@@ -83,7 +83,7 @@ func (c *Config) Validate() error {
 	if err := c.MemoryThresholdSnapshot.validate(); err != nil {
 		return fmt.Errorf("validating memory threshold snapshot: %w", err)
 	}
-	if err := validateIRQTracingConfig(c.IRQTracing); err != nil {
+	if err := c.IRQTracing.validate(); err != nil {
 		return fmt.Errorf("irq tracing: %w", err)
 	}
 	return nil

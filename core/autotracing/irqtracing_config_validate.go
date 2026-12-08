@@ -39,36 +39,36 @@ type IRQTracingConfig struct {
 	UsageThreshold     int64 `default:"80"`
 }
 
-func validateIRQTracingConfig(config IRQTracingConfig) error {
-	if err := validateTimerSeconds(config.Interval); err != nil {
+func (c IRQTracingConfig) validate() error {
+	if err := validateTimerSeconds(c.Interval); err != nil {
 		return fmt.Errorf("sampling interval: %w", err)
 	}
-	if err := validateTimerSeconds(config.IntervalTracing); err != nil {
+	if err := validateTimerSeconds(c.IntervalTracing); err != nil {
 		return fmt.Errorf("minimum trace interval: %w", err)
 	}
-	if err := validateProfileDurationSeconds(config.RunTracingToolTimeout); err != nil {
+	if err := validateProfileDurationSeconds(c.RunTracingToolTimeout); err != nil {
 		return err
 	}
-	if config.MaxEventsPerSecond < 2 {
-		return fmt.Errorf("max events per second must be at least 2, got %d", config.MaxEventsPerSecond)
+	if c.MaxEventsPerSecond < 2 {
+		return fmt.Errorf("max events per second must be at least 2, got %d", c.MaxEventsPerSecond)
 	}
-	if config.MaxEventsPerSecond > maxIRQTracingEventsPerSecond {
-		return fmt.Errorf("max events per second must not exceed %d, got %d", maxIRQTracingEventsPerSecond, config.MaxEventsPerSecond)
+	if c.MaxEventsPerSecond > maxIRQTracingEventsPerSecond {
+		return fmt.Errorf("max events per second must not exceed %d, got %d", maxIRQTracingEventsPerSecond, c.MaxEventsPerSecond)
 	}
-	if config.MinCPUs < 1 {
-		return fmt.Errorf("minimum CPUs must be at least 1, got %d", config.MinCPUs)
+	if c.MinCPUs < 1 {
+		return fmt.Errorf("minimum CPUs must be at least 1, got %d", c.MinCPUs)
 	}
-	if err := validateCPUPercentage(config.DeltaUsageThreshold); err != nil {
+	if err := validateCPUPercentage(c.DeltaUsageThreshold); err != nil {
 		return fmt.Errorf("usage delta threshold: %w", err)
 	}
-	if config.RelativeIncreaseThreshold < 0 {
+	if c.RelativeIncreaseThreshold < 0 {
 		return fmt.Errorf("relative increase threshold must not be negative, got %d",
-			config.RelativeIncreaseThreshold)
+			c.RelativeIncreaseThreshold)
 	}
-	if config.SustainedIntervals < 1 {
-		return fmt.Errorf("sustained intervals must be at least 1, got %d", config.SustainedIntervals)
+	if c.SustainedIntervals < 1 {
+		return fmt.Errorf("sustained intervals must be at least 1, got %d", c.SustainedIntervals)
 	}
-	if err := validateCPUPercentage(config.UsageThreshold); err != nil {
+	if err := validateCPUPercentage(c.UsageThreshold); err != nil {
 		return fmt.Errorf("usage threshold: %w", err)
 	}
 	return nil

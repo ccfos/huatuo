@@ -51,38 +51,34 @@ func (c *ContainerFilterConfig) Build() (*matcher.ContainerMatcher, error) {
 	return matcher.NewContainerMatcherFromRules(c.Included, c.Excluded)
 }
 
-func validateCPUIdleConfig(
-	intervalSeconds int64,
-	minTraceIntervalSeconds int64,
-	traceDurationSeconds int64,
-	threshold cpuIdleThreshold,
-) error {
-	if err := validateCPUConfig(cpuTracingConfig{
-		intervalSeconds:         intervalSeconds,
-		minTraceIntervalSeconds: minTraceIntervalSeconds,
-		traceDurationSeconds:    traceDurationSeconds,
-		systemThreshold:         threshold.percent.system,
-		systemDeltaThreshold:    threshold.delta.system,
-	}); err != nil {
+func (c *CPUIdleConfig) validateTimingAndThresholds() error {
+	config := cpuTracingConfig{
+		intervalSeconds:         c.Interval,
+		minTraceIntervalSeconds: c.IntervalTracing,
+		traceDurationSeconds:    c.RunTracingToolTimeout,
+		systemThreshold:         c.SysThreshold,
+		systemDeltaThreshold:    c.DeltaSysThreshold,
+	}
+	if err := config.validate(); err != nil {
 		return err
 	}
-	if err := validateCPUPercentage(threshold.percent.user); err != nil {
+	if err := validateCPUPercentage(c.UserThreshold); err != nil {
 		return fmt.Errorf("user threshold: %w", err)
 	}
-	if err := validateCPUPercentage(threshold.percent.total); err != nil {
+	if err := validateCPUPercentage(c.UsageThreshold); err != nil {
 		return fmt.Errorf("total threshold: %w", err)
 	}
-	if err := validateCPUPercentage(threshold.delta.user); err != nil {
+	if err := validateCPUPercentage(c.DeltaUserThreshold); err != nil {
 		return fmt.Errorf("user delta threshold: %w", err)
 	}
-	if err := validateCPUPercentage(threshold.delta.total); err != nil {
+	if err := validateCPUPercentage(c.DeltaUsageThreshold); err != nil {
 		return fmt.Errorf("total delta threshold: %w", err)
 	}
 
 	return nil
 }
 
-func (c *CPUIdleConfig) validateAdditionalThresholds() error {
+func (c *CPUIdleConfig) validateUserAndTotalThresholds() error {
 	for _, threshold := range []struct {
 		name  string
 		value int64

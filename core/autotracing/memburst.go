@@ -119,7 +119,7 @@ func checkAndRecordMemoryUsage(currentIndex *int, isHistoryFull *bool,
 // Core function
 func (c *memBurstTracing) Start(ctx context.Context) error {
 	cfg := configSnapshot()
-	if err := validateMemBurst(&cfg.MemoryBurst); err != nil {
+	if err := cfg.MemoryBurst.validate(); err != nil {
 		return err
 	}
 

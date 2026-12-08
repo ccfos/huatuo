@@ -19,7 +19,7 @@ import (
 	"testing"
 )
 
-func TestValidateCPUConfig(t *testing.T) {
+func TestCPUTracingConfigValidate(t *testing.T) {
 	t.Parallel()
 
 	valid := cpuTracingConfig{
@@ -96,15 +96,15 @@ func TestValidateCPUConfig(t *testing.T) {
 				tt.modify(&config)
 			}
 
-			err := validateCPUConfig(config)
+			err := config.validate()
 			if tt.wantError == "" {
 				if err != nil {
-					t.Fatalf("validateCPUConfig() error = %v", err)
+					t.Fatalf("cpuTracingConfig.validate() error = %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("validateCPUConfig() error = %v, want contain %q", err, tt.wantError)
+				t.Fatalf("cpuTracingConfig.validate() error = %v, want contain %q", err, tt.wantError)
 			}
 		})
 	}

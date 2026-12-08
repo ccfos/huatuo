@@ -24,20 +24,20 @@ type cpuTracingConfig struct {
 	systemDeltaThreshold    int64
 }
 
-func validateCPUConfig(config cpuTracingConfig) error {
-	if err := validateTimerSeconds(config.intervalSeconds); err != nil {
+func (c cpuTracingConfig) validate() error {
+	if err := validateTimerSeconds(c.intervalSeconds); err != nil {
 		return fmt.Errorf("sampling interval: %w", err)
 	}
-	if err := validateTimerSeconds(config.minTraceIntervalSeconds); err != nil {
+	if err := validateTimerSeconds(c.minTraceIntervalSeconds); err != nil {
 		return fmt.Errorf("minimum trace interval: %w", err)
 	}
-	if err := validateProfileDurationSeconds(config.traceDurationSeconds); err != nil {
+	if err := validateProfileDurationSeconds(c.traceDurationSeconds); err != nil {
 		return err
 	}
-	if err := validateCPUPercentage(config.systemThreshold); err != nil {
+	if err := validateCPUPercentage(c.systemThreshold); err != nil {
 		return fmt.Errorf("system threshold: %w", err)
 	}
-	if err := validateCPUPercentage(config.systemDeltaThreshold); err != nil {
+	if err := validateCPUPercentage(c.systemDeltaThreshold); err != nil {
 		return fmt.Errorf("system delta threshold: %w", err)
 	}
 

@@ -33,7 +33,7 @@ type MemBurstConfig struct {
 // values only expose the tracer to an unbounded make([]int, ...) panic.
 const maxMemBurstWindowSamples = 24 * 60 * 60
 
-func validateMemBurst(c *MemBurstConfig) error {
+func (c *MemBurstConfig) validate() error {
 	if c.DeltaMemoryBurst <= 0 {
 		return fmt.Errorf("memory burst delta must be positive, got %d", c.DeltaMemoryBurst)
 	}

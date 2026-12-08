@@ -498,4 +498,22 @@ func TestCPUSysAdditionalThresholdValidation(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("constructor checks timing before additional thresholds", func(t *testing.T) {
+		cfg := CPUSysConfig{
+			UserThreshold:         101,
+			IntervalTracing:       1800,
+			RunTracingToolTimeout: 10,
+		}
+
+		err := cfg.validateTimingAndThresholds()
+		if err == nil || !strings.Contains(err.Error(), "validate cpu system config: sampling interval") {
+			t.Fatalf("validateTimingAndThresholds() error = %v, want scoped sampling interval error", err)
+		}
+		cfg.Interval = 10
+		err = cfg.validateTimingAndThresholds()
+		if err == nil || !strings.Contains(err.Error(), "CPUSys.UserThreshold") {
+			t.Fatalf("validateTimingAndThresholds() error = %v, want scoped user threshold error", err)
+		}
+	})
 }

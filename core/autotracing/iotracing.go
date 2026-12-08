@@ -199,29 +199,29 @@ func thresholdReasonFor(
 	return ioReasonNone
 }
 
-func validateIOThresholds(thresholds ioThresholds) error {
-	if thresholds.UtilThreshold == 0 {
+func (t ioThresholds) validate() error {
+	if t.UtilThreshold == 0 {
 		return fmt.Errorf(
 			"io util threshold must be positive, got %d",
-			thresholds.UtilThreshold,
+			t.UtilThreshold,
 		)
 	}
-	if thresholds.AwaitThreshold == 0 {
+	if t.AwaitThreshold == 0 {
 		return fmt.Errorf(
 			"io await threshold must be positive, got %d",
-			thresholds.AwaitThreshold,
+			t.AwaitThreshold,
 		)
 	}
-	if thresholds.RBPSThreshold == 0 {
+	if t.RBPSThreshold == 0 {
 		return fmt.Errorf(
 			"io read bps threshold must be positive, got %d",
-			thresholds.RBPSThreshold,
+			t.RBPSThreshold,
 		)
 	}
-	if thresholds.WBPSThreshold == 0 {
+	if t.WBPSThreshold == 0 {
 		return fmt.Errorf(
 			"io write bps threshold must be positive, got %d",
-			thresholds.WBPSThreshold,
+			t.WBPSThreshold,
 		)
 	}
 	return nil
@@ -478,7 +478,7 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 		UtilThreshold:  config.IOTracing.UtilThreshold,
 		AwaitThreshold: config.IOTracing.AwaitThreshold,
 	}
-	if err := validateIOThresholds(thresholds); err != nil {
+	if err := thresholds.validate(); err != nil {
 		return nil, err
 	}
 	if config.IOTracing.RunTracingToolTimeout == 0 {

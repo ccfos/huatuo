@@ -47,7 +47,7 @@ func validIRQTracingConfig() IRQTracingConfig {
 	}
 }
 
-func TestValidateIRQTracingConfig(t *testing.T) {
+func TestIRQTracingConfigValidate(t *testing.T) {
 	tests := []struct {
 		name    string
 		mutate  func(*IRQTracingConfig)
@@ -79,15 +79,15 @@ func TestValidateIRQTracingConfig(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(&config)
 			}
-			err := validateIRQTracingConfig(config)
+			err := config.validate()
 			if test.wantErr == "" {
 				if err != nil {
-					t.Fatalf("validateIRQTracingConfig() error = %v", err)
+					t.Fatalf("IRQTracingConfig.validate() error = %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-				t.Fatalf("validateIRQTracingConfig() error = %v, want containing %q", err, test.wantErr)
+				t.Fatalf("IRQTracingConfig.validate() error = %v, want containing %q", err, test.wantErr)
 			}
 		})
 	}

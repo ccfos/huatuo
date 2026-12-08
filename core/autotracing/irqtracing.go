@@ -302,7 +302,7 @@ func (c *irqTracing) shouldTrace(sampledAt time.Time) bool {
 }
 
 func (c *irqTracing) applyConfig(config IRQTracingConfig) error {
-	if err := validateIRQTracingConfig(config); err != nil {
+	if err := config.validate(); err != nil {
 		return fmt.Errorf("validate irq tracing config: %w", err)
 	}
 
