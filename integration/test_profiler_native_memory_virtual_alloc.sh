@@ -157,6 +157,13 @@ fi
 
 log_info "fixture reported ${ACTUAL_ALLOCATED_BYTES} bytes"
 
+if ! awk '/^occupied_mmap_failed=/ {
+	count++
+	if ($0 != "occupied_mmap_failed=1 errno=17") bad++
+} END {exit (count != 500 || bad != 0)}' "${FIXTURE_ERR}"; then
+	fatal "occupied mmap did not consistently fail with EEXIST"
+fi
+
 if [[ ${TOTAL_CAPTURED_BYTES} -ne ${ACTUAL_ALLOCATED_BYTES} ]]; then
 	log_error "captured memory (${TOTAL_CAPTURED_BYTES} bytes) does not match actual allocated bytes (${ACTUAL_ALLOCATED_BYTES})"
 	fatal "memory verification failed"
