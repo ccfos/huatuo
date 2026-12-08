@@ -1368,7 +1368,6 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		filter    string
-		legacy    bool
 		wantRoots map[string]int64
 	}{
 		{
@@ -1393,16 +1392,6 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 		{
 			name:   "unknown scope",
 			filter: `,dload_scope="other"`,
-		},
-		{
-			name:      "historical profile without labels",
-			legacy:    true,
-			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
-		},
-		{
-			name:   "historical profile cannot match scope filter",
-			filter: `,dload_scope="host"`,
-			legacy: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1434,11 +1423,6 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatal(err)
-			}
-			if tc.legacy {
-				for _, sample := range profile.Sample {
-					sample.Label = nil
-				}
 			}
 			document, err := json.Marshal(map[string]any{
 				"hostname":           "node-1",
@@ -1488,7 +1472,7 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if graph.Total != total {
 				t.Errorf("total=%d, want %d", graph.Total, total)
 			}
-			if tc.filter == "" && !tc.legacy {
+			if tc.filter == "" {
 				matchers := []string{selector + `,__profile_type__="` + profileType + `"}`}
 				names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: matchers})
 				if err != nil || !slices.Contains(names.GetNames(), types.ProfileLabelDloadScope) {

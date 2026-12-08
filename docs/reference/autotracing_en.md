@@ -138,6 +138,8 @@ Example with some common fields omitted:
 ```json
 {
     "tracer_name": "dload",
+    "tracer_type": "autotracing",
+    "tracer_id": "dload-task-id",
     "tracer_data": {
         "threshold": 5,
         "nr_sleeping": 120,
@@ -153,7 +155,7 @@ Example with some common fields omitted:
         "profile_id": "dload-task-id",
         "profile_from_ms": 1795500000000,
         "profile_to_ms": 1795500005000,
-        "stack": "task:java            state:D stack:    0 pid: 12345 tgid: 12345 ...\n  io_schedule+0x18/0x40\n  ext4_file_write_iter+0x..."
+        "stack": "\nstacktrace of D task in cgroup:\nComm: java\tPid: 12345\n[<0>] io_schedule+0x18/0x40\n[<0>] ext4_file_write_iter+0x22/0x90\n\n"
     }
 }
 ```

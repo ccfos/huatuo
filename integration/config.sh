@@ -688,7 +688,7 @@ write_config_bamai_dload_autotracing() {
 EOF
 	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	if [[ -n ${STORAGE_ADDR} ]]; then
-		write_config_bamai_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${DLOAD_INDEX}"
+		write_config_bamai_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${dload_index}"
 	fi
 }
 
