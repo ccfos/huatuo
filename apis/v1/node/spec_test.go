@@ -165,3 +165,10 @@ func (*unimplementedStrictServer) GetOpenAPI(
 ) (GetOpenAPIResponseObject, error) {
 	return nil, errNotImplemented
 }
+
+func (*unimplementedStrictServer) GetTracingCapabilities(
+	context.Context,
+	GetTracingCapabilitiesRequestObject,
+) (GetTracingCapabilitiesResponseObject, error) {
+	return nil, errNotImplemented
+}

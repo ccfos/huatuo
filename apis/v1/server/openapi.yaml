@@ -372,19 +372,18 @@ paths:
       tags: [tracing]
       security:
         - BearerAuth: []
+      parameters:
+        - {name: hostname, in: query, required: true, schema: {type: string, minLength: 1}}
       responses:
         '200':
-          description: Static tracing capabilities.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TracingCapabilitiesResponse'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/PermissionDenied'
-        '500':
-          $ref: '#/components/responses/InternalError'
+          description: Commands installed in the target node tracing directory.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TracingCapabilitiesResponse'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/ProtocolError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/tracing/{request_id}:
     parameters:
       - $ref: '#/components/parameters/RequestID'
@@ -393,21 +392,18 @@ paths:
       tags: [tracing]
       security:
         - BearerAuth: []
+      parameters:
+        - {name: include_result, in: query, description: Attach the complete published JSON value when available., schema: {type: boolean}}
       responses:
         '200':
           description: Tracing Job.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TracingJobResponse'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/PermissionDenied'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
+          content: {application/json: {schema: {$ref: '#/components/schemas/TracingJobResponse'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/tracing/{request_id}/stop:
     parameters:
       - $ref: '#/components/parameters/RequestID'
@@ -469,7 +465,7 @@ x-error-codes:
     description: The Job state does not permit result access.
   result_not_found:
     httpStatus: 404
-    description: The requested Profiling result does not exist or has expired.
+    description: The published Job result does not exist or has expired.
   result_too_large:
     httpStatus: 413
     description: The requested raw Profiling result page exceeds the response limit.
@@ -574,6 +570,9 @@ components:
         application/json:
           schema:
             $ref: '../components.yaml#/components/schemas/ErrorResponse'
+    ProtocolError:
+      description: Target node does not implement the requested capability protocol.
+      content: {application/json: {schema: {$ref: '../components.yaml#/components/schemas/ErrorResponse'}}}
     InternalError:
       description: Internal request processing failed.
       content:
@@ -629,13 +628,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     JobStatus:
       type: string
       enum: [pending, running, stopping, terminal]
@@ -717,31 +709,27 @@ components:
     CreateTracingJobRequest:
       type: object
       additionalProperties: false
-      required: [hostname, duration_seconds, scope, type]
+      required: [hostname, command, args]
       properties:
-        hostname:
-          type: string
-          minLength: 1
-        duration_seconds:
-          type: integer
-          format: int64
-          minimum: 1
-        scope:
-          $ref: '../components.yaml#/components/schemas/ObservationScope'
-        container_id:
-          type: string
-          minLength: 1
-        type:
-          $ref: '#/components/schemas/TracingType'
+        hostname: {type: string, minLength: 1}
+        command: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$', maxLength: 255}
+        args: {type: array, items: {type: string}}
     TracingJob:
-      allOf:
-        - $ref: '#/components/schemas/Job'
-        - type: object
-          additionalProperties: false
-          required: [type]
-          properties:
-            type:
-              $ref: '#/components/schemas/TracingType'
+      type: object
+      additionalProperties: false
+      required: [request_id, hostname, command, args, status, created_at, updated_at]
+      properties:
+        request_id: {type: string}
+        hostname: {type: string}
+        command: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$', maxLength: 255}
+        args: {type: array, items: {type: string}}
+        status: {$ref: '#/components/schemas/JobStatus'}
+        terminal: {$ref: '#/components/schemas/JobTerminal'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: string, format: date-time}
+        result: {description: The complete JSON value written by the command., nullable: true, x-go-type: json.RawMessage, x-go-type-skip-optional-pointer: true}
     Job:
       type: object
       additionalProperties: false
@@ -824,14 +812,9 @@ components:
     TracingCapability:
       type: object
       additionalProperties: false
-      required: [type, supported_scopes]
+      required: [command]
       properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
-        supported_scopes:
-          type: array
-          items:
-            $ref: '../components.yaml#/components/schemas/ObservationScope'
+        command: {type: string}
     TracingCapabilities:
       type: object
       additionalProperties: false

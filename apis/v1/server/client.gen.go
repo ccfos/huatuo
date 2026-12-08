@@ -150,10 +150,10 @@ type ClientInterface interface {
 	CreateTracingJob(ctx context.Context, body CreateTracingJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTracingCapabilities request
-	GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetTracingCapabilities(ctx context.Context, params *GetTracingCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTracingJob request
-	GetTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetTracingJob(ctx context.Context, requestID RequestID, params *GetTracingJobParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StopTracingJob request
 	StopTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -351,8 +351,8 @@ func (c *Client) CreateTracingJob(ctx context.Context, body CreateTracingJobJSON
 	return c.Client.Do(req)
 }
 
-func (c *Client) GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetTracingCapabilitiesRequest(c.Server)
+func (c *Client) GetTracingCapabilities(ctx context.Context, params *GetTracingCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTracingCapabilitiesRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -363,8 +363,8 @@ func (c *Client) GetTracingCapabilities(ctx context.Context, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-func (c *Client) GetTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetTracingJobRequest(c.Server, requestID)
+func (c *Client) GetTracingJob(ctx context.Context, requestID RequestID, params *GetTracingJobParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTracingJobRequest(c.Server, requestID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -938,7 +938,7 @@ func NewCreateTracingJobRequestWithBody(server string, contentType string, body 
 }
 
 // NewGetTracingCapabilitiesRequest generates requests for GetTracingCapabilities
-func NewGetTracingCapabilitiesRequest(server string) (*http.Request, error) {
+func NewGetTracingCapabilitiesRequest(server string, params *GetTracingCapabilitiesParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -956,6 +956,29 @@ func NewGetTracingCapabilitiesRequest(server string) (*http.Request, error) {
 		return nil, err
 	}
 
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "hostname", params.Hostname, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
@@ -965,7 +988,7 @@ func NewGetTracingCapabilitiesRequest(server string) (*http.Request, error) {
 }
 
 // NewGetTracingJobRequest generates requests for GetTracingJob
-func NewGetTracingJobRequest(server string, requestID RequestID) (*http.Request, error) {
+func NewGetTracingJobRequest(server string, requestID RequestID, params *GetTracingJobParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -988,6 +1011,33 @@ func NewGetTracingJobRequest(server string, requestID RequestID) (*http.Request,
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.IncludeResult != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include_result", *params.IncludeResult, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -1122,10 +1172,10 @@ type ClientWithResponsesInterface interface {
 	CreateTracingJobWithResponse(ctx context.Context, body CreateTracingJobJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTracingJobResponse, error)
 
 	// GetTracingCapabilitiesWithResponse request
-	GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error)
+	GetTracingCapabilitiesWithResponse(ctx context.Context, params *GetTracingCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error)
 
 	// GetTracingJobWithResponse request
-	GetTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error)
+	GetTracingJobWithResponse(ctx context.Context, requestID RequestID, params *GetTracingJobParams, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error)
 
 	// StopTracingJobWithResponse request
 	StopTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*StopTracingJobResponse, error)
@@ -1619,9 +1669,12 @@ type GetTracingCapabilitiesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *TracingCapabilitiesResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON500      *InternalError
+	JSON502      *ProtocolError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -1652,10 +1705,12 @@ type GetTracingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *TracingJobResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON404      *NotFound
 	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
 }
 
 // Status returns HTTPResponse.Status
@@ -1860,8 +1915,8 @@ func (c *ClientWithResponses) CreateTracingJobWithResponse(ctx context.Context, 
 }
 
 // GetTracingCapabilitiesWithResponse request returning *GetTracingCapabilitiesResponse
-func (c *ClientWithResponses) GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error) {
-	rsp, err := c.GetTracingCapabilities(ctx, reqEditors...)
+func (c *ClientWithResponses) GetTracingCapabilitiesWithResponse(ctx context.Context, params *GetTracingCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error) {
+	rsp, err := c.GetTracingCapabilities(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -1869,8 +1924,8 @@ func (c *ClientWithResponses) GetTracingCapabilitiesWithResponse(ctx context.Con
 }
 
 // GetTracingJobWithResponse request returning *GetTracingJobResponse
-func (c *ClientWithResponses) GetTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error) {
-	rsp, err := c.GetTracingJob(ctx, requestID, reqEditors...)
+func (c *ClientWithResponses) GetTracingJobWithResponse(ctx context.Context, requestID RequestID, params *GetTracingJobParams, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error) {
+	rsp, err := c.GetTracingJob(ctx, requestID, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2716,6 +2771,13 @@ func ParseGetTracingCapabilitiesResponse(rsp *http.Response) (*GetTracingCapabil
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -2736,6 +2798,20 @@ func ParseGetTracingCapabilitiesResponse(rsp *http.Response) (*GetTracingCapabil
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest ProtocolError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
@@ -2762,6 +2838,13 @@ func ParseGetTracingJobResponse(rsp *http.Response) (*GetTracingJobResponse, err
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
@@ -2790,6 +2873,13 @@ func ParseGetTracingJobResponse(rsp *http.Response) (*GetTracingJobResponse, err
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

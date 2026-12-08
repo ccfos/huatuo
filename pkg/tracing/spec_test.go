@@ -24,15 +24,15 @@ import (
 
 func TestSpecValidate(t *testing.T) {
 	t.Parallel()
-	for _, typ := range []Type{TypeNetworkingDrop, TypeIO, TypeTCPRetransmit} {
-		require.NoError(t, (Spec{Type: typ}).Validate())
-	}
-	for _, typ := range []Type{TypeUnknown, "dropwatch"} {
-		require.EqualError(
-			t,
-			(Spec{Type: typ}).Validate(),
-			`unsupported tracing type "`+string(typ)+`"`,
-		)
+	require.NoError(t, (Spec{Command: "dropwatch", Args: []string{}}).Validate())
+	require.NoError(t, (Spec{Command: "sched-blame", Args: []string{"--duration", "5"}}).Validate())
+	for _, spec := range []Spec{
+		{Command: "", Args: []string{}},
+		{Command: "../dropwatch", Args: []string{}},
+		{Command: "dropwatch", Args: nil},
+		{Command: "dropwatch", Args: []string{"a\x00b"}},
+	} {
+		require.Error(t, spec.Validate())
 	}
 }
 

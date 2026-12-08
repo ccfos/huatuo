@@ -132,6 +132,9 @@ type ClientInterface interface {
 
 	// StopOperation request
 	StopOperation(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTracingCapabilities request
+	GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 func (c *Client) GetOpenAPI(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -256,6 +259,18 @@ func (c *Client) GetOperation(ctx context.Context, requestID RequestID, reqEdito
 
 func (c *Client) StopOperation(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStopOperationRequest(c.Server, requestID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTracingCapabilitiesRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -542,6 +557,33 @@ func NewStopOperationRequest(server string, requestID RequestID) (*http.Request,
 	return req, nil
 }
 
+// NewGetTracingCapabilitiesRequest generates requests for GetTracingCapabilities
+func NewGetTracingCapabilitiesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tracing/capabilities")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -614,6 +656,9 @@ type ClientWithResponsesInterface interface {
 
 	// StopOperationWithResponse request
 	StopOperationWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*StopOperationResponse, error)
+
+	// GetTracingCapabilitiesWithResponse request
+	GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error)
 }
 
 type GetOpenAPIResponse struct {
@@ -886,6 +931,38 @@ func (r StopOperationResponse) ContentType() string {
 	return ""
 }
 
+type GetTracingCapabilitiesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *TracingCapabilitiesResponse
+	JSON401      *Unauthenticated
+	JSON500      *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTracingCapabilitiesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTracingCapabilitiesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTracingCapabilitiesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetOpenAPIWithResponse request returning *GetOpenAPIResponse
 func (c *ClientWithResponses) GetOpenAPIWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpenAPIResponse, error) {
 	rsp, err := c.GetOpenAPI(ctx, reqEditors...)
@@ -980,6 +1057,15 @@ func (c *ClientWithResponses) StopOperationWithResponse(ctx context.Context, req
 		return nil, err
 	}
 	return ParseStopOperationResponse(rsp)
+}
+
+// GetTracingCapabilitiesWithResponse request returning *GetTracingCapabilitiesResponse
+func (c *ClientWithResponses) GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error) {
+	rsp, err := c.GetTracingCapabilities(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTracingCapabilitiesResponse(rsp)
 }
 
 // ParseGetOpenAPIResponse parses an HTTP response from a GetOpenAPIWithResponse call
@@ -1384,6 +1470,46 @@ func ParseStopOperationResponse(rsp *http.Response) (*StopOperationResponse, err
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTracingCapabilitiesResponse parses an HTTP response from a GetTracingCapabilitiesWithResponse call
+func ParseGetTracingCapabilitiesResponse(rsp *http.Response) (*GetTracingCapabilitiesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTracingCapabilitiesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TracingCapabilitiesResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
 		var dest InternalError

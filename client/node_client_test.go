@@ -338,3 +338,21 @@ func TestNodeClientKeepsNoResponseTransportErrorDistinct(t *testing.T) {
 		t.Fatalf("Node client error = %+v", nodeErr)
 	}
 }
+
+func TestGetTracingCapabilitiesAndResultValidation(t *testing.T) {
+	c, _ := NewNode(&NodeConfig{
+		BearerToken: "node-secret",
+		HTTPClient: &http.Client{Transport: nodeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/v1/tracing/capabilities" {
+				return nodeJSONResponse(http.StatusOK, `{"data":{"items":[{"command":"dropwatch"}]}}`), nil
+			}
+			return nodeJSONResponse(http.StatusOK, `{"data":{"request_id":"t-1","kind":"tracing","status":"terminal","terminal":{"outcome":"completed"},"created_at":"2026-04-07T00:00:00Z"}}`), nil
+		})},
+	})
+	if items, err := c.GetTracingCapabilities(t.Context(), NodeAddress{HostPort: "node-1:19704"}); err != nil || len(items) != 1 || items[0].Command != "dropwatch" {
+		t.Fatalf("GetTracingCapabilities() = (%+v, %v)", items, err)
+	}
+	if _, err := c.GetOperation(t.Context(), NodeAddress{HostPort: "node-1:19704"}, "t-1"); err == nil {
+		t.Fatal("completed tracing operation without result must fail validation")
+	}
+}

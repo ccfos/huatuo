@@ -20,6 +20,7 @@ import (
 	"net/http"
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
+	"github.com/ccfos/huatuo/pkg/tracing"
 )
 
 type nodeSuccessResponseMode uint8
@@ -39,7 +40,7 @@ func parseNodeOperationResponse(
 	limit := int64(maxNodeErrorBodyBytes)
 	if response.StatusCode == http.StatusOK ||
 		successMode == nodeSuccessResponseOKOrAccepted && response.StatusCode == http.StatusAccepted {
-		limit = maxNodeSuccessBodyBytes
+		limit = tracing.MaxOutputBytes + maxNodeSuccessBodyBytes
 	}
 	body, err := readNodeResponseBody(response, limit)
 	if err != nil {
@@ -101,6 +102,14 @@ func validateNodeOperation(statusCode int, operation *nodeapi.Operation, request
 			statusCode,
 			fmt.Sprintf("operation status %q contains terminal details", operation.Status),
 		)
+	}
+	completedTracing := operation.Kind == nodeapi.OperationKindTracing && operation.Terminal != nil &&
+		operation.Terminal.Outcome == nodeapi.OperationOutcomeCompleted
+	if completedTracing != (operation.Result != nil) {
+		return newNodeProtocolError(statusCode, "result must be present exactly for completed tracing operations")
+	}
+	if len(operation.Result) > tracing.MaxOutputBytes {
+		return newNodeProtocolError(statusCode, "tracing result exceeds 64 MiB")
 	}
 	return nil
 }

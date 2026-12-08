@@ -7,6 +7,7 @@ tags:
   - name: containers
   - name: config
   - name: operations
+  - name: tracing
   - name: events
 paths:
   /openapi.json:
@@ -78,6 +79,17 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/tracing/capabilities:
+    get:
+      operationId: getTracingCapabilities
+      tags: [tracing]
+      security: [{BearerAuth: []}]
+      responses:
+        '200':
+          description: Commands installed in the node tracing directory.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TracingCapabilitiesResponse'}}}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '500': {$ref: '#/components/responses/InternalError'}
   /v1/operations:
     post:
       operationId: startOperation
@@ -437,13 +449,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     OperationKind:
       type: string
       enum: [profiling, tracing]
@@ -490,6 +495,11 @@ components:
           allOf:
             - $ref: '#/components/schemas/OperationTerminal'
           nullable: true
+        result:
+          description: Complete stdout JSON value. Present only for a completed tracing operation.
+          nullable: true
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
         created_at:
           type: string
           format: date-time
@@ -523,10 +533,23 @@ components:
     TracingOperationSpec:
       type: object
       additionalProperties: false
-      required: [type]
+      required: [command, args]
       properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
+        command: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$', maxLength: 255}
+        args: {type: array, items: {type: string}}
+    TracingCapability:
+      type: object
+      additionalProperties: false
+      required: [command]
+      properties: {command: {type: string}}
+    TracingCapabilitiesResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [items]
+          properties: {items: {type: array, items: {$ref: '#/components/schemas/TracingCapability'}}}
     StartOperationRequest:
       type: object
       additionalProperties: false

@@ -16,6 +16,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -86,17 +87,56 @@ func (c *NodeClient) StopOperation(
 	)
 }
 
-func (c *NodeClient) executeOperation(
-	ctx context.Context,
-	address NodeAddress,
-	operationName string,
-	requestID string,
-	successMode nodeSuccessResponseMode,
-	send sendNodeOperationRequest,
-) (result *nodeapi.Operation, returnedErr error) {
+// GetTracingCapabilities reads the node's deployed tracing commands.
+func (c *NodeClient) GetTracingCapabilities(ctx context.Context, address NodeAddress) ([]nodeapi.TracingCapability, error) {
+	var items []nodeapi.TracingCapability
+	err := c.doNodeRequest(ctx, address, "tracing.capabilities",
+		func(ctx context.Context, g *nodeapi.Client) (*http.Response, error) {
+			return g.GetTracingCapabilities(ctx)
+		},
+		func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusNotImplemented {
+				return newNodeProtocolError(resp.StatusCode, "node version does not support tracing capability discovery")
+			}
+			limit := int64(maxNodeErrorBodyBytes)
+			if resp.StatusCode == http.StatusOK {
+				limit = maxNodeSuccessBodyBytes
+			}
+			body, err := readNodeResponseBody(resp, limit)
+			if err != nil {
+				return err
+			}
+			if resp.StatusCode != http.StatusOK {
+				return parseNodeError(resp.StatusCode, body)
+			}
+			var env nodeapi.TracingCapabilitiesResponse
+			if err := json.Unmarshal(body, &env); err != nil {
+				return wrapNodeProtocolError(resp.StatusCode, "decode tracing capabilities", err)
+			}
+			if env.Data.Items == nil {
+				return newNodeProtocolError(resp.StatusCode, "node tracing capabilities has no items array")
+			}
+			items = env.Data.Items
+			return nil
+		},
+	)
+	return items, err
+}
+
+func (c *NodeClient) executeOperation(ctx context.Context, address NodeAddress, operationName, requestID string, successMode nodeSuccessResponseMode, send sendNodeOperationRequest) (*nodeapi.Operation, error) {
+	var result *nodeapi.Operation
+	err := c.doNodeRequest(ctx, address, operationName, send, func(resp *http.Response) error {
+		var parseErr error
+		result, parseErr = parseNodeOperationResponse(resp, requestID, successMode)
+		return parseErr
+	})
+	return result, err
+}
+
+func (c *NodeClient) doNodeRequest(ctx context.Context, address NodeAddress, operationName string, send sendNodeOperationRequest, parse func(*http.Response) error) (returnedErr error) {
 	serverURL, err := address.serverURL()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	// Start and Stop are not safely retryable when the response is lost.
@@ -109,17 +149,18 @@ func (c *NodeClient) executeOperation(
 
 	generated, err := c.generatedClient(serverURL)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
 	defer cancel()
 
 	response, err := send(requestCtx, generated)
 	if err != nil {
-		return nil, wrapNodeError(&NodeError{
+		return wrapNodeError(&NodeError{
 			Code:    NodeErrorCodeTransport,
 			Message: operationName + " Node API request",
 		}, err)
 	}
-	return parseNodeOperationResponse(response, requestID, successMode)
+	defer response.Body.Close()
+	return parse(response)
 }

@@ -56,6 +56,9 @@ type ServerInterface interface {
 
 	// (POST /v1/operations/{request_id}/stop)
 	StopOperation(c *gin.Context, requestID RequestID)
+
+	// (GET /v1/tracing/capabilities)
+	GetTracingCapabilities(c *gin.Context)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -217,6 +220,21 @@ func (siw *ServerInterfaceWrapper) StopOperation(c *gin.Context) {
 	siw.Handler.StopOperation(c, requestID)
 }
 
+// GetTracingCapabilities operation middleware
+func (siw *ServerInterfaceWrapper) GetTracingCapabilities(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetTracingCapabilities(c)
+}
+
 // GinServerOptions provides options for the Gin server.
 type GinServerOptions struct {
 	BaseURL      string
@@ -252,6 +270,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/operations", wrapper.StartOperation)
 	router.GET(options.BaseURL+"/v1/operations/:request_id", wrapper.GetOperation)
 	router.POST(options.BaseURL+"/v1/operations/:request_id/stop", wrapper.StopOperation)
+	router.GET(options.BaseURL+"/v1/tracing/capabilities", wrapper.GetTracingCapabilities)
 }
 
 type BadRequestJSONResponse externalRef0.ErrorResponse
@@ -967,6 +986,56 @@ func (response StopOperation500JSONResponse) VisitStopOperationResponse(w http.R
 	return err
 }
 
+type GetTracingCapabilitiesRequestObject struct {
+}
+
+type GetTracingCapabilitiesResponseObject interface {
+	VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error
+}
+
+type GetTracingCapabilities200JSONResponse TracingCapabilitiesResponse
+
+func (response GetTracingCapabilities200JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingCapabilities401JSONResponse struct{ UnauthenticatedJSONResponse }
+
+func (response GetTracingCapabilities401JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", fmt.Sprint(response.Headers.WWWAuthenticate))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingCapabilities500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetTracingCapabilities500JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// Return the bundled Node Agent OpenAPI document.
@@ -993,6 +1062,9 @@ type StrictServerInterface interface {
 
 	// (POST /v1/operations/{request_id}/stop)
 	StopOperation(ctx context.Context, request StopOperationRequestObject) (StopOperationResponseObject, error)
+
+	// (GET /v1/tracing/capabilities)
+	GetTracingCapabilities(ctx context.Context, request GetTracingCapabilitiesRequestObject) (GetTracingCapabilitiesResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx *gin.Context, request any) (any, error)
@@ -1264,6 +1336,30 @@ func (sh *strictHandler) StopOperation(ctx *gin.Context, requestID RequestID) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(StopOperationResponseObject); ok {
 		if err := validResponse.VisitStopOperationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTracingCapabilities operation middleware
+func (sh *strictHandler) GetTracingCapabilities(ctx *gin.Context) {
+	var request GetTracingCapabilitiesRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTracingCapabilities(ctx, request.(GetTracingCapabilitiesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTracingCapabilities")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetTracingCapabilitiesResponseObject); ok {
+		if err := validResponse.VisitGetTracingCapabilitiesResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

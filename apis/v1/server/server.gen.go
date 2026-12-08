@@ -76,10 +76,10 @@ type ServerInterface interface {
 	CreateTracingJob(c *gin.Context)
 
 	// (GET /v1/tracing/capabilities)
-	GetTracingCapabilities(c *gin.Context)
+	GetTracingCapabilities(c *gin.Context, params GetTracingCapabilitiesParams)
 
 	// (GET /v1/tracing/{request_id})
-	GetTracingJob(c *gin.Context, requestID RequestID)
+	GetTracingJob(c *gin.Context, requestID RequestID, params GetTracingJobParams)
 
 	// (POST /v1/tracing/{request_id}/stop)
 	StopTracingJob(c *gin.Context, requestID RequestID)
@@ -402,7 +402,21 @@ func (siw *ServerInterfaceWrapper) CreateTracingJob(c *gin.Context) {
 // GetTracingCapabilities operation middleware
 func (siw *ServerInterfaceWrapper) GetTracingCapabilities(c *gin.Context) {
 
+	var err error
+	_ = err
+
 	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTracingCapabilitiesParams
+
+	// ------------- Required query parameter "hostname" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "hostname", c.Request.URL.Query(), &params.Hostname, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter hostname: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
@@ -411,7 +425,7 @@ func (siw *ServerInterfaceWrapper) GetTracingCapabilities(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetTracingCapabilities(c)
+	siw.Handler.GetTracingCapabilities(c, params)
 }
 
 // GetTracingJob operation middleware
@@ -431,6 +445,17 @@ func (siw *ServerInterfaceWrapper) GetTracingJob(c *gin.Context) {
 
 	c.Set(string(BearerAuthScopes), []string{})
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTracingJobParams
+
+	// ------------- Optional query parameter "include_result" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "include_result", c.Request.URL.Query(), &params.IncludeResult, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter include_result: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -438,7 +463,7 @@ func (siw *ServerInterfaceWrapper) GetTracingJob(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetTracingJob(c, requestID)
+	siw.Handler.GetTracingJob(c, requestID, params)
 }
 
 // StopTracingJob operation middleware
@@ -529,6 +554,8 @@ type ProtobufResponseApplicationProtoResponse struct {
 
 	ContentLength int64
 }
+
+type ProtocolErrorJSONResponse externalRef0.ErrorResponse
 
 type RequestTooLargeJSONResponse externalRef0.ErrorResponse
 
@@ -1874,6 +1901,7 @@ func (response CreateTracingJob503JSONResponse) VisitCreateTracingJobResponse(w 
 }
 
 type GetTracingCapabilitiesRequestObject struct {
+	Params GetTracingCapabilitiesParams
 }
 
 type GetTracingCapabilitiesResponseObject interface {
@@ -1890,6 +1918,20 @@ func (response GetTracingCapabilities200JSONResponse) VisitGetTracingCapabilitie
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingCapabilities400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTracingCapabilities400JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1937,8 +1979,37 @@ func (response GetTracingCapabilities500JSONResponse) VisitGetTracingCapabilitie
 	return err
 }
 
+type GetTracingCapabilities502JSONResponse struct{ ProtocolErrorJSONResponse }
+
+func (response GetTracingCapabilities502JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingCapabilities503JSONResponse struct{ ServiceUnavailableJSONResponse }
+
+func (response GetTracingCapabilities503JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTracingJobRequestObject struct {
 	RequestID RequestID `json:"request_id"`
+	Params    GetTracingJobParams
 }
 
 type GetTracingJobResponseObject interface {
@@ -1955,6 +2026,20 @@ func (response GetTracingJob200JSONResponse) VisitGetTracingJobResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTracingJob400JSONResponse) VisitGetTracingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2012,6 +2097,20 @@ func (response GetTracingJob500JSONResponse) VisitGetTracingJobResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTracingJob503JSONResponse struct{ ServiceUnavailableJSONResponse }
+
+func (response GetTracingJob503JSONResponse) VisitGetTracingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2591,8 +2690,10 @@ func (sh *strictHandler) CreateTracingJob(ctx *gin.Context) {
 }
 
 // GetTracingCapabilities operation middleware
-func (sh *strictHandler) GetTracingCapabilities(ctx *gin.Context) {
+func (sh *strictHandler) GetTracingCapabilities(ctx *gin.Context, params GetTracingCapabilitiesParams) {
 	var request GetTracingCapabilitiesRequestObject
+
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.GetTracingCapabilities(ctx, request.(GetTracingCapabilitiesRequestObject))
@@ -2615,10 +2716,11 @@ func (sh *strictHandler) GetTracingCapabilities(ctx *gin.Context) {
 }
 
 // GetTracingJob operation middleware
-func (sh *strictHandler) GetTracingJob(ctx *gin.Context, requestID RequestID) {
+func (sh *strictHandler) GetTracingJob(ctx *gin.Context, requestID RequestID, params GetTracingJobParams) {
 	var request GetTracingJobRequestObject
 
 	request.RequestID = requestID
+	request.Params = params
 
 	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
 		return sh.ssi.GetTracingJob(ctx, request.(GetTracingJobRequestObject))

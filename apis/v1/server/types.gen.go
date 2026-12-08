@@ -18,6 +18,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	externalRef0 "github.com/ccfos/huatuo/apis/v1"
@@ -161,27 +162,6 @@ func (e ProfilingType) Valid() bool {
 	}
 }
 
-// Defines values for TracingType.
-const (
-	TracingTypeIO             TracingType = "io_tracing"
-	TracingTypeNetworkingDrop TracingType = "networking_drop"
-	TracingTypeTCPRetransmit  TracingType = "tcp_retransmit"
-)
-
-// Valid indicates whether the value is a known member of the TracingType enum.
-func (e TracingType) Valid() bool {
-	switch e {
-	case TracingTypeIO:
-		return true
-	case TracingTypeNetworkingDrop:
-		return true
-	case TracingTypeTCPRetransmit:
-		return true
-	default:
-		return false
-	}
-}
-
 // CreateProfilingJobRequest defines model for CreateProfilingJobRequest.
 type CreateProfilingJobRequest struct {
 	BinaryMatchPath *string `json:"binary_match_path,omitempty"`
@@ -201,13 +181,9 @@ type CreateProfilingJobRequest struct {
 
 // CreateTracingJobRequest defines model for CreateTracingJobRequest.
 type CreateTracingJobRequest struct {
-	ContainerID     *string `json:"container_id,omitempty"`
-	DurationSeconds int64   `json:"duration_seconds"`
-	Hostname        string  `json:"hostname"`
-
-	// Scope Boundary observed by an on-demand operation.
-	Scope externalRef0.ObservationScope `json:"scope"`
-	Type  TracingType                   `json:"type"`
+	Args     []string `json:"args"`
+	Command  string   `json:"command"`
+	Hostname string   `json:"hostname"`
 }
 
 // Job defines model for Job.
@@ -358,27 +334,24 @@ type TracingCapabilitiesResponse struct {
 
 // TracingCapability defines model for TracingCapability.
 type TracingCapability struct {
-	SupportedScopes []externalRef0.ObservationScope `json:"supported_scopes"`
-	Type            TracingType                     `json:"type"`
+	Command string `json:"command"`
 }
 
 // TracingJob defines model for TracingJob.
 type TracingJob struct {
-	ContainerID     *string    `json:"container_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DurationSeconds int64      `json:"duration_seconds"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
-	Hostname        string     `json:"hostname"`
-	RequestID       string     `json:"request_id"`
-	ResultURL       *string    `json:"result_url,omitempty"`
+	Args      []string   `json:"args"`
+	Command   string     `json:"command"`
+	CreatedAt time.Time  `json:"created_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	Hostname  string     `json:"hostname"`
+	RequestID string     `json:"request_id"`
 
-	// Scope Boundary observed by an on-demand operation.
-	Scope     externalRef0.ObservationScope `json:"scope"`
-	StartedAt *time.Time                    `json:"started_at,omitempty"`
-	Status    JobStatus                     `json:"status"`
-	Terminal  *JobTerminal                  `json:"terminal,omitempty"`
-	Type      TracingType                   `json:"type"`
-	UpdatedAt time.Time                     `json:"updated_at"`
+	// Result The complete JSON value written by the command.
+	Result    json.RawMessage `json:"result,omitempty"`
+	StartedAt *time.Time      `json:"started_at,omitempty"`
+	Status    JobStatus       `json:"status"`
+	Terminal  *JobTerminal    `json:"terminal,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 // TracingJobListResponse defines model for TracingJobListResponse.
@@ -395,9 +368,6 @@ type TracingJobListResponse struct {
 type TracingJobResponse struct {
 	Data TracingJob `json:"data"`
 }
-
-// TracingType defines model for TracingType.
-type TracingType string
 
 // Limit defines model for Limit.
 type Limit = int
@@ -425,6 +395,9 @@ type NotFound = externalRef0.ErrorResponse
 
 // PermissionDenied defines model for PermissionDenied.
 type PermissionDenied = externalRef0.ErrorResponse
+
+// ProtocolError defines model for ProtocolError.
+type ProtocolError = externalRef0.ErrorResponse
 
 // RequestTooLarge defines model for RequestTooLarge.
 type RequestTooLarge = externalRef0.ErrorResponse
@@ -463,6 +436,17 @@ type ListTracingJobsParams struct {
 	// Limit Maximum items in this page. Must be positive; omission uses the default.
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *Offset `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetTracingCapabilitiesParams defines parameters for GetTracingCapabilities.
+type GetTracingCapabilitiesParams struct {
+	Hostname string `form:"hostname" json:"hostname"`
+}
+
+// GetTracingJobParams defines parameters for GetTracingJob.
+type GetTracingJobParams struct {
+	// IncludeResult Attach the complete published JSON value when available.
+	IncludeResult *bool `form:"include_result,omitempty" json:"include_result,omitempty"`
 }
 
 // CreateProfilingJobJSONRequestBody defines body for CreateProfilingJob for application/json ContentType.

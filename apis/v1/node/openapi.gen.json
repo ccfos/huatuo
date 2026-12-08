@@ -225,6 +225,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "result": {
+            "description": "Complete stdout JSON value. Present only for a completed tracing operation.",
+            "nullable": true,
+            "x-go-type": "json.RawMessage",
+            "x-go-type-skip-optional-pointer": true
+          },
           "started_at": {
             "format": "date-time",
             "nullable": true,
@@ -442,30 +448,60 @@
         ],
         "type": "object"
       },
-      "TracingOperationSpec": {
-        "additionalProperties": false,
+      "TracingCapabilitiesResponse": {
         "properties": {
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
+          "data": {
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/components/schemas/TracingCapability"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
           }
         },
         "required": [
-          "type"
+          "data"
         ],
         "type": "object"
       },
-      "TracingType": {
-        "enum": [
-          "networking_drop",
-          "io_tracing",
-          "tcp_retransmit"
+      "TracingCapability": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
         ],
-        "type": "string",
-        "x-enum-varnames": [
-          "TracingTypeNetworkingDrop",
-          "TracingTypeIO",
-          "TracingTypeTCPRetransmit"
-        ]
+        "type": "object"
+      },
+      "TracingOperationSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "command": {
+            "maxLength": 255,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "args"
+        ],
+        "type": "object"
       },
       "UpdateConfigRequest": {
         "additionalProperties": false,
@@ -1052,6 +1088,37 @@
           "operations"
         ]
       }
+    },
+    "/v1/tracing/capabilities": {
+      "get": {
+        "operationId": "getTracingCapabilities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TracingCapabilitiesResponse"
+                }
+              }
+            },
+            "description": "Commands installed in the node tracing directory."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "tracing"
+        ]
+      }
     }
   },
   "tags": [
@@ -1066,6 +1133,9 @@
     },
     {
       "name": "operations"
+    },
+    {
+      "name": "tracing"
     },
     {
       "name": "events"

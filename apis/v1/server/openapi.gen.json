@@ -103,6 +103,16 @@
         },
         "description": "Pyroscope-compatible protobuf response."
       },
+      "ProtocolError": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/apis_v1_components_ErrorResponse"
+            }
+          }
+        },
+        "description": "Target node does not implement the requested capability protocol."
+      },
       "RequestTooLarge": {
         "content": {
           "application/json": {
@@ -214,31 +224,26 @@
       "CreateTracingJobRequest": {
         "additionalProperties": false,
         "properties": {
-          "container_id": {
-            "minLength": 1,
-            "type": "string"
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
-          "duration_seconds": {
-            "format": "int64",
-            "minimum": 1,
-            "type": "integer"
+          "command": {
+            "maxLength": 255,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+            "type": "string"
           },
           "hostname": {
             "minLength": 1,
             "type": "string"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
-          },
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
           }
         },
         "required": [
           "hostname",
-          "duration_seconds",
-          "scope",
-          "type"
+          "command",
+          "args"
         ],
         "type": "object"
       },
@@ -689,40 +694,74 @@
       "TracingCapability": {
         "additionalProperties": false,
         "properties": {
-          "supported_scopes": {
-            "items": {
-              "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
-            },
-            "type": "array"
-          },
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
+          "command": {
+            "type": "string"
           }
         },
         "required": [
-          "type",
-          "supported_scopes"
+          "command"
         ],
         "type": "object"
       },
       "TracingJob": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Job"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "type": {
-                "$ref": "#/components/schemas/TracingType"
-              }
+        "additionalProperties": false,
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
             },
-            "required": [
-              "type"
-            ],
-            "type": "object"
+            "type": "array"
+          },
+          "command": {
+            "maxLength": 255,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "result": {
+            "description": "The complete JSON value written by the command.",
+            "nullable": true,
+            "x-go-type": "json.RawMessage",
+            "x-go-type-skip-optional-pointer": true
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "terminal": {
+            "$ref": "#/components/schemas/JobTerminal"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
           }
-        ]
+        },
+        "required": [
+          "request_id",
+          "hostname",
+          "command",
+          "args",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
       },
       "TracingJobListResponse": {
         "additionalProperties": false,
@@ -771,19 +810,6 @@
           "data"
         ],
         "type": "object"
-      },
-      "TracingType": {
-        "enum": [
-          "networking_drop",
-          "io_tracing",
-          "tcp_retransmit"
-        ],
-        "type": "string",
-        "x-enum-varnames": [
-          "TracingTypeNetworkingDrop",
-          "TracingTypeIO",
-          "TracingTypeTCPRetransmit"
-        ]
       },
       "apis_v1_components_Error": {
         "additionalProperties": false,
@@ -1475,6 +1501,17 @@
     "/v1/tracing/capabilities": {
       "get": {
         "operationId": "getTracingCapabilities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hostname",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1484,7 +1521,10 @@
                 }
               }
             },
-            "description": "Static tracing capabilities."
+            "description": "Commands installed in the target node tracing directory."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -1494,6 +1534,12 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "$ref": "#/components/responses/ProtocolError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "security": [
@@ -1509,6 +1555,16 @@
     "/v1/tracing/{request_id}": {
       "get": {
         "operationId": "getTracingJob",
+        "parameters": [
+          {
+            "description": "Attach the complete published JSON value when available.",
+            "in": "query",
+            "name": "include_result",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1519,6 +1575,9 @@
               }
             },
             "description": "Tracing Job."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -1531,6 +1590,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "security": [
@@ -1647,7 +1709,7 @@
       "httpStatus": 429
     },
     "result_not_found": {
-      "description": "The requested Profiling result does not exist or has expired.",
+      "description": "The published Job result does not exist or has expired.",
       "httpStatus": 404
     },
     "result_not_ready": {
