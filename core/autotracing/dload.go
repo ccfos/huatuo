@@ -51,8 +51,7 @@ func RegisterDload(hasProfilingStorage bool) {
 		}
 
 		if hasProfilingStorage {
-			publisher := dloadProfilePublisher{open: remotestore.NewFormatter}
-			tracer.publish = publisher.publish
+			tracer.publish = newDloadProfilePublisher(remotestore.NewFormatter)
 		}
 
 		return &tracing.EventTracingAttr{

@@ -162,70 +162,42 @@ func dloadKernelFrames(raw string) ([]types.ProfileFrame, error) {
 	return frames, nil
 }
 
-// Keep storage errors, which can include endpoint credentials, out of events.
-type dloadProfileOutputError struct {
-	stage string
-	cause error
-}
-
-func (e *dloadProfileOutputError) Error() string {
-	if errors.Is(e.cause, context.Canceled) {
-		return "dload profile " + e.stage + ": context canceled"
-	}
-	if errors.Is(e.cause, context.DeadlineExceeded) || errors.Is(e.cause, toolstream.ErrOutputTimeout) {
-		return "dload profile " + e.stage + ": deadline exceeded"
-	}
-	return "dload profile " + e.stage + ": check bamai Toolstream and Elasticsearch profiling storage"
-}
-
-func (e *dloadProfileOutputError) Unwrap() error { return e.cause }
-
-type dloadProfilePublisher struct {
-	open func(output.Config) (output.Formatter, error)
-}
-
-func (p dloadProfilePublisher) publish(ctx context.Context, taskID string, window *types.AggregationWindow) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// Finish the collected snapshot before stopping the sampler. The existing
-	// remote formatter bounds each send, including the publication ACK.
-	sendCtx := context.WithoutCancel(ctx)
-	formatter, err := p.open(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: toolstream.DefaultSockPath,
-		TaskID:      taskID,
-		ToolName:    types.TracerNameDLoad,
-	})
-	if err != nil {
-		return &dloadProfileOutputError{
-			stage: "connect",
-			cause: err,
+func newDloadProfilePublisher(
+	open func(output.Config) (output.Formatter, error),
+) func(context.Context, string, *types.AggregationWindow) error {
+	// Storage errors can include credentials, so events use fixed diagnostics.
+	const storageHint = "check bamai Toolstream and Elasticsearch profiling storage"
+	return func(ctx context.Context, taskID string, window *types.AggregationWindow) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-	}
-	defer func() {
-		if err := formatter.Close(); err != nil {
-			// A close error cannot revoke a successful publication acknowledgement.
-			log.WithField("task_id", taskID).
-				WithError(&dloadProfileOutputError{
-					stage: "close",
-					cause: err,
-				}).
-				Warn("close dload profile output")
-		}
-	}()
 
-	if err := formatter.Add(sendCtx, window); err != nil {
-		return &dloadProfileOutputError{
-			stage: "send",
-			cause: err,
+		// Finish the collected snapshot before stopping the sampler. The existing
+		// remote formatter bounds each send, including the publication ACK.
+		sendCtx := context.WithoutCancel(ctx)
+		formatter, err := open(output.Config{
+			Format:      output.FormatRemoteStore,
+			Destination: toolstream.DefaultSockPath,
+			TaskID:      taskID,
+			ToolName:    types.TracerNameDLoad,
+		})
+		if err != nil {
+			return fmt.Errorf("dload profile connect: %s", storageHint)
 		}
-	}
-	if err := formatter.Complete(sendCtx); err != nil {
-		return &dloadProfileOutputError{
-			stage: "commit",
-			cause: err,
+		defer func() {
+			if err := formatter.Close(); err != nil {
+				// A close error cannot revoke a successful publication acknowledgement.
+				log.WithField("task_id", taskID).Warn("close dload profile output")
+			}
+		}()
+
+		if err := formatter.Add(sendCtx, window); err != nil {
+			return fmt.Errorf("dload profile send: %s", storageHint)
 		}
+		if err := formatter.Complete(sendCtx); err != nil {
+			return fmt.Errorf("dload profile commit: %s", storageHint)
+		}
+
+		return nil
 	}
-	return nil
 }

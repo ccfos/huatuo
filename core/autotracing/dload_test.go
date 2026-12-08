@@ -510,25 +510,28 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				return target, nil
 			}
 			var published string
-			d.publish = func(_ context.Context, id string, w *types.AggregationWindow) error {
-				published = id
-				if state == dloadProfileEmpty || w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
-					t.Fatalf("unexpected publication: %+v", w)
-				}
-				prefix := w.Aggregated.Stacks[w.Aggregated.Samples[0].UserStack-1]
-				if name := w.Aggregated.Frames[prefix[0]].Name; name != "redis-cache-0" {
-					t.Fatalf("container root = %q, want redis-cache-0", name)
-				}
-				if state == dloadProfileFailed {
-					return &dloadProfileOutputError{
-						stage: "commit",
-						cause: errors.New("secret endpoint password"),
+			var wantProfileError string
+			if state != dloadProfileDisabled {
+				formatter := &dloadTestFormatter{onAdd: func(w *types.AggregationWindow) {
+					if w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
+						t.Fatalf("unexpected publication: %+v", w)
 					}
+					prefix := w.Aggregated.Stacks[w.Aggregated.Samples[0].UserStack-1]
+					if name := w.Aggregated.Frames[prefix[0]].Name; name != "redis-cache-0" {
+						t.Fatalf("container root = %q, want redis-cache-0", name)
+					}
+				}}
+				if state == dloadProfileFailed {
+					formatter.commitErr = errors.New("secret endpoint password")
+					wantProfileError = "dload profile commit: check bamai Toolstream and Elasticsearch profiling storage"
 				}
-				return nil
-			}
-			if state == dloadProfileDisabled {
-				d.publish = nil
+				d.publish = newDloadProfilePublisher(func(cfg output.Config) (output.Formatter, error) {
+					if state == dloadProfileEmpty {
+						t.Fatal("empty profile opened a connection")
+					}
+					published = cfg.TaskID
+					return formatter, nil
+				})
 			}
 
 			var saved *tracing.WriteRequest
@@ -561,8 +564,8 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				t.Fatal("unconfirmed profile has a display link")
 			}
 
-			if (data.ProfileError != "") != (state == dloadProfileFailed) {
-				t.Errorf("status %q has error %q", state, data.ProfileError)
+			if data.ProfileError != wantProfileError {
+				t.Errorf("status %q has error %q, want %q", state, data.ProfileError, wantProfileError)
 			}
 			encoded, err := json.Marshal(data)
 			if err != nil || strings.Contains(string(encoded), "secret") {
@@ -641,16 +644,16 @@ type dloadTestFormatter struct {
 	addErr, commitErr, closeErr error
 	calls                       []string
 	context                     context.Context
-	onAdd                       func()
+	onAdd                       func(*types.AggregationWindow)
 }
 
 func (*dloadTestFormatter) Name() output.OutputFormat { return output.FormatRemoteStore }
 
-func (f *dloadTestFormatter) Add(ctx context.Context, _ *types.AggregationWindow) error {
+func (f *dloadTestFormatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 	f.calls = append(f.calls, "add")
 	f.context = ctx
 	if f.onAdd != nil {
-		f.onAdd()
+		f.onAdd(w)
 	}
 	return f.addErr
 }
@@ -669,40 +672,49 @@ func (f *dloadTestFormatter) Close() error {
 }
 
 func TestDloadProfilePublicationLifecycle(t *testing.T) {
-	wantErr := errors.New("endpoint-with-private-credentials")
-	for _, stage := range []string{"success", "connect", "send", "commit", "close"} {
-		t.Run(stage, func(t *testing.T) {
+	storageErr := errors.New("endpoint-with-private-credentials")
+	for _, name := range []string{"success", "connect", "send", "commit", "commit-timeout", "close"} {
+		t.Run(name, func(t *testing.T) {
 			f := &dloadTestFormatter{}
 			wantCalls := []string{"add", "commit", "close"}
-			switch stage {
+			var wantErrorStage string
+			switch name {
 			case "connect":
 				wantCalls = nil
+				wantErrorStage = "connect"
 			case "send":
-				f.addErr = wantErr
+				f.addErr = storageErr
 				wantCalls = []string{"add", "close"}
+				wantErrorStage = "send"
 			case "commit":
-				f.commitErr = wantErr
+				f.commitErr = storageErr
+				wantErrorStage = "commit"
+			case "commit-timeout":
+				f.commitErr = errors.Join(toolstream.ErrOutputTimeout, storageErr)
+				wantErrorStage = "commit"
 			case "close":
-				f.closeErr = wantErr
+				f.closeErr = storageErr
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			publisher := dloadProfilePublisher{open: func(cfg output.Config) (output.Formatter, error) {
+			publish := newDloadProfilePublisher(func(cfg output.Config) (output.Formatter, error) {
 				if cfg.ToolName != "dload" || cfg.TaskID != "task" || cfg.Destination != toolstream.DefaultSockPath {
 					t.Fatalf("formatter config = %+v", cfg)
 				}
-				if stage == "connect" {
-					return nil, wantErr
+				if name == "connect" {
+					return nil, storageErr
 				}
 				return f, nil
-			}}
-			err := publisher.publish(ctx, "task", &types.AggregationWindow{})
-			wantSuccess := stage == "success" || stage == "close"
-			if !reflect.DeepEqual(f.calls, wantCalls) || (err == nil) != wantSuccess {
+			})
+			err := publish(ctx, "task", &types.AggregationWindow{})
+			if !reflect.DeepEqual(f.calls, wantCalls) || (err == nil) != (wantErrorStage == "") {
 				t.Fatalf("calls = %v, error = %v", f.calls, err)
 			}
-			if err != nil && (!errors.Is(err, wantErr) || strings.Contains(err.Error(), "private")) {
-				t.Fatalf("error lost cause or exposed credentials: %v", err)
+			if err != nil {
+				wantError := "dload profile " + wantErrorStage + ": check bamai Toolstream and Elasticsearch profiling storage"
+				if err.Error() != wantError {
+					t.Fatalf("publication error = %q, want %q", err, wantError)
+				}
 			}
 		})
 	}
@@ -711,11 +723,11 @@ func TestDloadProfilePublicationLifecycle(t *testing.T) {
 func TestDloadProfileFinishesPublicationOnStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	f := &dloadTestFormatter{onAdd: cancel}
-	publisher := dloadProfilePublisher{open: func(output.Config) (output.Formatter, error) {
+	f := &dloadTestFormatter{onAdd: func(*types.AggregationWindow) { cancel() }}
+	publish := newDloadProfilePublisher(func(output.Config) (output.Formatter, error) {
 		return f, nil
-	}}
-	err := publisher.publish(ctx, "task", &types.AggregationWindow{})
+	})
+	err := publish(ctx, "task", &types.AggregationWindow{})
 	if err != nil || !reflect.DeepEqual(f.calls, []string{"add", "commit", "close"}) {
 		t.Fatalf("stop interrupted snapshot publication: calls=%v, error=%v", f.calls, err)
 	}
@@ -763,11 +775,11 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	publisher := dloadProfilePublisher{open: func(output.Config) (output.Formatter, error) {
+	publish := newDloadProfilePublisher(func(output.Config) (output.Formatter, error) {
 		t.Fatal("canceled publication opened a connection")
 		return nil, nil
-	}}
-	if err := publisher.publish(ctx, "task", nil); !errors.Is(err, context.Canceled) {
+	})
+	if err := publish(ctx, "task", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled publication = %v", err)
 	}
 }
