@@ -30,6 +30,7 @@ type Input struct {
 	TracerName              string
 	TracerID                string
 	ContainerID             string
+	ContainerMetadata       *observation.Metadata // Use the captured metadata without looking up ContainerID.
 	StartedTimestamp        timeutil.Timestamp
 	ObservedTimestamp       timeutil.Timestamp
 	KernelObservedTimestamp timeutil.Timestamp
@@ -75,17 +76,23 @@ func (b *Builder) Build(input *Input) (types.Document, error) {
 		kernelObservedTimestamp := input.KernelObservedTimestamp
 		metadata.KernelObservedTimestamp = &kernelObservedTimestamp
 	}
-	if input.ContainerID == "" {
+	switch {
+	case input.ContainerMetadata != nil:
+		metadata.Metadata = *input.ContainerMetadata
+	case input.ContainerID != "":
+		container, err := pod.ContainerByID(input.ContainerID)
+		if err != nil {
+			return types.Document{}, fmt.Errorf("get container %q: %w", input.ContainerID, err)
+		}
+		if container == nil {
+			return types.Document{}, fmt.Errorf("container %q not found", input.ContainerID)
+		}
+
+		metadata.Metadata = container.ObservationMetadata()
+	default:
 		return metadata, nil
 	}
-	container, err := pod.ContainerByID(input.ContainerID)
-	if err != nil {
-		return types.Document{}, fmt.Errorf("get container %q: %w", input.ContainerID, err)
-	}
-	if container == nil {
-		return types.Document{}, fmt.Errorf("container %q not found", input.ContainerID)
-	}
-	metadata.Metadata = container.ObservationMetadata()
+
 	metadata.Region = b.metadata.Region
 	metadata.Hostname = b.metadata.Hostname
 

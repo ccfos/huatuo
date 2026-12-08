@@ -514,7 +514,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 
 依赖 cgroup v1 的负载统计接口；cgroup v2 下跳过该追踪器。
 
-每次采集同时生成独立的 `dload:tasks:count:tasks:count` profile，复用 profiler 的存储与展示通道。火焰图需要启用 Elasticsearch 存储；profile 发布失败仍保留文本事件，并记录 `profile_status` 与 `profile_error`。无需新增采样配置。
+启用 Elasticsearch 且采到有效任务栈时，dload 会尝试发布火焰图快照。仅配置 LocalFile 时，文本仍写入本地，`profile_status` 为 `disabled`。`--disable-storage` 关闭持久化。状态与看板用法见 [dload 参考页](../reference/autotracing_zh.md#容器-d-状态负载)。
 
 ```toml
 # dload

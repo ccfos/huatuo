@@ -15,7 +15,6 @@
 package autotracing
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,43 +22,54 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
-	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
-	dloadProfileReady  = "ready"
-	dloadProfileEmpty  = "empty"
-	dloadProfileFailed = "failed"
+	dloadProfileDisabled = "disabled"
+	dloadProfileReady    = "ready"
+	dloadProfileEmpty    = "empty"
+	dloadProfileFailed   = "failed"
 )
 
-type dloadTaskStack struct {
-	pid  int32
-	comm string
-	raw  string
-}
+func (d *dloadTracing) publishSnapshot(ctx context.Context, data *DloadTracingData, taskID string,
+	container *observation.Metadata, started time.Time, cgroupTasks, hostTasks []dloadTaskStack,
+) {
+	data.ProfileStatus = dloadProfileEmpty
+	containerName := container.ContainerHostname
+	if containerName == "" {
+		containerName = container.ContainerName
+	}
 
-func formatDloadTaskStacks(scope taskScope, tasks []dloadTaskStack) string {
-	if len(tasks) == 0 {
-		return ""
+	profile, err := buildDloadProfile(ctx, container.ContainerID, containerName, started, cgroupTasks, hostTasks)
+	if err == nil && len(profile.Aggregated.Samples) > 0 {
+		err = d.publish(ctx, taskID, profile)
+		if err == nil {
+			data.ProfileStatus = dloadProfileReady
+			data.ProfileID = taskID
+			data.ProfileFromMS = started.Add(-time.Second).UnixMilli()
+			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
+		}
 	}
-	var stacks bytes.Buffer
-	if scope == taskScopeHost {
-		stacks.WriteString("\nstacktrace of D task in host:\n")
-	} else {
-		stacks.WriteString("\nstacktrace of D task in cgroup:\n")
+
+	if err != nil {
+		data.ProfileStatus = dloadProfileFailed
+		data.ProfileError = err.Error()
+		entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			entry.Info("dload profile publication canceled")
+		} else {
+			entry.Warn("dload profile publication failed")
+		}
 	}
-	for i := range tasks {
-		task := &tasks[i]
-		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.comm, task.pid, task.raw)
-	}
-	return stacks.String()
 }
 
 func buildDloadProfile(ctx context.Context, containerID, containerName string, started time.Time,
@@ -170,24 +180,22 @@ func (e *dloadProfileOutputError) Error() string {
 
 func (e *dloadProfileOutputError) Unwrap() error { return e.cause }
 
-func publishDloadProfile(ctx context.Context, taskID string, window *types.AggregationWindow) error {
-	return sendDloadProfile(ctx, taskID, window, remotestore.NewFormatter)
+type dloadProfilePublisher struct {
+	open func(output.Config) (output.Formatter, error)
 }
 
-func sendDloadProfile(ctx context.Context, taskID string, window *types.AggregationWindow,
-	open func(output.Config) (output.Formatter, error),
-) (returnedErr error) {
+func (p dloadProfilePublisher) publish(ctx context.Context, taskID string, window *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// Finish the collected snapshot before stopping the sampler. The existing
 	// remote formatter bounds each send, including the publication ACK.
 	sendCtx := context.WithoutCancel(ctx)
-	formatter, err := open(output.Config{
+	formatter, err := p.open(output.Config{
 		Format:      output.FormatRemoteStore,
 		Destination: toolstream.DefaultSockPath,
 		TaskID:      taskID,
-		ToolName:    "dload",
+		ToolName:    types.TracerNameDLoad,
 	})
 	if err != nil {
 		return &dloadProfileOutputError{
@@ -197,12 +205,16 @@ func sendDloadProfile(ctx context.Context, taskID string, window *types.Aggregat
 	}
 	defer func() {
 		if err := formatter.Close(); err != nil {
-			returnedErr = errors.Join(returnedErr, &dloadProfileOutputError{
-				stage: "close",
-				cause: err,
-			})
+			// A close error cannot revoke a successful publication acknowledgement.
+			log.WithField("task_id", taskID).
+				WithError(&dloadProfileOutputError{
+					stage: "close",
+					cause: err,
+				}).
+				Warn("close dload profile output")
 		}
 	}()
+
 	if err := formatter.Add(sendCtx, window); err != nil {
 		return &dloadProfileOutputError{
 			stage: "send",

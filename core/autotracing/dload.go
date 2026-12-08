@@ -15,6 +15,7 @@
 package autotracing
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
@@ -40,21 +42,25 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-func init() {
-	tracing.RegisterEventTracing(types.TracerNameDLoad, newDload)
-}
+// RegisterDload binds the snapshot publisher when bamai has profiling storage.
+func RegisterDload(hasProfilingStorage bool) {
+	tracing.RegisterEventTracing(types.TracerNameDLoad, func() (*tracing.EventTracingAttr, error) {
+		tracer, err := newDloadTracing(configSnapshot())
+		if err != nil {
+			return nil, err
+		}
 
-func newDload() (*tracing.EventTracingAttr, error) {
-	tracer, err := newDloadTracing(configSnapshot())
-	if err != nil {
-		return nil, err
-	}
+		if hasProfilingStorage {
+			publisher := dloadProfilePublisher{open: remotestore.NewFormatter}
+			tracer.publish = publisher.publish
+		}
 
-	return &tracing.EventTracingAttr{
-		TracingData: tracer,
-		Interval:    30,
-		Flag:        tracing.FlagTracing,
-	}, nil
+		return &tracing.EventTracingAttr{
+			TracingData: tracer,
+			Interval:    30,
+			Flag:        tracing.FlagTracing,
+		}, nil
+	})
 }
 
 type containerDloadInfo struct {
@@ -101,7 +107,7 @@ type dloadTracing struct {
 	interval   time.Duration
 	threshold  dloadThreshold
 	capture    func(taskScope, string, bool) ([]dloadTaskStack, error)
-	publish    func(context.Context, string, *types.AggregationWindow) error
+	publish    func(context.Context, string, *types.AggregationWindow) error // nil when profiling storage is disabled
 	save       func(*tracing.WriteRequest) error
 }
 
@@ -126,7 +132,6 @@ func newDloadTracing(config *Config) (*dloadTracing, error) {
 		containers: make(map[string]*containerDloadInfo),
 		interval:   time.Duration(config.Dload.Interval) * time.Second,
 		capture:    collectDloadTaskStacks,
-		publish:    publishDloadProfile,
 		save:       tracing.Save,
 		threshold: dloadThreshold{
 			load:             config.Dload.ThresholdLoad,
@@ -213,6 +218,29 @@ func (d *dloadTracing) selectTraceTarget(
 	return nil, cadvisorV1.LoadStats{}, nil
 }
 
+type dloadTaskStack struct {
+	pid  int32
+	comm string
+	raw  string
+}
+
+func formatDloadTaskStacks(scope taskScope, tasks []dloadTaskStack) string {
+	if len(tasks) == 0 {
+		return ""
+	}
+	var stacks bytes.Buffer
+	if scope == taskScopeHost {
+		stacks.WriteString("\nstacktrace of D task in host:\n")
+	} else {
+		stacks.WriteString("\nstacktrace of D task in cgroup:\n")
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.comm, task.pid, task.raw)
+	}
+	return stacks.String()
+}
+
 func (d *dloadTracing) buildAndSave(
 	ctx context.Context,
 	container *containerDloadInfo,
@@ -220,7 +248,6 @@ func (d *dloadTracing) buildAndSave(
 ) error {
 	startedTimestamp := timeutil.Now()
 	cgroupPath := container.cgroupName
-	containerID := container.container.ID
 
 	cgroupTasks, err := d.capture(
 		taskScopeCgroup,
@@ -239,6 +266,7 @@ func (d *dloadTracing) buildAndSave(
 	if err != nil {
 		return fmt.Errorf("capture host task stacks: %w", err)
 	}
+	containerMetadata := container.container.ObservationMetadata()
 	taskID, err := randomid.New()
 	if err != nil {
 		return fmt.Errorf("allocate dload task id: %w", err)
@@ -257,7 +285,7 @@ func (d *dloadTracing) buildAndSave(
 		Threshold:         uint64(d.threshold.load),
 		Stack:             cgroupStack + hostStack,
 		ProfileType:       profiling.ProfileTypeDloadSample,
-		ProfileStatus:     dloadProfileEmpty,
+		ProfileStatus:     dloadProfileDisabled,
 	}
 
 	// Check if this is caused by known issues.
@@ -265,38 +293,17 @@ func (d *dloadTracing) buildAndSave(
 	knownIssue, _ := matcher.Classify(cfg.IssuesList, cgroupStack)
 	data.KnownIssue = knownIssue
 
-	containerName := container.container.Hostname
-	if containerName == "" {
-		containerName = container.container.Name
-	}
-	profile, profileErr := buildDloadProfile(ctx, containerID, containerName, startedTimestamp.Time, cgroupTasks, hostTasks)
-	if profileErr == nil && len(profile.Aggregated.Samples) > 0 {
-		profileErr = d.publish(ctx, taskID, profile)
-		if profileErr == nil {
-			data.ProfileStatus = dloadProfileReady
-			data.ProfileID = taskID
-			data.ProfileFromMS = startedTimestamp.Add(-time.Second).UnixMilli()
-			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
-		}
-	}
-	if profileErr != nil {
-		data.ProfileStatus = dloadProfileFailed
-		data.ProfileError = profileErr.Error()
-		entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
-		if ctx.Err() != nil && errors.Is(profileErr, context.Canceled) {
-			entry.Info("dload profile publication canceled")
-		} else {
-			entry.Warn("dload profile publication failed")
-		}
+	if d.publish != nil {
+		d.publishSnapshot(ctx, data, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
 	}
 
 	if err := d.save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameDLoad,
-		TracerID:         taskID,
-		ContainerID:      containerID,
-		StartedTimestamp: startedTimestamp,
-		TracerData:       data,
-		TracerRunType:    types.TracerRunTypeAutotracing,
+		TracerName:        types.TracerNameDLoad,
+		TracerID:          taskID,
+		ContainerMetadata: &containerMetadata,
+		StartedTimestamp:  startedTimestamp,
+		TracerData:        data,
+		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
 		return fmt.Errorf("save dload trace %s: %w", taskID, err)
 	}

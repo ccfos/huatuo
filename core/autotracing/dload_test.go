@@ -24,13 +24,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/pod"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 
 	cadvisorV1 "github.com/google/cadvisor/info/v1"
@@ -460,6 +463,7 @@ func TestDloadProfileContainerNames(t *testing.T) {
 				}
 				return nil
 			}
+			test.container.Labels = map[string]any{observation.FieldContainerNamespace: "test"}
 			d.save = func(*tracing.WriteRequest) error { return nil }
 			if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: test.container}, cadvisorV1.LoadStats{}); err != nil {
 				t.Fatal(err)
@@ -474,7 +478,7 @@ func TestDloadProfileContainerNames(t *testing.T) {
 func TestDloadTextAndEventPublication(t *testing.T) {
 	config := &Config{}
 	config.Dload.Interval = 1
-	for _, state := range []string{dloadProfileReady, dloadProfileEmpty, dloadProfileFailed} {
+	for _, state := range []string{dloadProfileReady, dloadProfileEmpty, dloadProfileFailed, dloadProfileDisabled} {
 		t.Run(state, func(t *testing.T) {
 			d, err := newDloadTracing(config)
 			if err != nil {
@@ -489,7 +493,10 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			}
 			if state == dloadProfileEmpty {
 				target[0].raw = "\n"
+			} else if state == dloadProfileDisabled {
+				target[0].raw = strings.Repeat("x", pipeline.MaxBatchTextBytes+1)
 			}
+
 			captures := 0
 			d.capture = func(scope taskScope, path string, all bool) ([]dloadTaskStack, error) {
 				captures++
@@ -520,6 +527,10 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				}
 				return nil
 			}
+			if state == dloadProfileDisabled {
+				d.publish = nil
+			}
+
 			var saved *tracing.WriteRequest
 			d.save = func(request *tracing.WriteRequest) error { saved = request; return nil }
 			container := &containerDloadInfo{
@@ -528,6 +539,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 					ID:       "container",
 					Name:     "redis",
 					Hostname: "redis-cache-0",
+					Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
 				},
 			}
 			if err := d.buildAndSave(t.Context(), container, cadvisorV1.LoadStats{NrUninterruptible: 1}); err != nil {
@@ -544,8 +556,13 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if state == dloadProfileReady && (data.ProfileID != saved.TracerID || published != saved.TracerID) {
 				t.Fatal("event and published profile do not share a task ID")
 			}
-			if state != dloadProfileReady && data.ProfileID != "" {
+			if state != dloadProfileReady &&
+				(data.ProfileID != "" || data.ProfileFromMS != 0 || data.ProfileToMS != 0) {
 				t.Fatal("unconfirmed profile has a display link")
+			}
+
+			if (data.ProfileError != "") != (state == dloadProfileFailed) {
+				t.Errorf("status %q has error %q", state, data.ProfileError)
 			}
 			encoded, err := json.Marshal(data)
 			if err != nil || strings.Contains(string(encoded), "secret") {
@@ -561,6 +578,62 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 		},
 	}); got != "\nstacktrace of D task in host:\nComm: host\tPid: 8\nraw\n\n" {
 		t.Fatalf("host text changed: %q", got)
+	}
+}
+
+func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
+	store, err := tracingstore.NewFromConfig(t.Context(), tracingstore.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(t.Context()); err != nil {
+			t.Errorf("close tracing store: %v", err)
+		}
+	})
+	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+		Hostname: "node",
+		Region:   "test",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tracing.DisableDocumentWriter)
+	events, unsubscribe := store.Subscribe()
+	defer unsubscribe()
+
+	config := &Config{}
+	config.Dload.Interval = 1
+	d, err := newDloadTracing(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := &pod.Container{
+		ID:       "exited-container",
+		Name:     "worker",
+		Hostname: "worker-pod",
+		Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
+	}
+	d.capture = func(taskScope, string, bool) ([]dloadTaskStack, error) {
+		return []dloadTaskStack{{raw: "kernel_frame\n"}}, nil
+	}
+	d.publish = func(_ context.Context, _ string, _ *types.AggregationWindow) error {
+		// The writer has no live registration for this capture.
+		return errors.New("profile unavailable")
+	}
+
+	if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: container}, cadvisorV1.LoadStats{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		data := event.TracerData.(*DloadTracingData)
+		if event.ContainerID != container.ID || event.ContainerHostname != container.Hostname ||
+			event.ContainerNamespace != "test" || data.ProfileStatus != dloadProfileFailed ||
+			!strings.Contains(data.Stack, "kernel_frame") {
+			t.Fatalf("saved event lost the captured data: %+v, %+v", event, data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("captured event was not published")
 	}
 }
 
@@ -614,7 +687,7 @@ func TestDloadProfilePublicationLifecycle(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			err := sendDloadProfile(ctx, "task", &types.AggregationWindow{}, func(cfg output.Config) (output.Formatter, error) {
+			publisher := dloadProfilePublisher{open: func(cfg output.Config) (output.Formatter, error) {
 				if cfg.ToolName != "dload" || cfg.TaskID != "task" || cfg.Destination != toolstream.DefaultSockPath {
 					t.Fatalf("formatter config = %+v", cfg)
 				}
@@ -622,8 +695,10 @@ func TestDloadProfilePublicationLifecycle(t *testing.T) {
 					return nil, wantErr
 				}
 				return f, nil
-			})
-			if !reflect.DeepEqual(f.calls, wantCalls) || (err == nil) != (stage == "success") {
+			}}
+			err := publisher.publish(ctx, "task", &types.AggregationWindow{})
+			wantSuccess := stage == "success" || stage == "close"
+			if !reflect.DeepEqual(f.calls, wantCalls) || (err == nil) != wantSuccess {
 				t.Fatalf("calls = %v, error = %v", f.calls, err)
 			}
 			if err != nil && (!errors.Is(err, wantErr) || strings.Contains(err.Error(), "private")) {
@@ -637,9 +712,10 @@ func TestDloadProfileFinishesPublicationOnStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	f := &dloadTestFormatter{onAdd: cancel}
-	err := sendDloadProfile(ctx, "task", &types.AggregationWindow{}, func(output.Config) (output.Formatter, error) {
+	publisher := dloadProfilePublisher{open: func(output.Config) (output.Formatter, error) {
 		return f, nil
-	})
+	}}
+	err := publisher.publish(ctx, "task", &types.AggregationWindow{})
 	if err != nil || !reflect.DeepEqual(f.calls, []string{"add", "commit", "close"}) {
 		t.Fatalf("stop interrupted snapshot publication: calls=%v, error=%v", f.calls, err)
 	}
@@ -687,10 +763,11 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := sendDloadProfile(ctx, "task", nil, func(output.Config) (output.Formatter, error) {
+	publisher := dloadProfilePublisher{open: func(output.Config) (output.Formatter, error) {
 		t.Fatal("canceled publication opened a connection")
 		return nil, nil
-	}); !errors.Is(err, context.Canceled) {
+	}}
+	if err := publisher.publish(ctx, "task", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled publication = %v", err)
 	}
 }

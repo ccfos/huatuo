@@ -171,19 +171,21 @@ Example with some common fields omitted:
 | `known_issue` | Matched known-issue description; empty if none matched |
 | `stack` | Kernel stacks of D-state processes as multiline text |
 
-The flame graph and text use the same captured tasks. Profiles are stored separately and share the event `tracer_id`. The target branch uses `container_hostname` (usually the Pod name), falling back to `container_name` and the container ID. The host branch remains `host`. A target named `host` is displayed as `host (container)` to keep the two scopes separate. Each nonempty stack has weight 1, so width represents stack records, not blocked time. Original addresses, offsets, lengths, modules and whitespace are preserved; only call direction is reversed. Existing profile encoding appends `_[k]` to kernel frames.
+The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The container branch uses the container hostname, then the container name or ID. A container branch named `host` appears as `host (container)`. The host branch appears as `host`.
 
-| Profile field | Description |
+Select `profile_id` in the Grafana dload details table to open the **Continuous Profiling** dashboard. This requires Elasticsearch, huatuo-apiserver, and the Pyroscope data source.
+
+| Field | Meaning |
 | --- | --- |
-| `profile_type` | Always `dload:tasks:count:tasks:count` |
-| `profile_status` | `ready`: publication acknowledged; `empty`: no nonempty stacks; `failed`: publication not confirmed |
-| `profile_id` | Present only when ready; equals this event's `tracer_id` |
-| `profile_error` | Failure stage and troubleshooting direction, without storage credentials |
-| `profile_from_ms` / `profile_to_ms` | Unix millisecond bounds for the display link, present only after success |
+| `profile_type` | `dload:tasks:count:tasks:count` |
+| `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: profiling storage unavailable by configuration, `failed`: publication unconfirmed |
+| `profile_id` | Present when ready and equal to the event's `tracer_id` |
+| `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
+| `profile_from_ms` / `profile_to_ms` | Dashboard query bounds in Unix milliseconds, present when ready |
 
-The Grafana dload details table adds only `profile_id` and `profile_status` to its existing columns. The `profile_id` link opens the existing `continuous-profiling` dashboard. Visualization requires Elasticsearch profiling storage, huatuo-apiserver and the Pyroscope data source. LocalFile-only or disabled storage retains text behavior; a profile failure does not stop subsequent dload sampling. A missing success ACK does not prove that no profile reached storage.
+In **Labels**, select `dload_scope="container"` or `dload_scope="host"` to see stacks captured from that scope. Clear the filter to see all captured scopes. Both groups belong to the container profile, so leave the top-level **Scope** set to `container`.
 
-In the flame graph **Labels** control, select `dload_scope="container"` for the target container or `dload_scope="host"` for the host collection scope. Remove this filter to show both branches together. When this label is available and unfiltered, the Labels area explicitly shows `dload_scope = All (container, host)`. Both sample groups belong to the same container profile, so keep the dashboard's top-level **Scope** set to `container`. Host collection can include processes from the target container; combined weights count records from both captures rather than unique processes. Historical profiles without this label remain visible without the filter but cannot be selected by it.
+Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
 
 ### Disk I/O
 

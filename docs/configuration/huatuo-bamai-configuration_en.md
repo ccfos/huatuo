@@ -515,7 +515,7 @@ All three host conditions share the CPUSys capture cooldown.
 
 This tracer requires the cgroup v1 load statistics interface and is skipped on cgroup v2.
 
-Each capture also produces a separate `dload:tasks:count:tasks:count` profile using the profiler storage and visualization path. Flame graphs require Elasticsearch storage. Publication failures retain the text event and report `profile_status` and `profile_error`. No additional sampling configuration is required.
+When Elasticsearch is enabled and usable stacks are captured, dload attempts to publish a flame graph snapshot. With LocalFile only, the text event is saved locally with `profile_status` set to `disabled`. The `--disable-storage` flag disables persistence. See the [dload reference](../reference/autotracing_en.md#container-d-state-load) for status values and dashboard use.
 
 ```toml
 # dload
