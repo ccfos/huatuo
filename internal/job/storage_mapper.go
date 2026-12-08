@@ -55,6 +55,8 @@ type storagePayload struct {
 	NodeUnavailableDeadline time.Time  `json:"node_unavailable_deadline,omitempty"`
 	StopDeadline            time.Time  `json:"stop_deadline,omitempty"`
 	StopReason              StopReason `json:"stop_reason,omitempty"`
+
+	TracingResult []byte `json:"tracing_result,omitempty"`
 }
 
 func (recordMapper) ID(job *Job) string {
@@ -89,6 +91,7 @@ func (recordMapper) Encode(job *Job) ([]byte, error) {
 		NodeUnavailableDeadline: job.NodeUnavailableDeadline,
 		StopDeadline:            job.StopDeadline,
 		StopReason:              job.StopReason,
+		TracingResult:           job.TracingResult,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -132,6 +135,7 @@ func (recordMapper) Decode(record driver.Record) (*Job, error) {
 		NodeUnavailableDeadline: payload.NodeUnavailableDeadline,
 		StopDeadline:            payload.StopDeadline,
 		StopReason:              payload.StopReason,
+		TracingResult:           payload.TracingResult,
 		revision:                revision,
 	}
 	if err := job.validateStored(); err != nil {

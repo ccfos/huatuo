@@ -159,6 +159,7 @@ Profiling and Tracing jobs are counted separately and have independent limits. A
     # Apiserver-owned Job supervision policy. These values are independent
     # from the Node operation lifecycle settings.
     [Jobs.Controller]
+        # TracingExecutionTimeoutSeconds = 300
         # StatusPollIntervalSeconds = 5
         # PendingTimeoutSeconds = 30
         # CompletionGracePeriodSeconds = 60
@@ -168,6 +169,7 @@ Profiling and Tracing jobs are counted separately and have independent limits. A
 
 | Field | Description |
 | --- | --- |
+| `TracingExecutionTimeoutSeconds` | Maximum elapsed running time for an on-demand tracing job. Default: `300` seconds. |
 | `StatusPollIntervalSeconds` | Status polling interval. Default: `5` seconds. |
 | `PendingTimeoutSeconds` | Startup timeout, measured from just before the node Operation is initiated. Default: `30` seconds. A job still in Pending when the timeout expires enters the stop process. |
 | `CompletionGracePeriodSeconds` | Completion grace period. Default: `60` seconds. Once the job is confirmed running, its execution deadline is the current time plus the job duration and this grace period. The same period is used to wait for the node Operation to end after the stop process begins. |

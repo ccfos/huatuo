@@ -26,6 +26,7 @@ import (
 
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 func openTestStore(t *testing.T) Store {
@@ -307,5 +308,24 @@ func TestIRQJobRoundTripAndNodeRequest(t *testing.T) {
 	})
 	if err != nil || len(listed) != 1 || listed[0].ID != source.ID {
 		t.Fatalf("IRQ job query = %+v, error %v", listed, err)
+	}
+}
+
+func TestTracingResultPersistsOnGetAndStripsOnList(t *testing.T) {
+	store, now := openTestStore(t), time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	j := &Job{
+		ID: "trace-1", Kind: KindTracing, UserID: "user-1", Hostname: "node-1", Duration: time.Minute,
+		Scope: observation.ScopeTypeHost, Spec: Spec{Tracing: &tracingdomain.Spec{Command: "dropwatch", Args: []string{"--duration", "5"}}},
+		Status: StatusTerminal, Terminal: &TerminalResult{Outcome: OutcomeCompleted},
+		CreatedAt: now, UpdatedAt: now, EndedAt: now, TracingResult: []byte(`[{"k":"v"}]`), revision: 1,
+	}
+	if err := store.Create(t.Context(), j); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Get(t.Context(), j.ID); err != nil || string(got.TracingResult) != `[{"k":"v"}]` {
+		t.Fatalf("Get() = (%+v, %v)", got, err)
+	}
+	if listed, err := store.List(t.Context(), &Query{UserID: "user-1", Kinds: []Kind{KindTracing}, Limit: 10}); err != nil || len(listed) != 1 || listed[0].TracingResult != nil {
+		t.Fatalf("List() = (%+v, %v)", listed, err)
 	}
 }

@@ -21,10 +21,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
+	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
+	"github.com/ccfos/huatuo/client"
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	tracehandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
@@ -51,6 +54,8 @@ type APIHandler struct {
 	tracing      *tracehandler.Service
 	profileQuery profileQueryService
 	openAPI      serverapi.GetOpenAPI200JSONResponse
+
+	nodeCapabilities func(context.Context, string) ([]nodeapi.TracingCapability, error)
 }
 
 type profileQueryService interface {
@@ -348,14 +353,9 @@ func (h *APIHandler) CreateTracingJob(
 	request serverapi.CreateTracingJobRequestObject,
 ) (serverapi.CreateTracingJobResponseObject, error) {
 	principal := requestPrincipal(ctx)
-	createdJob, err := h.tracing.Create(ctx, principal, tracehandler.CreateInput{
-		Hostname:        request.Body.Hostname,
-		DurationSeconds: request.Body.DurationSeconds,
-		Scope:           observation.Scope(request.Body.Scope),
-		ContainerID:     optionalValue(request.Body.ContainerID),
-		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(request.Body.Type),
-		},
+	createdJob, err := h.tracing.Create(ctx, principal, &tracehandler.CreateInput{
+		Hostname: request.Body.Hostname,
+		Spec:     tracingdomain.Spec{Command: request.Body.Command, Args: request.Body.Args},
 	})
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -391,21 +391,36 @@ func (h *APIHandler) ListTracingJobs(
 	return serverapi.ListTracingJobs200JSONResponse(result), nil
 }
 
-// GetTracingCapabilities returns static product capabilities.
+// GetTracingCapabilities returns commands deployed on the target node.
 func (h *APIHandler) GetTracingCapabilities(
-	_ context.Context,
-	_ serverapi.GetTracingCapabilitiesRequestObject,
+	ctx context.Context,
+	request serverapi.GetTracingCapabilitiesRequestObject,
 ) (serverapi.GetTracingCapabilitiesResponseObject, error) {
-	capabilities := h.tracing.Capabilities()
-	items := make([]serverapi.TracingCapability, len(capabilities))
-	for i := range capabilities {
-		items[i] = tracingCapability(&capabilities[i])
+	host := request.Params.Hostname
+	if host == "" || strings.TrimSpace(host) != host {
+		return nil, response.ErrInvalidRequest.WithMessage("hostname must be a non-empty trimmed value")
 	}
-	return serverapi.GetTracingCapabilities200JSONResponse(
-		serverapi.TracingCapabilitiesResponse{
-			Data: serverapi.TracingCapabilities{Items: items},
-		},
-	), nil
+	if h.nodeCapabilities == nil {
+		return nil, response.NewAPIError(serverapi.ErrorCodeNodeUnavailable, "Node client is unavailable")
+	}
+	entries, err := h.nodeCapabilities(ctx, host)
+	if err != nil {
+		var nodeErr *client.NodeError
+		if errors.As(err, &nodeErr) && nodeErr.Code == client.NodeErrorCodeInvalidArgument {
+			return nil, response.ErrInvalidRequest.WithMessage(nodeErr.Message)
+		}
+		if errors.As(err, &nodeErr) && nodeErr.Code == client.NodeErrorCodeProtocol {
+			return nil, response.NewAPIError(serverapi.ErrorCodeProtocolError, "Node does not support the tracing capability protocol")
+		}
+		return nil, response.NewAPIError(serverapi.ErrorCodeNodeUnavailable, "Cannot query tracing capabilities on the requested node")
+	}
+	items := make([]serverapi.TracingCapability, len(entries))
+	for i, entry := range entries {
+		items[i].Command = entry.Command
+	}
+	return serverapi.GetTracingCapabilities200JSONResponse(serverapi.TracingCapabilitiesResponse{
+		Data: serverapi.TracingCapabilities{Items: items},
+	}), nil
 }
 
 // GetTracingJob returns one authorized Tracing Job.
@@ -419,9 +434,27 @@ func (h *APIHandler) GetTracingJob(
 		return nil, serverAPIError(err)
 	}
 	payload := mapTracingJob(currentJob)
+	payload.Result, err = tracingResult(currentJob, request.Params)
+	if err != nil {
+		return nil, err
+	}
 	return serverapi.GetTracingJob200JSONResponse(
 		serverapi.TracingJobResponse{Data: payload},
 	), nil
+}
+
+func tracingResult(j *job.Job, p serverapi.GetTracingJobParams) (json.RawMessage, error) {
+	if p.IncludeResult != nil && !*p.IncludeResult {
+		return nil, nil
+	}
+	if j.Status != job.StatusTerminal || j.Terminal == nil ||
+		(j.Terminal.Outcome != job.OutcomeCompleted && j.Terminal.Outcome != job.OutcomeUnknown) {
+		return nil, nil
+	}
+	if j.TracingResult == nil && p.IncludeResult != nil {
+		return nil, response.NewAPIError(serverapi.ErrorCodeResultNotFound, "No published result for this tracing job")
+	}
+	return j.TracingResult, nil
 }
 
 // StopTracingJob records one asynchronous user stop intent.
@@ -465,18 +498,16 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 func mapTracingJob(source *job.Job) serverapi.TracingJob {
 	common := mapCommonJob(source)
 	return serverapi.TracingJob{
-		RequestID:       common.RequestID,
-		Hostname:        common.Hostname,
-		DurationSeconds: common.DurationSeconds,
-		Scope:           common.Scope,
-		ContainerID:     common.ContainerID,
-		Status:          common.Status,
-		Terminal:        common.Terminal,
-		CreatedAt:       common.CreatedAt,
-		UpdatedAt:       common.UpdatedAt,
-		StartedAt:       common.StartedAt,
-		EndedAt:         common.EndedAt,
-		Type:            serverapi.TracingType(source.Spec.Tracing.Type),
+		RequestID: common.RequestID,
+		Hostname:  common.Hostname,
+		Status:    common.Status,
+		Terminal:  common.Terminal,
+		CreatedAt: common.CreatedAt,
+		UpdatedAt: common.UpdatedAt,
+		StartedAt: common.StartedAt,
+		EndedAt:   common.EndedAt,
+		Command:   source.Spec.Tracing.Command,
+		Args:      source.Spec.Tracing.Args,
 	}
 }
 
@@ -537,17 +568,6 @@ func profilingCapability(capability *profilingdomain.Capability) serverapi.Profi
 		Modes:               modes,
 		SupportsBinaryMatch: capability.SupportsBinaryMatch,
 		SupportedScopes:     scopes,
-	}
-}
-
-func tracingCapability(capability *tracingdomain.Capability) serverapi.TracingCapability {
-	scopes := make([]apiv1.ObservationScope, len(capability.SupportedScopes))
-	for i, scope := range capability.SupportedScopes {
-		scopes[i] = apiv1.ObservationScope(scope)
-	}
-	return serverapi.TracingCapability{
-		Type:            serverapi.TracingType(capability.Type),
-		SupportedScopes: scopes,
 	}
 }
 

@@ -89,6 +89,7 @@ type JobControllerConfig struct {
 	CompletionGracePeriodSeconds      int
 	NodeUnavailableGracePeriodSeconds int
 	JobRetentionPeriodHours           int
+	TracingExecutionTimeoutSeconds    int
 }
 
 // AgentAuthConfig authenticates Apiserver to the Node API.
@@ -150,6 +151,7 @@ func defaultConfig() Config {
 				CompletionGracePeriodSeconds:      60,
 				NodeUnavailableGracePeriodSeconds: 30,
 				JobRetentionPeriodHours:           30 * 24,
+				TracingExecutionTimeoutSeconds:    300,
 			},
 			StoreDSN: "jobs.db",
 		},
@@ -296,11 +298,15 @@ func (c JobControllerConfig) Validate() error {
 		{name: "completion grace period seconds", value: c.CompletionGracePeriodSeconds},
 		{name: "Node unavailable grace period seconds", value: c.NodeUnavailableGracePeriodSeconds},
 		{name: "Job retention period hours", value: c.JobRetentionPeriodHours},
+		{name: "tracing execution timeout seconds", value: c.TracingExecutionTimeoutSeconds},
 	}
 	for _, item := range values {
 		if item.value <= 0 {
 			return fmt.Errorf("%s must be greater than zero", item.name)
 		}
+	}
+	if int64(c.TracingExecutionTimeoutSeconds) > math.MaxInt64/int64(time.Second) {
+		return errors.New("tracing execution timeout is outside the supported range")
 	}
 	if int64(c.JobRetentionPeriodHours) > math.MaxInt64/int64(time.Hour) {
 		return errors.New("Job retention period is outside the supported range")

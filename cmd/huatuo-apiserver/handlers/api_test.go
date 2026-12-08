@@ -97,13 +97,26 @@ func TestMapTracingJobUsesIndependentDomainState(t *testing.T) {
 		Status:   job.StatusTerminal,
 		Terminal: &job.TerminalResult{Outcome: job.OutcomeUnknown},
 		Spec: job.Spec{Tracing: &tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
+			Command: "dropwatch",
+			Args:    []string{"--duration", "5"},
 		}},
+		TracingResult: []byte(`[]`),
 	}
 	got := mapTracingJob(input)
 	if got.Status != serverapi.JobStatusTerminal || got.Terminal == nil ||
-		got.Terminal.Outcome != serverapi.JobOutcomeUnknown {
+		got.Terminal.Outcome != serverapi.JobOutcomeUnknown || got.Command != "dropwatch" {
 		t.Fatalf("mapTracingJob() = %+v", got)
+	}
+	if raw, err := tracingResult(input, serverapi.GetTracingJobParams{}); err != nil || string(raw) != `[]` {
+		t.Fatalf("tracingResult(default) = (%q, %v)", raw, err)
+	}
+	no, yes := false, true
+	if raw, err := tracingResult(input, serverapi.GetTracingJobParams{IncludeResult: &no}); err != nil || raw != nil {
+		t.Fatalf("tracingResult(false) = (%q, %v)", raw, err)
+	}
+	input.TracingResult = nil
+	if _, err := tracingResult(input, serverapi.GetTracingJobParams{IncludeResult: &yes}); err == nil {
+		t.Fatal("tracingResult(true) on missing result must return 404 error")
 	}
 }
 

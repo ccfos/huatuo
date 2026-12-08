@@ -23,6 +23,8 @@ import (
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/client"
+	"github.com/ccfos/huatuo/pkg/observation"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 func TestRuntimeStartOperationReturnsContextCancellation(t *testing.T) {
@@ -133,5 +135,23 @@ func TestRuntimeExecutionTimeoutStopsThenFailsJob(t *testing.T) {
 	}
 	if stopCalls.Load() != 1 {
 		t.Fatalf("StopOperation() calls = %d, want 1", stopCalls.Load())
+	}
+}
+
+func TestRuntimePersistsCompletedTracingResult(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	j := &Job{
+		ID: "trace-1", Kind: KindTracing, UserID: "user-1", Hostname: "node-1",
+		Duration: 5 * time.Minute, Scope: observation.ScopeTypeHost,
+		Spec: Spec{Tracing: &tracingdomain.Spec{Command: "dropwatch", Args: []string{}}}, Status: StatusRunning,
+		CreatedAt: now, UpdatedAt: now, StartedAt: now, ExecutionDeadline: now.Add(5 * time.Minute), revision: 1,
+	}
+	manager := testManager(newMemoryStore(j), &stubNodeClient{})
+	setManagerNow(manager, func() time.Time { return now })
+	rt := testRuntime(manager, j)
+	op := terminalOperation(j.ID, nodeapi.OperationOutcomeCompleted)
+	op.Kind, op.Result = nodeapi.OperationKindTracing, []byte(`{"ok":true}`)
+	if terminal, err := rt.reconcileOperation(t.Context(), op); err != nil || !terminal || string(rt.snapshot().TracingResult) != `{"ok":true}` {
+		t.Fatalf("reconcileOperation() = (%t, %v), result = %q", terminal, err, rt.snapshot().TracingResult)
 	}
 }

@@ -32,9 +32,10 @@ func setupJobManagers(ctx context.Context, d *Daemon) (func(context.Context) err
 		return nil, fmt.Errorf("initialize Node client: %w", err)
 	}
 	controller := d.opts.Config.Jobs.Controller
+	d.nodeClient = newNodeOperationClient(nodeClient, d.opts.Config.Agent.HTTPPort)
 	manager, err := job.NewManager(
 		ctx,
-		newNodeOperationClient(nodeClient, d.opts.Config.Agent.HTTPPort),
+		d.nodeClient,
 		&job.ManagerConfig{
 			StoreDSN: d.opts.Config.Jobs.StoreDSN,
 			ProfilingPolicy: job.Policy{

@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -31,42 +30,42 @@ import (
 
 // CreateInput contains transport-independent Tracing Job parameters.
 type CreateInput struct {
-	Hostname        string
-	DurationSeconds int64
-	Scope           observation.Scope
-	ContainerID     string
-	Spec            tracingdomain.Spec
+	Hostname string
+	Spec     tracingdomain.Spec
 }
 
 // Service owns Tracing authorization, validation, and Job commands.
 type Service struct {
-	jobs *job.Manager
+	jobs             *job.Manager
+	executionTimeout time.Duration
 }
 
 // NewService constructs the Tracing application service.
-func NewService(jobs *job.Manager) (*Service, error) {
+func NewService(jobs *job.Manager, executionTimeout time.Duration) (*Service, error) {
 	if jobs == nil {
 		return nil, errors.New("create Tracing service: Job Manager is required")
 	}
-	return &Service{jobs: jobs}, nil
+	if executionTimeout <= 0 {
+		return nil, errors.New("tracing execution timeout must be positive")
+	}
+	return &Service{jobs: jobs, executionTimeout: executionTimeout}, nil
 }
 
 // Create validates and persists one independent Tracing Job.
 func (s *Service) Create(
 	ctx context.Context,
 	principal auth.Principal,
-	input CreateInput,
+	input *CreateInput,
 ) (*job.Job, error) {
 	if err := validateCreateInput(input); err != nil {
 		return nil, fmt.Errorf("%w: %w", job.ErrInvalidQuery, err)
 	}
 	return s.jobs.Create(ctx, &job.CreateRequest{
-		UserID:      principal.ID,
-		Hostname:    input.Hostname,
-		Duration:    time.Duration(input.DurationSeconds) * time.Second,
-		Scope:       input.Scope,
-		ContainerID: input.ContainerID,
-		Spec:        job.Spec{Tracing: &input.Spec},
+		UserID:   principal.ID,
+		Hostname: input.Hostname,
+		Duration: s.executionTimeout,
+		Scope:    observation.ScopeTypeHost,
+		Spec:     job.Spec{Tracing: &input.Spec},
 	})
 }
 
@@ -118,11 +117,6 @@ func (s *Service) Stop(
 	return s.jobs.Stop(ctx, requestID)
 }
 
-// Capabilities returns the versioned static Tracing capability table.
-func (*Service) Capabilities() []tracingdomain.Capability {
-	return tracingdomain.Capabilities()
-}
-
 // NormalizePage applies the public pagination defaults.
 func NormalizePage(limit, offset *int) (int, int) {
 	normalizedLimit := httpserver.DefaultListLimit
@@ -136,12 +130,12 @@ func NormalizePage(limit, offset *int) (int, int) {
 	return normalizedLimit, normalizedOffset
 }
 
-func validateCreateInput(input CreateInput) error {
+func validateCreateInput(input *CreateInput) error {
+	if input == nil {
+		return errors.New("tracing input is required")
+	}
 	if input.Hostname == "" || strings.TrimSpace(input.Hostname) != input.Hostname {
 		return errors.New("hostname must be a non-empty trimmed value")
 	}
-	if input.DurationSeconds <= 0 || input.DurationSeconds > math.MaxInt64/int64(time.Second) {
-		return errors.New("duration_seconds is outside the supported range")
-	}
-	return nil
+	return input.Spec.Validate()
 }

@@ -69,3 +69,10 @@ func (c *nodeOperationClient) address(host string) client.NodeAddress {
 }
 
 var _ job.NodeClient = (*nodeOperationClient)(nil)
+
+func (c *nodeOperationClient) GetTracingCapabilities(
+	ctx context.Context,
+	host string,
+) ([]nodeapi.TracingCapability, error) {
+	return c.nodeClient.GetTracingCapabilities(ctx, c.address(host))
+}

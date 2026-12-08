@@ -84,6 +84,7 @@ type Daemon struct {
 	jobManager          *job.Manager
 	profileStorage      *profilingstore.Store
 	profileQueryService *profilequery.ProfileQueryService
+	nodeClient          *nodeOperationClient
 	agentObserver       client.NodeRequestObserver
 	apiServer           *httpserver.Server
 	queries             *mcp.Queries

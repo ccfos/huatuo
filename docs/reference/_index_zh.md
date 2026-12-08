@@ -16,5 +16,6 @@ weight: 11
 | [异常事件字段](/docs/reference/instant-observability_zh.md) | 事件结构、字段、限制和兼容性 |
 | [硬件事件字段](/docs/reference/hardware-events_zh.md) | RAS 计数、严重级别、寄存器和错误编码 |
 | [Profiling API](/docs/reference/profiling-api_zh.md) | 任务创建、状态、结果查询及停止规则 |
+| [Tracing API](/docs/reference/tracing-api_zh.md) | 按需诊断命令、任务生命周期与内联 JSON 结果 |
 | [profiler 命令行参数](/docs/reference/profiler-cli_zh.md) | 参数默认值、范围和适用模式 |
 | [HUATUO 性能影响评估报告](/docs/reference/performance-impact_zh.md) | 各采集功能对业务吞吐、尾延迟和资源占用的实测影响及适用范围 |

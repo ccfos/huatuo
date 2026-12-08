@@ -53,7 +53,8 @@ func buildStartOperationRequest(job *Job) (*nodeapi.StartOperationRequest, error
 	case KindTracing:
 		request.Kind = nodeapi.OperationKindTracing
 		return request, request.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
-			Type: nodeapi.TracingType(job.Spec.Tracing.Type),
+			Command: job.Spec.Tracing.Command,
+			Args:    job.Spec.Tracing.Args,
 		})
 	default:
 		return nil, fmt.Errorf("%w: unsupported Job kind %q", ErrUnsupportedKind, job.Kind)

@@ -15,6 +15,8 @@
 package job
 
 import (
+	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -112,6 +114,8 @@ type Job struct {
 	StopDeadline            time.Time
 	StopReason              StopReason
 
+	TracingResult json.RawMessage
+
 	revision int64
 }
 
@@ -168,7 +172,7 @@ func (s Spec) subtype(kind Kind) string {
 		}
 	case KindTracing:
 		if s.Tracing != nil {
-			return string(s.Tracing.Type)
+			return s.Tracing.Command
 		}
 	}
 	return ""
@@ -179,12 +183,14 @@ func cloneJob(source *Job) *Job {
 		return nil
 	}
 	cloned := *source
+	cloned.TracingResult = slices.Clone(source.TracingResult)
 	if source.Spec.Profiling != nil {
 		profilingSpec := *source.Spec.Profiling
 		cloned.Spec.Profiling = &profilingSpec
 	}
 	if source.Spec.Tracing != nil {
 		tracingSpec := *source.Spec.Tracing
+		tracingSpec.Args = slices.Clone(tracingSpec.Args)
 		cloned.Spec.Tracing = &tracingSpec
 	}
 	if source.Terminal != nil {

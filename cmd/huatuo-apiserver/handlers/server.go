@@ -15,12 +15,14 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"time"
 
+	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/internal/agent/mcp"
 
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
@@ -50,6 +52,9 @@ type ServerOptions struct {
 	EnablePProf         bool
 	VersionInfo         *version.Info
 	RequestRateLimit    *httpserver.RequestRateLimitConfig
+
+	TracingExecutionTimeout time.Duration
+	NodeCapabilities        func(context.Context, string) ([]nodeapi.TracingCapability, error)
 }
 
 // Start starts the API service with generated business routes.
@@ -73,7 +78,7 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	tracingService, err := trace.NewService(opts.JobManager)
+	tracingService, err := trace.NewService(opts.JobManager, opts.TracingExecutionTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +90,7 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	apiHandler.nodeCapabilities = opts.NodeCapabilities
 
 	writeTimeout := time.Duration(math.MaxInt64)
 	if opts.QueryTimeout <= time.Duration(math.MaxInt64)-5*time.Second {

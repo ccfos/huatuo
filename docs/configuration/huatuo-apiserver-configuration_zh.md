@@ -159,6 +159,7 @@ Profiling 和 Tracing 分别计数、独立限额。以下配额均为正整数�
     # Apiserver-owned Job supervision policy. These values are independent
     # from the Node operation lifecycle settings.
     [Jobs.Controller]
+        # TracingExecutionTimeoutSeconds = 300
         # StatusPollIntervalSeconds = 5
         # PendingTimeoutSeconds = 30
         # CompletionGracePeriodSeconds = 60
@@ -168,6 +169,7 @@ Profiling 和 Tracing 分别计数、独立限额。以下配额均为正整数�
 
 | 字段 | 说明 |
 | --- | --- |
+| `TracingExecutionTimeoutSeconds` | 按需 Tracing 任务允许运行的最长时长，默认 `300` 秒。 |
 | `StatusPollIntervalSeconds` | 状态轮询间隔，默认 `5` 秒。 |
 | `PendingTimeoutSeconds` | 发起节点 Operation 前开始计时的启动等待期限，默认 `30` 秒。到期仍处于 Pending 时，进入停止流程。 |
 | `CompletionGracePeriodSeconds` | 完成宽限期，默认 `60` 秒。确认任务运行后，执行期限为任务时长加此值；进入停止流程后，也使用此值等待节点结束。 |

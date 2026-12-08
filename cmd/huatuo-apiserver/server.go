@@ -44,6 +44,9 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 			RequestsPerSecond: d.opts.Config.APIServer.RequestRateLimit.RequestsPerSecond,
 			Burst:             d.opts.Config.APIServer.RequestRateLimit.Burst,
 		},
+
+		TracingExecutionTimeout: time.Duration(d.opts.Config.Jobs.Controller.TracingExecutionTimeoutSeconds) * time.Second,
+		NodeCapabilities:        d.nodeClient.GetTracingCapabilities,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start api server: %w", err)

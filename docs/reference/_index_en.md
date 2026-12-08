@@ -16,4 +16,5 @@ Use these references to look up metrics, record fields, measurement semantics, a
 | [Abnormal Event Fields](/docs/reference/instant-observability_en.md) | Event structures, fields, limitations, and compatibility |
 | [Hardware Event Fields](/docs/reference/hardware-events_en.md) | RAS counts, severity, registers, and error codes |
 | [Profiling API](/docs/reference/profiling-api_en.md) | Task creation, states, result queries, and stopping rules |
+| [Tracing API](/docs/reference/tracing-api_en.md) | On-demand tracing commands, job lifecycle, and inline JSON results |
 | [profiler CLI Parameters](/docs/reference/profiler-cli_en.md) | Parameter defaults, limits, and applicable modes |

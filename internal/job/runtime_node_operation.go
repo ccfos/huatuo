@@ -143,9 +143,12 @@ func (r *runtime) reconcileJobWithOperation(
 		if current.Status == StatusPending {
 			updated.Status = StatusRunning
 			updated.StartedAt = now
-			updated.ExecutionDeadline = now.Add(current.Duration).Add(
-				r.dependencies.policy.completionGracePeriod,
-			)
+			updated.ExecutionDeadline = now.Add(current.Duration)
+			if current.Kind == KindProfiling {
+				updated.ExecutionDeadline = updated.ExecutionDeadline.Add(
+					r.dependencies.policy.completionGracePeriod,
+				)
+			}
 			updated.UpdatedAt = now
 			changed = true
 		} else if current.Status == StatusRunning && !now.Before(current.ExecutionDeadline) {
@@ -185,6 +188,9 @@ func (r *runtime) reconcileJobWithOperation(
 		}
 		switch operation.Terminal.Outcome {
 		case nodeapi.OperationOutcomeCompleted:
+			if current.Kind == KindTracing {
+				updated.TracingResult = operation.Result
+			}
 			setTerminal(updated, &TerminalResult{Outcome: OutcomeCompleted}, now)
 		case nodeapi.OperationOutcomeFailed:
 			setTerminal(updated, mapOperationFailure(operation.Terminal), now)

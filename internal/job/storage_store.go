@@ -97,10 +97,13 @@ func (s *storageStore) List(ctx context.Context, query *Query) ([]*Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A completed tracing result can occupy 64 MiB; lists only return metadata.
+	storageQuery.BatchSize = 1
 	var jobs []*Job
 	err = s.store.Query(ctx, storageQuery, func(batch []*Job) error {
 		for _, storedJob := range batch {
-			jobs = append(jobs, cloneJob(storedJob))
+			storedJob.TracingResult = nil
+			jobs = append(jobs, storedJob)
 		}
 		return nil
 	})

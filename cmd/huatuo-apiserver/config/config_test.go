@@ -55,6 +55,7 @@ func TestLoadFileDefaults(t *testing.T) {
 		CompletionGracePeriodSeconds:      60,
 		NodeUnavailableGracePeriodSeconds: 30,
 		JobRetentionPeriodHours:           30 * 24,
+		TracingExecutionTimeoutSeconds:    300,
 	}
 	if config.Jobs.Controller != wantController || config.Jobs.StoreDSN != "jobs.db" {
 		t.Fatalf("Jobs lifecycle = %+v", config.Jobs)
@@ -116,7 +117,7 @@ Permissions = ["GET /v1/profiling/**"]
 	if config.APIServer.RequestRateLimit != (RequestRateLimitConfig{RequestsPerSecond: 80, Burst: 120}) {
 		t.Fatalf("RequestRateLimit = %+v", config.APIServer.RequestRateLimit)
 	}
-	wantController := JobControllerConfig{7, 40, 80, 50, 48}
+	wantController := JobControllerConfig{7, 40, 80, 50, 48, 300}
 	if config.Jobs.Controller != wantController || config.Jobs.StoreDSN != "state/jobs.db" {
 		t.Fatalf("Jobs lifecycle = %+v", config.Jobs)
 	}
