@@ -48,6 +48,9 @@ type ServerInterface interface {
 	// (GET /v1/profiling/capabilities)
 	GetProfilingCapabilities(c *gin.Context)
 
+	// (GET /v1/profiling/flamegraph/metadata)
+	GetFlameGraphMetadata(c *gin.Context, params GetFlameGraphMetadataParams)
+
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames)
 	GetProfileLabelNames(c *gin.Context)
 
@@ -185,6 +188,35 @@ func (siw *ServerInterfaceWrapper) GetProfilingCapabilities(c *gin.Context) {
 	}
 
 	siw.Handler.GetProfilingCapabilities(c)
+}
+
+// GetFlameGraphMetadata operation middleware
+func (siw *ServerInterfaceWrapper) GetFlameGraphMetadata(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetFlameGraphMetadataParams
+
+	// ------------- Required query parameter "profile_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "profile_type", c.Request.URL.Query(), &params.ProfileType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter profile_type: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetFlameGraphMetadata(c, params)
 }
 
 // GetProfileLabelNames operation middleware
@@ -500,6 +532,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/profiling", wrapper.ListProfilingJobs)
 	router.POST(options.BaseURL+"/v1/profiling", wrapper.CreateProfilingJob)
 	router.GET(options.BaseURL+"/v1/profiling/capabilities", wrapper.GetProfilingCapabilities)
+	router.GET(options.BaseURL+"/v1/profiling/flamegraph/metadata", wrapper.GetFlameGraphMetadata)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames", wrapper.GetProfileLabelNames)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/LabelValues", wrapper.GetProfileLabelValues)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/ProfileTypes", wrapper.GetProfileTypes)
@@ -867,6 +900,85 @@ func (response GetProfilingCapabilities500JSONResponse) VisitGetProfilingCapabil
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFlameGraphMetadataRequestObject struct {
+	Params GetFlameGraphMetadataParams
+}
+
+type GetFlameGraphMetadataResponseObject interface {
+	VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error
+}
+
+type GetFlameGraphMetadata200JSONResponse FlameGraphMetadata
+
+func (response GetFlameGraphMetadata200JSONResponse) VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFlameGraphMetadata400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetFlameGraphMetadata400JSONResponse) VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFlameGraphMetadata401JSONResponse struct{ UnauthenticatedJSONResponse }
+
+func (response GetFlameGraphMetadata401JSONResponse) VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", fmt.Sprint(response.Headers.WWWAuthenticate))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFlameGraphMetadata403JSONResponse struct{ PermissionDeniedJSONResponse }
+
+func (response GetFlameGraphMetadata403JSONResponse) VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFlameGraphMetadata503JSONResponse struct{ ServiceUnavailableJSONResponse }
+
+func (response GetFlameGraphMetadata503JSONResponse) VisitGetFlameGraphMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2127,6 +2239,9 @@ type StrictServerInterface interface {
 	// (GET /v1/profiling/capabilities)
 	GetProfilingCapabilities(ctx context.Context, request GetProfilingCapabilitiesRequestObject) (GetProfilingCapabilitiesResponseObject, error)
 
+	// (GET /v1/profiling/flamegraph/metadata)
+	GetFlameGraphMetadata(ctx context.Context, request GetFlameGraphMetadataRequestObject) (GetFlameGraphMetadataResponseObject, error)
+
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames)
 	GetProfileLabelNames(ctx context.Context, request GetProfileLabelNamesRequestObject) (GetProfileLabelNamesResponseObject, error)
 
@@ -2343,6 +2458,32 @@ func (sh *strictHandler) GetProfilingCapabilities(ctx *gin.Context) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(GetProfilingCapabilitiesResponseObject); ok {
 		if err := validResponse.VisitGetProfilingCapabilitiesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetFlameGraphMetadata operation middleware
+func (sh *strictHandler) GetFlameGraphMetadata(ctx *gin.Context, params GetFlameGraphMetadataParams) {
+	var request GetFlameGraphMetadataRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetFlameGraphMetadata(ctx, request.(GetFlameGraphMetadataRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetFlameGraphMetadata")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetFlameGraphMetadataResponseObject); ok {
+		if err := validResponse.VisitGetFlameGraphMetadataResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

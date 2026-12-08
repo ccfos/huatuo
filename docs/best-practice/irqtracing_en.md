@@ -133,16 +133,24 @@ timestamp, and clears any previous sample filters. Flame graph weights are stack
 sample counts, not interrupt duration. Nonzero **dropped_samples** indicates
 collection losses; inspect **_source** for the original record.
 
-The flame graph uses `irq_context` to group stacks under **source** and **victim**
-roots for the triggering context and the directly preempted task. Historical
+The flame graph uses `irq_context` to group stacks under **source (total)** and
+**victim (total)**. These roots show the total sample counts for the triggering
+context and the directly preempted task in the current query. Historical
 profiles using the `irq` label are also grouped.
-Between each category root and its function stacks, detail groups show
-`source[comm,NET_RX]` or `victim[comm(pid),NET_RX]`, keeping different victim PIDs
-separate. Known softirq vectors use names; unknown vectors keep their numbers.
-Legacy `softirq_vector` labels are supported. Incomplete metadata keeps the
-category root without inventing missing fields. Original stack frames are
-preserved even when their names match a category or detail group. Historical
-profiles that already contain display nodes retain them below the new groups.
+Detail groups show `source[comm(pid),NET_RX]` or `victim[comm(pid),NET_RX]`.
+Both categories group samples by their respective PIDs. Known softirq vectors
+use names, and unknown vectors display their numbers. Legacy `softirq_vector`
+labels are supported. Historical source samples without a PID group by process
+name and vector and appear as `source[comm(?),NET_RX]`. A missing process
+name, vector, or victim PID leaves the category root. The graph preserves
+original stack frames, including frames whose names match a category or detail
+group.
+
+Grafana's **Labels** bar shows controls for available `irq_context`, `comm`,
+`irq_vector`, and `pid` labels, each initially set to **all**. To filter for
+`NET_RX`, choose the `irq_vector` value `3`. If a historical profile only has
+`softirq_vector`, use **+** to select `softirq_vector=3`. Use **+** to filter
+by the historical `irq` label as well.
 
 ### Completion
 

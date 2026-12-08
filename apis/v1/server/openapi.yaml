@@ -192,6 +192,34 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /v1/profiling/flamegraph/metadata:
+    get:
+      operationId: getFlameGraphMetadata
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: profile_type
+          in: query
+          required: true
+          description: Pyroscope profile type ID.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Default flame graph grouping for the profile type.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlameGraphMetadata'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces:
     post:
       operationId: selectMergeStacktraces
@@ -812,6 +840,16 @@ components:
           type: array
           items:
             $ref: '../components.yaml#/components/schemas/ObservationScope'
+    FlameGraphMetadata:
+      type: object
+      additionalProperties: false
+      required: [default_grouping_label_keys]
+      properties:
+        default_grouping_label_keys:
+          description: Sample label keys in display priority order. Empty for profile types without default label grouping.
+          type: array
+          items:
+            type: string
     ProfilingCapabilities:
       type: object
       additionalProperties: false

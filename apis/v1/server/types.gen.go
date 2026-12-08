@@ -210,6 +210,12 @@ type CreateTracingJobRequest struct {
 	Type  TracingType                   `json:"type"`
 }
 
+// FlameGraphMetadata defines model for FlameGraphMetadata.
+type FlameGraphMetadata struct {
+	// DefaultGroupingLabelKeys Sample label keys in display priority order. Empty for profile types without default label grouping.
+	DefaultGroupingLabelKeys []string `json:"default_grouping_label_keys"`
+}
+
 // Job defines model for Job.
 type Job struct {
 	ContainerID     *string    `json:"container_id,omitempty"`
@@ -449,6 +455,12 @@ type ListProfilingJobsParams struct {
 	// Limit Maximum items in this page. Must be positive; omission uses the default.
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *Offset `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetFlameGraphMetadataParams defines parameters for GetFlameGraphMetadata.
+type GetFlameGraphMetadataParams struct {
+	// ProfileType Pyroscope profile type ID.
+	ProfileType string `form:"profile_type" json:"profile_type"`
 }
 
 // GetRawProfilesParams defines parameters for GetRawProfiles.

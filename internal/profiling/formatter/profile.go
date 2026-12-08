@@ -38,22 +38,28 @@ func DisplayLabel(label *types.ProfileLabel, labels []types.ProfileLabel) string
 	}
 
 	value := label.StringValue
-	if label.Name == "irq_vector" {
+	if label.Name == types.ProfileLabelIRQVector {
 		for i := range labels {
-			if labels[i].Name != "irq_type" {
+			if labels[i].Name != types.ProfileLabelIRQType {
 				continue
 			}
 			if labels[i].StringValue == "softirq" {
-				names := [...]string{"HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "IRQ_POLL", "TASKLET", "SCHED", "HRTIMER", "RCU"}
-				n, err := strconv.ParseUint(value, 10, 32)
-				if err == nil && n < uint64(len(names)) {
-					value = names[n]
-				}
+				value = SoftIRQVectorName(value)
 			}
 			break
 		}
 	}
 	return label.Name + "=" + strconv.Quote(value)
+}
+
+// SoftIRQVectorName returns the display name for a known softirq vector.
+func SoftIRQVectorName(vector string) string {
+	names := [...]string{"HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "IRQ_POLL", "TASKLET", "SCHED", "HRTIMER", "RCU"}
+	if n, err := strconv.ParseUint(vector, 10, 32); err == nil && n < uint64(len(names)) {
+		return names[n]
+	}
+
+	return vector
 }
 
 // WalkWindow creates display frames without changing shared frame identities.

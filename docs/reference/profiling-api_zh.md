@@ -309,6 +309,11 @@ curl -sS \
 
 ## 统一火焰图查询
 
+管理员可通过 `GET /v1/profiling/flamegraph/metadata` 查询默认分组标签。
+必填的 `profile_type` 查询参数为 Pyroscope profile type ID，例如 `irqtracing:irq:count:irq:count`。
+成功响应为 JSON，其中 `default_grouping_label_keys` 按展示优先级排列。
+IRQ 类型返回 `["irq_context","comm","irq_vector","pid"]`，无默认分组的类型返回空数组。
+
 Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyroscope 兼容接口。
 请求与成功响应使用二进制 `application/proto`，需管理员权限；`id` 仅作过滤，不执行任务所有者授权。
 

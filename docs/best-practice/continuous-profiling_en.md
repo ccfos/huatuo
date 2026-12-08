@@ -166,15 +166,17 @@ value. `pid` is the host TGID. Native on-CPU `cpu` identifies the sampling CPU;
 native off-CPU `cpu` identifies the original switch-out CPU. Off-CPU also supports
 filtering by `offcpu_reason`; see the [sample label reference](/docs/reference/profiling-api_en.md#unified-flame-graph-queries).
 
-- Click `+` and select a label and value to refresh the flame graph. Conditions use AND.
-- Click an existing condition to edit it or its `×` to remove it.
+- Profile types with default grouping labels show controls for those labels. Open a control
+  and choose a value from its dropdown. Select **all** to clear the conditions for that label.
+- Click `+` to add other labels. Click an added condition to edit it or its `×` to remove it.
+  Conditions use AND.
 - Changing the target, task, or profile type clears conditions. Changing the global time range
-  preserves them and refreshes suggestions, with warnings for selected values that no longer match.
+  preserves them. Open a control to check whether its selected value still matches.
 - Suggestions use the current task, type, time range, and other conditions, excluding the condition
   being edited.
 
 Label filters affect only the flame graph; the window timeline is unchanged.
-With All containers selected, the task still identifies one target. Physical usage always requires
+With **Container ID** set to **all**, the task still identifies one target. Physical usage always requires
 one task and selects only the latest snapshot.
 
 After the local trial, run `docker compose --project-directory ./build/docker down` from the repository root to stop and remove these Compose services.

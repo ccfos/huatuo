@@ -47,6 +47,7 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 
@@ -95,6 +96,65 @@ func profileQueryContext(t *testing.T, isAdmin bool) context.Context {
 		ID:      "user-1",
 		IsAdmin: isAdmin,
 	})
+}
+
+func TestGetFlameGraphMetadata(t *testing.T) {
+	handler := &APIHandler{profileQuery: &stubProfileQueryService{}}
+	for _, tc := range []struct {
+		name        string
+		profileType string
+		admin       bool
+		wantKeys    []string
+		wantError   string
+	}{
+		{
+			name:        "irq grouping",
+			profileType: profiling.ProfileTypeIRQTracingSample,
+			admin:       true,
+			wantKeys:    []string{"irq_context", "comm", "irq_vector", "pid"},
+		},
+		{
+			name:        "cpu without grouping",
+			profileType: profiling.ProfileTypeCpuSample,
+			admin:       true,
+			wantKeys:    []string{},
+		},
+		{
+			name:        "invalid profile type",
+			profileType: "invalid",
+			admin:       true,
+			wantError:   "invalid_request",
+		},
+		{
+			name:        "administrator required",
+			profileType: profiling.ProfileTypeIRQTracingSample,
+			wantError:   "permission_denied",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := serverapi.GetFlameGraphMetadataRequestObject{
+				Params: serverapi.GetFlameGraphMetadataParams{ProfileType: tc.profileType},
+			}
+			result, err := handler.GetFlameGraphMetadata(profileQueryContext(t, tc.admin), request)
+			if tc.wantError != "" {
+				var apiErr *response.APIError
+				if !errors.As(err, &apiErr) || string(apiErr.Code) != tc.wantError {
+					t.Fatalf("GetFlameGraphMetadata() error = %v, want %s", err, tc.wantError)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("GetFlameGraphMetadata() error = %v", err)
+			}
+
+			metadata, ok := result.(serverapi.GetFlameGraphMetadata200JSONResponse)
+			if !ok || metadata.DefaultGroupingLabelKeys == nil || !slices.Equal(metadata.DefaultGroupingLabelKeys, tc.wantKeys) {
+				t.Fatalf("GetFlameGraphMetadata() response = %#v, want ordered keys %v", result, tc.wantKeys)
+			}
+		})
+	}
 }
 
 func TestSelectMergeStacktracesUsesStrictProtobufContract(t *testing.T) {

@@ -157,6 +157,13 @@ func (*unimplementedStrictServer) GetProfilingCapabilities(
 	return nil, errNotImplemented
 }
 
+func (*unimplementedStrictServer) GetFlameGraphMetadata(
+	context.Context,
+	GetFlameGraphMetadataRequestObject,
+) (GetFlameGraphMetadataResponseObject, error) {
+	return nil, errNotImplemented
+}
+
 func (*unimplementedStrictServer) SelectMergeStacktraces(
 	context.Context,
 	SelectMergeStacktracesRequestObject,

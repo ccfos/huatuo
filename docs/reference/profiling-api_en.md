@@ -288,6 +288,11 @@ Success returns `200 OK` with the current task snapshot. Terminal tasks return `
 
 ## Unified flame graph queries
 
+Administrators can retrieve the default grouping labels with `GET /v1/profiling/flamegraph/metadata`.
+The required `profile_type` query parameter is a Pyroscope profile type ID such as `irqtracing:irq:count:irq:count`.
+The JSON response lists `default_grouping_label_keys` in display priority order.
+IRQ returns `["irq_context","comm","irq_vector","pid"]`. Profile types without default grouping return an empty array.
+
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
 

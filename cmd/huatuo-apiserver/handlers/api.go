@@ -184,6 +184,25 @@ func (h *APIHandler) GetProfilingCapabilities(
 	), nil
 }
 
+// GetFlameGraphMetadata describes the default grouping for a profile type.
+func (h *APIHandler) GetFlameGraphMetadata(
+	ctx context.Context,
+	request serverapi.GetFlameGraphMetadataRequestObject,
+) (serverapi.GetFlameGraphMetadataResponseObject, error) {
+	if err := h.authorizeProfileQuery(ctx); err != nil {
+		return nil, err
+	}
+
+	keys, err := profilequery.DefaultFlameGraphGroupingLabelKeys(request.Params.ProfileType)
+	if err != nil {
+		return nil, profileQueryError(err)
+	}
+
+	return serverapi.GetFlameGraphMetadata200JSONResponse{
+		DefaultGroupingLabelKeys: keys,
+	}, nil
+}
+
 // SelectMergeStacktraces serves the Pyroscope-compatible flamegraph query.
 func (h *APIHandler) SelectMergeStacktraces(
 	ctx context.Context,

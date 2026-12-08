@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -160,9 +159,6 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 
 	sampleType := profileTypes[1]
 
-	// convert profilev1.Profile to phlaremodel.Tree
-	phlaremodelTree := new(phlaremodel.Tree)
-
 	// Find the index of the sample type we're interested in
 	sampleTypeIndex := -1
 	for i, st := range profile.SampleType {
@@ -182,142 +178,14 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, sampleType)
 	}
 
-	// Create a map for quick location lookup
-	locationMap := make(map[uint64]*googlev1.Location, len(profile.Location))
-	for _, loc := range profile.Location {
-		if loc == nil {
-			continue
-		}
-
-		locationMap[loc.Id] = loc
+	var graph *querierv1.FlameGraph
+	if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
+		graph = buildIRQFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes())
+	} else {
+		graph = buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), nil)
 	}
 
-	// Create a map for quick function lookup
-	functionMap := make(map[uint64]*googlev1.Function, len(profile.Function))
-	for _, fn := range profile.Function {
-		if fn == nil {
-			continue
-		}
-
-		functionMap[fn.Id] = fn
-	}
-
-	// Process each sample
-	for _, sample := range profile.Sample {
-		if sample == nil {
-			continue
-		}
-		// Get the value for our sample type
-		if len(sample.Value) <= sampleTypeIndex {
-			continue
-		}
-
-		value := sample.Value[sampleTypeIndex]
-
-		// Build stack trace string from location ids
-		stack := make([]string, 0, len(sample.LocationId)+2)
-		for _, locId := range sample.LocationId {
-			loc, exists := locationMap[locId]
-			if !exists || len(loc.Line) == 0 {
-				continue
-			}
-
-			// Get the first line entry (primary function)
-			line := loc.Line[0]
-			if line == nil {
-				continue
-			}
-
-			fn, exists := functionMap[line.FunctionId]
-			if !exists {
-				continue
-			}
-
-			// Get function name from string table
-			funcName, ok := profileString(profile.StringTable, fn.Name)
-			if !ok {
-				continue
-			}
-
-			stack = append(stack, funcName)
-		}
-
-		// Insert stack into tree (leaf is at stack[0], so we need to reverse for phlaremodel.Tree)
-		if len(stack) > 0 {
-			if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
-				// Restore identity labels before merging otherwise identical stacks.
-				// Raw function names may match these display nodes and must be preserved.
-				if root, group := irqSamplePrefixes(profile, sample); root != "" {
-					if group != "" {
-						stack = append(stack, group)
-					}
-					stack = append(stack, root)
-				}
-			}
-
-			for i, j := 0, len(stack)-1; i < j; i, j = i+1, j-1 {
-				stack[i], stack[j] = stack[j], stack[i]
-			}
-
-			phlaremodelTree.InsertStack(value, stack...)
-		}
-	}
-
-	// convert phlaremodel.Tree to FlameGraph
-	return &querierv1.SelectMergeStacktracesResponse{
-		Flamegraph: phlaremodel.NewFlameGraph(phlaremodelTree, req.GetMaxNodes()),
-	}, nil
-}
-
-func irqSamplePrefixes(profile *googlev1.Profile, sample *googlev1.Sample) (string, string) {
-	var root, legacyRoot, comm, pid, irqType, vector, legacyVector string
-	for _, label := range sample.Label {
-		if label == nil {
-			continue
-		}
-		name, _ := profileString(profile.StringTable, label.Key)
-		value, _ := profileString(profile.StringTable, label.Str)
-		switch name {
-		case "irq_context", "irq":
-			if value == "source" || value == "victim" {
-				if name == "irq_context" {
-					root = value
-				} else {
-					legacyRoot = value
-				}
-			}
-		case "comm":
-			comm = value
-		case "pid":
-			pid = value
-		case "irq_type":
-			irqType = value
-		case "irq_vector":
-			vector = value
-		case "softirq_vector":
-			legacyVector = value
-		}
-	}
-	if root == "" {
-		root = legacyRoot
-	}
-	if vector == "" && legacyVector != "" {
-		vector = legacyVector
-		irqType = "softirq"
-	}
-	if root == "" || comm == "" || vector == "" || (root == "victim" && pid == "") {
-		return root, ""
-	}
-	if irqType == "softirq" {
-		names := [...]string{"HI", "TIMER", "NET_TX", "NET_RX", "BLOCK", "IRQ_POLL", "TASKLET", "SCHED", "HRTIMER", "RCU"}
-		if n, err := strconv.ParseUint(vector, 10, 32); err == nil && n < uint64(len(names)) {
-			vector = names[n]
-		}
-	}
-	if root == "victim" {
-		return root, fmt.Sprintf("victim[%s(%s),%s]", comm, pid, vector)
-	}
-	return root, fmt.Sprintf("source[%s,%s]", comm, vector)
+	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {

@@ -120,6 +120,9 @@ type ClientInterface interface {
 	// GetProfilingCapabilities request
 	GetProfilingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetFlameGraphMetadata request
+	GetFlameGraphMetadata(ctx context.Context, params *GetFlameGraphMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetProfileLabelNamesWithBody request with any body
 	GetProfileLabelNamesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -221,6 +224,18 @@ func (c *Client) CreateProfilingJob(ctx context.Context, body CreateProfilingJob
 
 func (c *Client) GetProfilingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetProfilingCapabilitiesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetFlameGraphMetadata(ctx context.Context, params *GetFlameGraphMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetFlameGraphMetadataRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -564,6 +579,56 @@ func NewGetProfilingCapabilitiesRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetFlameGraphMetadataRequest generates requests for GetFlameGraphMetadata
+func NewGetFlameGraphMetadataRequest(server string, params *GetFlameGraphMetadataParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/profiling/flamegraph/metadata")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile_type", params.ProfileType, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -1092,6 +1157,9 @@ type ClientWithResponsesInterface interface {
 	// GetProfilingCapabilitiesWithResponse request
 	GetProfilingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetProfilingCapabilitiesResponse, error)
 
+	// GetFlameGraphMetadataWithResponse request
+	GetFlameGraphMetadataWithResponse(ctx context.Context, params *GetFlameGraphMetadataParams, reqEditors ...RequestEditorFn) (*GetFlameGraphMetadataResponse, error)
+
 	// GetProfileLabelNamesWithBodyWithResponse request with any body
 	GetProfileLabelNamesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GetProfileLabelNamesResponse, error)
 
@@ -1289,6 +1357,40 @@ func (r GetProfilingCapabilitiesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetProfilingCapabilitiesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetFlameGraphMetadataResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *FlameGraphMetadata
+	JSON400      *BadRequest
+	JSON401      *Unauthenticated
+	JSON403      *PermissionDenied
+	JSON503      *ServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r GetFlameGraphMetadataResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetFlameGraphMetadataResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetFlameGraphMetadataResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1770,6 +1872,15 @@ func (c *ClientWithResponses) GetProfilingCapabilitiesWithResponse(ctx context.C
 	return ParseGetProfilingCapabilitiesResponse(rsp)
 }
 
+// GetFlameGraphMetadataWithResponse request returning *GetFlameGraphMetadataResponse
+func (c *ClientWithResponses) GetFlameGraphMetadataWithResponse(ctx context.Context, params *GetFlameGraphMetadataParams, reqEditors ...RequestEditorFn) (*GetFlameGraphMetadataResponse, error) {
+	rsp, err := c.GetFlameGraphMetadata(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetFlameGraphMetadataResponse(rsp)
+}
+
 // GetProfileLabelNamesWithBodyWithResponse request with arbitrary body returning *GetProfileLabelNamesResponse
 func (c *ClientWithResponses) GetProfileLabelNamesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GetProfileLabelNamesResponse, error) {
 	rsp, err := c.GetProfileLabelNamesWithBody(ctx, contentType, body, reqEditors...)
@@ -2105,6 +2216,60 @@ func ParseGetProfilingCapabilitiesResponse(rsp *http.Response) (*GetProfilingCap
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetFlameGraphMetadataResponse parses an HTTP response from a GetFlameGraphMetadataWithResponse call
+func ParseGetFlameGraphMetadataResponse(rsp *http.Response) (*GetFlameGraphMetadataResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetFlameGraphMetadataResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest FlameGraphMetadata
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest PermissionDenied
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 
