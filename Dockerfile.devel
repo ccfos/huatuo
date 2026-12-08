@@ -55,4 +55,4 @@ WORKDIR ${RUN_PATH}
 
 # Keep the default target as the interactive development toolchain image.
 FROM base AS devel
-RUN apk add --no-cache jq
+RUN apk add --no-cache bash jq
