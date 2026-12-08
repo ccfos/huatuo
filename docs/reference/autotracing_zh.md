@@ -185,7 +185,9 @@ Grafana 的 dload 详情表通过 `profile_id` 打开 **Continuous Profiling** �
 | `profile_error` | `failed` 时提供失败阶段和排查方向 |
 | `profile_from_ms` / `profile_to_ms` | `ready` 时提供的看板查询时间范围，单位为 Unix 毫秒 |
 
-在 **Labels** 中选择 `dload_scope="container"` 或 `dload_scope="host"`，即可分别查看目标容器或宿主机采集的栈。清除筛选会显示已采集的所有范围。两组样本属于同一份容器 profile，页面顶部的 **Scope** 保持为 `container`。
+在 **Labels** 中选择 `stack_scope="container"` 或 `stack_scope="host"`，即可分别查看目标容器或宿主机采集的栈。两组样本属于同一份容器 profile，页面顶部的 **Scope** 保持为 `container`。
+
+查询使用旧标签的历史 profile 时，在 **Labels** 中选择 `dload_scope`。跨版本查看全部调用栈时，清除该标签筛选。
 
 火焰图宽度按有效栈记录计数。容器侧从 cgroup 的任务列表读取，宿主机侧遍历进程，可能遗漏非主线程。宿主机侧也可能采到目标容器的进程，因此合并计数是两组栈记录数之和。
 

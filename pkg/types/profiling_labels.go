@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 type ProfileLabelKind uint8
@@ -46,7 +48,7 @@ const (
 	ProfileLabelIRQContext   = "irq_context"
 	ProfileLabelIRQType      = "irq_type"
 	ProfileLabelIRQVector    = "irq_vector"
-	ProfileLabelDloadScope   = "dload_scope"
+	ProfileLabelStackScope   = "stack_scope"
 	ProfileLabelJavaEntry    = "java_entry"
 	ProfileLabelPythonEntry  = "python_entry"
 )
@@ -102,9 +104,9 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 			Help: "IRQ vector as a decimal string",
 		},
 		{
-			Name: ProfileLabelDloadScope,
+			Name: ProfileLabelStackScope,
 			Kind: ProfileLabelString,
-			Help: "Dload stack collection scope: container or host",
+			Help: "Stack collection scope: container or host",
 		},
 		{
 			Name: ProfileLabelJavaEntry,
@@ -198,7 +200,7 @@ func ValidateLabels(labels []ProfileLabel) error {
 
 func singleProfileLabel(name string) bool {
 	switch name {
-	case ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelLockAddress, ProfileLabelIRQContext, ProfileLabelIRQType, ProfileLabelIRQVector, ProfileLabelOffCPUReason, ProfileLabelDloadScope:
+	case ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelLockAddress, ProfileLabelIRQContext, ProfileLabelIRQType, ProfileLabelIRQVector, ProfileLabelOffCPUReason, ProfileLabelStackScope:
 		return true
 	default:
 		return false
@@ -256,9 +258,9 @@ func validateProfileLabel(label *ProfileLabel) error {
 		if value != "softirq" && value != "hardirq" {
 			return fmt.Errorf("irq_type requires softirq or hardirq: %q", value)
 		}
-	case ProfileLabelDloadScope:
-		if value != "container" && value != "host" {
-			return fmt.Errorf("dload_scope requires container or host: %q", value)
+	case ProfileLabelStackScope:
+		if _, err := observation.ParseScope(value); err != nil {
+			return fmt.Errorf("invalid stack_scope: %w", err)
 		}
 	case ProfileLabelOffCPUReason:
 		if value == "" {

@@ -563,7 +563,7 @@ dload_verify_flamegraph() {
 			{profileTypeID:$e.tracer_data.profile_type,
 			 labelSelector:("{scope=\"container\",region=" + ($e.region|tojson) + ",hostname=" + ($e.hostname|tojson) +
 				",container_id=" + ($e.container_id|tojson) + ",id=" + ($e.tracer_data.profile_id|tojson) +
-				(if $mode == "all" then "" else ",dload_scope=" + ($mode|tojson) end) + "}"),
+				(if $mode == "all" then "" else ",stack_scope=" + ($mode|tojson) end) + "}"),
 			 start:($e.tracer_data.profile_from_ms|tostring),end:($e.tracer_data.profile_to_ms|tostring)}')
 		result="${dload_work}/flamegraph-${mode}.json"
 		assert_profile_query "$APISERVER_ADDR" "$DLOAD_API_TOKEN" SelectMergeStacktraces "$query" "$result"

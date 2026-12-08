@@ -306,7 +306,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 			scope = "host"
 		}
 		if labels := profilewindow.Labels(&w.Aggregated, sample); !reflect.DeepEqual(labels,
-			[]types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelDloadScope, scope)}) {
+			[]types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelStackScope, scope)}) {
 			t.Fatalf("scope %q labels = %+v", scope, labels)
 		}
 	}
@@ -319,7 +319,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 	}
 	labelWeights := make(map[string]int64)
 	for _, sample := range profile.Sample {
-		if len(sample.Label) != 1 || profile.StringTable[sample.Label[0].Key] != types.ProfileLabelDloadScope {
+		if len(sample.Label) != 1 || profile.StringTable[sample.Label[0].Key] != "stack_scope" {
 			t.Fatalf("pprof lost collection scope: %+v", sample.Label)
 		}
 		labelWeights[profile.StringTable[sample.Label[0].Str]] += sample.Value[0]

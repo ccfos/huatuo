@@ -54,7 +54,7 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileTypeDloadSample:
-		names = []string{types.ProfileLabelDloadScope}
+		names = []string{types.ProfileLabelStackScope}
 	default:
 		return nil, fmt.Errorf("sample label definitions unavailable for profile type %q", profileTypeID)
 	}

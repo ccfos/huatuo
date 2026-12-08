@@ -185,7 +185,9 @@ Select `profile_id` in the Grafana dload details table to open the **Continuous 
 | `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
 | `profile_from_ms` / `profile_to_ms` | Dashboard query bounds in Unix milliseconds, present when ready |
 
-In **Labels**, select `dload_scope="container"` or `dload_scope="host"` to see stacks captured from that scope. Clear the filter to see all captured scopes. Both groups belong to the container profile, so leave the top-level **Scope** set to `container`.
+In **Labels**, select `stack_scope="container"` or `stack_scope="host"` to see stacks collected from the target container or the host. Both groups belong to the container profile, so leave the top-level **Scope** set to `container`.
+
+To query older profiles that use the previous label, select `dload_scope` in **Labels**. Clear the label filter to see all stacks across versions.
 
 Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
 

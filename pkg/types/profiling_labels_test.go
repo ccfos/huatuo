@@ -53,7 +53,7 @@ func TestValidateEnumProfileLabels(t *testing.T) {
 			values: []string{"hardirq", "softirq"},
 		},
 		{
-			name:   "dload_scope",
+			name:   "stack_scope",
 			values: []string{"container", "host"},
 		},
 	} {
@@ -162,7 +162,7 @@ func TestProfileSampleLabelDefinitionsAreOwnedAndUsable(t *testing.T) {
 		}
 		seen[definition.Name] = true
 	}
-	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelDloadScope, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
+	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelStackScope, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
 		if !seen[name] {
 			t.Fatalf("producer label missing from declarations: %q", name)
 		}

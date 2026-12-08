@@ -88,22 +88,22 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 	accumulator := aggregation.New()
 	for _, group := range []struct {
 		name  string
-		scope string
+		scope observation.Scope
 		tasks []dloadTaskStack
 	}{
 		{
 			name:  containerName,
-			scope: "container",
+			scope: observation.ScopeTypeContainer,
 			tasks: target,
 		},
 		{
 			name:  "host",
-			scope: "host",
+			scope: observation.ScopeTypeHost,
 			tasks: host,
 		},
 	} {
 		prefix := []types.ProfileFrame{{Name: group.name}}
-		labels := []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelDloadScope, group.scope)}
+		labels := []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelStackScope, string(group.scope))}
 		for i := range group.tasks {
 			if err := ctx.Err(); err != nil {
 				return nil, err

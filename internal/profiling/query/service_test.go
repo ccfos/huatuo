@@ -1366,9 +1366,10 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 	const profileType = profiling.ProfileTypeDloadSample
 	const selector = `{scope="container",container_id="container-1",id="job-1"`
 	for _, tc := range []struct {
-		name      string
-		filter    string
-		wantRoots map[string]int64
+		name        string
+		filter      string
+		storedLabel string
+		wantRoots   map[string]int64
 	}{
 		{
 			name:      "both scopes",
@@ -1376,25 +1377,41 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 		},
 		{
 			name:      "container",
-			filter:    `,dload_scope="container"`,
+			filter:    `,stack_scope="container"`,
 			wantRoots: map[string]int64{"redis-cache-0": 3},
 		},
 		{
 			name:      "host within container profile",
-			filter:    `,dload_scope="host"`,
+			filter:    `,stack_scope="host"`,
 			wantRoots: map[string]int64{"host": 5},
 		},
 		{
 			name:      "both scopes by regexp",
-			filter:    `,dload_scope=~"container|host"`,
+			filter:    `,stack_scope=~"container|host"`,
 			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
 		},
 		{
 			name:   "unknown scope",
-			filter: `,dload_scope="other"`,
+			filter: `,stack_scope="other"`,
+		},
+		{
+			name:        "historical profile by original label",
+			filter:      `,dload_scope="host"`,
+			storedLabel: "dload_scope",
+			wantRoots:   map[string]int64{"host": 5},
+		},
+		{
+			name:        "historical profile by new label",
+			filter:      `,stack_scope="host"`,
+			storedLabel: "dload_scope",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			labelName := tc.storedLabel
+			if labelName == "" {
+				labelName = types.ProfileLabelStackScope
+			}
+
 			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
 				ProfileType: profileType,
 				Aggregated: types.AggregatedProfile{
@@ -1402,8 +1419,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 					Frames:    []types.ProfileFrame{{Name: "redis-cache-0"}, {Name: "host"}, {Name: "work"}},
 					Stacks:    [][]uint32{{0}, {1}, {2}},
 					LabelSets: [][]types.ProfileLabel{
-						{types.ProfileStringLabel(types.ProfileLabelDloadScope, "container")},
-						{types.ProfileStringLabel(types.ProfileLabelDloadScope, "host")},
+						{types.ProfileStringLabel(labelName, "container")},
+						{types.ProfileStringLabel(labelName, "host")},
 					},
 					Samples: []types.AggregatedSample{
 						{
@@ -1475,11 +1492,11 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if tc.filter == "" {
 				matchers := []string{selector + `,__profile_type__="` + profileType + `"}`}
 				names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: matchers})
-				if err != nil || !slices.Contains(names.GetNames(), types.ProfileLabelDloadScope) {
+				if err != nil || !slices.Contains(names.GetNames(), types.ProfileLabelStackScope) {
 					t.Fatalf("scope label discovery: names=%v error=%v", names, err)
 				}
 				values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
-					Name:     types.ProfileLabelDloadScope,
+					Name:     types.ProfileLabelStackScope,
 					Matchers: matchers,
 				})
 				if err != nil || !slices.Equal(values.GetNames(), []string{"container", "host"}) {
@@ -2301,7 +2318,7 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	dloadScope := false
 	for i := range dloadLabels {
 		label := &dloadLabels[i]
-		if label.Name == types.ProfileLabelDloadScope {
+		if label.Name == types.ProfileLabelStackScope {
 			dloadScope = label.Level == LabelQueryLevelSample && slices.Equal(label.Operators, []string{"eq", "regex"})
 		}
 	}
