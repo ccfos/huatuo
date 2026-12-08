@@ -606,6 +606,7 @@ ExcludedOnContainer = "writeback"
 		"AutoTracing.MemoryThresholdSnapshot.IntervalTracing":        60,
 		"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":  3,
 		"AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries": 7,
+		"EventTracing.TCPRetransmit.Filter":                          "tcp port 443",
 		"MetricCollector.Vmstat.IncludedOnHost":                      "pgsteal_direct",
 		"MetricCollector.Vmstat.IncludedOnContainer":                 "workingset_refault_file",
 	}); err != nil {
@@ -622,6 +623,9 @@ ExcludedOnContainer = "writeback"
 	if Get().AutoTracing.CPUIdle.Tool != "profiler" || Get().AutoTracing.CPUSys.Tool != "perf" {
 		t.Fatalf("CPU tools were not independently persisted: cpuidle=%q cpusys=%q",
 			Get().AutoTracing.CPUIdle.Tool, Get().AutoTracing.CPUSys.Tool)
+	}
+	if got := Get().EventTracing.TCPRetransmit.Filter; got != "tcp port 443" {
+		t.Errorf("TCPRetransmit.Filter after reload = %q, want TCP port 443", got)
 	}
 	if Get().MetricCollector.Vmstat.IncludedOnHost != "pgsteal_direct" {
 		t.Errorf("unexpected Vmstat.IncludedOnHost after reload: %q", Get().MetricCollector.Vmstat.IncludedOnHost)

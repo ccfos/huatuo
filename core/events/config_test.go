@@ -149,7 +149,7 @@ func TestLocalCorrelationDoesNotUseStandaloneDropwatchFilter(t *testing.T) {
 	config.TCPRetransmit.EnableDropwatch = true
 	config.TCPRetransmit.Filter = " tcp and port 80 "
 
-	retransmitFilter := flagArgument(t, tcpRetransmitArgs(config), "--filter")
+	retransmitFilter := flagArgument(t, tcpRetransmitArgs(config.TCPRetransmit), "--filter")
 	if retransmitFilter != "tcp and port 80" {
 		t.Fatalf("local correlation filter = %q, want %q", retransmitFilter, "tcp and port 80")
 	}
@@ -187,7 +187,7 @@ func TestTCPRetransmitFilterSelection(t *testing.T) {
 			config.TCPRetransmit.EnableDropwatch = tt.correlation
 			config.TCPRetransmit.Filter = tt.tcpFilter
 			config.Dropwatch.Filter = tt.dropFilter
-			got, present := findFlagArgument(tcpRetransmitArgs(config), "--filter")
+			got, present := findFlagArgument(tcpRetransmitArgs(config.TCPRetransmit), "--filter")
 			if present != tt.wantPresent || got != tt.wantFilter {
 				t.Fatalf(
 					"--filter = (%q, %t), want (%q, %t)",
@@ -237,7 +237,7 @@ func TestTCPRetransmitArgsDropwatchCorrelation(t *testing.T) {
 		config.TCPRetransmit.Filter = "tcp and port 443"
 		config.TCPRetransmit.MaxEventsPerSecond = 321
 		config.TCPRetransmit.EnableDropwatch = enabled
-		args := tcpRetransmitArgs(config)
+		args := tcpRetransmitArgs(config.TCPRetransmit)
 		if got := slices.Contains(args, "--with-dropwatch"); got != enabled {
 			t.Fatalf("enabled=%t: --with-dropwatch present = %t", enabled, got)
 		}

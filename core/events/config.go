@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync/atomic"
 
 	"github.com/ccfos/huatuo/internal/matcher"
@@ -50,12 +49,7 @@ type Config struct {
 		ExcludeContainers  []string
 	}
 
-	TCPRetransmit struct {
-		Filter             string `default:""`
-		EnableTLP          bool   `default:"false"`
-		EnableDropwatch    bool   `default:"false"`
-		MaxEventsPerSecond uint64 `default:"100"`
-	}
+	TCPRetransmit TCPRetransmitConfig
 
 	Netdev struct {
 		DeviceList []string
@@ -121,12 +115,4 @@ func (c *Config) Clone() *Config {
 		dst.IssuesList[i] = slices.Clone(c.IssuesList[i])
 	}
 	return &dst
-}
-
-func effectiveTCPRetransmitFilter(config *Config) string {
-	filter := strings.TrimSpace(config.TCPRetransmit.Filter)
-	if filter == "" && config.TCPRetransmit.EnableDropwatch {
-		return "tcp"
-	}
-	return filter
 }
