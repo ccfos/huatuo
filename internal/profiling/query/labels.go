@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
@@ -97,6 +98,10 @@ func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, e
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
+}
+
+func supportsSampleLabel(profileType, name string) bool {
+	return profileType != profiling.ProfileTypeDloadSample || name == types.ProfileLabelStackScope
 }
 
 // profileLabelValue uses the same representation for discovery and matching.
@@ -450,7 +455,7 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 
 			for _, label := range sample.Label {
 				key, _ := profileString(profile.StringTable, label.Key)
-				if documentNames[key] || strings.HasPrefix(key, "__") {
+				if documentNames[key] || strings.HasPrefix(key, "__") || !supportsSampleLabel(document.ProfileData.ProfileType, key) {
 					continue
 				}
 

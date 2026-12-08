@@ -19,10 +19,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1034,7 +1036,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			name:       "current detail labels",
 			details:    true,
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:          "preserve raw category names below details",
@@ -1042,7 +1044,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			existingRoots: true,
 			wantDepth:     5,
 			wantRoots:     map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups:    map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+			wantGroups:    map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:           "preserve raw category and detail names",
@@ -1051,7 +1053,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			existingGroups: true,
 			wantDepth:      6,
 			wantRoots:      map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups:     map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+			wantGroups:     map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:           "preserve raw detail names",
@@ -1059,7 +1061,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			existingGroups: true,
 			wantDepth:      5,
 			wantRoots:      map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups:     map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
+			wantGroups:     map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:       "source function matches category",
@@ -1067,15 +1069,15 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			function:   "source (total)",
 			selector:   `,irq_context="source"`,
 			wantRoots:  map[string]int64{"source (total)": 7},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7},
 		},
 		{
 			name:       "source function matches detail",
 			details:    true,
-			function:   "source[raiser(11),NET_RX]",
+			function:   "source[comm=raiser,pid=11,irq_vector=NET_RX]",
 			selector:   `,irq_context="source"`,
 			wantRoots:  map[string]int64{"source (total)": 7},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7},
 		},
 		{
 			name:       "victim function matches category",
@@ -1083,64 +1085,64 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			function:   "victim (total)",
 			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
-			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+			wantGroups: map[string]int64{"victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:       "victim function matches detail",
 			details:    true,
-			function:   "victim[worker(22),NET_RX]",
+			function:   "victim[comm=worker,pid=22,irq_vector=NET_RX]",
 			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
-			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+			wantGroups: map[string]int64{"victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:       "different victim PIDs retain separate stacks",
 			details:    true,
 			distinct:   true,
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 24},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11, "victim[worker(33),NET_RX]": 13},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11, "victim[comm=worker,pid=33,irq_vector=NET_RX]": 13},
 		},
 		{
 			name:         "different source PIDs retain separate stacks",
 			details:      true,
 			splitSources: true,
 			wantRoots:    map[string]int64{"source (total)": 56, "victim (total)": 11},
-			wantGroups:   map[string]int64{"source[raiser(11),NET_RX]": 7, "source[other(33),NET_RX]": 13, "source[raiser(44),TIMER]": 17, "source[raiser(55),NET_RX]": 19, "victim[worker(22),NET_RX]": 11},
+			wantGroups:   map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7, "source[comm=other,pid=33,irq_vector=NET_RX]": 13, "source[comm=raiser,pid=44,irq_vector=TIMER]": 17, "source[comm=raiser,pid=55,irq_vector=NET_RX]": 19, "victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:       "detail source filter",
 			details:    true,
 			selector:   `,irq_context="source"`,
 			wantRoots:  map[string]int64{"source (total)": 7},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=NET_RX]": 7},
 		},
 		{
 			name:       "detail victim filter",
 			details:    true,
 			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
-			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
+			wantGroups: map[string]int64{"victim[comm=worker,pid=22,irq_vector=NET_RX]": 11},
 		},
 		{
 			name:       "first unknown softirq vector",
 			details:    true,
 			vector:     "10",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),10]": 7, "victim[worker(22),10]": 11},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=10]": 7, "victim[comm=worker,pid=22,irq_vector=10]": 11},
 		},
 		{
 			name:       "unknown softirq vector",
 			details:    true,
 			vector:     "99",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),99]": 7, "victim[worker(22),99]": 11},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=99]": 7, "victim[comm=worker,pid=22,irq_vector=99]": 11},
 		},
 		{
 			name:       "other IRQ type preserves vector",
 			details:    true,
 			irqType:    "hardirq",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),3]": 7, "victim[worker(22),3]": 11},
+			wantGroups: map[string]int64{"source[comm=raiser,pid=11,irq_vector=3]": 7, "victim[comm=worker,pid=22,irq_vector=3]": 11},
 		},
 		{
 			name:        "missing comm retains classification",
@@ -1160,7 +1162,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			splitSources: true,
 			selector:     `,irq_context="source",pid="55"`,
 			wantRoots:    map[string]int64{"source (total)": 19},
-			wantGroups:   map[string]int64{"source[raiser(55),NET_RX]": 19},
+			wantGroups:   map[string]int64{"source[comm=raiser,pid=55,irq_vector=NET_RX]": 19},
 		},
 		{
 			name:          "zero source PID is present",
@@ -1168,7 +1170,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			zeroSourcePID: true,
 			selector:      `,irq_context="source",pid="0"`,
 			wantRoots:     map[string]int64{"source (total)": 7},
-			wantGroups:    map[string]int64{"source[raiser(0),NET_RX]": 7},
+			wantGroups:    map[string]int64{"source[comm=raiser,pid=0,irq_vector=NET_RX]": 7},
 		},
 		{
 			name:       "missing PID retains both categories",
@@ -1180,7 +1182,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			name:        "other profile ignores detail labels",
 			details:     true,
 			profileType: profiling.ProfileTypeCpuSample,
-			wantRoots:   map[string]int64{"work": 18},
+			wantRoots:   map[string]int64{"oncpu[comm=raiser,pid=11]": 7, "oncpu[comm=worker,pid=22]": 11},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1204,7 +1206,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				aggregated.Stacks = [][]uint32{{1, 0}, {2, 0}}
 			}
 			if tc.existingGroups {
-				aggregated.Frames = append(aggregated.Frames, types.ProfileFrame{Name: "source[raiser(11),NET_RX]"}, types.ProfileFrame{Name: "victim[worker(22),NET_RX]"})
+				aggregated.Frames = append(aggregated.Frames, types.ProfileFrame{Name: "source[comm=raiser,pid=11,irq_vector=NET_RX]"}, types.ProfileFrame{Name: "victim[comm=worker,pid=22,irq_vector=NET_RX]"})
 				aggregated.Stacks = [][]uint32{{3, 0}, {4, 0}}
 				if tc.existingRoots {
 					aggregated.Stacks = [][]uint32{{1, 3, 0}, {2, 4, 0}}
@@ -1362,43 +1364,195 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 	}
 }
 
+func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		profileType string
+		filter      string
+		numericPID  bool
+		labelSets   [][]types.ProfileLabel
+		want        map[string]int64
+	}{
+		{
+			name:        "oncpu and Java share the same profile type",
+			profileType: profiling.ProfileTypeCpuSample,
+			labelSets: [][]types.ProfileLabel{
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfileCPULabel(2), types.ProfilePIDLabel(123)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "java"), types.ProfileStringLabel(types.ProfileLabelJavaEntry, "com.example.Main"), types.ProfilePIDLabel(456)},
+				{types.ProfilePIDLabel(789)},
+			},
+			want: map[string]int64{"oncpu[comm=worker,pid=123]": 1, "oncpu[comm=java,pid=456,java_entry=com.example.Main]": 2, "work": 3},
+		},
+		{
+			name:        "offcpu reasons split identical stacks",
+			profileType: profiling.ProfileTypeOffCpuSample,
+			labelSets: [][]types.ProfileLabel{
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfileStringLabel(types.ProfileLabelOffCPUReason, "blocked"), types.ProfilePIDLabel(123)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfileStringLabel(types.ProfileLabelOffCPUReason, "runqueue"), types.ProfilePIDLabel(123)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfilePIDLabel(123)},
+			},
+			want: map[string]int64{"offcpu[comm=worker,pid=123,offcpu_reason=blocked]": 1, "offcpu[comm=worker,pid=123,offcpu_reason=runqueue]": 2, "offcpu[comm=worker,pid=123]": 3},
+		},
+		{
+			name:        "legacy numeric PID grouping",
+			profileType: profiling.ProfileTypeCpuSample,
+			numericPID:  true,
+			labelSets: [][]types.ProfileLabel{
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker,main"), types.ProfilePIDLabel(123)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker,main"), types.ProfilePIDLabel(456)},
+			},
+			want: map[string]int64{`oncpu[comm="worker,main",pid=123]`: 1, `oncpu[comm="worker,main",pid=456]`: 2},
+		},
+		{
+			name:        "legacy numeric PID filtered before grouping",
+			profileType: profiling.ProfileTypeCpuSample,
+			filter:      `,pid="456"`,
+			numericPID:  true,
+			labelSets: [][]types.ProfileLabel{
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfilePIDLabel(123)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "worker"), types.ProfilePIDLabel(456)},
+			},
+			want: map[string]int64{"oncpu[comm=worker,pid=456]": 2},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			samples := make([]types.AggregatedSample, len(tc.labelSets))
+			for i := range samples {
+				samples[i] = types.AggregatedSample{UserStack: 1, LabelSet: uint32(i + 1), Value: int64(i + 1)}
+			}
+			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
+				ProfileType: tc.profileType,
+				Aggregated: types.AggregatedProfile{
+					TimeNanos: 1,
+					Frames:    []types.ProfileFrame{{Name: "work"}},
+					Stacks:    [][]uint32{{0}},
+					LabelSets: tc.labelSets,
+					Samples:   samples,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.numericPID {
+				for _, sample := range profile.Sample {
+					for _, label := range sample.Label {
+						if profile.StringTable[label.Key] == types.ProfileLabelPID {
+							pid, err := strconv.ParseInt(profile.StringTable[label.Str], 10, 64)
+							if err != nil {
+								t.Fatal(err)
+							}
+							label.Str = 0
+							label.Num = pid
+						}
+					}
+				}
+			}
+			var document profilingstore.Document
+			if err := json.Unmarshal(labelQueryDocument(t, tc.profileType, 1), &document); err != nil {
+				t.Fatal(err)
+			}
+			document.ProfileData.Profile = profile
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: tc.profileType,
+				LabelSelector: `{scope="host",id="job-1"` + tc.filter + `}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			graph := response.Flamegraph
+			if len(graph.Levels) != 3 || graph.Names[graph.Levels[0].Values[3]] != "total" {
+				t.Fatalf("unexpected CPU flame graph: %+v", graph)
+			}
+			roots := make(map[string]int64)
+			values := graph.Levels[1].Values
+			for i := 0; i < len(values); i += 4 {
+				roots[graph.Names[values[i+3]]] += values[i+1]
+			}
+			if !maps.Equal(roots, tc.want) {
+				t.Fatalf("CPU groups = %v, want %v", roots, tc.want)
+			}
+			var total int64
+			for _, weight := range tc.want {
+				total += weight
+			}
+			leafWeight := roots["work"]
+			values = graph.Levels[2].Values
+			for i := 0; i < len(values); i += 4 {
+				if name := graph.Names[values[i+3]]; name != "work" {
+					t.Fatalf("leaf = %q, want work", name)
+				}
+				leafWeight += values[i+2]
+			}
+			if graph.Total != total || leafWeight != total {
+				t.Fatalf("graph total=%d leaf total=%d, want %d", graph.Total, leafWeight, total)
+			}
+		})
+	}
+}
+
 func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 	const profileType = profiling.ProfileTypeDloadSample
 	const selector = `{scope="container",container_id="container-1",id="job-1"`
 	for _, tc := range []struct {
-		name        string
-		filter      string
-		storedLabel string
-		wantRoots   map[string]int64
+		name          string
+		filter        string
+		storedLabel   string
+		containerRoot string
+		kernelOnly    bool
+		wantError     error
+		wantRoots     map[string]int64
 	}{
 		{
 			name:      "both scopes",
-			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
+			wantRoots: map[string]int64{"redis-cache-0[stack_scope=container]": 3, "host[stack_scope=host]": 5},
 		},
 		{
 			name:      "container",
 			filter:    `,stack_scope="container"`,
-			wantRoots: map[string]int64{"redis-cache-0": 3},
+			wantRoots: map[string]int64{"redis-cache-0[stack_scope=container]": 3},
 		},
 		{
 			name:      "host within container profile",
 			filter:    `,stack_scope="host"`,
-			wantRoots: map[string]int64{"host": 5},
+			wantRoots: map[string]int64{"host[stack_scope=host]": 5},
 		},
 		{
 			name:      "both scopes by regexp",
 			filter:    `,stack_scope=~"container|host"`,
-			wantRoots: map[string]int64{"redis-cache-0": 3, "host": 5},
+			wantRoots: map[string]int64{"redis-cache-0[stack_scope=container]": 3, "host[stack_scope=host]": 5},
 		},
 		{
 			name:   "unknown scope",
 			filter: `,stack_scope="other"`,
 		},
 		{
-			name:        "historical profile by original label",
+			name:        "unsupported sample label filter",
 			filter:      `,dload_scope="host"`,
 			storedLabel: "dload_scope",
-			wantRoots:   map[string]int64{"host": 5},
+			wantError:   ErrInvalidQuery,
+		},
+		{
+			name:        "profile without stack_scope retains original roots",
+			storedLabel: "dload_scope",
+			wantRoots:   map[string]int64{"redis-cache-0": 3, "host": 5},
+		},
+		{
+			name:          "container named host",
+			containerRoot: "host (container)",
+			wantRoots:     map[string]int64{"host (container)[stack_scope=container]": 3, "host[stack_scope=host]": 5},
+		},
+		{
+			name:       "raw kernel root stays untouched",
+			kernelOnly: true,
+			wantRoots:  map[string]int64{"work_[k]": 3, "host[stack_scope=host]": 5},
 		},
 		{
 			name:        "historical profile by new label",
@@ -1407,16 +1561,35 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			request := &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: selector + tc.filter + `}`,
+			}
+			if tc.wantError != nil {
+				_, err := (&ProfileQueryService{}).SelectMergeStacktraces(t.Context(), request)
+				if !errors.Is(err, tc.wantError) {
+					t.Fatalf("query error = %v, want %v", err, tc.wantError)
+				}
+				return
+			}
 			labelName := tc.storedLabel
 			if labelName == "" {
 				labelName = types.ProfileLabelStackScope
 			}
 
+			containerRoot := tc.containerRoot
+			if containerRoot == "" {
+				containerRoot = "redis-cache-0"
+			}
+			userStack := uint32(1)
+			if tc.kernelOnly {
+				userStack = 0
+			}
 			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
 				ProfileType: profileType,
 				Aggregated: types.AggregatedProfile{
 					TimeNanos: 1,
-					Frames:    []types.ProfileFrame{{Name: "redis-cache-0"}, {Name: "host"}, {Name: "work"}},
+					Frames:    []types.ProfileFrame{{Name: containerRoot}, {Name: "host"}, {Name: "work"}},
 					Stacks:    [][]uint32{{0}, {1}, {2}},
 					LabelSets: [][]types.ProfileLabel{
 						{types.ProfileStringLabel(labelName, "container")},
@@ -1424,7 +1597,7 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 					},
 					Samples: []types.AggregatedSample{
 						{
-							UserStack:   1,
+							UserStack:   userStack,
 							KernelStack: 3,
 							LabelSet:    1,
 							Value:       3,
@@ -1461,14 +1634,14 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
-				ProfileTypeID: profileType,
-				LabelSelector: selector + tc.filter + `}`,
-			})
+			response, err := service.SelectMergeStacktraces(t.Context(), request)
 			if err != nil {
 				t.Fatal(err)
 			}
 			graph := response.Flamegraph
+			if len(tc.wantRoots) > 0 && len(graph.Levels) != 3 {
+				t.Fatalf("Dload graph depth = %d, want 3", len(graph.Levels))
+			}
 			roots := make(map[string]int64)
 			if len(graph.Levels) > 1 {
 				values := graph.Levels[1].Values
@@ -1492,8 +1665,12 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if tc.filter == "" {
 				matchers := []string{selector + `,__profile_type__="` + profileType + `"}`}
 				names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: matchers})
-				if err != nil || !slices.Contains(names.GetNames(), types.ProfileLabelStackScope) {
+				if err != nil || slices.Contains(names.GetNames(), "dload_scope") ||
+					slices.Contains(names.GetNames(), types.ProfileLabelStackScope) != (tc.storedLabel == "") {
 					t.Fatalf("scope label discovery: names=%v error=%v", names, err)
+				}
+				if tc.storedLabel != "" {
+					return
 				}
 				values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
 					Name:     types.ProfileLabelStackScope,

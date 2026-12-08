@@ -132,11 +132,12 @@ IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`�
 
 火焰图按 `irq_context` 分为 **source (total)** 和 **victim (total)** 两类根节点，
 分别汇总当前查询中触发来源和被直接抢占任务的栈样本。
-两类明细节点分别显示为 `source[comm(pid),NET_RX]` 和 `victim[comm(pid),NET_RX]`。
+两类明细节点使用同一格式，例如 `source[comm=raiser,pid=11,irq_vector=NET_RX]` 和
+`victim[comm=worker,pid=22,irq_vector=NET_RX]`。
 明细按 `comm`、`pid` 和 `irq_vector` 聚合。已知软中断向量显示为名称，未知向量保留编号。
 缺少其中任一标签的样本直接归入所属分类根。原始栈帧完整保留，即使名称与分类根或明细组相同。
 
-Grafana 的 **Labels** 栏默认展开可用的 `irq_context`、`comm`、`irq_vector` 和 `pid`，初始值为 **all**。
+Grafana 的 **Labels** 栏默认展开可用的 `irq_context`、`comm`、`pid` 和 `irq_vector`，初始值为 **all**。
 按 `NET_RX` 筛选时，选择 `irq_vector` 的值 `3`。
 
 ### 完成条件

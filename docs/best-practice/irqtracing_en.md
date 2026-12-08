@@ -136,7 +136,8 @@ collection losses; inspect **_source** for the original record.
 The flame graph uses `irq_context` to group stacks under **source (total)** and
 **victim (total)**. These roots show the total sample counts for the triggering
 context and the directly preempted task in the current query.
-Detail groups show `source[comm(pid),NET_RX]` or `victim[comm(pid),NET_RX]`.
+Detail groups show names such as `source[comm=raiser,pid=11,irq_vector=NET_RX]`
+or `victim[comm=worker,pid=22,irq_vector=NET_RX]`.
 Each detail group uses `comm`, `pid`, and `irq_vector`. Known softirq vectors
 use names, and unknown vectors display their numbers. Samples missing any of
 these three labels are grouped directly under their category root. The graph
@@ -144,7 +145,7 @@ preserves original stack frames, including frames whose names match a category
 or detail group.
 
 Grafana's **Labels** bar shows controls for available `irq_context`, `comm`,
-`irq_vector`, and `pid` labels, each initially set to **all**. To filter for
+`pid`, and `irq_vector` labels, each initially set to **all**. To filter for
 `NET_RX`, choose the `irq_vector` value `3`.
 
 ### Completion

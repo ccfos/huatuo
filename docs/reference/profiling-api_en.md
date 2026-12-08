@@ -291,7 +291,19 @@ Success returns `200 OK` with the current task snapshot. Terminal tasks return `
 Administrators can retrieve the default grouping labels with `GET /v1/profiling/flamegraph/metadata`.
 The required `profile_type` query parameter is a Pyroscope profile type ID such as `irqtracing:irq:count:irq:count`.
 The JSON response lists `default_grouping_label_keys` in display priority order.
-IRQ returns `["irq_context","comm","irq_vector","pid"]`. Profile types without default grouping return an empty array.
+
+| Profile type | `default_grouping_label_keys` |
+|---|---|
+| IRQ | `["irq_context","comm","pid","irq_vector"]` |
+| On-CPU, including Java CPU | `["comm","pid","java_entry"]` |
+| Off-CPU | `["comm","pid","offcpu_reason"]` |
+| Dload | `["stack_scope"]` |
+| Other types | `[]` |
+
+The root `total` shows the total weight for the query. Group names use
+`group[key=value,...]`, for example `oncpu[comm=worker,pid=123]`. CPU groups include
+`java_entry` or `offcpu_reason` when present for their profile type. Dload uses
+`stack_scope` to query stacks collected from the container or the host.
 
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.

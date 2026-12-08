@@ -170,6 +170,17 @@ for language in c c++ go java python; do
 			|| fatal "invalid profiling windows; inspect $HUATUO_BAMAI_TEST_TMPDIR/raw-$JOB_ID.json"
 		assert_profile_flamegraph "$HUATUO_BAMAI_TEST_TMPDIR/flamegraph-$JOB_ID.json" \
 			|| fatal "profiling flamegraph validation failed"
+		if [[ $typ == cpu ]]; then
+			jq -e --arg mode "$mode" --arg language "$language" '
+				.flamegraph as $graph | $graph.levels[1].values as $roots |
+				$graph.names[$graph.levels[0].values[3]] == "total" and
+				any(range(0; $roots | length; 4); $graph.names[$roots[. + 3]] |
+					startswith($mode + "[comm=") and contains(",pid=") and
+					($mode != "offcpu" or contains(",offcpu_reason=")) and
+					($language != "java" or contains(",java_entry=")))' \
+				"$HUATUO_BAMAI_TEST_TMPDIR/flamegraph-$JOB_ID.json" > /dev/null \
+				|| fatal "CPU flamegraph grouping did not match $language/$mode"
+		fi
 		if [[ $typ == memory ]]; then
 			jq -e --arg mode "$mode" '
 				all(.data.items[].profile; . as $profile |

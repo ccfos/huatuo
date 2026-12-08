@@ -78,6 +78,11 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 	if err := resolveProfileMatchers(&selector.DocumentFilter, documentMatchers, profileType); err != nil {
 		return nil, err
 	}
+	for _, matcher := range selector.SampleMatchers {
+		if !supportsSampleLabel(selector.DocumentFilter.ProfileType, matcher.Name) {
+			return nil, fmt.Errorf("%w: sample label %q is unavailable for profile type %q", ErrInvalidQuery, matcher.Name, selector.DocumentFilter.ProfileType)
+		}
+	}
 
 	return selector, nil
 }

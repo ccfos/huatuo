@@ -185,9 +185,12 @@ Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to pu
 | `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
 | `profile_from_ms` / `profile_to_ms` | Dashboard query bounds in Unix milliseconds, present when ready |
 
-In **Labels**, select `stack_scope="container"` or `stack_scope="host"` to see stacks collected from the target container or the host. Both groups belong to the container profile, so leave the top-level **Scope** set to `container`.
-
-To query older profiles that use the previous label, select `dload_scope` in **Labels**. Clear the label filter to see all stacks across versions.
+The flame graph displays the collection scope on the existing branches, such as
+`redis-cache-0[stack_scope=container]` and `host[stack_scope=host]`. In **Labels**,
+select `stack_scope="container"` or `stack_scope="host"` to see stacks collected
+from the target container or the host. Both groups belong to the container profile,
+so leave the top-level **Scope** set to `container`. Samples without `stack_scope`
+keep their original branches when viewing all stacks.
 
 Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
 

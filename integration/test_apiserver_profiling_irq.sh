@@ -121,7 +121,7 @@ integration_huatuo_bamai_start write_config_bamai_irq_profiling \
 integration_huatuo_apiserver_start write_config_apiserver_continuous_profiling
 
 irq_profile_request GET "/v1/profiling/flamegraph/metadata?profile_type=${IRQ_PROFILE_TYPE}" 200
-jq -e '.default_grouping_label_keys == ["irq_context", "comm", "irq_vector", "pid"]' \
+jq -e '.default_grouping_label_keys == ["irq_context", "comm", "pid", "irq_vector"]' \
 	"${irq_profile_response}" > /dev/null || fatal "IRQ flamegraph grouping label keys are invalid"
 
 # Nodes and the standalone CLI share the single-CPU limit; the API accepts ranges.
@@ -190,7 +190,7 @@ irq_profile_reference=$(jq -ce '
 	reduce .[] as $sample ({};
 	    $sample.context as $context |
 	    if ($context | IN("source", "victim")) and ($sample.pid | type == "string") then
-		"\($context)[\($sample.comm)(\($sample.pid)),\($sample.vector)]" as $group |
+		"\($context)[comm=\($sample.comm),pid=\($sample.pid),irq_vector=\($sample.vector)]" as $group |
 		.[$context][$group] += $sample.weight
 	    else error("IRQ sample has no valid context or PID") end);
     first($samples[] | select(.context == "source")) | .pid as $source_pid |

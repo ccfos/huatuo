@@ -102,6 +102,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: id, hostname, or container must be specified", ErrInvalidQuery)
 	}
 
+	grouping := flameGraphGroupingForType(filter.ProfileType)
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
@@ -133,6 +134,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 			latest = profile
 			return nil
 		}
+		grouping.normalizeNumericLabels(profile)
 		// Sample weights are already in final units; the merger still requires a period type.
 		profile.PeriodType = &googlev1.ValueType{}
 		profile.Period = 0
@@ -178,13 +180,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, sampleType)
 	}
 
-	var graph *querierv1.FlameGraph
-	if req.ProfileTypeID == profiling.ProfileTypeIRQTracingSample {
-		graph = buildIRQFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes())
-	} else {
-		graph = buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), nil)
-	}
-
+	graph := buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
 }
 

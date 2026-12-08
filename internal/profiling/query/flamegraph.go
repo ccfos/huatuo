@@ -26,7 +26,7 @@ func buildFlameGraph(
 	profile *googlev1.Profile,
 	sampleTypeIndex int,
 	maxNodes int64,
-	addRootFrames func(*googlev1.Sample, []string) []string,
+	grouping flameGraphGrouping,
 ) *querierv1.FlameGraph {
 	tree := new(phlaremodel.Tree)
 
@@ -85,8 +85,8 @@ func buildFlameGraph(
 			continue
 		}
 
-		if addRootFrames != nil {
-			stack = addRootFrames(sample, stack)
+		if len(grouping.keys) != 0 {
+			stack = grouping.appendFrames(profile.StringTable, sample, stack)
 		}
 
 		// pprof stores the leaf first, while InsertStack expects the root first.
