@@ -68,8 +68,8 @@ func newActionRunner(ctx context.Context, config *Config, source *cgroupSource,
 		selector := &processSelector{source: source, procRoot: "/proc"}
 		ops = &actionBatchOps{
 			selectProcess: selector.Select, validateProcess: selector.Validate,
-			snapshotProcessMemory: collector.Snapshot, save: tracing.Save,
-			validateContainer: pod.ValidateContainerRef,
+			snapshotProcessMemory: collector.Snapshot,
+			validateContainer:     pod.ValidateContainerRef,
 		}
 	}
 
@@ -329,7 +329,6 @@ type actionBatchOps struct {
 	validateContainer     func(pod.ContainerRef) error
 	validateProcess       func(context.Context, cgroupRef, memsnapshot.ProcessInstanceID) error
 	snapshotProcessMemory func(context.Context, memsnapshot.ProcessInstanceID, collector.Options) (*collector.Result, error)
-	save                  func(*tracing.WriteRequest) error
 }
 
 func (b *actionBatch) snapshotCandidate(ctx context.Context, candidate *memcgCandidate) (retErr error) {
@@ -407,7 +406,7 @@ func (b *actionBatch) saveSnapshot(candidate *memcgCandidate, process selectedPr
 	saveStarted := time.Now()
 	log.WithField("pid", process.instance.TGID).
 		Debug("memory threshold snapshot save started")
-	err := b.ops.save(&tracing.WriteRequest{
+	err := tracing.Save(&tracing.WriteRequest{
 		TracerName:        types.TracerNameMemoryThresholdSnapshot,
 		ContainerID:       observation.Container.Key.ID,
 		TracerRunType:     types.TracerRunTypeAutotracing,
