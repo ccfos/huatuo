@@ -33,7 +33,7 @@ import (
 )
 
 func TestUpdateConfigUpdatesTypedValues(t *testing.T) {
-	if err := config.Load(writeConfig(t, "")); err != nil {
+	if err := config.Load(writeConfig(t, ""), config.Options{}); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
 
@@ -64,7 +64,7 @@ func TestUpdateConfigUpdatesTypedValues(t *testing.T) {
 }
 
 func TestUpdateConfigRejectsInvalidValues(t *testing.T) {
-	if err := config.Load(writeConfig(t, "")); err != nil {
+	if err := config.Load(writeConfig(t, ""), config.Options{}); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
 

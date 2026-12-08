@@ -28,6 +28,8 @@ import (
 	collector "github.com/ccfos/huatuo/core/metrics"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/strutil"
+	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
 // LogConfig controls process logging.
@@ -103,6 +105,9 @@ type Config struct {
 	AutoTracing     autotracing.Config
 	EventTracing    events.Config
 	MetricCollector collector.Config
+
+	// Profiling storage is selected once for the lifetime of Toolstream.
+	profilingStorage internalconfig.ElasticsearchConfig
 }
 
 var (
@@ -122,8 +127,13 @@ func init() {
 	configState.current.Store(&Config{})
 }
 
+// Options holds command-line settings used when loading configuration.
+type Options struct {
+	DisableStorage bool
+}
+
 // Load loads the config file and updates module level configs.
-func Load(path string) error {
+func Load(path string, startup Options) error {
 	loaded := &Config{}
 	if err := internalconfig.Load(path, loaded); err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -132,6 +142,9 @@ func Load(path string) error {
 	if err := loaded.Validate(); err != nil {
 		return err
 	}
+	if !startup.DisableStorage && loaded.Storage.Elasticsearch.Enabled() {
+		loaded.profilingStorage = loaded.Storage.Elasticsearch
+	}
 
 	configState.writerMu.Lock()
 	defer configState.writerMu.Unlock()
@@ -139,6 +152,21 @@ func Load(path string) error {
 	configState.path = path
 	publishConfig(loaded.Clone())
 	return nil
+}
+
+// ProfilingStoreConfig resolves the Toolstream storage configuration selected at startup.
+func (c *Config) ProfilingStoreConfig() *profilingstore.Config {
+	storage := c.profilingStorage
+	if !storage.Enabled() {
+		return nil
+	}
+
+	return &profilingstore.Config{
+		Addresses: strutil.SplitCommaList(storage.Address),
+		Username:  storage.Username,
+		Password:  storage.Password,
+		Index:     storage.Index,
+	}
 }
 
 // Validate rejects invalid operational settings before startup side effects.
@@ -353,7 +381,10 @@ func (c *Config) normalizeBlacklist() {
 }
 
 func publishConfig(next *Config) {
-	autotracing.Set(&next.AutoTracing)
+	autoTracing := next.AutoTracing
+	// Keep the requested setting in the bamai config for later updates and persistence.
+	autoTracing.Dload.EnableProfiling = autoTracing.Dload.EnableProfiling && next.profilingStorage.Enabled()
+	autotracing.Set(&autoTracing)
 	events.Set(&next.EventTracing)
 	collector.Set(&next.MetricCollector)
 	configState.current.Store(next)

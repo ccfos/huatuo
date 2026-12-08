@@ -514,7 +514,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 
 依赖 cgroup v1 的负载统计接口；cgroup v2 下跳过该追踪器。
 
-启用 Elasticsearch 且采到有效任务栈时，dload 会尝试发布火焰图快照。仅配置 LocalFile 时，文本仍写入本地，`profile_status` 为 `disabled`。`--disable-storage` 关闭持久化。状态与看板用法见 [dload 参考页](../reference/autotracing_zh.md#容器-d-状态负载)。
+火焰图快照默认关闭。将 `EnableProfiling` 设为 `true` 并配置 Elasticsearch 后，dload 才会发布采到的有效任务栈。仅配置 LocalFile 时，文本仍写入本地，`profile_status` 为 `disabled`。`--disable-storage` 关闭持久化。状态与看板用法见 [dload 参考页](../reference/autotracing_zh.md#容器-d-状态负载)。
 
 ```toml
 # dload
@@ -545,6 +545,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
     # Interval = 10
     # IntervalTracing = 1800
     # EnableDebug = false
+    # EnableProfiling = false
 ```
 
 | 字段 | 说明 |
@@ -553,6 +554,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 | `Interval` | 容器负载采样间隔，单位秒，默认 `10`。 |
 | `IntervalTracing` | 两次自动追踪之间的最小间隔，单位秒，默认 `1800`（30 分钟）。 |
 | `EnableDebug` | 调试开关，默认 `false`。启用后跳过负载阈值和最小追踪间隔检查，尝试采集容器及宿主机各状态任务的栈，可能增加开销，仅用于调试。 |
+| `EnableProfiling` | 发布 Dload 火焰图快照，默认 `false`。需要启用 Elasticsearch。修改后重启 huatuo-bamai 生效。 |
 
 #### 7.4 容器 I/O 性能
 

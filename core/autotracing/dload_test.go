@@ -450,7 +450,7 @@ func TestDloadProfileContainerNames(t *testing.T) {
 				return []dloadTaskStack{{raw: "same stack\n"}}, nil
 			}
 			published := false
-			d.publish = func(_ context.Context, _ string, w *types.AggregationWindow) error {
+			publish := func(_ context.Context, _ string, w *types.AggregationWindow) error {
 				published = true
 				if len(w.Aggregated.Samples) != 2 {
 					t.Fatalf("target and host stacks merged: %+v", w.Aggregated.Samples)
@@ -465,7 +465,7 @@ func TestDloadProfileContainerNames(t *testing.T) {
 			}
 			test.container.Labels = map[string]any{observation.FieldContainerNamespace: "test"}
 			d.save = func(*tracing.WriteRequest) error { return nil }
-			if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: test.container}, cadvisorV1.LoadStats{}); err != nil {
+			if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: test.container}, cadvisorV1.LoadStats{}, publish); err != nil {
 				t.Fatal(err)
 			}
 			if !published {
@@ -511,6 +511,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			}
 			var published string
 			var wantProfileError string
+			var publish func(context.Context, string, *types.AggregationWindow) error
 			if state != dloadProfileDisabled {
 				formatter := &dloadTestFormatter{onAdd: func(w *types.AggregationWindow) {
 					if w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
@@ -525,7 +526,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 					formatter.commitErr = errors.New("secret endpoint password")
 					wantProfileError = "dload profile commit: check bamai Toolstream and Elasticsearch profiling storage"
 				}
-				d.publish = newDloadProfilePublisher(func(cfg output.Config) (output.Formatter, error) {
+				publish = newDloadProfilePublisher(func(cfg output.Config) (output.Formatter, error) {
 					if state == dloadProfileEmpty {
 						t.Fatal("empty profile opened a connection")
 					}
@@ -545,7 +546,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 					Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
 				},
 			}
-			if err := d.buildAndSave(t.Context(), container, cadvisorV1.LoadStats{NrUninterruptible: 1}); err != nil {
+			if err := d.buildAndSave(t.Context(), container, cadvisorV1.LoadStats{NrUninterruptible: 1}, publish); err != nil {
 				t.Fatal(err)
 			}
 			if captures != 2 || saved == nil || saved.TracerID == "" {
@@ -619,12 +620,12 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 	d.capture = func(taskScope, string, bool) ([]dloadTaskStack, error) {
 		return []dloadTaskStack{{raw: "kernel_frame\n"}}, nil
 	}
-	d.publish = func(_ context.Context, _ string, _ *types.AggregationWindow) error {
+	publish := func(_ context.Context, _ string, _ *types.AggregationWindow) error {
 		// The writer has no live registration for this capture.
 		return errors.New("profile unavailable")
 	}
 
-	if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: container}, cadvisorV1.LoadStats{}); err != nil {
+	if err := d.buildAndSave(t.Context(), &containerDloadInfo{container: container}, cadvisorV1.LoadStats{}, publish); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -756,7 +757,7 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 			}
 			return []dloadTaskStack{{raw: "raw\n"}}, nil
 		}
-		d.publish = func(context.Context, string, *types.AggregationWindow) error {
+		publish := func(context.Context, string, *types.AggregationWindow) error {
 			t.Fatal("failed or empty capture was published")
 			return nil
 		}
@@ -764,7 +765,7 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 			t.Fatal("failed or empty capture saved an event")
 			return nil
 		}
-		err = d.buildAndSave(t.Context(), &containerDloadInfo{container: &pod.Container{}}, cadvisorV1.LoadStats{})
+		err = d.buildAndSave(t.Context(), &containerDloadInfo{container: &pod.Container{}}, cadvisorV1.LoadStats{}, publish)
 		if failScope == 0 {
 			if err != nil || calls != 1 {
 				t.Fatalf("empty target continued to host capture: calls=%d, error=%v", calls, err)

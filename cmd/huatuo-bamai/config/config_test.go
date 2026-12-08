@@ -116,7 +116,7 @@ ExcludedOnContainer = "writeback"
 		return
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
@@ -213,6 +213,12 @@ ExcludedOnContainer = "writeback"
 	if Get().Storage.Elasticsearch.Enabled() {
 		t.Error("Elasticsearch is enabled without connection settings")
 	}
+	if Get().ProfilingStoreConfig() != nil {
+		t.Error("profiling storage is configured with LocalFile only")
+	}
+	if Get().AutoTracing.Dload.EnableProfiling {
+		t.Error("dload profiling is enabled by default")
+	}
 }
 
 func TestLoadLegacyBlacklist(t *testing.T) {
@@ -272,7 +278,7 @@ func TestLoadLegacyBlacklist(t *testing.T) {
 				"huatuo-bamai.conf",
 				"BlackList = "+tt.input,
 			)
-			if err := Load(path); err != nil {
+			if err := Load(path, Options{}); err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
 			if got := Get().BlackList; !slices.Equal(got, tt.want) {
@@ -288,7 +294,7 @@ func TestLoadAcceptsTCPRetransmitFilter(t *testing.T) {
 Filter = "tcp port 8443"
 `)
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v, want strict decoder to accept TCPRetransmit.Filter", err)
 	}
 	if got := Get().EventTracing.TCPRetransmit.Filter; got != "tcp port 8443" {
@@ -298,7 +304,7 @@ Filter = "tcp port 8443"
 
 func TestLoadRepositoryConfig(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "huatuo-bamai.conf")
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load(%q) error = %v", path, err)
 	}
 	snapshot := Get().AutoTracing.MemoryThresholdSnapshot
@@ -331,15 +337,18 @@ func TestLoadSchedBlameDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadEnablesCompleteElasticsearchConfig(t *testing.T) {
+func TestLoadSelectsProfilingStorageAtStartup(t *testing.T) {
 	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", `
+[AutoTracing.Dload]
+EnableProfiling = true
+
 [Storage.Elasticsearch]
 Address = "http://127.0.0.1:9200"
 Username = "elastic"
 Password = "secret"
 `)
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	if !Get().Storage.Elasticsearch.Enabled() {
@@ -347,6 +356,36 @@ Password = "secret"
 	}
 	if Get().Storage.Elasticsearch.Index != "huatuo_bamai" {
 		t.Fatalf("Elasticsearch index = %q, want default", Get().Storage.Elasticsearch.Index)
+	}
+	store := Get().ProfilingStoreConfig()
+	if store == nil || !slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) || store.Index != "huatuo_bamai" {
+		t.Fatal("profiling storage did not use the loaded Elasticsearch settings")
+	}
+
+	if err := Update(map[string]any{"Storage.Elasticsearch": internalconfig.ElasticsearchConfig{}}); err != nil {
+		t.Fatalf("disable Elasticsearch in updated config: %v", err)
+	}
+	if Get().Storage.Elasticsearch.Enabled() {
+		t.Error("updated Elasticsearch settings did not take effect in the config snapshot")
+	}
+	if store := Get().ProfilingStoreConfig(); store == nil || !slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) {
+		t.Error("config update changed the profiling storage selected at startup")
+	}
+
+	if err := Load(path, Options{DisableStorage: true}); err != nil {
+		t.Fatalf("Load() with storage disabled: %v", err)
+	}
+	if !Get().Storage.Elasticsearch.Enabled() || Get().ProfilingStoreConfig() != nil {
+		t.Error("--disable-storage did not override the Elasticsearch settings for profiling")
+	}
+	if !Get().AutoTracing.Dload.EnableProfiling {
+		t.Error("--disable-storage overwrote the requested dload profiling setting")
+	}
+	if err := Update(map[string]any{"Storage.Elasticsearch.Index": "another_index"}); err != nil {
+		t.Fatalf("update Elasticsearch index: %v", err)
+	}
+	if Get().ProfilingStoreConfig() != nil {
+		t.Error("config update enabled profiling storage after starting with --disable-storage")
 	}
 }
 
@@ -356,7 +395,7 @@ func TestLoadRejectsPartialElasticsearchConfig(t *testing.T) {
 Address = "http://127.0.0.1:9200"
 `)
 
-	err := Load(path)
+	err := Load(path, Options{})
 	if err == nil || !strings.Contains(
 		err.Error(),
 		"address, username, and password must be configured together",
@@ -412,7 +451,7 @@ func TestLoadRejectsLegacyKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", tt.contents)
-			if err := Load(path); err == nil {
+			if err := Load(path, Options{}); err == nil {
 				t.Fatal("Load() error = nil, want strict legacy-key rejection")
 			}
 		})
@@ -528,7 +567,7 @@ func TestLoadRejectsInvalidIssuesListExpression(t *testing.T) {
 [EventTracing]
 IssuesList = [["broken", "["]]
 `)
-	err := Load(path)
+	err := Load(path, Options{})
 	if err == nil || !strings.Contains(err.Error(),
 		`rule 0 "broken" has invalid regular expression "["`) {
 		t.Fatalf("Load() error = %v, want actionable expression error", err)
@@ -538,7 +577,7 @@ IssuesList = [["broken", "["]]
 func loadConfigDefaults(t *testing.T) *Config {
 	t.Helper()
 	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", "")
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	return Get().Clone()
@@ -558,7 +597,7 @@ BlackList = ["irqtracing"]
 [AutoTracing.IRQTracing]
     Interval = -1
 `)
-	err := Load(path)
+	err := Load(path, Options{})
 	if err == nil || !strings.Contains(err.Error(), "sampling interval") {
 		t.Fatalf("Load() error = %v, want invalid irq tracing interval", err)
 	}
@@ -592,7 +631,7 @@ ExcludedOnContainer = "writeback"
 		return
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
@@ -613,7 +652,7 @@ ExcludedOnContainer = "writeback"
 		t.Fatalf("UpdateAndSync returned error: %v", err)
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load after Sync returned error: %v", err)
 	}
 
@@ -686,7 +725,7 @@ func TestUpdateLegacyBlacklist(t *testing.T) {
 				"huatuo-bamai.conf",
 				"",
 			)
-			if err := Load(path); err != nil {
+			if err := Load(path, Options{}); err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
 

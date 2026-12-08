@@ -20,4 +20,5 @@ type DloadConfig struct {
 	Interval        int64 `default:"10"`
 	IntervalTracing int64 `default:"1800"`
 	EnableDebug     bool  `default:"false"`
+	EnableProfiling bool  `default:"false"`
 }

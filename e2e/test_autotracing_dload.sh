@@ -42,6 +42,7 @@ dload_threshold=1
 dload_cooldown=2
 dload_debug=false
 dload_disabled=false
+dload_profiling=true
 dload_issues='[]'
 dload_loop=""
 dload_device_dir=""
@@ -288,11 +289,6 @@ dload_start_apiserver() {
 	integration_huatuo_apiserver_start write_config_apiserver_dload
 }
 
-APISERVER_PORT=$(allocate_available_port) || fatal "cannot allocate dload query port"
-APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
-assert_dload_dashboard_link || fatal "dload dashboard link has unexpected scope, identity, type or time bounds"
-dload_start_apiserver
-
 dload_pod_ready() {
 	kubectl --request-timeout=5s logs -n "${DLOAD_NS}" "${dload_pod}" \
 		| grep -Fxq 'ready'
@@ -429,11 +425,11 @@ dload_verify_storage() {
 	dload_log_events "${phase}"
 	case $phase in
 	high-threshold | disabled) expected=absent ;;
-	local-file) expected=disabled ;;
+	local-file | profile-disabled) expected=disabled ;;
 	publish-failure) expected=failed ;;
 	esac
 
-	if [[ $expected == disabled ]]; then
+	if [[ $phase == local-file ]]; then
 		dload_verify_profile_storage "$expected"
 		return
 	fi
@@ -768,7 +764,7 @@ dload_run_case() (
 	trap dload_case_cleanup EXIT
 	trap 'exit 143' TERM
 	trap 'exit 130' INT
-	dload_threshold=1 dload_cooldown=2 dload_debug=false dload_disabled=false dload_issues='[]'
+	dload_threshold=1 dload_cooldown=2 dload_debug=false dload_disabled=false dload_profiling=true dload_issues='[]'
 	dload_index=$DLOAD_INDEX
 	case ${name} in
 	high-threshold) dload_threshold=8 ;;
@@ -783,6 +779,7 @@ dload_run_case() (
 		issue=e2e-dload
 		;;
 	disabled) dload_disabled=true ;;
+	profile-disabled) dload_profiling=false ;;
 	publish-failure) dload_index=$DLOAD_REJECTING_INDEX ;;
 	esac
 	log_info "dload phase=${name} threshold=${dload_threshold} cooldown=${dload_cooldown} debug=${dload_debug}"
@@ -923,7 +920,12 @@ dload_run_case() (
 	fi
 )
 
-for dload_case in positive high-threshold cooldown debug classified disabled local-file publish-failure restart kill-recovery pod-lifecycle; do
+APISERVER_PORT=$(allocate_available_port) || fatal "cannot allocate dload query port"
+APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
+assert_dload_dashboard_link || fatal "dload dashboard link has unexpected scope, identity, type or time bounds"
+dload_start_apiserver
+
+for dload_case in positive high-threshold cooldown debug classified disabled profile-disabled local-file publish-failure restart kill-recovery pod-lifecycle; do
 	dload_run_case "${dload_case}"
 	log_info "PASS: dload ${dload_case}"
 done

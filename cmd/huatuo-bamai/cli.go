@@ -204,7 +204,9 @@ func configureRuntime(opts *Options) error {
 	bpf.DefaultObjDir = opts.BPFObjDir
 	internalconfig.CoreBinDir = opts.ToolBinDir
 
-	if err := config.Load(filepath.Join(opts.ConfigDir, opts.ConfigFile)); err != nil {
+	if err := config.Load(filepath.Join(opts.ConfigDir, opts.ConfigFile), config.Options{
+		DisableStorage: opts.DisableStorage,
+	}); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 

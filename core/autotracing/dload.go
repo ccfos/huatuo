@@ -42,24 +42,21 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// RegisterDload binds the snapshot publisher when bamai has profiling storage.
-func RegisterDload(hasProfilingStorage bool) {
-	tracing.RegisterEventTracing(types.TracerNameDLoad, func() (*tracing.EventTracingAttr, error) {
-		tracer, err := newDloadTracing(configSnapshot())
-		if err != nil {
-			return nil, err
-		}
+func init() {
+	tracing.RegisterEventTracing(types.TracerNameDLoad, newDload)
+}
 
-		if hasProfilingStorage {
-			tracer.publish = newDloadProfilePublisher(remotestore.NewFormatter)
-		}
+func newDload() (*tracing.EventTracingAttr, error) {
+	tracer, err := newDloadTracing(configSnapshot())
+	if err != nil {
+		return nil, err
+	}
 
-		return &tracing.EventTracingAttr{
-			TracingData: tracer,
-			Interval:    30,
-			Flag:        tracing.FlagTracing,
-		}, nil
-	})
+	return &tracing.EventTracingAttr{
+		TracingData: tracer,
+		Interval:    30,
+		Flag:        tracing.FlagTracing,
+	}, nil
 }
 
 type containerDloadInfo struct {
@@ -106,7 +103,6 @@ type dloadTracing struct {
 	interval   time.Duration
 	threshold  dloadThreshold
 	capture    func(taskScope, string, bool) ([]dloadTaskStack, error)
-	publish    func(context.Context, string, *types.AggregationWindow) error // nil when profiling storage is disabled
 	save       func(*tracing.WriteRequest) error
 }
 
@@ -244,6 +240,7 @@ func (d *dloadTracing) buildAndSave(
 	ctx context.Context,
 	container *containerDloadInfo,
 	loadStats cadvisorV1.LoadStats,
+	publish func(context.Context, string, *types.AggregationWindow) error,
 ) error {
 	startedTimestamp := timeutil.Now()
 	cgroupPath := container.cgroupName
@@ -292,8 +289,8 @@ func (d *dloadTracing) buildAndSave(
 	knownIssue, _ := matcher.Classify(cfg.IssuesList, cgroupStack)
 	data.KnownIssue = knownIssue
 
-	if d.publish != nil {
-		d.publishSnapshot(ctx, data, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
+	if publish != nil {
+		publishDloadSnapshot(ctx, publish, data, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
 	}
 
 	if err := d.save(&tracing.WriteRequest{
@@ -437,6 +434,11 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 		return types.ErrExitByCancelCtx
 	}
 
+	var publish func(context.Context, string, *types.AggregationWindow) error
+	if configSnapshot().Dload.EnableProfiling {
+		publish = newDloadProfilePublisher(remotestore.NewFormatter)
+	}
+
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
 
@@ -459,7 +461,7 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 				continue
 			}
 
-			if err := d.buildAndSave(ctx, container, loadStats); err != nil {
+			if err := d.buildAndSave(ctx, container, loadStats, publish); err != nil {
 				return err
 			}
 			container.lastTraceAt = sampledAt

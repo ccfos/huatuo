@@ -23,8 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
-	"github.com/ccfos/huatuo/core/autotracing"
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/log"
@@ -87,14 +85,13 @@ type Daemon struct {
 	metadata observation.Metadata
 	opts     *Options
 
-	cgr                 cgroups.Cgroup
-	metrics             *prometheus.Registry
-	operationManager    *operation.Manager
-	profilingService    *nodeprofiling.Service
-	tracingService      *nodetracing.Service
-	tracingStore        *tracingstore.Store
-	hasProfilingStorage bool
-	apiServer           *httpserver.Server
+	cgr              cgroups.Cgroup
+	metrics          *prometheus.Registry
+	operationManager *operation.Manager
+	profilingService *nodeprofiling.Service
+	tracingService   *nodetracing.Service
+	tracingStore     *tracingstore.Store
+	apiServer        *httpserver.Server
 }
 
 func NewDaemon(opts *Options) (*Daemon, error) {
@@ -117,10 +114,6 @@ func NewDaemon(opts *Options) (*Daemon, error) {
 // signal arrives and runs the stack in reverse. A setup failure tears
 // down whatever already came up before returning the original error.
 func (d *Daemon) Run(ctx context.Context) error {
-	d.hasProfilingStorage = !d.opts.DisableStorage && config.Get().Storage.Elasticsearch.Enabled()
-	// Metrics initializes the shared tracer registry before Toolstream starts.
-	autotracing.RegisterDload(d.hasProfilingStorage)
-
 	var cleanups []func(context.Context) error
 
 	shutdown := func() error {

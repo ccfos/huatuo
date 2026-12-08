@@ -40,7 +40,9 @@ const (
 	dloadProfileFailed   = "failed"
 )
 
-func (d *dloadTracing) publishSnapshot(ctx context.Context, data *DloadTracingData, taskID string,
+func publishDloadSnapshot(
+	ctx context.Context, publish func(context.Context, string, *types.AggregationWindow) error,
+	data *DloadTracingData, taskID string,
 	container *observation.Metadata, started time.Time, cgroupTasks, hostTasks []dloadTaskStack,
 ) {
 	data.ProfileStatus = dloadProfileEmpty
@@ -51,7 +53,7 @@ func (d *dloadTracing) publishSnapshot(ctx context.Context, data *DloadTracingDa
 
 	profile, err := buildDloadProfile(ctx, container.ContainerID, containerName, started, cgroupTasks, hostTasks)
 	if err == nil && len(profile.Aggregated.Samples) > 0 {
-		err = d.publish(ctx, taskID, profile)
+		err = publish(ctx, taskID, profile)
 		if err == nil {
 			data.ProfileStatus = dloadProfileReady
 			data.ProfileID = taskID

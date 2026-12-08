@@ -175,11 +175,19 @@ func TestConfigCloneDoesNotShareMutableReferences(t *testing.T) {
 
 func TestSetPublishesIndependentConfig(t *testing.T) {
 	src := &Config{IssuesList: [][]string{{"dload", "jbd2"}}}
+	if src.Dload.EnableProfiling {
+		t.Fatal("dload profiling is enabled without a startup capability")
+	}
+	src.Dload.EnableProfiling = true
 	Set(src)
 	src.IssuesList[0][0] = "cpuidle"
+	src.Dload.EnableProfiling = false
 
 	if got := configSnapshot().IssuesList[0][0]; got != "dload" {
 		t.Fatalf("IssuesList[0][0] = %q, want detached value", got)
+	}
+	if !configSnapshot().Dload.EnableProfiling {
+		t.Fatal("changing the source config disabled profiling in the published snapshot")
 	}
 }
 

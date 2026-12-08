@@ -685,6 +685,7 @@ write_config_bamai_dload_autotracing() {
     IntervalTracing = ${dload_cooldown}
     ThresholdLoad = ${dload_threshold}
     EnableDebug = ${dload_debug}
+    EnableProfiling = ${dload_profiling}
 EOF
 	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	if [[ -n ${STORAGE_ADDR} ]]; then

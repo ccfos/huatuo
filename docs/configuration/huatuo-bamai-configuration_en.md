@@ -515,7 +515,7 @@ All three host conditions share the CPUSys capture cooldown.
 
 This tracer requires the cgroup v1 load statistics interface and is skipped on cgroup v2.
 
-When Elasticsearch is enabled and usable stacks are captured, dload attempts to publish a flame graph snapshot. With LocalFile only, the text event is saved locally with `profile_status` set to `disabled`. The `--disable-storage` flag disables persistence. See the [dload reference](../reference/autotracing_en.md#container-d-state-load) for status values and dashboard use.
+Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` and configure Elasticsearch for dload to publish usable task stacks. With LocalFile only, the text event is saved locally with `profile_status` set to `disabled`. The `--disable-storage` flag disables persistence. See the [dload reference](../reference/autotracing_en.md#container-d-state-load) for status values and dashboard use.
 
 ```toml
 # dload
@@ -546,6 +546,7 @@ When Elasticsearch is enabled and usable stacks are captured, dload attempts to 
     # Interval = 10
     # IntervalTracing = 1800
     # EnableDebug = false
+    # EnableProfiling = false
 ```
 
 | Field | Description |
@@ -554,6 +555,7 @@ When Elasticsearch is enabled and usable stacks are captured, dload attempts to 
 | `Interval` | Container load sampling interval in seconds. Default: `10`. |
 | `IntervalTracing` | Minimum interval between automatic traces, in seconds. Default: `1800` (30 minutes). |
 | `EnableDebug` | Debug switch. Default: `false`. Bypasses load threshold and minimum tracing interval checks and attempts to collect stacks for tasks in all states in the container and on the host. May increase overhead; use only for debugging. |
+| `EnableProfiling` | Publish Dload flame graph snapshots. Default: `false`. Requires Elasticsearch. Restart huatuo-bamai to apply changes. |
 
 #### 7.4 Container I/O performance
 

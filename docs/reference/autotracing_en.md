@@ -175,12 +175,12 @@ Example with some common fields omitted:
 
 The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The container branch uses the container hostname, then the container name or ID. A container branch named `host` appears as `host (container)`. The host branch appears as `host`.
 
-Select `profile_id` in the Grafana dload details table to open the **Continuous Profiling** dashboard. This requires Elasticsearch, huatuo-apiserver, and the Pyroscope data source.
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. Select `profile_id` in the Grafana dload details table to open the **Continuous Profiling** dashboard. Queries require huatuo-apiserver and the Pyroscope data source.
 
 | Field | Meaning |
 | --- | --- |
 | `profile_type` | `dload:tasks:count:tasks:count` |
-| `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: profiling storage unavailable by configuration, `failed`: publication unconfirmed |
+| `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: snapshot publishing turned off or profiling storage unavailable by configuration, `failed`: publication unconfirmed |
 | `profile_id` | Present when ready and equal to the event's `tracer_id` |
 | `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
 | `profile_from_ms` / `profile_to_ms` | Dashboard query bounds in Unix milliseconds, present when ready |
