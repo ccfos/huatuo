@@ -39,9 +39,11 @@ import (
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/driver"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -2566,6 +2568,146 @@ func TestHotspotsMergeLinesWithoutCountingRecursionTwice(t *testing.T) {
 	}
 	if input.Stacks[0].Frames[1].Line != 10 {
 		t.Fatal("hotspot aggregation mutated input frames")
+	}
+}
+
+func TestBuildAutotracingViewURLs(t *testing.T) {
+	started := timeutil.Timestamp{Time: time.Unix(1_770_000_000, 400_000)}
+	for _, tc := range []struct {
+		name        string
+		tracer      string
+		data        string
+		containerID string
+		panel       ViewPanel
+		profileType string
+	}{
+		{
+			name:        "Dload",
+			tracer:      types.TracerNameDLoad,
+			data:        `{"profile_status":"ready"}`,
+			containerID: "container-1",
+			panel:       ViewPanelContinuousProfiling,
+			profileType: profiling.ProfileTypeDloadSample,
+		},
+		{
+			name:   "unpublished Dload",
+			tracer: types.TracerNameDLoad,
+			data:   `{"profile_status":"failed"}`,
+		},
+		{
+			name:        "cpuidle profiler",
+			tracer:      types.TracerNameCPUIdle,
+			data:        `{"profile_tool":"profiler"}`,
+			containerID: "container-1",
+			panel:       ViewPanelContinuousProfiling,
+			profileType: profiling.ProfileTypeCpuSample,
+		},
+		{
+			name:        "cpusys profiler",
+			tracer:      types.TracerNameCPUSys,
+			data:        `{"profile_tool":"profiler"}`,
+			panel:       ViewPanelContinuousProfiling,
+			profileType: profiling.ProfileTypeCpuSample,
+		},
+		{
+			name:   "CPU perf",
+			tracer: types.TracerNameCPUSys,
+			data:   `{"profile_tool":"perf","flamedata":[{"name":"work"}]}`,
+			panel:  ViewPanelPerf,
+		},
+		{
+			name:   "empty CPU perf",
+			tracer: types.TracerNameCPUIdle,
+			data:   `{"profile_tool":"perf","flamedata":[]}`,
+			panel:  ViewPanelPerf,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := &tracingstore.Document{
+				Document: types.Document{
+					Metadata: observation.Metadata{
+						Region:      "test",
+						Hostname:    "node",
+						ContainerID: tc.containerID,
+					},
+					TracerRunType:     types.TracerRunTypeAutotracing,
+					TracerName:        tc.tracer,
+					TracerID:          "task",
+					StartedTimestamp:  &started,
+					UploadedTimestamp: timeutil.Timestamp{Time: started.Add(10 * time.Microsecond)},
+				},
+				TracerData: json.RawMessage(tc.data),
+			}
+			grafanaView, err := BuildTraceViewURL(&url.URL{Path: "/d"}, trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mcpView, err := BuildTraceViewURL(&url.URL{Scheme: "https", Host: "grafana.example", Path: "/d"}, trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.panel == "" {
+				if grafanaView != "" || mcpView != "" {
+					t.Fatalf("unexpected links for unavailable flame graph: %q, %q", grafanaView, mcpView)
+				}
+				return
+			}
+			if mcpView != "https://grafana.example"+grafanaView {
+				t.Fatalf("view parameters differ: %q, %q", grafanaView, mcpView)
+			}
+			view, err := url.Parse(grafanaView)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := view.Query()
+			if view.Path != "/d/"+string(tc.panel) || params.Get("from") != "1770000000000" || params.Get("to") != "1770000000001" {
+				t.Fatalf("unexpected view: %s", view)
+			}
+			if tc.panel == ViewPanelPerf {
+				if params.Get("var-id") != "task" {
+					t.Fatalf("missing perf document ID: %s", view)
+				}
+			} else if params.Get("var-task_id") != "task" || params.Get("var-type") != tc.profileType {
+				t.Fatalf("missing profile selection: %s", view)
+			}
+		})
+	}
+}
+
+func TestBuildIRQDocumentViewURL(t *testing.T) {
+	start := timeutil.Timestamp{Time: time.Unix(1_770_000_000, 0)}
+	document := &types.Document{
+		Metadata: observation.Metadata{
+			Region:   "test",
+			Hostname: "node",
+		},
+		TracerID:          "irq",
+		StartedTimestamp:  &start,
+		UploadedTimestamp: timeutil.Timestamp{Time: start.Add(5 * time.Second)},
+	}
+
+	base := &url.URL{Path: "/d"}
+	viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := url.Parse(viewURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := view.Query()
+	if params.Get("from") != "1770000000000" || params.Get("to") != "1770000005000" ||
+		params.Get("var-type") != profiling.ProfileTypeIRQTracingSample {
+		t.Fatalf("unexpected delayed upload range: %s", view)
+	}
+
+	document.UploadedTimestamp.Time = start.Add(-time.Nanosecond)
+	if viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample); !errors.Is(err, ErrInvalidQuery) || viewURL != "" {
+		t.Fatalf("reversed range: link=%q error=%v", viewURL, err)
+	}
+	document.StartedTimestamp = nil
+	if viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample); !errors.Is(err, ErrInvalidQuery) || viewURL != "" {
+		t.Fatalf("missing start timestamp: link=%q error=%v", viewURL, err)
 	}
 }
 

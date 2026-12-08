@@ -182,8 +182,8 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 				}
 				documentIssues := issues
 				if toolName == "query_traces" && runType == types.TracerRunTypeAutotracing {
-					if err := addCPUTraceView(s.dashboardBaseURL, &mapped); err != nil {
-						log.WithError(err).WithField("tracer_id", document.TracerID).Warn("build CPU trace view")
+					if err := addAutotracingView(s.dashboardBaseURL, &mapped); err != nil {
+						log.WithError(err).WithField("tracer_id", document.TracerID).Warn("build autotracing flame graph view")
 						path := fmt.Sprintf("/documents/%d/flamegraph_view_url", len(response.Documents))
 						documentIssues = append(documentIssues, queryIssueForError(path, err))
 					}

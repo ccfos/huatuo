@@ -87,10 +87,7 @@ type DloadTracingData struct {
 
 	ProfileType   string             `json:"profile_type"`
 	ProfileStatus dloadProfileStatus `json:"profile_status"`
-	ProfileID     string             `json:"profile_id,omitempty"`
 	ProfileError  string             `json:"profile_error,omitempty"`
-	ProfileFromMS int64              `json:"profile_from_ms,omitempty"`
-	ProfileToMS   int64              `json:"profile_to_ms,omitempty"`
 }
 
 type dloadTracing struct {
@@ -296,9 +293,6 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 				Warn("dload profile publication failed")
 		case published:
 			data.ProfileStatus = dloadProfileReady
-			data.ProfileID = taskID
-			data.ProfileFromMS = startedTimestamp.Time.Add(-time.Second).UnixMilli()
-			data.ProfileToMS = time.Now().Add(time.Second).UnixMilli()
 		default:
 			data.ProfileStatus = dloadProfileEmpty
 		}

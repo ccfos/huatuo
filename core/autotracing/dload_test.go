@@ -602,15 +602,8 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 					t.Fatalf("container root = %q, want redis-cache-0", name)
 				}
 			}
-			if state == dloadProfileReady {
-				if data.ProfileID != saved.TracerID {
-					t.Fatal("event and published profile do not share a task ID")
-				}
-				if data.ProfileFromMS != started.Time.Add(-time.Second).UnixMilli() || data.ProfileToMS <= started.UnixMilli() {
-					t.Fatalf("profile query range [%d, %d] does not cover capture at %d", data.ProfileFromMS, data.ProfileToMS, started.UnixMilli())
-				}
-			} else if data.ProfileID != "" || data.ProfileFromMS != 0 || data.ProfileToMS != 0 {
-				t.Fatal("unconfirmed profile has a display link")
+			if saved.StartedTimestamp == nil || !saved.StartedTimestamp.Equal(started.Time) || saved.UploadedTimestamp.Before(started.Time) {
+				t.Fatalf("unexpected event timestamps: started=%v uploaded=%v", saved.StartedTimestamp, saved.UploadedTimestamp)
 			}
 
 			if data.ProfileError != wantProfileError {

@@ -31,6 +31,7 @@ import (
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 	httpGin "github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -44,6 +45,7 @@ type ServerOptions struct {
 	PromReg             *prometheus.Registry
 	JobManager          *job.Manager
 	ProfileStorage      *profilingstore.Store
+	TracingStorage      *tracingstore.Store
 	ProfileQueryService *profilequery.ProfileQueryService
 	ProfilingConfig     profiling.Config
 	AuthUsers           []httpserver.UserConfig
@@ -133,6 +135,13 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 				metrics.ServeHTTP(ctx.Writer(), ctx.Request())
 				return nil
 			},
+		}})
+	}
+	if opts.TracingStorage != nil && opts.ProfileStorage != nil {
+		httpServer.MustRegisterRoutes("", []httpserver.Route{{
+			Method:  http.MethodGet,
+			Path:    grafanaFlamegraphPath,
+			Handler: grafanaFlamegraphView(opts.TracingStorage, opts.ProfileStorage),
 		}})
 	}
 

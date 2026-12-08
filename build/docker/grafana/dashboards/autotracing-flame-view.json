@@ -1,0 +1,87 @@
+{
+  "title": "Autotracing flame graph",
+  "uid": "autotracing-flame-view",
+  "schemaVersion": 41,
+  "editable": true,
+  "version": 1,
+  "timepicker": {
+    "hidden": true
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "region",
+        "type": "textbox",
+        "hide": 2,
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "document_id",
+        "type": "textbox",
+        "hide": 2,
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
+        "name": "kind",
+        "type": "textbox",
+        "hide": 2,
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "volkovlabs-echarts-panel",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "huatuo-apiserver"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "huatuo-apiserver"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "http://127.0.0.1:12740/v1/profiling/flamegraph/autotracing-view?kind=${kind:percentencode}&region=${region:percentencode}&id=${document_id:percentencode}",
+          "url_options": {
+            "method": "GET"
+          },
+          "root_selector": "$.rows",
+          "columns": [
+            {
+              "selector": "view_url",
+              "text": "view_url",
+              "type": "string"
+            }
+          ]
+        }
+      ],
+      "options": {
+        "renderer": "svg",
+        "getOption": "const fields = context.panel.data.series[0]?.fields ?? [];\nconst view = fields.find((field) => field.name === 'view_url')?.values[0];\nif (view?.startsWith('/d/')) {\n  const path = window.location.pathname;\n  const prefix = path.slice(0, path.lastIndexOf('/d/'));\n  window.location.replace(prefix + view);\n}\nreturn {\n  title: {\n    text: view ? 'Opening flame graph' : 'Flame graph unavailable',\n    left: 'center',\n    top: 'middle',\n  },\n};"
+      },
+      "transparent": true
+    }
+  ]
+}

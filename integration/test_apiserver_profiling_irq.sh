@@ -165,6 +165,12 @@ irq_profile_request GET "/v1/profiling/${irq_profile_id}/raw" 200
 cp "${irq_profile_response}" "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json"
 assert_irq_profile_window "${irq_profile_response}" \
 	|| fatal "IRQ window or loss diagnostics are invalid"
+storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/irq-profile-docs.json" -X POST \
+	"${STORAGE_ADDR}/$(storage_test_index huatuo_continuous_profiling_test)/_search" -H 'Content-Type: application/json' \
+	--data "$(jq -nc --arg id "$irq_profile_id" '{query:{bool:{filter:[{term:{"tracer_id.keyword":$id}},{term:{"tracer_type.keyword":"profiling"}}]}}}')"
+irq_profile_document=$(jq -er '.hits.hits[0]._id' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-profile-docs.json") || fatal "IRQ profile document is missing"
+irq_profile_request GET "/v1/profiling/flamegraph/autotracing-view?kind=irq&region=integration&id=${irq_profile_document}" 200
+irq_profile_window=$(profile_view_window "$(< "$irq_profile_response")" "$irq_profile_id" "$IRQ_PROFILE_TYPE") || fatal "IRQ window link is invalid"
 # Raw samples are the independent reference; collection may have no victim samples.
 irq_profile_reference=$(jq -ce '
     .data.items[0].profile as $profile |
@@ -252,8 +258,8 @@ for irq_profile_case in all source victim source_pid; do
 		;;
 	esac
 	irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
-		--arg filter "${irq_profile_filter}" \
-		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+$filter+"}"),end:"4102444800000"}')
+		--arg filter "${irq_profile_filter}" --argjson window "$irq_profile_window" \
+		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+$filter+"}"),start:$window.from,end:$window.to}')
 	irq_profile_graph="${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph-${irq_profile_case}.json"
 	assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" \
 		"${irq_profile_graph}"

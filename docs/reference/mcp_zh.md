@@ -29,7 +29,7 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 `query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识和已存储的时间字段 `uploaded_timestamp`、`started_timestamp`、`observed_timestamp`、`kernel_observed_timestamp`。用原查询的节点和时间窗口，并通过 `tracer_ids` 按记录的 `tracer_id` 复查。查询问题通过 `query_status.issues` 表达。`tracer_data` 的业务字段由生产者定义。独立指标时序和统计通过 `query_metrics` 查询。
 
-`query_traces` 每次 CPU 自动追踪触发返回一条记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Grafana.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。链接构造报错记录在 `query_status.issues` 中。缺少工具名或工具名未知的历史记录保留原始载荷。
+`query_traces` 返回已存储的自动追踪记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Grafana.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。已发布的 Dload 快照也会提供这个链接。链接使用记录的 `started_timestamp` 和 `uploaded_timestamp` 确定看板时间范围。链接构造报错记录在 `query_status.issues` 中。CPU 缺少工具名或工具名未知的历史记录保留原始载荷。
 
 两种链接共用 Grafana 基址。仅配置主机时自动补上 `/d`，也可指定 `/grafana/d` 等面板前缀。`perf` 面板的数据源须能读取触发记录所在的 Elasticsearch 索引，`profiler` 面板的数据源须能读取关联的 Profile 窗口。
 

@@ -130,6 +130,22 @@ func (s *Store) Ready(ctx context.Context) error {
 	return nil
 }
 
+// GetCommitted retrieves one window by document ID if its task is published.
+func (s *Store) GetCommitted(ctx context.Context, id string) (*Document, error) {
+	document, err := s.store.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	published, err := s.IsCommitted(ctx, document.TracerID)
+	if err != nil {
+		return nil, err
+	}
+	if !published {
+		return nil, driver.ErrNotFound
+	}
+	return document, nil
+}
+
 // Search delivers matching profiling windows without retaining earlier batches.
 func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Document) error) error {
 	if s == nil || s.store == nil {

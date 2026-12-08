@@ -39,6 +39,14 @@ type Filter struct {
 	Offset        int
 }
 
+// Get retrieves a tracing document by its Elasticsearch document ID.
+func (s *Store) Get(ctx context.Context, id string) (*Document, error) {
+	if s.queryStore == nil {
+		return nil, fmt.Errorf("%w: tracing Elasticsearch query store is not configured", driver.ErrUnsupported)
+	}
+	return s.queryStore.Get(ctx, id)
+}
+
 // Search streams bounded batches from the ES read backend, never the write fanout.
 func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Document) error) error {
 	if s.queryStore == nil {

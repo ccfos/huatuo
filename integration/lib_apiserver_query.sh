@@ -186,3 +186,13 @@ assert_profile_query_response() {
 			|| fatal "$method returned no flamegraph names or levels; inspect $result"
 	fi
 }
+
+profile_view_window() {
+	local response=$1 task_id=$2 profile_type=$3
+	jq -ce --arg id "$task_id" --arg type "$profile_type" '
+		.rows[0].view_url | split("?") as [$path, $query] |
+		select($path == "/d/continuous-profiling") |
+		$query | split("&") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries |
+		select(.["var-task_id"] == $id and .["var-type"] == ($type|@uri)) |
+		{from,to} | select((.from|tonumber) < (.to|tonumber))' <<< "$response"
+}

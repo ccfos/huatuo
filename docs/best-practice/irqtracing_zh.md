@@ -125,8 +125,8 @@ IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`�
 采集数量、趋势与明细。这里统计的是已存储的 profiling 窗口，不是中断次数或触发尝试次数；
 通过 API 或命令行上传到同一存储的 IRQ profile 也会显示。
 
-点击明细中的 **profile_id**，打开该任务的宿主机火焰图。链接固定当前记录的 Region、
-节点、任务 ID、profile 类型和上传时刻附近的时间范围，并清除上次使用的样本过滤条件。
+点击明细中的 **tracer_id**，打开该任务的宿主机火焰图。链接固定当前记录的 Region、
+节点、任务 ID、profile 类型，以及从 `started_timestamp` 到 `uploaded_timestamp` 的时间范围，并清除样本过滤条件。
 火焰图权重为栈样本数，不表示中断耗时。**dropped_samples** 非零时表示采集存在丢样；
 可在 **_source** 中检查原始记录。
 

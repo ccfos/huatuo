@@ -152,9 +152,6 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
         "known_issue": "",
         "profile_type": "dload:tasks:count:tasks:count",
         "profile_status": "ready",
-        "profile_id": "dload-task-id",
-        "profile_from_ms": 1795500000000,
-        "profile_to_ms": 1795500005000,
         "stack": "\nstacktrace of D task in cgroup:\nComm: java\tPid: 12345\n[<0>] io_schedule+0x18/0x40\n[<0>] ext4_file_write_iter+0x22/0x90\n\n"
     }
 }
@@ -175,15 +172,13 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。容器分支使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器分支显示为 `host (container)`，宿主机分支显示为 `host`。
 
-设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。Grafana 的 dload 详情表通过 `profile_id` 打开 **Continuous Profiling** 看板。查询需要 huatuo-apiserver 和 Pyroscope 数据源。
+设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 Grafana 的 **Dload flame graphs** 表格中点击任务 ID，打开 **Continuous Profiling**。该表格只显示已发布的快照。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
 
 | 字段 | 说明 |
 | --- | --- |
 | `profile_type` | `dload:tasks:count:tasks:count` |
 | `profile_status` | `ready` 已确认发布，`empty` 无可用栈，`disabled` 未开启快照发布或未启用 profiling 存储，`failed` 未确认发布 |
-| `profile_id` | 仅 `ready` 时提供，与事件的 `tracer_id` 相同 |
 | `profile_error` | `failed` 时提供失败阶段和排查方向 |
-| `profile_from_ms` / `profile_to_ms` | `ready` 时提供的看板查询时间范围，单位为 Unix 毫秒 |
 
 火焰图在已有分支上标注采集范围，例如 `redis-cache-0[stack_scope=container]` 和
 `host[stack_scope=host]`。在 **Labels** 中选择 `stack_scope="container"` 或

@@ -32,6 +32,7 @@ import (
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -83,6 +84,7 @@ type Daemon struct {
 	metrics             *prometheus.Registry
 	jobManager          *job.Manager
 	profileStorage      *profilingstore.Store
+	tracingStorage      *tracingstore.Store
 	profileQueryService *profilequery.ProfileQueryService
 	agentObserver       client.NodeRequestObserver
 	apiServer           *httpserver.Server

@@ -33,6 +33,7 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 		PromReg:             d.metrics,
 		JobManager:          d.jobManager,
 		ProfileStorage:      d.profileStorage,
+		TracingStorage:      d.tracingStorage,
 		ProfileQueryService: d.profileQueryService,
 		ProfilingConfig: profiling.Config{
 			DashboardBaseURL: d.opts.Config.Grafana.DashboardBaseURL,

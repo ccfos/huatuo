@@ -15,15 +15,23 @@
 package query
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/ccfos/huatuo/internal/grafana"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
+	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type ViewPanel string
@@ -43,13 +51,63 @@ func BuildViewURL(baseURL string, panel ViewPanel, selector *Selector) (string, 
 	if err != nil {
 		return "", fmt.Errorf("parse profile view URL: %w", err)
 	}
-	values := parsed.Query()
+	return buildViewURL(parsed, panel, selector)
+}
+
+// BuildDocumentViewURL projects the persisted observation into Grafana's
+// inclusive millisecond range.
+func BuildDocumentViewURL(base *url.URL, document *types.Document, panel ViewPanel, profileType string) (string, error) {
+	if base == nil {
+		return "", nil
+	}
+	if document.TracerID == "" {
+		return "", fmt.Errorf("%w: flame graph document requires tracer_id", ErrInvalidQuery)
+	}
+	if document.StartedTimestamp == nil || document.StartedTimestamp.IsZero() || document.UploadedTimestamp.IsZero() {
+		return "", fmt.Errorf("%w: flame graph document requires started_timestamp and uploaded_timestamp", ErrInvalidQuery)
+	}
+	started := document.StartedTimestamp.Time
+	uploaded := document.UploadedTimestamp.Time
+	if uploaded.Before(started) {
+		return "", fmt.Errorf("%w: flame graph document uploaded_timestamp precedes started_timestamp", ErrInvalidQuery)
+	}
+
+	from := started.Truncate(time.Millisecond)
+	to := uploaded.Truncate(time.Millisecond)
+	if to.Before(uploaded) || !from.Before(to) {
+		to = to.Add(time.Millisecond)
+	}
+
+	scope := observation.ScopeTypeHost
+	if document.ContainerID != "" {
+		scope = observation.ScopeTypeContainer
+	}
+	return buildViewURL(base, panel, &Selector{
+		DocumentFilter: profilingstore.Filter{
+			Scope:       scope,
+			Region:      document.Region,
+			Hostname:    document.Hostname,
+			ContainerID: document.ContainerID,
+			TracerID:    document.TracerID,
+			StartTime:   from,
+			EndTime:     to,
+			ProfileType: profileType,
+		},
+	})
+}
+
+func buildViewURL(base *url.URL, panel ViewPanel, selector *Selector) (string, error) {
+	values := base.Query()
 	switch panel {
 	case ViewPanelPerf:
 		if selector.DocumentFilter.TracerID == "" {
 			return "", nil
 		}
 		values.Set("var-id", selector.DocumentFilter.TracerID)
+		if filter := &selector.DocumentFilter; !filter.StartTime.IsZero() && filter.StartTime.Before(filter.EndTime) {
+			values.Set("from", strconv.FormatInt(filter.StartTime.UnixMilli(), 10))
+			values.Set("to", strconv.FormatInt(filter.EndTime.UnixMilli(), 10))
+		}
 	case ViewPanelContinuousProfiling:
 		if !setContinuousProfilingViewParams(values, selector) {
 			return "", nil
@@ -57,7 +115,7 @@ func BuildViewURL(baseURL string, panel ViewPanel, selector *Selector) (string, 
 	default:
 		return "", fmt.Errorf("unknown profile view panel %q", panel)
 	}
-	return grafana.DashboardURL(parsed, string(panel), values), nil
+	return grafana.DashboardURL(base, string(panel), values), nil
 }
 
 func setContinuousProfilingViewParams(values url.Values, selector *Selector) bool {
@@ -112,4 +170,76 @@ func setContinuousProfilingViewParams(values url.Values, selector *Selector) boo
 		values.Set("var-sample_filters", sampleFilters.String())
 	}
 	return true
+}
+
+// BuildTraceViewURL selects the panel for a persisted Autotracing event.
+func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, error) {
+	if base == nil || trace.TracerRunType != types.TracerRunTypeAutotracing {
+		return "", nil
+	}
+
+	raw, ok := trace.TracerData.(json.RawMessage)
+	if !ok {
+		return "", nil
+	}
+	var fields struct {
+		Tool   string          `json:"profile_tool"`
+		Status string          `json:"profile_status"`
+		Frames json.RawMessage `json:"flamedata"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "", nil
+	}
+	switch trace.TracerName {
+	case types.TracerNameDLoad:
+		if fields.Status == "ready" && trace.ContainerID != "" {
+			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeDloadSample)
+		}
+	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
+		switch fields.Tool {
+		case types.ProfileToolProfiler:
+			if (trace.TracerName == types.TracerNameCPUIdle) != (trace.ContainerID != "") {
+				return "", nil
+			}
+			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeCpuSample)
+		case types.ProfileToolPerf:
+			return BuildDocumentViewURL(base, &trace.Document, ViewPanelPerf, "")
+		case "":
+			frames := bytes.TrimSpace(fields.Frames)
+			if len(frames) > 2 && frames[0] == '[' && len(bytes.TrimSpace(frames[1:len(frames)-1])) != 0 {
+				return BuildDocumentViewURL(base, &trace.Document, ViewPanelPerf, "")
+			}
+		}
+	}
+
+	return "", nil
+}
+
+// ResolveAutotracingViewURL resolves a Grafana row using the same documents
+// as the tracing and profiling dashboards.
+func ResolveAutotracingViewURL(ctx context.Context, traces *tracingstore.Store, profiles *profilingstore.Store, kind, region, id string) (string, error) {
+	base := &url.URL{Path: "/d"}
+	switch kind {
+	case "autotracing":
+		document, err := traces.Get(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if document.Region != region {
+			return "", nil
+		}
+		return BuildTraceViewURL(base, document)
+	case "irq":
+		document, err := profiles.GetCommitted(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if document.Region != region || document.TracerRunType != types.TracerRunTypeProfiling ||
+			document.ProfileData.ProfileType != profiling.ProfileTypeIRQTracingSample {
+			return "", nil
+		}
+		return BuildDocumentViewURL(base, &document.Document, ViewPanelContinuousProfiling, document.ProfileData.ProfileType)
+	default:
+		return "", fmt.Errorf("%w: unsupported flame graph document kind %q", ErrInvalidQuery, kind)
+	}
 }

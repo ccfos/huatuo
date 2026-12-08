@@ -305,6 +305,12 @@ The root `total` shows the total weight for the query. Group names use
 `java_entry` or `offcpu_reason` when present for their profile type. Dload uses
 `stack_scope` to query stacks collected from the container or the host.
 
+Grafana requests Autotracing flame graph links from `GET /v1/profiling/flamegraph/autotracing-view`.
+The request requires administrator access, `region`, an Elasticsearch document `id`, and `kind`
+(`autotracing` for an event or `irq` for an IRQ profile document). The response returns
+the Grafana path in `rows[0].view_url`, which is empty when a link cannot be generated.
+The dashboard range is derived from the selected document’s `started_timestamp` and `uploaded_timestamp`.
+
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
 

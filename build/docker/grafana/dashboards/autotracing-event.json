@@ -3185,7 +3185,7 @@
                       {
                         "targetBlank": true,
                         "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-redirect/autotracing-flame-redirect?var-id=${__data.fields._id}"
+                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__value.raw:percentencode}&var-kind=autotracing"
                       }
                     ]
                   },
@@ -3203,6 +3203,18 @@
                 "properties": [
                   {
                     "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
                     "value": true
                   }
                 ]
@@ -3269,7 +3281,6 @@
                   "es_index_time": true,
                   "highlight": true,
                   "hostname": false,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.delta_sys": true,
@@ -3723,7 +3734,7 @@
                       {
                         "targetBlank": true,
                         "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-redirect/autotracing-flame-redirect?var-id=${__data.fields._id}"
+                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__value.raw:percentencode}&var-kind=autotracing"
                       }
                     ]
                   },
@@ -3766,6 +3777,18 @@
                   {
                     "id": "custom.width",
                     "value": 206
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
                   }
                 ]
               }
@@ -3831,7 +3854,6 @@
                   "es_index_time": true,
                   "highlight": true,
                   "hostname": false,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.deltasys": true,
@@ -4364,49 +4386,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "profile_id"
-                },
-                "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "View dload flame graph",
-                        "url": "/d/continuous-profiling/continuous-profiling?var-region=${__data.fields.region:percentencode}&var-hostname=${__data.fields.hostname:percentencode}&var-scope=_exists_%3Acontainer_id&var-container_id=${__data.fields.container_id:percentencode}&var-type=dload%3Atasks%3Acount%3Atasks%3Acount&var-task_id=${__value.raw:percentencode}&from=${__data.fields[\"tracer_data.profile_from_ms\"]:raw}&to=${__data.fields[\"tracer_data.profile_to_ms\"]:raw}"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
                   "options": "region"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "tracer_data.profile_from_ms"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "tracer_data.profile_to_ms"
                 },
                 "properties": [
                   {
@@ -4418,7 +4398,7 @@
             ]
           },
           "gridPos": {
-            "h": 10,
+            "h": 7,
             "w": 24,
             "x": 0,
             "y": 70
@@ -4519,7 +4499,6 @@
                   "started_timestamp": 0,
                   "tracer_type": 28,
                   "uploaded_timestamp": 1,
-                  "tracer_data.profile_id": 30,
                   "tracer_data.profile_status": 31
                 },
                 "renameByName": {
@@ -4534,13 +4513,111 @@
                   "tracer_data.nr_uninterruptible": "nr_uninterruptible",
                   "tracer_data.stack": "stack",
                   "tracer_data.threshold": "threshold",
-                  "tracer_data.profile_id": "profile_id",
                   "tracer_data.profile_status": "profile_status"
                 }
               }
             }
           ],
           "type": "table"
+        },
+        {
+          "id": 203,
+          "type": "table",
+          "title": "Dload flame graphs",
+          "gridPos": {
+            "h": 3,
+            "w": 24,
+            "x": 0,
+            "y": 77
+          },
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname AND tracer_data.profile_status.keyword:\"ready\"",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "tracer_id"
+                },
+                "properties": [
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "View Dload flame graph",
+                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__data.fields._id:percentencode}&var-kind=autotracing"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          },
+          "transformations": [
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "started_timestamp",
+                    "container_hostname",
+                    "tracer_id",
+                    "_id",
+                    "region"
+                  ]
+                }
+              }
+            }
+          ]
         },
         {
           "gridPos": {
@@ -5032,7 +5109,7 @@
               "showLineNumbers": false,
               "showMiniMap": false
             },
-            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show stored profiling windows. Click **profile_id** in the details table to open the host flame graph for that collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
+            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show stored profiling windows. Click **tracer_id** in the details table to open the host flame graph for that collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
@@ -5261,7 +5338,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "profile_id"
+                  "options": "tracer_id"
                 },
                 "properties": [
                   {
@@ -5274,7 +5351,7 @@
                       {
                         "targetBlank": true,
                         "title": "View IRQ flame graph",
-                        "url": "/d/continuous-profiling/continuous-profiling?var-region=${__data.fields.region:percentencode}&var-hostname=${__data.fields.hostname:percentencode}&var-scope=NOT%20_exists_%3Acontainer_id&var-container_id=%24__all&var-type=${__data.fields.profile_type:percentencode}&var-task_id=${__value.raw:percentencode}&var-sample_filters=&from=${__data.fields.profile_from_ms:raw}&to=${__data.fields.profile_to_ms:raw}"
+                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__data.fields._id:percentencode}&var-kind=irq"
                       }
                     ]
                   }
@@ -5379,19 +5456,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "profile_from_ms"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "profile_to_ms"
+                  "options": "_id"
                 },
                 "properties": [
                   {
@@ -5464,46 +5529,10 @@
                     "tracer_id",
                     "profile_data.profile_type",
                     "profile_data.metrics.dropped_samples.collection",
-                    "_source"
+                    "_source",
+                    "_id"
                   ]
                 }
-              }
-            },
-            {
-              "id": "convertFieldType",
-              "options": {
-                "conversions": [
-                  {
-                    "targetField": "uploaded_timestamp",
-                    "destinationType": "number"
-                  }
-                ]
-              }
-            },
-            {
-              "id": "calculateField",
-              "options": {
-                "mode": "binary",
-                "binary": {
-                  "left": "uploaded_timestamp",
-                  "operator": "-",
-                  "right": "1000"
-                },
-                "alias": "profile_from_ms",
-                "replaceFields": false
-              }
-            },
-            {
-              "id": "calculateField",
-              "options": {
-                "mode": "binary",
-                "binary": {
-                  "left": "uploaded_timestamp",
-                  "operator": "+",
-                  "right": "1000"
-                },
-                "alias": "profile_to_ms",
-                "replaceFields": false
               }
             },
             {
@@ -5518,12 +5547,9 @@
                   "_source": 4,
                   "region": 5,
                   "profile_data.profile_type": 6,
-                  "uploaded_timestamp": 7,
-                  "profile_from_ms": 8,
-                  "profile_to_ms": 9
+                  "uploaded_timestamp": 7
                 },
                 "renameByName": {
-                  "tracer_id": "profile_id",
                   "profile_data.profile_type": "profile_type",
                   "profile_data.metrics.dropped_samples.collection": "dropped_samples"
                 }
@@ -5531,7 +5557,7 @@
             }
           ],
           "type": "table",
-          "description": "Open profile_id to view this host collection. The link fixes the task, profile type and upload-time range; dropped_samples reports collection losses."
+          "description": "Open tracer_id to view this host collection. The link fixes the task, profile type and document time range; dropped_samples reports collection losses."
         }
       ]
     },

@@ -16,20 +16,17 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"time"
 
+	"github.com/ccfos/huatuo/internal/grafana"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
-	"github.com/ccfos/huatuo/pkg/observation"
-	"github.com/ccfos/huatuo/pkg/profiling"
-	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
-	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-func addCPUTraceView(baseURL string, document *TracingDocument) error {
-	if document.TracerName != types.TracerNameCPUIdle && document.TracerName != types.TracerNameCPUSys {
+func addAutotracingView(baseURL string, document *TracingDocument) error {
+	switch document.TracerName {
+	case types.TracerNameCPUIdle, types.TracerNameCPUSys, types.TracerNameDLoad:
+	default:
 		return nil
 	}
 
@@ -40,24 +37,25 @@ func addCPUTraceView(baseURL string, document *TracingDocument) error {
 
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		// Historical tracer data can be any non-null JSON value.
 		return nil
 	}
-
 	var tool string
-	if err := json.Unmarshal(fields["profile_tool"], &tool); err != nil {
+	_ = json.Unmarshal(fields["profile_tool"], &tool)
+	if document.TracerName != types.TracerNameDLoad && tool != types.ProfileToolPerf && tool != types.ProfileToolProfiler {
 		return nil
 	}
 
-	if tool != types.ProfileToolPerf && tool != types.ProfileToolProfiler {
-		return nil
+	base, err := grafana.ParseDashboardBaseURL(baseURL)
+	if err != nil {
+		return err
 	}
+	viewURL, viewErr := profilequery.BuildTraceViewURL(base, document.Document)
 
-	if _, ok := fields["flamedata"]; ok {
+	if _, ok := fields["flamedata"]; ok && document.TracerName != types.TracerNameDLoad {
 		delete(fields, "flamedata")
 		data, err := json.Marshal(fields)
 		if err != nil {
-			return fmt.Errorf("encode cpu trace data: %w", err)
+			return fmt.Errorf("encode CPU trace data: %w", err)
 		}
 
 		responseDocument := *document.Document
@@ -65,49 +63,6 @@ func addCPUTraceView(baseURL string, document *TracingDocument) error {
 		document.Document = &responseDocument
 	}
 
-	var err error
-	document.FlamegraphViewURL, err = buildTraceViewURL(baseURL, tool, document.Document)
-	return err
-}
-
-func buildTraceViewURL(baseURL, tool string, trace *tracingstore.Document) (string, error) {
-	if baseURL == "" {
-		return "", nil
-	}
-	if tool == types.ProfileToolPerf {
-		return profilequery.BuildViewURL(baseURL, profilequery.ViewPanelPerf, &profilequery.Selector{
-			DocumentFilter: profilingstore.Filter{TracerID: trace.TracerID},
-		})
-	}
-
-	started := trace.StartedTimestamp.Time
-	uploaded := trace.UploadedTimestamp.Time
-	if uploaded.Before(started) {
-		return "", errors.New("cpu trace upload time precedes its start time")
-	}
-
-	// Grafana uses millisecond endpoints, while storage keeps finer precision.
-	from := started.Truncate(time.Millisecond)
-	to := uploaded.Truncate(time.Millisecond)
-	if to.Before(uploaded) || !from.Before(to) {
-		to = to.Add(time.Millisecond)
-	}
-
-	scope := observation.ScopeTypeHost
-	if trace.TracerName == types.TracerNameCPUIdle {
-		scope = observation.ScopeTypeContainer
-	}
-
-	return profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, &profilequery.Selector{
-		DocumentFilter: profilingstore.Filter{
-			Scope:       scope,
-			Region:      trace.Region,
-			Hostname:    trace.Hostname,
-			ContainerID: trace.ContainerID,
-			TracerID:    trace.TracerID,
-			StartTime:   from,
-			EndTime:     to,
-			ProfileType: profiling.ProfileTypeCpuSample,
-		},
-	})
+	document.FlamegraphViewURL = viewURL
+	return viewErr
 }

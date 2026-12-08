@@ -127,9 +127,9 @@ range. Counts represent profiling windows, not individual interrupts or trigger
 attempts. IRQ profiles uploaded to the same storage through the API or CLI also
 appear here.
 
-Click **profile_id** to open that task's host flame graph. The link selects the
-record's Region, node, task ID, profile type, and a time range around its upload
-timestamp, and clears any previous sample filters. Flame graph weights are stack
+Click **tracer_id** to open that task’s host flame graph. The link selects the
+record’s Region, node, task ID, profile type, and the range from the record’s
+`started_timestamp` through its `uploaded_timestamp`. It clears any previous sample filters. Flame graph weights are stack
 sample counts, not interrupt duration. Nonzero **dropped_samples** indicates
 collection losses; inspect **_source** for the original record.
 

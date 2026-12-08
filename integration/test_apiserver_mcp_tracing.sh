@@ -154,10 +154,21 @@ main() {
       "var-scope": ["_exists_:container_id"],
       "var-type": ["process_cpu:cpu:nanoseconds:cpu:nanoseconds"]
     }
-    else .path == "/d/autotracing-flame-redirect" and .query == {"var-id": [$id]}
+    else .path == "/d/autotracing-flame-redirect" and .query == {
+      "var-id": [$id],
+      from: [(if $id == "trace-cpuidle-perf" then "1735691460000" else "1735691462000" end)],
+      to: ["1735691465223"]
+    }
     end
 ' <<< "${mcp_cpu_view}" > /dev/null \
 			|| fatal "MCP CPU trace URL or integer is incorrect for ${mcp_cpu_id}"
+		local mcp_grafana_view
+		mcp_grafana_view=$(curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${API_TOKEN}" \
+			"${APISERVER_ADDR}/v1/profiling/flamegraph/autotracing-view?kind=autotracing&region=test&id=${mcp_cpu_id}") \
+			|| fatal "Grafana CPU trace lookup failed for ${mcp_cpu_id}"
+		jq -e --argjson view "$mcp_grafana_view" \
+			'.result.structuredContent.documents[0].flamegraph_view_url == ("https://profiles.example" + $view.rows[0].view_url)' \
+			"${MCP_RESPONSE}" > /dev/null || fatal "MCP and Grafana CPU views disagree for ${mcp_cpu_id}"
 		mcp_cpu_request="$(jq -c --argjson request "${mcp_cpu_request}" '
   .result.structuredContent.next_cursor as $cursor
   | $request

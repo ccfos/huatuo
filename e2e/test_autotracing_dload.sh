@@ -449,26 +449,21 @@ dload_verify_storage() {
 assert_dload_profile_states() {
 	local events=$1 expected=$2
 	jq -e --arg expected "$expected" '
-		def ready:
-			.tracer_data.profile_status == "ready" and
-			.tracer_data.profile_id == .tracer_id and
-			(.tracer_data.profile_error // "") == "" and
-			(.tracer_data.profile_from_ms | type) == "number" and
-			(.tracer_data.profile_to_ms | type) == "number" and
-			.tracer_data.profile_from_ms < .tracer_data.profile_to_ms;
-		def no_link:
-			.tracer_data | (has("profile_id") or has("profile_from_ms") or has("profile_to_ms")) | not;
+		def ready: .tracer_data.profile_status == "ready" and
+			(.tracer_data.profile_error // "") == "";
+		all(.[]; (.tracer_id | length > 0) and
+			(.tracer_data | (has("profile_id") or has("profile_from_ms") or has("profile_to_ms")) | not)) and
 		if $expected == "absent" then length == 0
 		elif $expected == "disabled" then
-			length > 0 and all(.[]; no_link and .tracer_data.profile_status == "disabled" and
+			length > 0 and all(.[]; .tracer_data.profile_status == "disabled" and
 				(.tracer_data.profile_error // "") == "")
 		elif $expected == "failed" then
 			def rejected: .tracer_data.profile_error | startswith("dload profile commit:");
 			(map(select(rejected)) | length) >= 2 and
-			all(.[]; no_link and .tracer_data.profile_status == "failed" and
+			all(.[]; .tracer_data.profile_status == "failed" and
 				(rejected or (.tracer_data.profile_error | contains("context canceled"))))
 		elif $expected == "ready" then
-			any(.[]; ready) and all(.[]; ready or (no_link and
+			any(.[]; ready) and all(.[]; ready or (
 				(.tracer_data | (.profile_status == "empty" and (.profile_error // "") == "") or
 				(.profile_status == "failed" and (.profile_error | contains("context canceled"))))))
 		else false
@@ -547,6 +542,15 @@ dload_verify_flamegraph() {
 	' "${dload_work}/blocked-events.json" > "$event" \
 		|| fatal "no matching ready dload event has the known worker in both scopes; inspect blocked-events.json"
 
+	local view window
+	view=$(curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${DLOAD_API_TOKEN}" \
+		--get "${APISERVER_ADDR}/v1/profiling/flamegraph/autotracing-view" \
+		--data-urlencode kind=autotracing --data-urlencode "region=$(jq -er .region "$event")" \
+		--data-urlencode "id=$(jq -er .tracer_id "$event")") \
+		|| fatal "cannot fetch the published dload flame graph link"
+	window=$(profile_view_window "$view" "$(jq -er .tracer_id "$event")" "$(jq -er .tracer_data.profile_type "$event")") \
+		|| fatal "dload flame graph link is missing its task, type or time range"
+
 	# Count task records from the event. Frame ordering and pprof encoding are covered by Go tests.
 	jq '
 		def tasks: split("\n") | map(select(startswith("Comm: "))) | length;
@@ -557,13 +561,13 @@ dload_verify_flamegraph() {
 	for mode in all container host; do
 		expected=$(jq -c --arg mode "$mode" 'with_entries(select($mode == "all" or
 			(.key | endswith("[stack_scope=" + $mode + "]"))))' "$weights")
-		query=$(jq -nc --arg mode "$mode" --slurpfile event "$event" '
+		query=$(jq -nc --arg mode "$mode" --argjson window "$window" --slurpfile event "$event" '
 			$event[0] as $e |
 			{profileTypeID:$e.tracer_data.profile_type,
 			 labelSelector:("{scope=\"container\",region=" + ($e.region|tojson) + ",hostname=" + ($e.hostname|tojson) +
-				",container_id=" + ($e.container_id|tojson) + ",id=" + ($e.tracer_data.profile_id|tojson) +
+				",container_id=" + ($e.container_id|tojson) + ",id=" + ($e.tracer_id|tojson) +
 				(if $mode == "all" then "" else ",stack_scope=" + ($mode|tojson) end) + "}"),
-			 start:($e.tracer_data.profile_from_ms|tostring),end:($e.tracer_data.profile_to_ms|tostring)}')
+			 start:$window.from,end:$window.to}')
 		result="${dload_work}/flamegraph-${mode}.json"
 		assert_profile_query "$APISERVER_ADDR" "$DLOAD_API_TOKEN" SelectMergeStacktraces "$query" "$result"
 		jq -e --argjson expected "$expected" '.flamegraph as $g |
@@ -577,21 +581,12 @@ dload_verify_flamegraph() {
 
 assert_dload_dashboard_link() {
 	jq -e '
-		[.. | objects | select(.matcher?.options == "profile_id") | .properties[]? |
-			select(.id == "links") | .value[]? | select(.title == "View dload flame graph") | .url] |
-		length == 1 and (.[0] | split("?") | length == 2 and
-			.[0] == "/d/continuous-profiling/continuous-profiling" and
-			(.[1] | split("&") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) |
-				(group_by(.key) | all(.[]; length == 1)) and (from_entries |
-					.["var-region"] == "${__data.fields.region:percentencode}" and
-					.["var-hostname"] == "${__data.fields.hostname:percentencode}" and
-					.["var-scope"] == "_exists_%3Acontainer_id" and
-					.["var-container_id"] == "${__data.fields.container_id:percentencode}" and
-					.["var-type"] == "dload%3Atasks%3Acount%3Atasks%3Acount" and
-					.["var-task_id"] == "${__value.raw:percentencode}" and
-					.from == "${__data.fields[\"tracer_data.profile_from_ms\"]:raw}" and
-					.to == "${__data.fields[\"tracer_data.profile_to_ms\"]:raw}")))
-	' "${ROOT_DIR}/build/docker/grafana/dashboards/autotracing-event.json" > /dev/null || return 1
+		first(.. | objects | select(.title? == "Dload flame graphs")) |
+		(.targets[0].query | contains("tracer_data.profile_status.keyword:\"ready\"")) and
+		any(.fieldConfig.overrides[]; .matcher.options == "tracer_id" and
+			any(.properties[]; .id == "links" and
+				.value[0].url == "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__data.fields._id:percentencode}&var-kind=autotracing"))
+	' "${ROOT_DIR}/build/docker/grafana/dashboards/autotracing-event.json" > /dev/null
 }
 
 dload_baseline_ready() {
