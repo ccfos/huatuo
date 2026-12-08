@@ -80,7 +80,7 @@ func (h *NodeAPIHandler) StartOperation(
 	case nodeapi.OperationKindProfiling:
 		snapshot, created, err = h.startProfilingOperation(ctx, request.Body, duration)
 	case nodeapi.OperationKindTracing:
-		snapshot, created, err = h.startTracingOperation(ctx, request.Body, duration)
+		snapshot, created, err = h.startTracingOperation(ctx, request.Body)
 	}
 	if err != nil {
 		return nil, nodeAPIError(err)
@@ -125,20 +125,14 @@ func (h *NodeAPIHandler) startProfilingOperation(
 func (h *NodeAPIHandler) startTracingOperation(
 	ctx context.Context,
 	body *nodeapi.StartOperationJSONRequestBody,
-	duration time.Duration,
 ) (*operation.Operation, bool, error) {
 	spec, err := body.Spec.AsTracingOperationSpec()
 	if err != nil {
-		return nil, false, fmt.Errorf("decode tracing operation spec: %w", err)
+		return nil, false, fmt.Errorf("%w: decode tracing operation spec: %w", operation.ErrInvalidRequest, err)
 	}
 	request := nodetracing.StartRequest{
-		RequestID:   body.RequestID,
-		Duration:    duration,
-		Scope:       observation.Scope(body.Scope),
-		ContainerID: optionalString(body.ContainerID),
-		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(spec.Type),
-		},
+		RequestID: body.RequestID,
+		Spec:      tracingdomain.Spec{Command: spec.Command, Args: spec.Args},
 	}
 	snapshot, created, err := h.tracing.Start(ctx, &request)
 	if err != nil {
@@ -266,6 +260,7 @@ func operationResponse(snapshot *operation.Operation) nodeapi.OperationResponse 
 		CreatedAt:  snapshot.CreatedAt,
 		StartedAt:  snapshot.StartedAt,
 		FinishedAt: snapshot.FinishedAt,
+		Result:     snapshot.Result,
 	}
 	payload.Terminal = operationTerminal(snapshot)
 	return nodeapi.OperationResponse{Data: payload}
@@ -297,10 +292,8 @@ func nodeAPIError(err error) error {
 		return response.NewAPIError(apiv1.ErrorCodeInvalidRequest, err.Error())
 	case errors.Is(err, nodecloudevents.ErrLimitExceeded):
 		return response.NewAPIError(nodeapi.ErrorCodeEventStreamLimitExceeded, "event stream capacity is exhausted")
-	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported):
+	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported), errors.Is(err, nodetracing.ErrEnvironmentUnsupported):
 		return response.NewAPIError(nodeapi.ErrorCodeExecutionEnvironmentUnsupported, err.Error())
-	case errors.Is(err, nodetracing.ErrNotImplemented):
-		return response.NewAPIError(nodeapi.ErrorCodeServiceNotImplemented, "tracing service is not implemented")
 	case errors.Is(err, operation.ErrNotFound):
 		return response.NewAPIError(nodeapi.ErrorCodeOperationNotFound, "operation was not found")
 	case errors.Is(err, operation.ErrRequestIDConflict):
@@ -312,4 +305,19 @@ func nodeAPIError(err error) error {
 	default:
 		return err
 	}
+}
+
+// GetTracingCapabilities returns commands deployed in the node tracing directory.
+func (h *NodeAPIHandler) GetTracingCapabilities(context.Context, nodeapi.GetTracingCapabilitiesRequestObject) (nodeapi.GetTracingCapabilitiesResponseObject, error) {
+	commands, err := h.tracing.Commands()
+	if err != nil {
+		return nil, response.NewAPIError(apiv1.ErrorCodeServiceUnavailable, fmt.Sprintf("list node tracing commands: %v", err))
+	}
+	items := make([]nodeapi.TracingCapability, len(commands))
+	for i, command := range commands {
+		items[i].Command = command
+	}
+	var resp nodeapi.TracingCapabilitiesResponse
+	resp.Data.Items = items
+	return nodeapi.GetTracingCapabilities200JSONResponse(resp), nil
 }

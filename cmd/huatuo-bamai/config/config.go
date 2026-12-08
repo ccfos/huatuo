@@ -28,6 +28,7 @@ import (
 	collector "github.com/ccfos/huatuo/core/metrics"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/pkg/tracing"
 )
 
 // LogConfig controls process logging.
@@ -76,6 +77,7 @@ type OperationsConfig struct {
 	StopGracePeriodSeconds         int `default:"5"`
 	FinalizationTimeoutSeconds     int `default:"30"`
 	TerminalRetentionPeriodSeconds int `default:"600"`
+	TracingOutputLimitBytes        int `default:"65536"`
 }
 
 // ProfilingConfig controls Node-local profiler execution.
@@ -222,6 +224,9 @@ func (c HTTPServerConfig) Validate() error {
 
 // Validate rejects invalid operation lifecycle settings.
 func (c OperationsConfig) Validate() error {
+	if c.TracingOutputLimitBytes <= 0 || c.TracingOutputLimitBytes > tracing.MaxOutputBytes {
+		return errors.New("tracing output limit must be between 1 byte and 64 MiB")
+	}
 	if c.MaxConcurrent <= 0 {
 		return errors.New("maximum concurrent operations must be greater than zero")
 	}

@@ -461,6 +461,13 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "maximum concurrent operations",
 		},
 		{
+			name: "invalid tracing output limit",
+			mutate: func(cfg *Config) {
+				cfg.Operations.TracingOutputLimitBytes = 0
+			},
+			wantErr: "tracing output limit",
+		},
+		{
 			name: "invalid local rotation size",
 			mutate: func(cfg *Config) {
 				cfg.Storage.LocalFile.RotationSizeMiB = 0

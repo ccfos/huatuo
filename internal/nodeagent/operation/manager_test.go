@@ -16,6 +16,7 @@ package operation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -77,7 +78,7 @@ func (e *fakeExecutor) Stop(ctx context.Context) error {
 	return fn(ctx)
 }
 
-func (e *fakeExecutor) Finalize(ctx context.Context, mode FinalizeMode) error {
+func (e *fakeExecutor) Finalize(ctx context.Context, mode FinalizeMode) (json.RawMessage, error) {
 	e.mu.Lock()
 	e.finalizeCalls++
 	e.finalizeModes = append(e.finalizeModes, mode)
@@ -85,9 +86,9 @@ func (e *fakeExecutor) Finalize(ctx context.Context, mode FinalizeMode) error {
 	fn := e.finalizeFn
 	e.mu.Unlock()
 	if fn == nil {
-		return nil
+		return nil, nil
 	}
-	return fn(ctx, mode)
+	return nil, fn(ctx, mode)
 }
 
 func (e *fakeExecutor) counts() (start, wait, stop, finalize int) {

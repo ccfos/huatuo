@@ -16,6 +16,7 @@ package operation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/ccfos/huatuo/internal/log"
@@ -93,7 +94,7 @@ func (m *Manager) runOperation(managed *managedOperation) {
 		lifecycleCtx,
 		m.lifecycle.FinalizationTimeout,
 	)
-	finalizeErr := runtime.executor.Finalize(finalizeCtx, mode)
+	result, finalizeErr := runtime.executor.Finalize(finalizeCtx, mode)
 	finalizeContextErr := finalizeCtx.Err()
 	cancelFinalize()
 
@@ -107,7 +108,7 @@ func (m *Manager) runOperation(managed *managedOperation) {
 	if failure != nil {
 		terminalOutcome = OutcomeFailed
 	}
-	m.finishOperation(managed, runtime, terminalOutcome, failure)
+	m.finishOperation(managed, runtime, terminalOutcome, failure, result)
 }
 
 func (m *Manager) finishStartFailure(
@@ -197,8 +198,12 @@ func (m *Manager) finishOperation(
 	runtime *executionRuntime,
 	outcome Outcome,
 	failure *lifecycleFailure,
+	result json.RawMessage,
 ) {
 	m.mu.Lock()
+	if outcome == OutcomeCompleted {
+		managed.state.Result = result
+	}
 	m.commitTerminalLocked(managed, runtime, outcome, failure)
 	requestID := managed.state.RequestID
 	kind := managed.state.Kind

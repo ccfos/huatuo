@@ -76,7 +76,7 @@ func TestExecutorFinalizeAlwaysClosesProcess(t *testing.T) {
 			if tt.cancel {
 				cancel()
 			}
-			err = executor.Finalize(ctx, tt.mode)
+			_, err = executor.Finalize(ctx, tt.mode)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Finalize(): %v", err)
 			}
@@ -136,7 +136,7 @@ func TestExecutorStopAndFinalizeKeepExecutionSeparate(t *testing.T) {
 					t.Fatalf("Wait() = %v, want exit 7", waitErr)
 				}
 			}
-			if err := executor.Finalize(t.Context(), operation.FinalizeDiscard); err != nil {
+			if _, err := executor.Finalize(t.Context(), operation.FinalizeDiscard); err != nil {
 				t.Fatalf("Finalize repeated execution failure: %v", err)
 			}
 		})
@@ -221,7 +221,7 @@ func TestExecutorWaitIncludesCommitResult(t *testing.T) {
 			if fail && !strings.Contains(err.Error(), "publication unavailable") {
 				t.Fatalf("Wait() lost commit error: %v", err)
 			}
-			if err := executor.Finalize(ctx, operation.FinalizePublish); err != nil {
+			if _, err := executor.Finalize(ctx, operation.FinalizePublish); err != nil {
 				t.Fatal(err)
 			}
 		})

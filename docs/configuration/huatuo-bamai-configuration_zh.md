@@ -173,7 +173,7 @@ curl -i -X PUT 'http://127.0.0.1:19704/v1/config' \
 
 #### 5.2 按需任务管理（Operations）
 
-`Operations` 为节点上的 Profiling 和 Tracing 提供统一的任务管理，包括并发限制、启动、停止、收尾和终态保留。当前按需 Tracing 尚无执行器，通过参数校验的新启动请求返回 `501`，不创建任务。
+`Operations` 为节点上的 Profiling 和 Tracing 提供统一的任务管理，包括并发限制、启动、停止、收尾和终态保留。按需 Tracing 会发现并执行部署在 `<tools-bin-dir>/tracing` 下的可执行命令。
 
 ```toml
 # Shared lifecycle policy for on-demand operations.
@@ -183,6 +183,7 @@ curl -i -X PUT 'http://127.0.0.1:19704/v1/config' \
     # StopGracePeriodSeconds = 5
     # FinalizationTimeoutSeconds = 30
     # TerminalRetentionPeriodSeconds = 600
+    # TracingOutputLimitBytes = 65536
 ```
 
 | 字段 | 说明 |
@@ -192,6 +193,7 @@ curl -i -X PUT 'http://127.0.0.1:19704/v1/config' \
 | `StopGracePeriodSeconds` | 停止任务时的等待期限，单位秒，默认 `5`，必须为正整数。 |
 | `FinalizationTimeoutSeconds` | 执行器收尾阶段的超时，单位秒，默认 `30`，必须为正整数。 |
 | `TerminalRetentionPeriodSeconds` | 任务结束后在节点内存中保留终态记录的时长，单位秒，默认 `600`，必须为正整数。到期后无法再通过任务接口查询该记录。 |
+| `TracingOutputLimitBytes` | 单个 Tracing 命令标准输出捕获上限，单位字节，默认 `65536`（64 KiB），范围 `1` 至 `67108864`（64 MiB）。 |
 
 | 接口 | 用途 |
 | --- | --- |

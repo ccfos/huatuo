@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
@@ -64,7 +65,19 @@ func startOperations(d *Daemon) (func(context.Context) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create profiling operation service: %w", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	bpfDir, err := filepath.Abs(d.opts.BPFObjDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve tracing BPF directory: %w", err)
+	}
+	configFile, err := filepath.Abs(filepath.Join(d.opts.ConfigDir, d.opts.ConfigFile))
+	if err != nil {
+		return nil, fmt.Errorf("resolve tracing configuration file: %w", err)
+	}
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		BinDir:           filepath.Join(d.opts.ToolBinDir, "tracing"),
+		Env:              []string{"HUATUO_BPF_DIR=" + bpfDir, "HUATUO_CONFIG_FILE=" + configFile},
+		OutputLimitBytes: cfg.Operations.TracingOutputLimitBytes,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create tracing operation service: %w", err)
 	}

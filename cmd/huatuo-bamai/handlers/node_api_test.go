@@ -77,7 +77,10 @@ func newTestNodeServices(
 	if err != nil {
 		t.Fatalf("profiling.NewService() error = %v", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		BinDir:           filepath.Join(directory, "tracing"),
+		OutputLimitBytes: 1024,
+	})
 	if err != nil {
 		t.Fatalf("tracing.NewService() error = %v", err)
 	}
@@ -205,7 +208,7 @@ func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 	}
 }
 
-func TestStartOperationTracingReportsNotImplemented(t *testing.T) {
+func TestStartOperationTracingReportsMissingCommand(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	body := &nodeapi.StartOperationJSONRequestBody{
 		RequestID:       "job-1",
@@ -214,13 +217,14 @@ func TestStartOperationTracingReportsNotImplemented(t *testing.T) {
 		Kind:            nodeapi.OperationKindTracing,
 	}
 	if err := body.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
-		Type: nodeapi.TracingTypeNetworkingDrop,
+		Command: "dropwatch",
+		Args:    []string{},
 	}); err != nil {
 		t.Fatalf("set tracing spec: %v", err)
 	}
 	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{Body: body})
 	var apiErr *response.APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeServiceNotImplemented {
+	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeExecutionEnvironmentUnsupported {
 		t.Fatalf("StartOperation() error = %v", err)
 	}
 }

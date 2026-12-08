@@ -16,81 +16,83 @@ package tracing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
-	"github.com/ccfos/huatuo/pkg/observation"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
-func newOperationManager(t *testing.T) *operation.Manager {
-	t.Helper()
-	manager, err := operation.NewManager(operation.Config{
-		MaxConcurrent: 1,
-		Lifecycle: operation.LifecyclePolicy{
-			LaunchTimeout:           time.Second,
-			StopGracePeriod:         time.Second,
-			FinalizationTimeout:     time.Second,
-			TerminalRetentionPeriod: time.Minute,
-		},
-	})
+func TestServiceDiscoveryAndExecution(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
-		t.Fatalf("operation.NewManager() error = %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := manager.Shutdown(context.Background()); err != nil {
-			t.Errorf("Shutdown() error = %v", err)
+	writeScript := func(name, body string, mode os.FileMode) {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil || os.Chmod(p, mode) != nil {
+			t.Fatalf("create %s: %v", name, err)
 		}
+	}
+	writeScript("ok", "#!/bin/sh\nprintf '{\"v\":\"<tag>\"}'\n", 0o755)
+	writeScript("large", "#!/bin/sh\nprintf '{\"a\":\"01234567890123456789\"}'\n", 0o755)
+	writeScript("invalid", "#!/bin/sh\nprintf '{} {}'\n", 0o755)
+	writeScript("writable", "#!/bin/sh\necho '{}'\n", 0o775)
+	if err := os.Symlink(filepath.Join(dir, "ok"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	manager, err := operation.NewManager(operation.Config{
+		MaxConcurrent: 2,
+		Lifecycle:     operation.LifecyclePolicy{LaunchTimeout: time.Second, StopGracePeriod: time.Second, FinalizationTimeout: time.Second, TerminalRetentionPeriod: time.Minute},
 	})
-	return manager
-}
-
-func TestStartValidatesThenReportsExecutorUnavailable(t *testing.T) {
-	service, err := NewService(newOperationManager(t))
 	if err != nil {
-		t.Fatalf("NewService() error = %v", err)
+		t.Fatal(err)
 	}
-	request := StartRequest{
-		RequestID: "job-1",
-		Duration:  time.Minute,
-		Scope:     observation.ScopeTypeHost,
-		Spec: tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
-		},
-	}
-	operationSnapshot, created, err := service.Start(t.Context(), &request)
-	if !errors.Is(err, ErrNotImplemented) || created || operationSnapshot != nil {
-		t.Fatalf("Start() = (%+v, %t, %v)", operationSnapshot, created, err)
-	}
-}
-
-func TestStartRejectsUnsupportedScopeBeforeAvailability(t *testing.T) {
-	service, err := NewService(newOperationManager(t))
+	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
+	service, err := NewService(manager, &Config{BinDir: dir, OutputLimitBytes: 16})
 	if err != nil {
-		t.Fatalf("NewService() error = %v", err)
+		t.Fatal(err)
 	}
-	_, _, err = service.Start(t.Context(), &StartRequest{
-		RequestID:   "job-1",
-		Duration:    time.Minute,
-		Scope:       observation.ScopeTypeContainer,
-		ContainerID: "container-1",
-		Spec: tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
-		},
-	})
-	if !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("Start() error = %v, want ErrInvalidRequest", err)
-	}
-}
-
-func TestStartRejectsNilRequest(t *testing.T) {
-	service, err := NewService(newOperationManager(t))
-	if err != nil {
-		t.Fatalf("NewService() error = %v", err)
+	if cmds, err := service.Commands(); err != nil || !slices.Equal(cmds, []string{"invalid", "large", "ok"}) {
+		t.Fatalf("Commands() = (%v, %v)", cmds, err)
 	}
 	if _, _, err := service.Start(t.Context(), nil); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("Start() error = %v, want ErrInvalidRequest", err)
+		t.Fatalf("Start(nil) = %v, want ErrInvalidRequest", err)
+	}
+	if _, _, err := service.Start(t.Context(), &StartRequest{RequestID: "bad-link", Spec: tracingdomain.Spec{Command: "link", Args: []string{}}}); !errors.Is(err, ErrEnvironmentUnsupported) {
+		t.Fatalf("Start(symlink) = %v, want ErrEnvironmentUnsupported", err)
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want operation.Outcome
+	}{{"ok", operation.OutcomeCompleted}, {"large", operation.OutcomeFailed}, {"invalid", operation.OutcomeFailed}} {
+		if _, _, err := service.Start(t.Context(), &StartRequest{RequestID: tc.cmd, Spec: tracingdomain.Spec{Command: tc.cmd, Args: []string{}}}); err != nil {
+			t.Fatalf("Start(%s) = %v", tc.cmd, err)
+		}
+		var op *operation.Operation
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if cur, err := manager.GetByID(tc.cmd); err == nil && cur.Status == operation.StatusTerminal {
+				op = cur
+				break
+			}
+		}
+		if op == nil || op.Terminal.Outcome != tc.want {
+			t.Fatalf("%s: op = %+v, want %s", tc.cmd, op, tc.want)
+		}
+		if tc.want == operation.OutcomeCompleted {
+			var decoded map[string]string
+			if err := json.Unmarshal(op.Result, &decoded); err != nil || decoded["v"] != "<tag>" {
+				t.Fatalf("result = %s, err = %v", op.Result, err)
+			}
+		} else if op.Result != nil {
+			t.Fatalf("%s must not publish result: %q", tc.cmd, op.Result)
+		}
 	}
 }

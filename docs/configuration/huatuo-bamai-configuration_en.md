@@ -172,7 +172,7 @@ Components that read configuration dynamically can use the new values without re
 
 #### 5.2 On-demand task management (Operations)
 
-`Operations` provides shared management for Profiling and Tracing on a node, including concurrency limits, launch, stop, finalization, and terminal record retention. On-demand Tracing currently has no executor: new start requests that pass parameter validation return `501` without creating an operation.
+`Operations` provides shared management for Profiling and Tracing on a node, including concurrency limits, launch, stop, finalization, and terminal record retention. On-demand Tracing discovers and runs executables deployed under `<tools-bin-dir>/tracing`.
 
 ```toml
 # Shared lifecycle policy for on-demand operations.
@@ -182,6 +182,7 @@ Components that read configuration dynamically can use the new values without re
     # StopGracePeriodSeconds = 5
     # FinalizationTimeoutSeconds = 30
     # TerminalRetentionPeriodSeconds = 600
+    # TracingOutputLimitBytes = 65536
 ```
 
 | Field | Description |
@@ -191,6 +192,7 @@ Components that read configuration dynamically can use the new values without re
 | `StopGracePeriodSeconds` | Wait deadline when stopping an operation, in seconds. Default: `5`; must be a positive integer. |
 | `FinalizationTimeoutSeconds` | Executor finalization timeout in seconds. Default: `30`; must be a positive integer. |
 | `TerminalRetentionPeriodSeconds` | Time to retain an operation's terminal record in node memory after completion, in seconds. Default: `600`; must be a positive integer. The record is no longer available through the operation API after it expires. |
+| `TracingOutputLimitBytes` | Maximum stdout capture size for a tracing command, in bytes. Default: `65536` (64 KiB); range `1` to `67108864` (64 MiB). |
 
 | Endpoint | Purpose |
 | --- | --- |

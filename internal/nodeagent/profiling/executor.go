@@ -16,6 +16,7 @@ package profiling
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -58,20 +59,20 @@ func (e *executor) Stop(ctx context.Context) error {
 	return e.withOutput("stop profiling tool", e.process.Stop(ctx))
 }
 
-func (e *executor) Finalize(ctx context.Context, mode operation.FinalizeMode) (err error) {
+func (e *executor) Finalize(ctx context.Context, mode operation.FinalizeMode) (result json.RawMessage, err error) {
 	defer func() {
 		err = errors.Join(err, e.process.Close())
 	}()
 
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("finalize profiling tool: %w", err)
+		return nil, fmt.Errorf("finalize profiling tool: %w", err)
 	}
 	switch mode {
 	case operation.FinalizePublish, operation.FinalizeDiscard:
 		// The CLI waits for the commit ACK before exiting successfully.
-		return nil
+		return nil, nil
 	default:
-		return fmt.Errorf("finalize profiling tool: unsupported mode %d", mode)
+		return nil, fmt.Errorf("finalize profiling tool: unsupported mode %d", mode)
 	}
 }
 

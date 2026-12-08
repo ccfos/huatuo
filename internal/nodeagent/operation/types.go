@@ -16,7 +16,9 @@
 package operation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -92,6 +94,7 @@ type Operation struct {
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+	Result     json.RawMessage
 }
 
 // FinalizeMode controls whether an executor publishes or discards its result.
@@ -107,7 +110,7 @@ type Executor interface {
 	Start(ctx context.Context) error
 	Wait() error
 	Stop(ctx context.Context) error
-	Finalize(ctx context.Context, mode FinalizeMode) error
+	Finalize(ctx context.Context, mode FinalizeMode) (json.RawMessage, error)
 }
 
 // LifecyclePolicy defines independent limits for Node-local lifecycle phases.
@@ -141,6 +144,7 @@ func isValidKind(kind Kind) bool {
 
 func cloneOperation(operation *Operation) *Operation {
 	clone := *operation
+	clone.Result = bytes.Clone(operation.Result)
 	if operation.Terminal != nil {
 		terminal := *operation.Terminal
 		clone.Terminal = &terminal
