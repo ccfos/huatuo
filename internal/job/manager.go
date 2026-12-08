@@ -71,12 +71,12 @@ type Manager struct {
 	config      *ManagerConfig
 	runtimeDeps runtimeDependencies
 
-	workerCtx     context.Context
-	cancelWorkers context.CancelFunc
-	closeOnce     sync.Once
-	closeDone     chan struct{}
-	closeErr      error
-	wg            sync.WaitGroup
+	cancelWorkerCtx context.Context
+	cancelWorkers   context.CancelFunc
+	closeOnce       sync.Once
+	closeDone       chan struct{}
+	closeErr        error
+	wg              sync.WaitGroup
 
 	quotaRejections     atomic.Uint64
 	persistenceFailures atomic.Uint64
@@ -128,17 +128,17 @@ func newManagerWithStore(
 	config *ManagerConfig,
 ) *Manager {
 	// Workers outlive the startup and Create requests that launch them.
-	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	cancelWorkerCtx, cancelWorkers := context.WithCancel(context.Background())
 	manager := &Manager{
-		active:        make(map[string]*runtime),
-		activeTotal:   make(map[Kind]int),
-		activeHosts:   make(map[activeHostKey]int),
-		accepting:     true,
-		store:         store,
-		config:        config,
-		workerCtx:     workerCtx,
-		cancelWorkers: cancelWorkers,
-		closeDone:     make(chan struct{}),
+		active:          make(map[string]*runtime),
+		activeTotal:     make(map[Kind]int),
+		activeHosts:     make(map[activeHostKey]int),
+		accepting:       true,
+		store:           store,
+		config:          config,
+		cancelWorkerCtx: cancelWorkerCtx,
+		cancelWorkers:   cancelWorkers,
+		closeDone:       make(chan struct{}),
 	}
 	manager.runtimeDeps = runtimeDependencies{
 		store:      store,
@@ -402,7 +402,7 @@ func (m *Manager) startCleanup() {
 				return
 			}
 		}
-	}(m.workerCtx)
+	}(m.cancelWorkerCtx)
 }
 
 func (m *Manager) registerLocked(runtime *runtime) {
@@ -434,5 +434,5 @@ func (m *Manager) runJobRuntime(runtime *runtime) {
 		m.unregisterLocked(runtime)
 		m.mu.Unlock()
 	}()
-	runtime.run(m.workerCtx)
+	runtime.run(m.cancelWorkerCtx)
 }
