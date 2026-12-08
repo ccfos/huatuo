@@ -131,16 +131,13 @@ IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`�
 可在 **_source** 中检查原始记录。
 
 火焰图按 `irq_context` 分为 **source (total)** 和 **victim (total)** 两类根节点，
-分别汇总当前查询中触发来源和被直接抢占任务的栈样本。历史 profile 的 `irq` 标签也支持此分组。
+分别汇总当前查询中触发来源和被直接抢占任务的栈样本。
 两类明细节点分别显示为 `source[comm(pid),NET_RX]` 和 `victim[comm(pid),NET_RX]`。
-两类样本均按各自的 PID 分开聚合。已知软中断向量显示为名称，未知向量保留编号。
-历史 `softirq_vector` 标签同样支持。缺少 PID 的历史 source 样本按进程名和向量聚合，显示为 `source[comm(?),NET_RX]`。
-缺少进程名、向量或 victim PID 时保留分类根。原始栈帧完整保留，即使名称与分类根或明细组相同。
-历史 profile 若已包含展示节点，这些节点也会保留在新增分组下方。
+明细按 `comm`、`pid` 和 `irq_vector` 聚合。已知软中断向量显示为名称，未知向量保留编号。
+缺少其中任一标签的样本直接归入所属分类根。原始栈帧完整保留，即使名称与分类根或明细组相同。
 
 Grafana 的 **Labels** 栏默认展开可用的 `irq_context`、`comm`、`irq_vector` 和 `pid`，初始值为 **all**。
-按 `NET_RX` 筛选时，选择 `irq_vector` 的值 `3`。若旧数据只有 `softirq_vector`，通过 **+** 选择 `softirq_vector=3`。
-旧数据中的 `irq` 也可通过 **+** 筛选。
+按 `NET_RX` 筛选时，选择 `irq_vector` 的值 `3`。
 
 ### 完成条件
 

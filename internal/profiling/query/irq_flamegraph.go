@@ -26,11 +26,6 @@ import (
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 )
 
-const (
-	legacyIRQContextLabel = "irq"
-	legacyIRQVectorLabel  = "softirq_vector"
-)
-
 var irqFlameGraphGrouping = struct {
 	context string
 	comm    string
@@ -84,7 +79,7 @@ func buildIRQFlameGraph(profile *googlev1.Profile, sampleTypeIndex int, maxNodes
 }
 
 func irqSamplePrefixes(stringTable []string, sample *googlev1.Sample) (string, string) {
-	var root, legacyRoot, comm, pid, irqType, vector, legacyVector string
+	var category, comm, pid, irqType, vector string
 	for _, label := range sample.Label {
 		if label == nil {
 			continue
@@ -92,13 +87,9 @@ func irqSamplePrefixes(stringTable []string, sample *googlev1.Sample) (string, s
 		name, _ := profileString(stringTable, label.Key)
 		value, _ := profileString(stringTable, label.Str)
 		switch name {
-		case irqFlameGraphGrouping.context, legacyIRQContextLabel:
+		case irqFlameGraphGrouping.context:
 			if value == "source" || value == "victim" {
-				if name == irqFlameGraphGrouping.context {
-					root = value
-				} else {
-					legacyRoot = value
-				}
+				category = value
 			}
 		case irqFlameGraphGrouping.comm:
 			comm = value
@@ -108,31 +99,16 @@ func irqSamplePrefixes(stringTable []string, sample *googlev1.Sample) (string, s
 			irqType = value
 		case irqFlameGraphGrouping.vector:
 			vector = value
-		case legacyIRQVectorLabel:
-			legacyVector = value
 		}
 	}
 
-	if root == "" {
-		root = legacyRoot
-	}
-
-	if vector == "" && legacyVector != "" {
-		vector = legacyVector
-		irqType = "softirq"
-	}
-
-	if root == "" || comm == "" || vector == "" || (root == "victim" && pid == "") {
-		return root, ""
+	if category == "" || comm == "" || pid == "" || vector == "" {
+		return category, ""
 	}
 
 	if irqType == "softirq" {
 		vector = formatter.SoftIRQVectorName(vector)
 	}
 
-	if pid == "" {
-		pid = "?"
-	}
-
-	return root, fmt.Sprintf("%s[%s(%s),%s]", root, comm, pid, vector)
+	return category, fmt.Sprintf("%s[%s(%s),%s]", category, comm, pid, vector)
 }

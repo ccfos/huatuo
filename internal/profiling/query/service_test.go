@@ -988,11 +988,10 @@ func TestLabelValuesRejectsHostScopeWithContainerMetadata(t *testing.T) {
 
 func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 	for _, tc := range []struct {
-		name, label, profileType, selector     string
-		existingRoots, bothLabels              bool
+		name, profileType, selector            string
+		existingRoots, missingContext          bool
 		details, existingGroups, distinct      bool
 		splitSources, zeroSourcePID            bool
-		sourceCommContainsPID                  bool
 		missingComm, missingPID, missingVector bool
 		vector, irqType                        string
 		function                               string
@@ -1002,79 +1001,43 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 	}{
 		{
 			name:      "current labels",
-			label:     "irq_context",
 			wantRoots: map[string]int64{"source (total)": 7, "victim (total)": 11},
-		},
-		{
-			name:      "legacy labels",
-			label:     "irq",
-			wantRoots: map[string]int64{"source (total)": 7, "victim (total)": 11},
-		},
-		{
-			name:       "current label takes precedence",
-			label:      "irq_context",
-			bothLabels: true,
-			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
 		},
 		{
 			name:          "preserve raw category names",
-			label:         "irq_context",
 			existingRoots: true,
 			wantDepth:     4,
 			wantRoots:     map[string]int64{"source (total)": 7, "victim (total)": 11},
 		},
 		{
-			name:          "historical rooted stacks",
-			existingRoots: true,
-			wantRoots:     map[string]int64{"source": 7, "victim": 11},
+			name:           "missing classification preserves raw category names",
+			missingContext: true,
+			existingRoots:  true,
+			wantRoots:      map[string]int64{"source": 7, "victim": 11},
 		},
 		{
 			name:      "source filter",
-			label:     "irq_context",
 			selector:  `,irq_context="source"`,
 			wantRoots: map[string]int64{"source (total)": 7},
 		},
 		{
-			name:      "legacy victim filter",
-			label:     "irq",
-			selector:  `,irq="victim"`,
-			wantRoots: map[string]int64{"victim (total)": 11},
-		},
-		{
-			name:      "missing classification",
-			wantRoots: map[string]int64{"work": 18},
+			name:           "missing classification",
+			missingContext: true,
+			wantRoots:      map[string]int64{"work": 18},
 		},
 		{
 			name:        "other profile type",
-			label:       "irq_context",
 			profileType: profiling.ProfileTypeCpuSample,
 			wantRoots:   map[string]int64{"work": 18},
 		},
 		{
 			name:       "current detail labels",
-			label:      "irq_context",
 			details:    true,
-			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
-		},
-		{
-			name:       "legacy detail labels",
-			label:      "irq",
-			details:    true,
-			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
-		},
-		{
-			name:       "current detail labels take precedence",
-			label:      "irq_context",
-			details:    true,
-			bothLabels: true,
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
 			wantGroups: map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
 		},
 		{
 			name:          "preserve raw category names below details",
-			label:         "irq_context",
 			details:       true,
 			existingRoots: true,
 			wantDepth:     5,
@@ -1083,7 +1046,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:           "preserve raw category and detail names",
-			label:          "irq_context",
 			details:        true,
 			existingRoots:  true,
 			existingGroups: true,
@@ -1093,7 +1055,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:           "preserve raw detail names",
-			label:          "irq",
 			details:        true,
 			existingGroups: true,
 			wantDepth:      5,
@@ -1101,15 +1062,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			wantGroups:     map[string]int64{"source[raiser(11),NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
 		},
 		{
-			name:           "historical grouped stacks",
-			existingRoots:  true,
-			existingGroups: true,
-			wantRoots:      map[string]int64{"source": 7, "victim": 11},
-			wantGroups:     map[string]int64{"source[raiser,NET_RX]": 7, "victim[worker(22),NET_RX]": 11},
-		},
-		{
 			name:       "source function matches category",
-			label:      "irq_context",
 			details:    true,
 			function:   "source (total)",
 			selector:   `,irq_context="source"`,
@@ -1118,7 +1071,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "source function matches detail",
-			label:      "irq_context",
 			details:    true,
 			function:   "source[raiser(11),NET_RX]",
 			selector:   `,irq_context="source"`,
@@ -1127,25 +1079,22 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "victim function matches category",
-			label:      "irq",
 			details:    true,
 			function:   "victim (total)",
-			selector:   `,irq="victim"`,
+			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
 			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
 		},
 		{
 			name:       "victim function matches detail",
-			label:      "irq",
 			details:    true,
 			function:   "victim[worker(22),NET_RX]",
-			selector:   `,irq="victim"`,
+			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
 			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
 		},
 		{
 			name:       "different victim PIDs retain separate stacks",
-			label:      "irq_context",
 			details:    true,
 			distinct:   true,
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 24},
@@ -1153,7 +1102,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:         "different source PIDs retain separate stacks",
-			label:        "irq_context",
 			details:      true,
 			splitSources: true,
 			wantRoots:    map[string]int64{"source (total)": 56, "victim (total)": 11},
@@ -1161,7 +1109,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "detail source filter",
-			label:      "irq_context",
 			details:    true,
 			selector:   `,irq_context="source"`,
 			wantRoots:  map[string]int64{"source (total)": 7},
@@ -1169,15 +1116,13 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "detail victim filter",
-			label:      "irq",
 			details:    true,
-			selector:   `,irq="victim"`,
+			selector:   `,irq_context="victim"`,
 			wantRoots:  map[string]int64{"victim (total)": 11},
 			wantGroups: map[string]int64{"victim[worker(22),NET_RX]": 11},
 		},
 		{
 			name:       "first unknown softirq vector",
-			label:      "irq_context",
 			details:    true,
 			vector:     "10",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
@@ -1185,15 +1130,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "unknown softirq vector",
-			label:      "irq_context",
-			details:    true,
-			vector:     "99",
-			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
-			wantGroups: map[string]int64{"source[raiser(11),99]": 7, "victim[worker(22),99]": 11},
-		},
-		{
-			name:       "legacy unknown softirq vector",
-			label:      "irq",
 			details:    true,
 			vector:     "99",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
@@ -1201,7 +1137,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:       "other IRQ type preserves vector",
-			label:      "irq_context",
 			details:    true,
 			irqType:    "hardirq",
 			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
@@ -1209,21 +1144,18 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 		},
 		{
 			name:        "missing comm retains classification",
-			label:       "irq_context",
 			details:     true,
 			missingComm: true,
 			wantRoots:   map[string]int64{"source (total)": 7, "victim (total)": 11},
 		},
 		{
 			name:          "missing vector retains classification",
-			label:         "irq_context",
 			details:       true,
 			missingVector: true,
 			wantRoots:     map[string]int64{"source (total)": 7, "victim (total)": 11},
 		},
 		{
 			name:         "source PID filter",
-			label:        "irq_context",
 			details:      true,
 			splitSources: true,
 			selector:     `,irq_context="source",pid="55"`,
@@ -1231,29 +1163,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			wantGroups:   map[string]int64{"source[raiser(55),NET_RX]": 19},
 		},
 		{
-			name:       "missing source PID retains comm and vector",
-			label:      "irq",
-			details:    true,
-			missingPID: true,
-			selector:   `,irq="source"`,
-			wantRoots:  map[string]int64{"source (total)": 7},
-			wantGroups: map[string]int64{"source[raiser(?),NET_RX]": 7},
-		},
-		{
-			name:                  "source comm containing a PID stays distinct",
-			label:                 "irq",
-			details:               true,
-			sourceCommContainsPID: true,
-			wantRoots:             map[string]int64{"source (total)": 20, "victim (total)": 11},
-			wantGroups: map[string]int64{
-				"source[raiser(11),NET_RX]":    7,
-				"source[raiser(11)(?),NET_RX]": 13,
-				"victim[worker(22),NET_RX]":    11,
-			},
-		},
-		{
 			name:          "zero source PID is present",
-			label:         "irq_context",
 			details:       true,
 			zeroSourcePID: true,
 			selector:      `,irq_context="source",pid="0"`,
@@ -1261,16 +1171,13 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			wantGroups:    map[string]int64{"source[raiser(0),NET_RX]": 7},
 		},
 		{
-			name:       "missing victim PID retains classification",
-			label:      "irq",
+			name:       "missing PID retains both categories",
 			details:    true,
 			missingPID: true,
-			selector:   `,irq="victim"`,
-			wantRoots:  map[string]int64{"victim (total)": 11},
+			wantRoots:  map[string]int64{"source (total)": 7, "victim (total)": 11},
 		},
 		{
 			name:        "other profile ignores detail labels",
-			label:       "irq_context",
 			details:     true,
 			profileType: profiling.ProfileTypeCpuSample,
 			wantRoots:   map[string]int64{"work": 18},
@@ -1297,7 +1204,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				aggregated.Stacks = [][]uint32{{1, 0}, {2, 0}}
 			}
 			if tc.existingGroups {
-				aggregated.Frames = append(aggregated.Frames, types.ProfileFrame{Name: "source[raiser,NET_RX]"}, types.ProfileFrame{Name: "victim[worker(22),NET_RX]"})
+				aggregated.Frames = append(aggregated.Frames, types.ProfileFrame{Name: "source[raiser(11),NET_RX]"}, types.ProfileFrame{Name: "victim[worker(22),NET_RX]"})
 				aggregated.Stacks = [][]uint32{{3, 0}, {4, 0}}
 				if tc.existingRoots {
 					aggregated.Stacks = [][]uint32{{1, 3, 0}, {2, 4, 0}}
@@ -1309,11 +1216,6 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
 				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: 13})
 			}
-			if tc.sourceCommContainsPID {
-				roles = append(roles, "source")
-				aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
-				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: 13})
-			}
 			if tc.splitSources {
 				for _, weight := range []int64{13, 17, 19} {
 					roles = append(roles, "source")
@@ -1321,14 +1223,10 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: uint32(len(roles)), Value: weight})
 				}
 			}
-			if tc.label != "" {
+			if !tc.missingContext {
 				for i, role := range roles {
-					labels := []types.ProfileLabel{types.ProfileStringLabel(tc.label, role)}
-					if tc.bothLabels {
-						labels = append(labels, types.ProfileStringLabel("irq", []string{"victim", "source"}[i]))
-					}
+					labels := []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelIRQContext, role)}
 					if tc.details {
-						sourceWithoutPID := tc.sourceCommContainsPID && i == 2
 						comm := "worker"
 						if role == "source" {
 							comm = "raiser"
@@ -1336,13 +1234,10 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 						if tc.splitSources && i == 2 {
 							comm = "other"
 						}
-						if sourceWithoutPID {
-							comm = "raiser(11)"
-						}
 						if !tc.missingComm {
-							labels = append(labels, types.ProfileStringLabel("comm", comm))
+							labels = append(labels, types.ProfileStringLabel(types.ProfileLabelComm, comm))
 						}
-						if !tc.missingPID && !sourceWithoutPID {
+						if !tc.missingPID {
 							pid := uint32(11 * (i + 1))
 							if tc.zeroSourcePID && role == "source" {
 								pid = 0
@@ -1360,14 +1255,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 							if irqType == "" {
 								irqType = "softirq"
 							}
-							if tc.label == "irq" {
-								labels = append(labels, types.ProfileStringLabel("softirq_vector", vector))
-							} else {
-								labels = append(labels, types.ProfileStringLabel("irq_vector", vector), types.ProfileStringLabel("irq_type", irqType))
-								if tc.bothLabels {
-									labels = append(labels, types.ProfileStringLabel("softirq_vector", "1"))
-								}
-							}
+							labels = append(labels, types.ProfileStringLabel(types.ProfileLabelIRQVector, vector), types.ProfileStringLabel(types.ProfileLabelIRQType, irqType))
 						}
 					}
 					labels, err := types.NormalizeLabels(labels)
