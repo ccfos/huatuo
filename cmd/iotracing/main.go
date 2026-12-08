@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/urfave/cli/v2"
 
@@ -27,6 +28,7 @@ import (
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/tracingtool"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -57,6 +59,18 @@ type ioConfig struct {
 	maxStack           uint64
 }
 
+var onDemand = tracingtool.Command{
+	Flags: []string{cliFlagDuration, cliFlagDevice, cliFlagSchedThreshold},
+	Defaults: func(_ *cli.Context, d tracingtool.Deployment) []string {
+		return []string{
+			"--bpf-path", filepath.Join(d.BPFDir, "iotracing.o"),
+			"--output", "json",
+			"--max-process", fmt.Sprint(d.Config.GetDefault("AutoTracing.IOTracing.MaxProcDump", 10)),
+			"--max-files-per-process", fmt.Sprint(d.Config.GetDefault("AutoTracing.IOTracing.MaxFilesPerProcDump", 5)),
+		}
+	},
+}
+
 func main() {
 	app := cli.NewApp()
 	app.Name = iotracingToolName
@@ -82,7 +96,7 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 
-	if err := app.Run(os.Args); err != nil {
+	if err := onDemand.Run(context.Background(), app, os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", iotracingToolName, err)
 		os.Exit(1)
 	}

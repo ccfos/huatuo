@@ -14,8 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify asynchronous stop and discard, the global Node Operation limit, and
-# the stable response for a Tracing service without an executor.
+# Verify asynchronous stop and discard, and the global Node Operation limit.
 
 set -euo pipefail
 
@@ -82,31 +81,6 @@ start_control_stack() {
 		--log-debug
 	integration_huatuo_apiserver_start \
 		write_config_apiserver_profiling_control
-}
-
-exercise_unimplemented_tracing() {
-	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-not-implemented.json"
-	local status
-
-	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
-		-w '%{http_code}' -X POST \
-		-H 'Authorization: Bearer integration-node-token' \
-		-H 'Content-Type: application/json' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations" \
-		-d '{"request_id":"tracing-not-implemented","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"type":"tcp_retransmit"}}')
-	assert_eq "${status}" "501" "Node Tracing without executor" \
-		|| fatal "Node Tracing status ${status}, want 501"
-	jq -e '.error.code == "service_not_implemented"' "${response_file}" \
-		> /dev/null || fatal "Node Tracing did not return service_not_implemented"
-
-	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
-		-w '%{http_code}' \
-		-H 'Authorization: Bearer integration-node-token' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-not-implemented")
-	assert_eq "${status}" "404" "unimplemented Tracing Operation lookup" \
-		|| fatal "unimplemented Tracing created an Operation"
-	jq -e '.error.code == "operation_not_found"' "${response_file}" \
-		> /dev/null || fatal "missing Tracing Operation returned an invalid error"
 }
 
 exercise_capacity_failure() {
@@ -185,7 +159,6 @@ stop_running_profile() {
 }
 
 start_control_stack
-exercise_unimplemented_tracing
 continuous_profiling_start_native_cpu_fixture TARGET_PID
 
 # Duration expiry must still publish: API abort must not turn every stop into discard.

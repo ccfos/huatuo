@@ -20,12 +20,15 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/urfave/cli/v2"
 	"golang.org/x/sys/unix"
 
+	"github.com/ccfos/huatuo/cmd/tcpshark/retransmit"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/tracingtool"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -38,6 +41,21 @@ var (
 	AppGitCommit string
 	AppBuildTime string
 )
+
+var onDemand = tracingtool.Command{
+	Flags:  []string{cliFlagDuration, cliFlagFilter, cliFlagEnableTLP, cliFlagWithDropwatch, cliFlagDevice, cliFlagDeviceExcluded},
+	Events: true,
+	Defaults: func(c *cli.Context, d tracingtool.Deployment) []string {
+		args := []string{
+			"--mode", modeRetransmit, "--output", retransmit.OutputJSON,
+			"--max-events-per-second", fmt.Sprint(d.Config.GetDefault("EventTracing.TCPRetransmit.MaxEventsPerSecond", 100)),
+		}
+		if c.Bool(cliFlagWithDropwatch) {
+			return append(args, "--bpf-path-dir", d.BPFDir)
+		}
+		return append(args, "--bpf-path", filepath.Join(d.BPFDir, "tcp_retransmit.o"))
+	},
+}
 
 func main() {
 	log.SetOutput(os.Stderr)
@@ -80,7 +98,7 @@ func main() {
 	)
 	defer stop()
 
-	if err := app.RunContext(ctx, os.Args); err != nil {
+	if err := onDemand.Run(ctx, app, os.Args); err != nil {
 		log.WithError(err).Error("run tcpshark")
 		os.Exit(1)
 	}

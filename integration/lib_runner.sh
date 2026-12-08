@@ -28,6 +28,7 @@ declare -A runner_test_groups=(
 	["integration/test_apiserver_profile_disabled.sh"]=independent
 	["integration/test_apiserver_profile_filters.sh"]=independent
 	["integration/test_apiserver_readiness_metrics.sh"]=independent
+	["integration/test_apiserver_tracing.sh"]=exclusive
 	["integration/test_autotracing_cpusys.sh"]=independent
 	["integration/test_autotracing_memburst_window_fill.sh"]=independent
 	["integration/test_autotracing_iotracing.sh"]=independent

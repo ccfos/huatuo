@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 
 	"github.com/urfave/cli/v2"
 	"golang.org/x/sys/unix"
 
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/tracingtool"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -38,6 +40,18 @@ var (
 	AppGitCommit string
 	AppBuildTime string
 )
+
+var onDemand = tracingtool.Command{
+	Flags:  []string{cliFlagDuration, cliFlagDevice, cliFlagDeviceExcluded, cliFlagFilter},
+	Events: true,
+	Defaults: func(_ *cli.Context, d tracingtool.Deployment) []string {
+		return []string{
+			"--bpf-path", filepath.Join(d.BPFDir, "net_dropwatch.o"),
+			"--output", "json",
+			"--max-events-per-second", fmt.Sprint(d.Config.GetDefault("EventTracing.Dropwatch.MaxEventsPerSecond", 100)),
+		}
+	},
+}
 
 func main() {
 	app := &cli.App{
@@ -87,7 +101,7 @@ func main() {
 	defer stop()
 
 	log.SetOutput(os.Stderr)
-	if err := app.RunContext(ctx, os.Args); err != nil {
+	if err := onDemand.Run(ctx, app, os.Args); err != nil {
 		log.WithError(err).Error("run dropwatch")
 		os.Exit(1)
 	}

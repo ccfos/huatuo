@@ -15,13 +15,17 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/urfave/cli/v2"
 
@@ -31,6 +35,9 @@ import (
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/internal/tracingtool"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -40,6 +47,8 @@ const (
 	flagConfig             = "config"
 	flagBPFDir             = "bpf-dir"
 	flagOutputFile         = "output-file"
+	flagOutput             = "output"
+	flagDuration           = "duration"
 	flagHighlightContainer = "highlight-container"
 	flagRatioDebugFile     = "ratio-debug-file"
 	flagLogDebug           = "log-debug"
@@ -70,10 +79,11 @@ func newApp() *cli.App {
 			Usage: "directory containing sched_blame.o and container-discovery BPF objects",
 		},
 		&cli.StringFlag{
-			Name:     flagOutputFile,
-			Required: true,
-			Usage:    "append human-readable anomaly events to this file",
+			Name:  flagOutputFile,
+			Usage: "append human-readable anomaly events to this file",
 		},
+		&cli.StringFlag{Name: flagOutput, Usage: "write one anomaly per line to stdout (json)"},
+		&cli.Int64Flag{Name: flagDuration, Usage: "collection duration in seconds"},
 		&cli.StringFlag{
 			Name:  flagHighlightContainer,
 			Usage: "override HighlightContainer with an ID, unique prefix, or hostname",
@@ -100,8 +110,16 @@ func newApp() *cli.App {
 	return app
 }
 
+var onDemand = tracingtool.Command{
+	Flags:  []string{flagDuration, flagHighlightContainer},
+	Events: true,
+	Defaults: func(_ *cli.Context, d tracingtool.Deployment) []string {
+		return []string{"--config", d.ConfigFile, "--bpf-dir", d.BPFDir, "--output", "json"}
+	},
+}
+
 func main() {
-	if err := newApp().Run(os.Args); err != nil {
+	if err := onDemand.Run(context.Background(), newApp(), os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", schedBlameToolName, err)
 		os.Exit(1)
 	}
@@ -110,6 +128,21 @@ func main() {
 func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if cliCtx.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v; pass paths with --config and --bpf-dir", cliCtx.Args().Slice())
+	}
+	jsonOutput := cliCtx.IsSet(flagOutput)
+	if jsonOutput == cliCtx.IsSet(flagOutputFile) {
+		return errors.New("specify exactly one of --output-file or --output json")
+	}
+	if jsonOutput && cliCtx.String(flagOutput) != "json" {
+		return errors.New("--output must be json")
+	}
+	seconds := cliCtx.Int64(flagDuration)
+	if (jsonOutput || cliCtx.IsSet(flagDuration)) && (seconds <= 0 || seconds > math.MaxInt64/int64(time.Second)) {
+		return errors.New("--duration must be a positive, representable number of seconds")
+	}
+	if jsonOutput {
+		log.SetOutput(cliCtx.App.ErrWriter)
+		defer log.SetOutput(os.Stdout)
 	}
 	config, err := loadStandaloneConfig(cliCtx)
 	if err != nil {
@@ -120,7 +153,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if cliCtx.Bool(flagLogDebug) {
 		log.SetLevel("Debug")
 	}
-	if config.Log.File != "" {
+	if !jsonOutput && config.Log.File != "" {
 		file, err := os.OpenFile(config.Log.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 		if err != nil {
 			log.Infof("failed to open log file %q, using stdout: %v", config.Log.File, err)
@@ -150,11 +183,31 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		log.Infof("sched-blame: pprof listening on %s", listener.Addr())
 	}
 
-	output, err := newSchedBlameEventFile(cliCtx.String(flagOutputFile))
-	if err != nil {
-		return err
+	var write func(context.Context, *tracing.WriteRequest) error
+	if jsonOutput {
+		enc := json.NewEncoder(cliCtx.App.Writer)
+		write = func(ctx context.Context, req *tracing.WriteRequest) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			data, ok := req.TracerData.(*autotracing.SchedBlameExternalData)
+			if !ok || data == nil {
+				return fmt.Errorf("unexpected sched-blame event data type %T", req.TracerData)
+			}
+			return enc.Encode(struct {
+				*autotracing.SchedBlameExternalData
+				ContainerID       string             `json:"container_id"`
+				ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+			}{data, req.ContainerID, req.ObservedTimestamp})
+		}
+	} else {
+		output, err := newSchedBlameEventFile(cliCtx.String(flagOutputFile))
+		if err != nil {
+			return err
+		}
+		defer func() { returnErr = errors.Join(returnErr, output.Close()) }()
+		write = output.Write
 	}
-	defer func() { returnErr = errors.Join(returnErr, output.Close()) }()
 	bpf.DefaultObjDir = cliCtx.String(flagBPFDir)
 	if err := bpf.Init(&bpf.Option{}); err != nil {
 		return fmt.Errorf("initialize BPF: %w", err)
@@ -167,7 +220,12 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 
 	log.Infof("sched-blame standalone: config=%s bpf_dir=%s output=%s",
 		cliCtx.String(flagConfig), bpf.DefaultObjDir, cliCtx.String(flagOutputFile))
-	err = autotracing.RunSchedBlame(ctx, output.Write)
+	if seconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+		defer cancel()
+	}
+	err = autotracing.RunSchedBlame(ctx, write)
 	if ctx.Err() != nil && (errors.Is(err, types.ErrExitByCancelCtx) || errors.Is(err, ctx.Err())) {
 		return nil
 	}

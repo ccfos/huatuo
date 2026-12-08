@@ -15,9 +15,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/urfave/cli/v2"
@@ -27,6 +29,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/tracingtool"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -83,6 +86,19 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	}, task)
 }
 
+var onDemand = tracingtool.Command{
+	Flags:  []string{cliFlagDuration, cliFlagCPUList},
+	Events: true,
+	Defaults: func(_ *cli.Context, d tracingtool.Deployment) []string {
+		return []string{
+			"--bpf-path", filepath.Join(d.BPFDir, "irqtracing.o"),
+			"--output-format", "json",
+			"--output-path", "stdout",
+			"--max-events-per-second-per-cpu", fmt.Sprint(d.Config.GetDefault("AutoTracing.IRQTracing.MaxEventsPerSecond", 1000)),
+		}
+	},
+}
+
 func main() {
 	app := cli.NewApp()
 	app.Name = irqTracingToolName
@@ -111,7 +127,7 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 
-	if err := app.Run(os.Args); err != nil {
+	if err := onDemand.Run(context.Background(), app, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, "irqtracing:", err)
 		os.Exit(1)
 	}

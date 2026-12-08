@@ -38,8 +38,8 @@ GO_BUILD_LDFLAGS := \
 	-X main.AppGitCommit=$(APP_COMMIT) \
 	-X main.AppBuildTime=$(APP_BUILD_TIME)
 
-GO_BUILD_STATIC := $(GO_BUILD_FLAGS) -ldflags "-extldflags -static $(GO_BUILD_LDFLAGS)"
-GO_BUILD_NOSTATIC := $(GO_BUILD_FLAGS) -ldflags "$(GO_BUILD_LDFLAGS)"
+TRACING_TOOLS := dropwatch tcpshark iotracing irqtracing sched-blame
+
 FIND_EXCLUDE_PATHS := \
 	! -path "./vendor/*" \
 	! -path "./.git/*" \
@@ -61,14 +61,16 @@ BUILD_MODE ?= static
 IMAGE_TAG := latest
 
 ifeq ($(BUILD_MODE),static)
-GO_BUILD_IMPL := $(GO_BUILD_STATIC)
+GO_BUILD_LDFLAGS += -extldflags -static
 IMAGE_REPO := huatuo/huatuo-bamai-static
 else ifeq ($(BUILD_MODE),nostatic)
-GO_BUILD_IMPL := $(GO_BUILD_NOSTATIC)
 IMAGE_REPO := huatuo/huatuo-bamai
 else
 $(error unsupported BUILD_MODE=$(BUILD_MODE); use static or nostatic)
 endif
+
+GO_BUILD_IMPL := $(GO_BUILD_FLAGS) -ldflags "$(GO_BUILD_LDFLAGS)"
+TRACING_BUILD_IMPL := $(GO_BUILD_FLAGS) -ldflags "$(GO_BUILD_LDFLAGS) -X github.com/ccfos/huatuo/internal/tracingtool.managed=1"
 
 IMAGE := $(IMAGE_REPO):$(IMAGE_TAG)
 
@@ -169,6 +171,8 @@ $(BPF_BUILD_STAMP): $(BPF_SRCS) $(BPF_COMPILE) # parallel
 build: gen-build $(GO_SRCS)
 	@mkdir -p $(APP_CMD_OUTPUT)/bin
 	$(GO_BUILD_IMPL) -p $(GO_BUILD_PARALLELISM) -o $(APP_CMD_OUTPUT)/bin/ $(addprefix ./,$(APP_CMD_SUBDIRS))
+	@mkdir -p $(APP_CMD_OUTPUT)/bin/tracing
+	$(TRACING_BUILD_IMPL) -p $(GO_BUILD_PARALLELISM) -o $(APP_CMD_OUTPUT)/bin/tracing/ $(addprefix ./cmd/,$(TRACING_TOOLS))
 	@mkdir -p $(APP_CMD_OUTPUT)/conf $(APP_CMD_OUTPUT)/bpf
 	@cp $(BPF_DIR)/*.o $(APP_CMD_OUTPUT)/bpf/
 	@cp *.conf $(APP_CMD_OUTPUT)/conf/
