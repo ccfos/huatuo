@@ -103,8 +103,9 @@ write_config_rally_pod() {
  echo HUATUO_RALLY_REPORT_END"],
  env:[{name:"ES_TARGET",value:$address},{name:"PYTHONUNBUFFERED",value:"1"}],
  resources:{requests:{cpu:"100m",memory:"256Mi"},limits:{cpu:"2",memory:"1Gi"}},
- readinessProbe:{exec:{command:["python3","-c",
- "import json,os,urllib.request; u=\"http://\"+os.environ[\"ES_TARGET\"]+\"/huatuo-benchmark/_stats/search\"; r=json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(u,timeout=3)); raise SystemExit(0 if r[\"_all\"][\"primaries\"][\"search\"][\"query_total\"]>0 else 1)"]},periodSeconds:2,timeoutSeconds:5},
+ readinessProbe:{exec:{command:["/bin/sh","-ec",
+ "stats=$(wget --no-proxy --timeout=3 --tries=1 -qO- \"http://$ES_TARGET/huatuo-benchmark/_stats/search?filter_path=_all.primaries.search.query_total\")
+ printf \"%s\\n\" \"$stats\" | grep -Eq \"\\\"query_total\\\"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*}\""]},periodSeconds:2,timeoutSeconds:5},
  volumeMounts:[{name:"source",mountPath:"/source",readOnly:true},{name:"track",mountPath:"/rally/track"},
  {name:"state",mountPath:"/rally/.rally"},{name:"output",mountPath:"/rally/output"}]}],
  volumes:[{name:"source",configMap:{name:"rally-track"}},{name:"track",emptyDir:{}},
