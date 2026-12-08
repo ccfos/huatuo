@@ -296,12 +296,9 @@ func (d *dloadTracing) buildAndSave(
 		case err != nil:
 			data.ProfileStatus = dloadProfileFailed
 			data.ProfileError = err.Error()
-			entry := log.WithField("task_id", taskID).WithField("profile_error", data.ProfileError)
-			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				entry.Info("dload profile publication canceled")
-			} else {
-				entry.Warn("dload profile publication failed")
-			}
+			log.WithField("task_id", taskID).
+				WithField("profile_error", data.ProfileError).
+				Warn("dload profile publication failed")
 		case published:
 			data.ProfileStatus = dloadProfileReady
 			data.ProfileID = taskID

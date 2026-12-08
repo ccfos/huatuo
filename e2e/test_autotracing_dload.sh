@@ -170,6 +170,8 @@ assert_dload_logs() {
 	local expected='creation is not yet reflected by kubelet|msg="lost BPF perf event samples".*func="internal/pod[.]cgroupCssEventSyncHandler[.]func1"'
 	assert_huatuo_bamai_log_clean || return 1
 
+	# Shutdown can cancel a snapshot before it reaches storage.
+	expected+='|msg="dload profile publication failed".*profile_error="context canceled"'
 	# Only the rejecting index should produce a rejected-profile warning.
 	if [[ $dload_index == "$DLOAD_REJECTING_INDEX" ]]; then
 		expected+='|msg="dload profile publication failed"|profiling_store_service: handler:.*(mapper_parsing_exception|document_parsing_exception)'
