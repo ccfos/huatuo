@@ -25,9 +25,9 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
-	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -43,8 +43,7 @@ const (
 )
 
 func publishDloadSnapshot(
-	ctx context.Context, publish func(context.Context, string, *types.AggregationWindow) error,
-	taskID string,
+	ctx context.Context, socketPath, taskID string,
 	container *observation.Metadata, started time.Time, cgroupTasks, hostTasks []dloadTaskStack,
 ) (bool, error) {
 	containerName := container.ContainerHostname
@@ -57,8 +56,38 @@ func publishDloadSnapshot(
 		return false, err
 	}
 
-	err = publish(ctx, taskID, profile)
-	return err == nil, err
+	// Storage errors can include credentials, so events use fixed diagnostics.
+	const storageHint = "check bamai Toolstream and Elasticsearch profiling storage"
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	// Finish the collected snapshot before stopping the sampler. The remote
+	// formatter bounds each send, including the publication ACK.
+	sendCtx := context.WithoutCancel(ctx)
+	formatter, err := remotestore.NewFormatter(output.Config{
+		Format:      output.FormatRemoteStore,
+		Destination: socketPath,
+		TaskID:      taskID,
+		ToolName:    types.TracerNameDLoad,
+	})
+	if err != nil {
+		return false, fmt.Errorf("dload profile connect: %s", storageHint)
+	}
+	defer func() {
+		if err := formatter.Close(); err != nil {
+			// A close error cannot revoke a successful publication acknowledgement.
+			log.WithField("task_id", taskID).Warn("close dload profile output")
+		}
+	}()
+
+	if err := formatter.Add(sendCtx, profile); err != nil {
+		return false, fmt.Errorf("dload profile send: %s", storageHint)
+	}
+	if err := formatter.Complete(sendCtx); err != nil {
+		return false, fmt.Errorf("dload profile commit: %s", storageHint)
+	}
+	return true, nil
 }
 
 func buildDloadProfile(ctx context.Context, containerID, containerName string, started time.Time,
@@ -149,44 +178,4 @@ func dloadKernelFrames(raw string) ([]types.ProfileFrame, error) {
 	}
 	slices.Reverse(frames)
 	return frames, nil
-}
-
-func newDloadProfilePublisher(
-	open func(output.Config) (output.Formatter, error),
-) func(context.Context, string, *types.AggregationWindow) error {
-	// Storage errors can include credentials, so events use fixed diagnostics.
-	const storageHint = "check bamai Toolstream and Elasticsearch profiling storage"
-	return func(ctx context.Context, taskID string, window *types.AggregationWindow) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		// Finish the collected snapshot before stopping the sampler. The existing
-		// remote formatter bounds each send, including the publication ACK.
-		sendCtx := context.WithoutCancel(ctx)
-		formatter, err := open(output.Config{
-			Format:      output.FormatRemoteStore,
-			Destination: toolstream.DefaultSockPath,
-			TaskID:      taskID,
-			ToolName:    types.TracerNameDLoad,
-		})
-		if err != nil {
-			return fmt.Errorf("dload profile connect: %s", storageHint)
-		}
-		defer func() {
-			if err := formatter.Close(); err != nil {
-				// A close error cannot revoke a successful publication acknowledgement.
-				log.WithField("task_id", taskID).Warn("close dload profile output")
-			}
-		}()
-
-		if err := formatter.Add(sendCtx, window); err != nil {
-			return fmt.Errorf("dload profile send: %s", storageHint)
-		}
-		if err := formatter.Complete(sendCtx); err != nil {
-			return fmt.Errorf("dload profile commit: %s", storageHint)
-		}
-
-		return nil
-	}
 }
