@@ -15,6 +15,8 @@
 package xfs
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -262,4 +264,24 @@ func BenchmarkReadDeviceStats(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestLogSizeLargeLog(t *testing.T) {
+	sb := superBlock{
+		Magicnum:  sbMagic,
+		Blocksize: 4096,
+		Logblocks: 1 << 20,
+	}
+	var buf bytes.Buffer
+	require.NoError(t, binary.Write(&buf, binary.BigEndian, &sb))
+	path := filepath.Join(t.TempDir(), "sb")
+	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+
+	size, err := LogSize(path)
+	require.NoError(t, err)
+	// 4 GiB does not fit in uint32.
+	require.Equal(t, float64(1<<32), size)
+
+	_, err = LogSize(filepath.Join(t.TempDir(), "missing"))
+	require.Error(t, err)
 }
