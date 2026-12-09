@@ -79,7 +79,7 @@ assert_irq_profile_roots() {
 		{start: $start, end: ($start + $weight), weight: $weight,
 		 name: $graph.names[$values[$i + 3]]})];
 	.flamegraph as $graph |
-	($groups | with_entries(select($context == "" or .key == $context) | .key += " (total)")) as $expected |
+	($groups | with_entries(select($context == "" or .key == $context) | .key = "[irq_context=\(.key)]")) as $expected |
 	frames($graph; 1) as $roots |
 	frames($graph; 2) as $details |
 	([$roots[].name] | sort) == ($expected | keys) and
@@ -195,7 +195,7 @@ irq_profile_reference=$(jq -ce '
 	reduce .[] as $sample ({};
 	    $sample.context as $context |
 	    if ($context | IN("source", "victim")) and ($sample.pid | type == "string") then
-		"\($context)[comm=\($sample.comm),pid=\($sample.pid),irq_vector=\($sample.vector)]" as $group |
+		"[irq_context=\($context),comm=\($sample.comm),pid=\($sample.pid),irq_vector=\($sample.vector)]" as $group |
 		.[$context][$group] += $sample.weight
 	    else error("IRQ sample has no valid context or PID") end);
     first($samples[] | select(.context == "source")) | .pid as $source_pid |

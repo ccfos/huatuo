@@ -173,9 +173,9 @@ for language in c c++ go java python; do
 		if [[ $typ == cpu ]]; then
 			jq -e --arg mode "$mode" --arg language "$language" '
 				.flamegraph as $graph | $graph.levels[1].values as $roots |
-				$graph.names[$graph.levels[0].values[3]] == "total" and
-				any(range(0; $roots | length; 4); $graph.names[$roots[. + 3]] |
-					startswith($mode + "[comm=") and contains(",pid=") and
+				$graph.names[$graph.levels[0].values[3] | tonumber] == "total" and
+				any(range(0; $roots | length; 4); $graph.names[$roots[. + 3] | tonumber] |
+					startswith("[comm=") and endswith("]") and contains(",pid=") and
 					($mode != "offcpu" or contains(",offcpu_reason=")) and
 					($language != "java" or contains(",java_entry=")))' \
 				"$HUATUO_BAMAI_TEST_TMPDIR/flamegraph-$JOB_ID.json" > /dev/null \
