@@ -127,14 +127,14 @@ sudo ./_output/bin/irqtracing \
 
 ### Grafana
 
-在自动追踪仪表盘的 **CPU → irqtracing** 区域，可查看所选 Region、节点和时间范围内的
-采集数量、趋势与明细。这里统计的是已存储的 profiling 窗口，不是中断次数或触发尝试次数；
-通过 API 或命令行上传到同一存储的 IRQ profile 也会显示。
+在自动追踪仪表盘的 **CPU → irqtracing** 区域查看所选区域、节点和时间范围内的
+IRQ 自动追踪事件数量、趋势和明细。统计包含 profile 发布失败的事件。
+通过 API 或命令行手动采集的 profile 可在 profiling API 中查询。
 
-点击明细中的 **tracer_id**，打开该任务的宿主机火焰图。链接固定当前记录的 Region、
-节点、任务 ID、profile 类型，以及从 `started_timestamp` 到 `uploaded_timestamp` 的时间范围，并清除样本过滤条件。
-火焰图权重为栈样本数，不表示中断耗时。**dropped_samples** 非零时表示采集存在丢样；
-可在 **_source** 中检查原始记录。
+在 **IRQ autotracing details** 中，`profile_status` 为 `ready` 时，点击 **Flame graph**
+列中的 **Open flame graph**。链接使用事件的 `started_timestamp` 和
+`uploaded_timestamp` 打开宿主机火焰图。火焰图权重为栈样本数，profile 中的
+`dropped_samples` 非零表示采集存在丢样。
 
 火焰图按 `irq_context` 分为 **source (total)** 和 **victim (total)** 两类根节点，
 分别汇总当前查询中触发来源和被直接抢占任务的栈样本。

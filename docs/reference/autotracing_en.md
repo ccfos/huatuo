@@ -172,7 +172,7 @@ Example with some common fields omitted:
 
 The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The container branch uses the container hostname, then the container name or ID. A container branch named `host` appears as `host (container)`. The host branch appears as `host`.
 
-Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. Select the task ID in **Dload flame graphs** to open **Continuous Profiling**. Only published snapshots appear in this table. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. Select the flame graph link in **Dload flame graphs** to open **Continuous Profiling**. Only published snapshots appear in this table. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
 | Field | Meaning |
 | --- | --- |
@@ -191,7 +191,7 @@ Flame graph widths count usable stack records. Container collection reads the cg
 
 ### Host IRQ
 
-The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`.
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`. The **IRQ autotracing details** table in Grafana shows the selected CPU's usage and links to the flame graph after publication.
 
 | `tracer_data` field | Meaning |
 | --- | --- |

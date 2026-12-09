@@ -2633,6 +2633,18 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 			data:   `{"profile_status":"failed"}`,
 		},
 		{
+			name:        "published IRQ",
+			tracer:      types.TracerNameIRQTracing,
+			data:        `{"profile_status":"ready"}`,
+			panel:       ViewPanelContinuousProfiling,
+			profileType: profiling.ProfileTypeIRQTracingSample,
+		},
+		{
+			name:   "unpublished IRQ",
+			tracer: types.TracerNameIRQTracing,
+			data:   `{"profile_status":"failed"}`,
+		},
+		{
 			name:        "cpuidle profiler",
 			tracer:      types.TracerNameCPUIdle,
 			data:        `{"profile_tool":"profiler"}`,
@@ -2657,7 +2669,21 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 			name:   "empty CPU perf",
 			tracer: types.TracerNameCPUIdle,
 			data:   `{"profile_tool":"perf","flamedata":[]}`,
-			panel:  ViewPanelPerf,
+		},
+		{
+			name:   "missing CPU perf frames",
+			tracer: types.TracerNameCPUIdle,
+			data:   `{"profile_tool":"perf"}`,
+		},
+		{
+			name:   "CPU perf frames must be an array",
+			tracer: types.TracerNameCPUSys,
+			data:   `{"profile_tool":"perf","flamedata":{"name":"work"}}`,
+		},
+		{
+			name:   "CPU perf requires an explicit tool",
+			tracer: types.TracerNameCPUSys,
+			data:   `{"flamedata":[{"name":"work"}]}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

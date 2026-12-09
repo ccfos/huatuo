@@ -95,6 +95,12 @@ cpusys_trigger_ready() {
 	' "$event_file" > /dev/null || return 1
 }
 
+cpu_profiler_view_ready() {
+	local task_id=$1 response=$2
+	fetch_autotracing_views "${APISERVER_ADDR}" "${CPU_PROFILER_API_TOKEN}" cpusys dev "$response" || return 1
+	profile_view_window "$(< "$response")" "$task_id" 'process_cpu:cpu:nanoseconds:cpu:nanoseconds' > /dev/null
+}
+
 mkdir -p "${CPU_PROFILER_FIXTURE}/proc" "${CPU_PROFILER_FIXTURE}/sys"
 mkfifo "${CPU_PROFILER_STAT}"
 storage_start
@@ -129,10 +135,8 @@ wait_until "$((cpu_profiler_deadline - SECONDS))" 1 profiling_publication_ready 
 APISERVER_PORT=$(allocate_available_port) || fatal "failed to allocate a CPU test apiserver port"
 APISERVER_ADDR="http://127.0.0.1:${APISERVER_PORT}"
 integration_huatuo_apiserver_start write_config_cpu_profiler_apiserver
-cpu_profiler_view=$(curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${CPU_PROFILER_API_TOKEN}" --get \
-	"${APISERVER_ADDR}/v1/profiling/flamegraph/autotracing-view" \
-	--data-urlencode kind=autotracing --data-urlencode region=dev --data-urlencode "id=${cpu_profiler_task_id}")
-profile_view_window "${cpu_profiler_view}" "${cpu_profiler_task_id}" 'process_cpu:cpu:nanoseconds:cpu:nanoseconds' \
-	|| fatal "cpusys flame graph link is missing its task, type or time range"
+cpu_profiler_view="${HUATUO_BAMAI_TEST_TMPDIR}/cpu-profiler-view.json"
+wait_until 20 1 cpu_profiler_view_ready "$cpu_profiler_task_id" "$cpu_profiler_view" \
+	|| fatal "cpusys flame graph link is missing its task, type or time range. Inspect ${cpu_profiler_view}"
 cat "${CPU_PROFILER_EVENT}"
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" "huatuo-bamai"

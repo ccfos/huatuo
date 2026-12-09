@@ -2777,7 +2777,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -3142,8 +3142,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -3180,16 +3180,6 @@
                 },
                 "properties": [
                   {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__value.raw:percentencode}&var-kind=autotracing"
-                      }
-                    ]
-                  },
-                  {
                     "id": "custom.width",
                     "value": 205
                   }
@@ -3216,6 +3206,42 @@
                   {
                     "id": "custom.hidden",
                     "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
                   }
                 ]
               }
@@ -3262,15 +3288,101 @@
               "query": "tracer_name:cpusys AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=cpusys&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-bamai-infinity-auto-flamegraph"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/huatuo_bamai*/_search",
+              "url_options": {
+                "method": "POST",
+                "body_type": "raw",
+                "body_content_type": "application/json",
+                "params": [
+                  {
+                    "key": "q",
+                    "value": "tracer_name:cpusys AND tracer_type:autotracing AND region.keyword:${region:lucene} AND hostname.keyword:${hostname:lucene} AND uploaded_timestamp:[\"${__from:date:iso}\" TO \"${__to:date:iso}\"]"
+                  }
+                ],
+                "data": "{\"size\":500,\"_source\":false,\"sort\":[{\"uploaded_timestamp\":{\"order\":\"desc\",\"unmapped_type\":\"date\"}}],\"script_fields\":{\"view_url\":{\"script\":{\"source\":\"def event = params['_source'];\\nif (event.tracer_id == null || event.started_timestamp == null || event.uploaded_timestamp == null) return null;\\ndef data = event.tracer_data;\\nif (!(data instanceof Map) || data.profile_tool != 'perf' || !(data.flamedata instanceof List) || data.flamedata.isEmpty()) return null;\\nString id = event.tracer_id;\\nif (id.isEmpty()) return null;\\nfor (int i = 0; i < id.length(); i++) {\\n  int code = (int) id.charAt(i);\\n  if (code != 45 && code != 95 && (code < 48 || code > 57) && (code < 65 || code > 90) && (code < 97 || code > 122)) return null;\\n}\\ntry {\\n  def started = ZonedDateTime.parse((String)event.started_timestamp).toInstant();\\n  def uploaded = ZonedDateTime.parse((String)event.uploaded_timestamp).toInstant();\\n  if (uploaded.isBefore(started)) return null;\\n  long from = started.toEpochMilli();\\n  long to = uploaded.toEpochMilli();\\n  if ((from == -62135596800000L && started.getNano() == 0) || (to == -62135596800000L && uploaded.getNano() == 0)) return null;\\n  if (uploaded.getNano() % 1000000 != 0 || from == to) to++;\\n  return 'd/autotracing-flame-redirect?var-id=' + id + '&from=' + from + '&to=' + to;\\n} catch (Exception e) {\\n  return null;\\n}\\n\"}}}}"
+              },
+              "root_selector": "$.hits.hits",
+              "filterExpression": "view_url != null && view_url != ''",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "fields.view_url.0",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
             {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": false,
+                  "_id": true,
                   "_index": true,
                   "_type": true,
                   "container_namespace": true,
@@ -3691,8 +3803,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -3728,16 +3840,6 @@
                   "options": "_id"
                 },
                 "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__value.raw:percentencode}&var-kind=autotracing"
-                      }
-                    ]
-                  },
                   {
                     "id": "custom.width",
                     "value": 205
@@ -3791,6 +3893,42 @@
                     "value": true
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -3835,15 +3973,101 @@
               "query": "tracer_name:cpuidle AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=cpuidle&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-bamai-infinity-auto-flamegraph"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/huatuo_bamai*/_search",
+              "url_options": {
+                "method": "POST",
+                "body_type": "raw",
+                "body_content_type": "application/json",
+                "params": [
+                  {
+                    "key": "q",
+                    "value": "tracer_name:cpuidle AND tracer_type:autotracing AND region.keyword:${region:lucene} AND hostname.keyword:${hostname:lucene} AND uploaded_timestamp:[\"${__from:date:iso}\" TO \"${__to:date:iso}\"]"
+                  }
+                ],
+                "data": "{\"size\":500,\"_source\":false,\"sort\":[{\"uploaded_timestamp\":{\"order\":\"desc\",\"unmapped_type\":\"date\"}}],\"script_fields\":{\"view_url\":{\"script\":{\"source\":\"def event = params['_source'];\\nif (event.tracer_id == null || event.started_timestamp == null || event.uploaded_timestamp == null) return null;\\ndef data = event.tracer_data;\\nif (!(data instanceof Map) || data.profile_tool != 'perf' || !(data.flamedata instanceof List) || data.flamedata.isEmpty()) return null;\\nString id = event.tracer_id;\\nif (id.isEmpty()) return null;\\nfor (int i = 0; i < id.length(); i++) {\\n  int code = (int) id.charAt(i);\\n  if (code != 45 && code != 95 && (code < 48 || code > 57) && (code < 65 || code > 90) && (code < 97 || code > 122)) return null;\\n}\\ntry {\\n  def started = ZonedDateTime.parse((String)event.started_timestamp).toInstant();\\n  def uploaded = ZonedDateTime.parse((String)event.uploaded_timestamp).toInstant();\\n  if (uploaded.isBefore(started)) return null;\\n  long from = started.toEpochMilli();\\n  long to = uploaded.toEpochMilli();\\n  if ((from == -62135596800000L && started.getNano() == 0) || (to == -62135596800000L && uploaded.getNano() == 0)) return null;\\n  if (uploaded.getNano() % 1000000 != 0 || from == to) to++;\\n  return 'd/autotracing-flame-redirect?var-id=' + id + '&from=' + from + '&to=' + to;\\n} catch (Exception e) {\\n  return null;\\n}\\n\"}}}}"
+              },
+              "root_selector": "$.hits.hits",
+              "filterExpression": "view_url != null && view_url != ''",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "fields.view_url.0",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
             {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": false,
+                  "_id": true,
                   "_index": true,
                   "_type": true,
                   "container_namespace": true,
@@ -4531,8 +4755,8 @@
             "y": 77
           },
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "targets": [
             {
@@ -4554,28 +4778,39 @@
               "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname AND tracer_data.profile_status.keyword:\"ready\"",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=dload&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "fieldConfig": {
             "defaults": {},
             "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "tracer_id"
-                },
-                "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "title": "View Dload flame graph",
-                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__data.fields._id:percentencode}&var-kind=autotracing"
-                      }
-                    ]
-                  }
-                ]
-              },
               {
                 "matcher": {
                   "id": "byName",
@@ -4599,10 +4834,66 @@
                     "value": true
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           },
           "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
             {
               "id": "filterFieldsByName",
               "options": {
@@ -4612,7 +4903,8 @@
                     "container_hostname",
                     "tracer_id",
                     "_id",
-                    "region"
+                    "region",
+                    "view_url"
                   ]
                 }
               }
@@ -5109,7 +5401,7 @@
               "showLineNumbers": false,
               "showMiniMap": false
             },
-            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show stored profiling windows. Click **tracer_id** in the details table to open the host flame graph for that collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
+            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show automatic IRQ events. Use the flame graph link on a published collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
@@ -5186,12 +5478,12 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "IRQ profiling windows",
+          "title": "IRQ autotracing events",
           "transformations": [],
           "type": "stat",
           "description": "Number of stored IRQ profiling windows in the selected time range."
@@ -5296,20 +5588,20 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "IRQ profiling window trend",
+          "title": "IRQ autotracing trend",
           "transformations": [],
           "type": "timeseries",
           "description": "Stored profiling windows per time bucket, not individual interrupt events."
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -5344,16 +5636,6 @@
                   {
                     "id": "custom.width",
                     "value": 220
-                  },
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "View IRQ flame graph",
-                        "url": "/d/autotracing-flame-view/autotracing-flame-view?var-region=${__data.fields.region:percentencode}&var-document_id=${__data.fields._id:percentencode}&var-kind=irq"
-                      }
-                    ]
                   }
                 ]
               },
@@ -5464,6 +5746,42 @@
                     "value": true
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -5510,27 +5828,75 @@
                   "type": "logs"
                 }
               ],
-              "query": "tracer_name:irqtracing AND tracer_type:profiling AND profile_data.profile_type.keyword:\"irqtracing:irq:count:irq:count\" AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=irqtracing&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
-          "title": "IRQ profiling details",
+          "title": "IRQ autotracing details",
           "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
             {
               "id": "filterFieldsByName",
               "options": {
                 "include": {
                   "names": [
-                    "uploaded_timestamp",
                     "started_timestamp",
+                    "uploaded_timestamp",
                     "hostname",
-                    "region",
                     "tracer_id",
-                    "profile_data.profile_type",
-                    "profile_data.metrics.dropped_samples.collection",
-                    "_source",
-                    "_id"
+                    "tracer_data.mode",
+                    "tracer_data.profile_cpu",
+                    "tracer_data.irq_percent",
+                    "tracer_data.profile_status",
+                    "view_url"
                   ]
                 }
               }
@@ -5538,26 +5904,31 @@
             {
               "id": "organize",
               "options": {
-                "excludeByName": {},
+                "excludeByName": {
+                  "_id": true
+                },
                 "indexByName": {
                   "started_timestamp": 0,
-                  "hostname": 1,
-                  "tracer_id": 2,
-                  "profile_data.metrics.dropped_samples.collection": 3,
-                  "_source": 4,
-                  "region": 5,
-                  "profile_data.profile_type": 6,
-                  "uploaded_timestamp": 7
+                  "uploaded_timestamp": 1,
+                  "hostname": 2,
+                  "tracer_id": 3,
+                  "tracer_data.mode": 4,
+                  "tracer_data.profile_cpu": 5,
+                  "tracer_data.irq_percent": 6,
+                  "tracer_data.profile_status": 7,
+                  "view_url": 8
                 },
                 "renameByName": {
-                  "profile_data.profile_type": "profile_type",
-                  "profile_data.metrics.dropped_samples.collection": "dropped_samples"
+                  "tracer_data.mode": "mode",
+                  "tracer_data.profile_cpu": "profile_cpu",
+                  "tracer_data.irq_percent": "irq_percent",
+                  "tracer_data.profile_status": "profile_status"
                 }
               }
             }
           ],
           "type": "table",
-          "description": "Open tracer_id to view this host collection. The link fixes the task, profile type and document time range; dropped_samples reports collection losses."
+          "description": "IRQ triggers and their profiling publication status."
         }
       ]
     },

@@ -889,6 +889,37 @@ func TestStoreQuery(t *testing.T) {
 	}
 }
 
+func TestStoreQueryValidRecords(t *testing.T) {
+	backend := &testBackend{
+		queryRecords: []driver.Record{
+			{ID: "invalid", Data: []byte(`{"cost":"invalid"}`)},
+			{ID: "valid", Data: []byte(`{"id":"valid","cost":1}`)},
+		},
+	}
+	store, err := NewStore(t.Context(), "valid-records", backend, "jobs", newTestMapper())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := driver.Query{Limit: 2}
+	var entities []testEntity
+	err = store.QueryValidRecords(t.Context(), query, func(batch []testEntity) error {
+		entities = append(entities, batch...)
+		return nil
+	})
+	if err != nil || len(entities) != 1 || entities[0].ID != "valid" {
+		t.Fatalf("QueryValidRecords() = %v, %v, want the valid record", entities, err)
+	}
+
+	backend.queryErr = errors.New("backend query failed")
+	err = store.QueryValidRecords(t.Context(), query, func([]testEntity) error {
+		t.Fatal("QueryValidRecords() delivered records after a backend failure")
+		return nil
+	})
+	if !errors.Is(err, backend.queryErr) {
+		t.Fatalf("QueryValidRecords() error = %v, want %v", err, backend.queryErr)
+	}
+}
+
 func TestStoreCount(t *testing.T) {
 	countErr := errors.New("count failed")
 

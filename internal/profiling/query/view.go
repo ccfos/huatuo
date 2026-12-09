@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -27,6 +28,7 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/ccfos/huatuo/internal/grafana"
+	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
@@ -195,6 +197,10 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 		if fields.Status == "ready" && trace.ContainerID != "" {
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeDloadSample)
 		}
+	case types.TracerNameIRQTracing:
+		if fields.Status == "ready" && trace.ContainerID == "" {
+			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
+		}
 	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
 		switch fields.Tool {
 		case types.ProfileToolProfiler:
@@ -203,10 +209,8 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 			}
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeCpuSample)
 		case types.ProfileToolPerf:
-			return BuildDocumentViewURL(base, &trace.Document, ViewPanelPerf, "")
-		case "":
 			frames := bytes.TrimSpace(fields.Frames)
-			if len(frames) > 2 && frames[0] == '[' && len(bytes.TrimSpace(frames[1:len(frames)-1])) != 0 {
+			if len(frames) > 2 && frames[0] == '[' && len(bytes.TrimSpace(frames[1:len(frames)-1])) > 0 {
 				return BuildDocumentViewURL(base, &trace.Document, ViewPanelPerf, "")
 			}
 		}
@@ -215,31 +219,58 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 	return "", nil
 }
 
-// ResolveAutotracingViewURL resolves a Grafana row using the same documents
-// as the tracing and profiling dashboards.
-func ResolveAutotracingViewURL(ctx context.Context, traces *tracingstore.Store, profiles *profilingstore.Store, kind, region, id string) (string, error) {
-	base := &url.URL{Path: "/d"}
-	switch kind {
-	case "autotracing":
-		document, err := traces.Get(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if document.Region != region {
-			return "", nil
-		}
-		return BuildTraceViewURL(base, document)
-	case "irq":
-		document, err := profiles.GetCommitted(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if document.Region != region || document.TracerRunType != types.TracerRunTypeProfiling ||
-			document.ProfileData.ProfileType != profiling.ProfileTypeIRQTracingSample {
-			return "", nil
-		}
-		return BuildDocumentViewURL(base, &document.Document, ViewPanelContinuousProfiling, document.ProfileData.ProfileType)
+// AutotracingViewFilter selects the dashboard's event rows by upload time.
+type AutotracingViewFilter struct {
+	TracerName string
+	Regions    []string
+	Hostnames  []string
+	Window     observation.TimeRange
+}
+
+// AutotracingViewRow joins a dashboard event row to a ready profile's link.
+type AutotracingViewRow struct {
+	ID      string `json:"_id"`
+	ViewURL string `json:"view_url"`
+}
+
+// ListAutotracingViewURLs resolves links for independently stored profiles.
+func ListAutotracingViewURLs(ctx context.Context, traces *tracingstore.Store, filter *AutotracingViewFilter) ([]AutotracingViewRow, error) {
+	var profileFilter driver.Filter
+	switch filter.TracerName {
+	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
+		profileFilter = driver.Filter{Field: "tracer_data.profile_tool", Op: driver.OpEq, Value: types.ProfileToolProfiler}
+	case types.TracerNameDLoad, types.TracerNameIRQTracing:
+		profileFilter = driver.Filter{Field: "tracer_data.profile_status", Op: driver.OpEq, Value: "ready"}
 	default:
-		return "", fmt.Errorf("%w: unsupported flame graph document kind %q", ErrInvalidQuery, kind)
+		return nil, fmt.Errorf("%w: unsupported autotracing flame graph tracer_name %q", ErrInvalidQuery, filter.TracerName)
 	}
+	rows := make([]AutotracingViewRow, 0)
+	base := &url.URL{Path: "/d"}
+	err := traces.Search(ctx, &tracingstore.Filter{
+		Regions:            filter.Regions,
+		Hostnames:          filter.Hostnames,
+		Window:             filter.Window,
+		ByUploadTime:       true,
+		TracerRunType:      types.TracerRunTypeAutotracing,
+		TracerNames:        []string{filter.TracerName},
+		Extra:              []driver.Filter{profileFilter},
+		Limit:              500,
+		SkipInvalidRecords: true,
+	}, func(batch []*tracingstore.Document) error {
+		for _, document := range batch {
+			viewURL, err := BuildTraceViewURL(base, document)
+			if err != nil && !errors.Is(err, ErrInvalidQuery) {
+				return err
+			}
+			if viewURL != "" {
+				// Grafana resolves table links relative to its configured base path.
+				rows = append(rows, AutotracingViewRow{ID: document.TracerID, ViewURL: strings.TrimPrefix(viewURL, "/")})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }

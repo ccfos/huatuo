@@ -307,12 +307,13 @@ Automatic tracing triggers performance collection based on resource usage and co
 
 `AutoTracing.CPUIdle.ToolName` and `AutoTracing.CPUSys.ToolName` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
 
-- `perf`: preserves inline event `flamedata`; visualization does not require huatuo-apiserver.
+- With `perf`, Grafana uses the `huatuo-bamai-infinity-auto-flamegraph` data source to load the event's inline `flamedata` by document ID. Grafana and MCP link to events with `profile_tool=perf` and a nonempty `flamedata` array. The Grafana view works without huatuo-apiserver. Update this data source when the Elasticsearch address or credentials change.
 - `profiler`: uses native CPU on-CPU collection, stores profiles separately in Elasticsearch, and displays them through the huatuo-apiserver Pyroscope-compatible interface. Enable bamai Elasticsearch storage and do not use `--disable-storage`. Events retain trigger metrics with `flamedata: null`.
 
 Both tools use `RunTracingToolTimeout` as the collection duration in seconds. Failures do not switch tools.
 
-To view profiler results, open the Continuous Profiling host or container dashboard for the target. Set Task ID to the event `tracer_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a time range covering collection. See [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph) for dashboard access and interactions.
+Open a flame graph from the CPU event list in Grafana. For both tools, the dashboard range comes from the event's `started_timestamp` and `uploaded_timestamp`.
+You can also find `profiler` results in the Continuous Profiling host or container dashboard. Set Task ID to the event's `tracer_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a range covering collection. [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph)
 
 #### 7.1 Container CPU spikes
 

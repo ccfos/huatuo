@@ -172,7 +172,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。容器分支使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器分支显示为 `host (container)`，宿主机分支显示为 `host`。
 
-设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 Grafana 的 **Dload flame graphs** 表格中点击任务 ID，打开 **Continuous Profiling**。该表格只显示已发布的快照。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
+设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 Grafana 的 **Dload flame graphs** 表格中点击火焰图链接，打开 **Continuous Profiling**。该表格只显示已发布的快照。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -189,7 +189,7 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 
 ### 宿主机 IRQ
 
-追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。
+追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。在 Grafana 的 **IRQ autotracing details** 表格中查看触发 CPU 的占用率，采集结果发布后可点击火焰图链接。
 
 | `tracer_data` 字段 | 说明 |
 | --- | --- |

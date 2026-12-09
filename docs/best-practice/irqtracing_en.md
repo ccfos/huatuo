@@ -129,17 +129,16 @@ requires matching CLI and daemon versions.
 
 ### Grafana
 
-The **CPU → irqtracing** section of the autotracing dashboard shows the count,
-trend, and details of stored profiles for the selected Region, node, and time
-range. Counts represent profiling windows, not individual interrupts or trigger
-attempts. IRQ profiles uploaded to the same storage through the API or CLI also
-appear here.
+The **CPU → irqtracing** section of the Autotracing dashboard shows the count,
+trend, and details of automatic IRQ events for the selected region, node, and
+time range. Counts include events whose profile publication failed. Find
+profiles from manual API or CLI captures through the profiling API.
 
-Click **tracer_id** to open that task’s host flame graph. The link selects the
-record’s Region, node, task ID, profile type, and the range from the record’s
-`started_timestamp` through its `uploaded_timestamp`. It clears any previous sample filters. Flame graph weights are stack
-sample counts, not interrupt duration. Nonzero **dropped_samples** indicates
-collection losses; inspect **_source** for the original record.
+In **IRQ autotracing details**, click **Open flame graph** in the **Flame graph**
+column once `profile_status` is `ready`. The link opens the host profile using
+the event's `started_timestamp` and `uploaded_timestamp`. Flame graph weights
+count stack samples. A nonzero `dropped_samples` value in the profile indicates
+collection losses.
 
 The flame graph uses `irq_context` to group stacks under **source (total)** and
 **victim (total)**. These roots show the total sample counts for the triggering

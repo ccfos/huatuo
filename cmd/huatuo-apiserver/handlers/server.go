@@ -140,8 +140,8 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if opts.TracingStorage != nil && opts.ProfileStorage != nil {
 		httpServer.MustRegisterRoutes("", []httpserver.Route{{
 			Method:  http.MethodGet,
-			Path:    grafanaFlamegraphPath,
-			Handler: grafanaFlamegraphView(opts.TracingStorage, opts.ProfileStorage),
+			Path:    grafanaFlamegraphsPath,
+			Handler: grafanaFlamegraphViews(opts.TracingStorage),
 		}})
 	}
 

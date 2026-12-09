@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify event and trace retrieval, dashboard links, and output pagination.
+# Verify event and trace retrieval and output pagination.
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib_mcp_fixtures.sh"
@@ -22,32 +22,11 @@ source "${ROOT_DIR}/integration/lib_mcp_fixtures.sh"
 readonly MCP_FILTER_LITERAL=' container.*"\ '
 readonly MCP_TRACING_OUTPUT_LIMIT=32768
 
-# Read the first trace's URL components and exact integer from a response file.
-# Writes JSON to stdout for the caller's URL assertions.
-mcp_read_cpu_view() {
-	python3 -c '
-import json, sys
-from urllib.parse import parse_qs, urlsplit
-
-with open(sys.argv[1], encoding="utf-8") as response:
-    content = json.load(response)["result"]["structuredContent"]
-document = content["documents"][0]
-url = urlsplit(document["flamegraph_view_url"])
-print(json.dumps({
-    "base": f"{url.scheme}://{url.netloc}", "path": url.path,
-    "query": parse_qs(url.query, keep_blank_values=True),
-    "counter": str(document["tracer_data"]["counter"]),
-}))
-' "$1"
-}
-
-# Exercise the stored-record and dashboard-link contracts.
 main() {
 	local mcp_object mcp_request mcp_integer mcp_event_request mcp_cursor
-	local mcp_json_request mcp_json_id mcp_cpu_request mcp_cpu_id mcp_cpu_view
-	local mcp_host_request mcp_perf_request mcp_invalid_time_request
+	local mcp_json_request mcp_json_id
 	local mcp_filter_request mcp_tool mcp_id mcp_tracer
-	local mcp_output_limit=${mcp_output_limit} mcp_dashboard_base_url
+	local mcp_output_limit=${mcp_output_limit}
 	local mcp_large_request mcp_large_id mcp_payload_size
 	local mcp_large_fixture="${HUATUO_BAMAI_TEST_TMPDIR}/large-observations.ndjson"
 	local mcp_oversized_fixture="${HUATUO_BAMAI_TEST_TMPDIR}/oversized.ndjson"
@@ -111,138 +90,6 @@ main() {
 ' "${MCP_RESPONSE}")" \
 			|| fatal "Cannot construct MCP json request"
 	done
-
-	mcp_cpu_request="$(jq -nc --argjson object "${mcp_object}" '
-  {
-    object: $object,
-    tracer_names: ["cpuidle"],
-    window: {start: "2025-01-01T00:31:00Z", end: "2025-01-01T00:32:00Z"},
-    page: {limit: 1}
-  }
-')" \
-		|| fatal "Cannot construct MCP cpu request"
-	for mcp_cpu_id in \
-		trace-cpuidle-perf trace-cpuidle-profiler trace-cpuidle-empty-perf; do
-		assert_mcp_tool query_traces "${mcp_cpu_request}" "${MCP_RESPONSE}" \
-			|| fatal "MCP CPU trace query failed"
-		jq -e --arg id "${mcp_cpu_id}" '
-  .result.structuredContent
-  | (.documents | length) == 1
-    and .query_status.status == "ok"
-    and ((.next_cursor != null) == ($id != "trace-cpuidle-empty-perf"))
-    and (.documents[0] | .tracer_id == $id
-      and .tracer_name == "cpuidle"
-      and .tracer_type == "autotracing"
-      and (.tracer_data | (has("flamedata") | not) and .future_field == {value: true} and .profile_tool == (if $id == "trace-cpuidle-profiler" then "profiler" else "perf" end))
-    )
-' "${MCP_RESPONSE}" > /dev/null \
-			|| fatal "MCP CPU trace or cursor is incorrect for ${mcp_cpu_id}"
-		mcp_cpu_view="$(mcp_read_cpu_view "${MCP_RESPONSE}")" \
-			|| fatal "MCP returned an invalid CPU trace URL"
-		jq -e --arg id "${mcp_cpu_id}" '
-  .base == "https://profiles.example"
-    and .counter == "9007199254740993"
-    and if $id == "trace-cpuidle-profiler"
-    then .path == "/d/continuous-profiling" and .query == {
-      orgId: ["1"],
-      from: ["1735691461123"],
-      to: ["1735691465223"],
-      "var-task_id": [$id],
-      "var-region": ["test"],
-      "var-hostname": ["node-a"],
-      "var-container_id": ["container-cpu"],
-      "var-scope": ["_exists_:container_id"],
-      "var-type": ["process_cpu:cpu:nanoseconds:cpu:nanoseconds"]
-    }
-    else .path == "/d/autotracing-flame-redirect" and .query == {
-      "var-id": [$id],
-      from: [(if $id == "trace-cpuidle-perf" then "1735691460000" else "1735691462000" end)],
-      to: ["1735691465223"]
-    }
-    end
-' <<< "${mcp_cpu_view}" > /dev/null \
-			|| fatal "MCP CPU trace URL or integer is incorrect for ${mcp_cpu_id}"
-		local mcp_grafana_view
-		mcp_grafana_view=$(curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${API_TOKEN}" \
-			"${APISERVER_ADDR}/v1/profiling/flamegraph/autotracing-view?kind=autotracing&region=test&id=${mcp_cpu_id}") \
-			|| fatal "Grafana CPU trace lookup failed for ${mcp_cpu_id}"
-		jq -e --argjson view "$mcp_grafana_view" \
-			'.result.structuredContent.documents[0].flamegraph_view_url == ("https://profiles.example" + $view.rows[0].view_url)' \
-			"${MCP_RESPONSE}" > /dev/null || fatal "MCP and Grafana CPU views disagree for ${mcp_cpu_id}"
-		mcp_cpu_request="$(jq -c --argjson request "${mcp_cpu_request}" '
-  .result.structuredContent.next_cursor as $cursor
-  | $request
-  | .page.cursor = ($cursor // "")
-' "${MCP_RESPONSE}")" \
-			|| fatal "Cannot construct MCP cpu request"
-	done
-
-	mcp_host_request="$(jq -nc --argjson object "${mcp_object}" '
-  {
-    object: $object,
-    tracer_names: ["cpusys"],
-    tracer_ids: ["trace-cpusys-profiler"],
-    window: {start: "2025-01-01T00:33:00Z", end: "2025-01-01T00:34:00Z"}
-  }
-')" \
-		|| fatal "Cannot construct MCP host request"
-	assert_mcp_tool query_traces "${mcp_host_request}" "${MCP_RESPONSE}" \
-		|| fatal "MCP host CPU trace query failed"
-	jq -e '
-  .result.structuredContent
-  | .query_status.status == "ok"
-    and (.documents | length) == 1
-    and (.documents[0] | .tracer_id == "trace-cpusys-profiler"
-      and .tracer_name == "cpusys"
-      and .tracer_type == "autotracing"
-      and .container_id == null
-      and (.tracer_data | .profile_tool == "profiler" and (has("flamedata") | not))
-    )
-' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP host CPU trace metadata is incorrect"
-	mcp_cpu_view="$(mcp_read_cpu_view "${MCP_RESPONSE}")" \
-		|| fatal "MCP returned an invalid host CPU trace URL"
-	jq -e '
-  .base == "https://profiles.example"
-    and .path == "/d/continuous-profiling"
-    and .counter == "9007199254740993"
-    and .query == {
-      orgId: ["1"],
-      from: ["1735691583444"],
-      to: ["1735691588778"],
-      "var-task_id": ["trace-cpusys-profiler"],
-      "var-region": ["test"],
-      "var-hostname": ["node-a"],
-      "var-container_id": ["$__all"],
-      "var-scope": ["NOT _exists_:container_id"],
-      "var-type": ["process_cpu:cpu:nanoseconds:cpu:nanoseconds"]
-    }
-' <<< "${mcp_cpu_view}" > /dev/null \
-		|| fatal "MCP host CPU trace URL or integer is incorrect"
-
-	mcp_perf_request="$(jq -c '.tracer_ids = ["trace-cpuidle-perf"] | del(.page.cursor)' <<< "${mcp_cpu_request}")" \
-		|| fatal "Cannot construct MCP perf request"
-	mcp_invalid_time_request="$(jq -c '.tracer_ids = ["trace-cpuidle-invalid-time"] | .window.end = "2025-01-01T00:33:00Z"' <<< "${mcp_perf_request}")" \
-		|| fatal "Cannot construct MCP invalid time request"
-	assert_mcp_tool query_traces "${mcp_invalid_time_request}" "${MCP_RESPONSE}" \
-		|| fatal "MCP rejected a trace with invalid link timestamps"
-	jq -e '
-  .result.structuredContent
-  | .query_status.status == "partial"
-    and (.documents | length) == 1
-    and any(.query_status.issues[]; .path == "/documents/0/flamegraph_view_url" and .reason == "execution_failed")
-    and (.documents[0] | .tracer_id == "trace-cpuidle-invalid-time"
-      and (has("flamegraph_view_url") | not)
-      and (.tracer_data | (has("flamedata") | not) and .profile_tool == "profiler" and .future_field == {value: true})
-    )
-' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP failed to keep the reduced trace and report its link error"
-	mcp_request="$(jq -c '.tracer_types = ["autotracing"]' <<< "${mcp_perf_request}")" \
-		|| fatal "Cannot construct query_events request"
-	assert_mcp_tool query_events "${mcp_request}" "${MCP_RESPONSE}" \
-		|| fatal "MCP event query failed for a stored CPU trace"
-	jq -e '.result.structuredContent.documents[0] | .flamegraph_view_url == null and .tracer_data.flamedata[0].label == "perf"' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP event query changed the stored CPU trace"
 
 	mcp_request="$(jq -c 'del(.page.cursor, .tracer_types) | .tracer_names = ["future_tracer"]' <<< "${mcp_json_request}")" \
 		|| fatal "Cannot construct query_events request"
@@ -401,21 +248,7 @@ main() {
 	mcp_seed_documents "${mcp_large_fixture}"
 	huatuo_apiserver_stop
 	mcp_output_limit=${MCP_TRACING_OUTPUT_LIMIT}
-	mcp_dashboard_base_url=""
 	integration_huatuo_apiserver_start write_config_apiserver_mcp
-	unset mcp_dashboard_base_url
-	assert_mcp_tool query_traces "${mcp_perf_request}" "${MCP_RESPONSE}" \
-		|| fatal "MCP CPU trace query failed without a Grafana URL"
-	jq -e '
-  .result.structuredContent
-  | .query_status.status == "ok"
-    and (.documents | length) == 1
-    and (.documents[0] | .tracer_id == "trace-cpuidle-perf"
-      and (has("flamegraph_view_url") | not)
-      and (.tracer_data | (has("flamedata") | not) and .profile_tool == "perf" and .future_field == {value: true})
-    )
-' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP failed to reduce a CPU trace without a Grafana URL"
 	mcp_large_request="$(jq -c '.tracer_ids = ["large-a", "large-b"] | .page = {limit: 2}' <<< "${mcp_event_request}")" \
 		|| fatal "Cannot construct MCP large request"
 	for mcp_large_id in large-a large-b; do

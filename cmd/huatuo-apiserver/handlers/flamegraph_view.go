@@ -16,33 +16,53 @@ package handlers
 
 import (
 	"errors"
+	"math"
 	"net/http"
+	"slices"
+	"strconv"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/httpserver"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
-	"github.com/ccfos/huatuo/internal/storage/driver"
-	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 )
 
-const grafanaFlamegraphPath = "/v1/profiling/flamegraph/autotracing-view"
+const grafanaFlamegraphsPath = "/v1/profiling/flamegraph/autotracing-views"
 
-func grafanaFlamegraphView(traces *tracingstore.Store, profiles *profilingstore.Store) httpserver.ErrHandlerContextFunc {
+func grafanaFlamegraphViews(traces *tracingstore.Store) httpserver.ErrHandlerContextFunc {
 	return func(ctx *httpserver.Context) error {
 		input := ctx.Request().URL.Query()
-		kind, region, id := input.Get("kind"), input.Get("region"), input.Get("id")
-		if (kind != "autotracing" && kind != "irq") || region == "" || id == "" {
-			ctx.JSON(http.StatusBadRequest, map[string]string{"message": "flame graph requires kind (autotracing or irq), region and document id"})
+		from, fromErr := strconv.ParseInt(input.Get("from"), 10, 64)
+		to, toErr := strconv.ParseInt(input.Get("to"), 10, 64)
+		if fromErr != nil || toErr != nil || from > to || to == math.MaxInt64 {
+			ctx.JSON(http.StatusBadRequest, map[string]string{"message": "from and to must be an ordered range of Unix milliseconds"})
 			return nil
 		}
-		viewURL, err := profilequery.ResolveAutotracingViewURL(ctx.Request().Context(), traces, profiles, kind, region, id)
-		if err != nil && !errors.Is(err, driver.ErrNotFound) && !errors.Is(err, profilequery.ErrInvalidQuery) {
-			ctx.JSON(http.StatusBadGateway, map[string]string{"message": "could not read flame graph document"})
-			return nil
-		}
-		ctx.JSON(http.StatusOK, map[string]any{
-			"rows": []map[string]string{{"view_url": viewURL}},
+		rows, err := profilequery.ListAutotracingViewURLs(ctx.Request().Context(), traces, &profilequery.AutotracingViewFilter{
+			TracerName: input.Get("tracer_name"),
+			Regions:    grafanaSelectedValues(input["var-region"]),
+			Hostnames:  grafanaSelectedValues(input["var-hostname"]),
+			Window: observation.TimeRange{
+				Start: time.UnixMilli(from),
+				End:   time.UnixMilli(to + 1),
+			},
 		})
+		switch {
+		case err == nil:
+			ctx.JSON(http.StatusOK, map[string]any{"rows": rows})
+		case errors.Is(err, profilequery.ErrInvalidQuery):
+			ctx.JSON(http.StatusBadRequest, map[string]string{"message": err.Error()})
+		default:
+			ctx.JSON(http.StatusBadGateway, map[string]string{"message": "could not read autotracing flame graph documents"})
+		}
 		return nil
 	}
+}
+
+func grafanaSelectedValues(values []string) []string {
+	if slices.Contains(values, "*") || slices.Contains(values, "$__all") {
+		return nil
+	}
+	return slices.DeleteFunc(values, func(value string) bool { return value == "" })
 }

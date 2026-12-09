@@ -29,14 +29,18 @@ import (
 type Filter struct {
 	Regions       []string
 	Hostname      string
+	Hostnames     []string
 	ContainerID   string
 	Window        observation.TimeRange
+	ByUploadTime  bool
 	TracerRunType string
 	TracerNames   []string
 	TracerIDs     []string
 	Extra         []driver.Filter
 	Limit         int
 	Offset        int
+	// SkipInvalidRecords lets callers return usable results from a mixed batch.
+	SkipInvalidRecords bool
 }
 
 // Get retrieves a tracing document by its Elasticsearch document ID.
@@ -55,6 +59,9 @@ func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Docu
 	query, err := buildSearchQuery(filter)
 	if err != nil {
 		return err
+	}
+	if filter.SkipInvalidRecords {
+		return s.queryStore.QueryValidRecords(ctx, query, consume)
 	}
 	return s.queryStore.Query(ctx, query, consume)
 }
@@ -92,7 +99,7 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 	if filter == nil || filter.Limit <= 0 || filter.Offset < 0 {
 		return driver.Query{}, fmt.Errorf("%w: tracing requires a filter, positive limit, and nonnegative offset", driver.ErrInvalidQuery)
 	}
-	if len(filter.Regions) == 0 || filter.Window.Start.IsZero() || filter.Window.End.IsZero() || !filter.Window.Start.Before(filter.Window.End) {
+	if (len(filter.Regions) == 0 && !filter.ByUploadTime) || filter.Window.Start.IsZero() || filter.Window.End.IsZero() || !filter.Window.Start.Before(filter.Window.End) {
 		return driver.Query{}, fmt.Errorf("%w: tracing requires regions and a nonempty observation window", driver.ErrInvalidQuery)
 	}
 	for _, region := range filter.Regions {
@@ -104,32 +111,35 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 	if err != nil {
 		return driver.Query{}, err
 	}
+	if filter.ByUploadTime {
+		timestamp = types.DocumentFieldUploadedTimestamp
+	}
+	conditions := make([]driver.Filter, 0, 9)
+	if len(filter.Regions) > 0 {
+		conditions = append(conditions, driver.Filter{Field: observation.FieldRegion + ".keyword", Op: driver.OpIn, Value: filter.Regions})
+	}
 	query := driver.Query{
-		Filters: []driver.Filter{
-			{
-				Field: observation.FieldRegion + ".keyword",
-				Op:    driver.OpIn,
-				Value: filter.Regions,
-			},
-			{
+		Filters: append(conditions,
+			driver.Filter{
 				Field: types.DocumentFieldTracerType + ".keyword",
 				Op:    driver.OpEq,
 				Value: filter.TracerRunType,
 			},
-			{
+			driver.Filter{
 				Field: timestamp,
 				Op:    driver.OpGte,
 				Value: timeutil.FormatUTC(filter.Window.Start),
 			},
-			{
+			driver.Filter{
 				Field: timestamp,
 				Op:    driver.OpLt,
 				Value: timeutil.FormatUTC(filter.Window.End),
 			},
-		},
+		),
 		Sorts: []driver.Sort{
 			{
 				Field:        timestamp,
+				Desc:         filter.ByUploadTime,
 				UnmappedType: "date",
 			},
 			{
@@ -139,6 +149,12 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 		},
 		Limit:  filter.Limit,
 		Offset: filter.Offset,
+	}
+	if filter.ByUploadTime {
+		query.Filters = append(query.Filters, driver.Filter{Field: types.DocumentFieldStartedTimestamp, Op: driver.OpExists})
+	}
+	if len(filter.Hostnames) > 0 {
+		query.Filters = append(query.Filters, driver.Filter{Field: observation.FieldHostname + ".keyword", Op: driver.OpIn, Value: filter.Hostnames})
 	}
 	for _, item := range []struct{ field, value string }{
 		{observation.FieldHostname, filter.Hostname},

@@ -308,12 +308,13 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 
 `AutoTracing.CPUIdle.ToolName` 和 `AutoTracing.CPUSys.ToolName` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
 
-- `perf`：沿用事件中的 `flamedata`，展示无需 huatuo-apiserver。
+- `perf` 使用 `huatuo-bamai-infinity-auto-flamegraph` 数据源按文档 ID 读取事件中的 `flamedata`。当事件的 `profile_tool=perf` 且 `flamedata` 为非空数组时，Grafana 和 MCP 提供火焰图链接。Grafana 可独立于 huatuo-apiserver 展示。Elasticsearch 地址或凭据变更时，同步更新该数据源。
 - `profiler`：使用原生 CPU on-CPU 采集，将 profile 独立存入 Elasticsearch，通过 huatuo-apiserver 的 Pyroscope 兼容接口展示。需要启用 bamai 的 Elasticsearch 存储，且不能使用 `--disable-storage`。事件保留触发指标，`flamedata` 为 `null`。
 
 两种工具均使用 `RunTracingToolTimeout` 指定采集秒数。工具失败时不自动切换。
 
-查看 profiler 结果时，打开目标对应的 Continuous Profiling 宿主机或容器面板，将 Task ID 设为事件的 `tracer_id`，`type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，时间范围覆盖采样时段。面板入口和交互操作见[查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)。
+点击 Grafana CPU 事件列表的火焰图入口，打开所选事件对应的图。两种工具的展示时间都取自事件的 `started_timestamp` 和 `uploaded_timestamp`。
+也可在 Continuous Profiling 的宿主机或容器面板查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
 
 #### 7.1 容器 CPU 突增
 

@@ -187,11 +187,26 @@ assert_profile_query_response() {
 	fi
 }
 
+fetch_autotracing_views() {
+	local address=$1 token=$2 tracer=$3 region=$4 response=$5
+	local status curl_status=0 error_file="${response%.json}.curl-error"
+	status=$(curl -sS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${token}" --get \
+		"${address}/v1/profiling/flamegraph/autotracing-views" \
+		--data-urlencode "tracer_name=${tracer}" --data-urlencode "var-region=${region}" \
+		--data-urlencode from=0 --data-urlencode "to=$(date +%s%3N)" \
+		-o "$response" -w '%{http_code}' 2> "$error_file") || curl_status=$?
+	if ((curl_status != 0)) || [[ $status != 200 ]]; then
+		log_error "Grafana flame graph links for ${tracer}: curl exit=${curl_status}, HTTP status=${status}"
+		report_http_response "Grafana flame graph links for ${tracer}" "$response" "$error_file"
+		return 1
+	fi
+}
+
 profile_view_window() {
 	local response=$1 task_id=$2 profile_type=$3
 	jq -ce --arg id "$task_id" --arg type "$profile_type" '
-		.rows[0].view_url | split("?") as [$path, $query] |
-		select($path == "/d/continuous-profiling") |
+		.rows[] | select(._id == $id) | .view_url | split("?") as [$path, $query] |
+		select($path == "d/continuous-profiling") |
 		$query | split("&") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries |
 		select(.["var-task_id"] == $id and .["var-type"] == ($type|@uri)) |
 		{from,to} | select((.from|tonumber) < (.to|tonumber))' <<< "$response"

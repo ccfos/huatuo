@@ -325,10 +325,12 @@ curl -sS \
 `oncpu[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
 分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。Dload 使用 `stack_scope` 查询容器侧和宿主机侧采集的栈。
 
-Grafana 使用 `GET /v1/profiling/flamegraph/autotracing-view` 获取自动追踪火焰图链接。请求需管理员权限，
-提供 `region`、Elasticsearch 文档 `id` 和 `kind`。事件文档使用 `autotracing`，IRQ profile 文档使用 `irq`。
-响应的 `rows[0].view_url` 是 Grafana 路径。文档无法生成火焰图链接时，该值为空。
-时间范围由所选文档的 `started_timestamp` 和 `uploaded_timestamp` 计算。
+Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
+请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、
+Unix 毫秒 `from` 和 `to`。可重复传入 `var-region` 和 `var-hostname` 限定范围。
+响应的 `rows` 最多包含 500 条记录，每行提供事件文档 `_id` 和相对 Grafana 基础路径的 `view_url`。
+链接时间由事件的 `started_timestamp` 和 `uploaded_timestamp` 计算。
+响应跳过未发布或时间无效的事件，返回其余可用链接。存储查询失败时返回 `502`。
 
 Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyroscope 兼容接口。
 请求与成功响应使用二进制 `application/proto`，需管理员权限；`id` 仅作过滤，不执行任务所有者授权。

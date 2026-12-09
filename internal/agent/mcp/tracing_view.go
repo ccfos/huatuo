@@ -24,25 +24,25 @@ import (
 )
 
 func addAutotracingView(baseURL string, document *TracingDocument) error {
+	cpuTrace := false
 	switch document.TracerName {
-	case types.TracerNameCPUIdle, types.TracerNameCPUSys, types.TracerNameDLoad:
+	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
+		cpuTrace = true
+	case types.TracerNameDLoad, types.TracerNameIRQTracing:
 	default:
 		return nil
 	}
 
-	raw, ok := document.TracerData.(json.RawMessage)
-	if !ok {
-		return nil
-	}
-
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil
-	}
-	var tool string
-	_ = json.Unmarshal(fields["profile_tool"], &tool)
-	if document.TracerName != types.TracerNameDLoad && tool != types.ProfileToolPerf && tool != types.ProfileToolProfiler {
-		return nil
+	if cpuTrace {
+		raw, ok := document.TracerData.(json.RawMessage)
+		if !ok || json.Unmarshal(raw, &fields) != nil {
+			return nil
+		}
+		var tool string
+		if err := json.Unmarshal(fields["profile_tool"], &tool); err != nil || (tool != types.ProfileToolPerf && tool != types.ProfileToolProfiler) {
+			return nil
+		}
 	}
 
 	base, err := grafana.ParseDashboardBaseURL(baseURL)
@@ -51,7 +51,7 @@ func addAutotracingView(baseURL string, document *TracingDocument) error {
 	}
 	viewURL, viewErr := profilequery.BuildTraceViewURL(base, document.Document)
 
-	if _, ok := fields["flamedata"]; ok && document.TracerName != types.TracerNameDLoad {
+	if _, ok := fields["flamedata"]; ok {
 		delete(fields, "flamedata")
 		data, err := json.Marshal(fields)
 		if err != nil {

@@ -161,16 +161,15 @@ irq_profile_request GET "/v1/profiling/${irq_profile_id}" 200
 jq -e --arg cpu "${IRQ_PROFILE_CPU}" '.data.host_cpu_list == $cpu' "${irq_profile_response}" > /dev/null || fatal "IRQ task lost its CPU condition"
 jq -e '.data.result_url | contains("irqtracing%3Airq%3Acount%3Airq%3Acount")' \
 	"${irq_profile_response}" > /dev/null || fatal "IRQ result URL is missing its profile type"
+irq_profile_window=$(jq -ce '
+	.data.result_url | split("?")[1] | split("&")
+	| map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries
+	| {from,to} | select((.from|tonumber) < (.to|tonumber))
+' "${irq_profile_response}") || fatal "IRQ result URL has no valid window"
 irq_profile_request GET "/v1/profiling/${irq_profile_id}/raw" 200
 cp "${irq_profile_response}" "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json"
 assert_irq_profile_window "${irq_profile_response}" \
 	|| fatal "IRQ window or loss diagnostics are invalid"
-storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/irq-profile-docs.json" -X POST \
-	"${STORAGE_ADDR}/$(storage_test_index huatuo_continuous_profiling_test)/_search" -H 'Content-Type: application/json' \
-	--data "$(jq -nc --arg id "$irq_profile_id" '{query:{bool:{filter:[{term:{"tracer_id.keyword":$id}},{term:{"tracer_type.keyword":"profiling"}}]}}}')"
-irq_profile_document=$(jq -er '.hits.hits[0]._id' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-profile-docs.json") || fatal "IRQ profile document is missing"
-irq_profile_request GET "/v1/profiling/flamegraph/autotracing-view?kind=irq&region=integration&id=${irq_profile_document}" 200
-irq_profile_window=$(profile_view_window "$(< "$irq_profile_response")" "$irq_profile_id" "$IRQ_PROFILE_TYPE") || fatal "IRQ window link is invalid"
 # Raw samples are the independent reference; collection may have no victim samples.
 irq_profile_reference=$(jq -ce '
     .data.items[0].profile as $profile |
