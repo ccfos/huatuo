@@ -139,11 +139,14 @@ func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	window := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
-		Frames:  []types.ProfileFrame{{Name: "root"}, {Name: symbol}},
-		Stacks:  [][]uint32{{0, 1}},
-		Samples: []types.AggregatedSample{{UserStack: 1, Value: 1}},
-	}}
+	window := &types.AggregationWindow{
+		ProfileType: "profiler:cpu:nanoseconds:cpu:nanoseconds",
+		Aggregated: types.AggregatedProfile{
+			Frames:  []types.ProfileFrame{{Name: "root"}, {Name: symbol}},
+			Stacks:  [][]uint32{{0, 1}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: 1}},
+		},
+	}
 	if err := f.Add(t.Context(), window); err != nil {
 		t.Fatal(err)
 	}

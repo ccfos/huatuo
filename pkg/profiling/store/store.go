@@ -187,6 +187,10 @@ func (s *Store) Values(
 	)
 }
 
+func profileTimeUsesObservation(filter *Filter) bool {
+	return filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage || filter.ProfileType == profiling.ProfileTypeInUseSpace
+}
+
 func buildSearchQuery(filter *Filter) driver.Query {
 	query := buildAggregationQuery(filter)
 	if filter != nil {
@@ -195,7 +199,7 @@ func buildSearchQuery(filter *Filter) driver.Query {
 		query.Offset = filter.Offset
 	}
 	timestampField := types.DocumentFieldUploadedTimestamp
-	if filter != nil && (filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage) {
+	if filter != nil && profileTimeUsesObservation(filter) {
 		timestampField = types.DocumentFieldStartedTimestamp
 	}
 	query.Sorts = []driver.Sort{{
@@ -217,7 +221,7 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 	}
 	// Live snapshots are selected by observation time, independent of delivery lag.
 	timestampField := types.DocumentFieldUploadedTimestamp
-	if filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage {
+	if profileTimeUsesObservation(filter) {
 		timestampField = types.DocumentFieldStartedTimestamp
 	}
 	if filter.Window != nil {

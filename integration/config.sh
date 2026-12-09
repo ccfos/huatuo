@@ -473,6 +473,22 @@ EOF
 EOF
 }
 
+write_config_bamai_python_memory() {
+	# Keep Toolstream, the Node API and kubelet discovery, not unrelated tracers.
+	write_config_bamai_continuous_profiling "${MEMORY_API_TOOL_DIR}"
+	write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}"
+}
+
+write_config_apiserver_python_memory() {
+	write_config_apiserver_continuous_profiling
+	cat << EOF
+[Jobs.Profiling]
+    MaxConcurrentPerHost = 3
+[Jobs.Controller]
+    StatusPollIntervalSeconds = 1
+EOF
+}
+
 # Profiling workflow cases supply controller limits and isolated service ports.
 write_config_apiserver_profiling() {
 	write_config_apiserver_base

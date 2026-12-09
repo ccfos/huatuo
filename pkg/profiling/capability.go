@@ -93,6 +93,13 @@ var capabilities = []Capability{
 		implementation:  ImplementationJava,
 	},
 	{
+		Type:            TypeMemory,
+		Language:        LanguagePython,
+		Modes:           []Mode{ModeObjectUsage},
+		SupportedScopes: []observation.Scope{observation.ScopeTypeContainer},
+		implementation:  ImplementationPython,
+	},
+	{
 		Type:            TypeIRQ,
 		Modes:           []Mode{ModeSoftIRQ},
 		SupportedScopes: []observation.Scope{observation.ScopeTypeHost},
