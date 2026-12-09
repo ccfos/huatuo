@@ -531,8 +531,12 @@ huatuo_bamai_blk_iotrace_container_q2g_seconds_bucket{container_id="bbbbbbbbbbbb
 
 #### Grafana
 
-IO 总览展示各采集区间的延时分布和 IO 数量，点击柱状图可查看该时段的
-延时与大小直方图。面板使用 Business Charts（`volkovlabs-echarts-panel`）。
+**Metric Dashboard - Host View** 的 **blk_iotrace Intervals** 和
+**Metric Dashboard - Container View** 的 **Container blk_iotrace Intervals**
+展示各采集区间的延时分布和 I/O 次数。宿主机视图选择多台主机时，样本按至少一分钟的
+统一时间窗口合并。
+点击柱状图可在 **Selected Latency Distribution** 和 **Selected Interval IO Size Distribution** 查看该时段的直方图。
+区间图使用 Business Charts（`volkovlabs-echarts-panel`）。
 
 #### 旧指标变更指南
 
@@ -571,7 +575,7 @@ huatuo_bamai_blk_device_health_freeze_total{disk="sda",hostname="hostname",regio
 |---|---|---|---|---|
 | blk_device_health_freeze_total | 宿主机磁盘 freeze 次数，换盘清零 | count | 宿主 | host, region, disk |
 
-可在宿主机仪表盘的 `Overview → Selected Metric` 中选择此指标。
+在 **Metric Dashboard - Host View** 的 **Overview → Selected Metric** 中查看此指标。
 
 ### blk-throttle 排队等待
 

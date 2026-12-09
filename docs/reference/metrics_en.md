@@ -540,9 +540,13 @@ The 17 latency bounds in seconds are `0.00005`, `0.0001`, `0.00025`, `0.0005`,
 
 #### Grafana
 
-The IO overview shows latency distributions and IO counts by collection
-interval. Click a bar to view latency and size histograms for that window.
-The panels use Business Charts (`volkovlabs-echarts-panel`).
+**blk_iotrace Intervals** in **Metric Dashboard - Host View** and
+**Container blk_iotrace Intervals** in **Metric Dashboard - Container View**
+show latency distributions and I/O counts by collection interval. In the host
+view, selecting multiple hosts groups their samples into shared time windows
+of at least one minute.
+Click a bar to see that window's histograms in **Selected Latency Distribution** and **Selected Interval IO Size Distribution**.
+The interval charts use Business Charts (`volkovlabs-echarts-panel`).
 
 #### Migrating former metrics
 
@@ -586,7 +590,7 @@ huatuo_bamai_blk_device_health_freeze_total{disk="sda",hostname="hostname",regio
 |---|---|---|---|---|
 | blk_device_health_freeze_total | cumulative block-device freeze events; resets when the device is replaced. | count | Host | host, region, disk |
 
-Select this metric under `Overview → Selected Metric` on the host dashboard.
+View this metric under **Overview → Selected Metric** in **Metric Dashboard - Host View**.
 
 ### blk-throttle waits
 

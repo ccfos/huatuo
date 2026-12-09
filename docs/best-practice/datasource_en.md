@@ -47,13 +47,14 @@ Data sources are loaded automatically from `build/docker/grafana/datasources/`:
 
 Dashboards are loaded automatically from `build/docker/grafana/dashboards/`:
 
-- Metric dashboard (host)
-- Metric dashboard (container)
-- Disk IO dashboard (continuous monitoring)
-- HuaTuo root-cause analysis AutoTracing
+- **v2.3.0 Metric Dashboard - Host View**, with continuous disk I/O monitoring in the **IO** section
+- **v2.3.0 Metric Dashboard - Container View**
+- **v2.3.0 HuaTuo AutoTracing Event**
 - Continuous Profiling (host)
 - Continuous Profiling (container)
 - AutoTracing Flame Redirect
+
+In **Metric Dashboard - Host View**, disk trends and `blk_iotrace` use the **region** and **hostname** selectors. The **blk_iotrace** section groups the interval, latency, and size charts with their shared filters. The disk list follows the selected regions, hosts, and time range.
 
 Docker Compose requires no manual data source configuration or dashboard import.
 
