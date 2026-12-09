@@ -93,7 +93,7 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 			MaxProfilerProcesses: cliCtx.Int("max-concurrent-procs"),
 			AggregationInterval:  interval,
 			CPUIDs:               cpuIDs,
-			RequireHardwarePMU:   cliCtx.Bool("require-hardware-pmu"),
+			RequireHardwarePMU:   cliCtx.Bool("with-hardware-pmu"),
 
 			Type:                      typ,
 			ContainerID:               cliCtx.String("container-id"),

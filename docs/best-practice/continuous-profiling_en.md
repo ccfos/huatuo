@@ -241,7 +241,7 @@ sudo _output/bin/profiler \
 
 Add `--thread-group` to include worker threads in the same process, or `--cpu-list 2,4-7` to restrict CPUs. Native CPU collection also supports container and host scopes:
 
-Native on-CPU collection prefers hardware CPU cycle events and falls back to software CPU clock when the hardware PMU is unavailable. `--freq` means samples per second with either source. Use `--require-hardware-pmu` if software-clock fallback would hide CPU time spent with IRQs disabled.
+Native on-CPU collection prefers hardware CPU cycle events and falls back to software CPU clock when the hardware PMU is unavailable. `--freq` means samples per second with either source. Use `--with-hardware-pmu` if software-clock fallback would hide CPU time spent with IRQs disabled.
 
 ```bash
 # Collect a specific container

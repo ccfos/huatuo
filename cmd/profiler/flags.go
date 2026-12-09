@@ -78,8 +78,8 @@ var appFlags = []cli.Flag{
 		Value:   99,
 	},
 	&cli.BoolFlag{
-		Name:  "require-hardware-pmu",
-		Usage: "Require native on-CPU profiling to use the hardware PMU",
+		Name:  "with-hardware-pmu",
+		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",
 	},
 	&cli.UintFlag{
 		Name:  "physical-memory-probability",

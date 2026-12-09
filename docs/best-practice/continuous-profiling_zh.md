@@ -236,7 +236,7 @@ sudo _output/bin/profiler \
 
 原生 on-CPU 采集优先使用硬件 CPU cycle event；硬件 PMU 不可用时回退软件
 CPU clock。两种采样源下 `--freq` 均表示每秒采样次数。若软件时钟回退会掩盖
-IRQ 关闭期间的 CPU 时间，可指定 `--require-hardware-pmu`。
+IRQ 关闭期间的 CPU 时间，可指定 `--with-hardware-pmu`。
 
 ```bash
 # 采集指定容器

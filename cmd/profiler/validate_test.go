@@ -147,7 +147,12 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			typ:      "cpu",
 			args:     []string{"--cpu-list", "1"},
 		},
-		{name: "native hardware PMU", language: "go", typ: "cpu", args: []string{"--require-hardware-pmu"}},
+		{
+			name:     "native hardware PMU",
+			language: "go",
+			typ:      "cpu",
+			args:     []string{"--with-hardware-pmu"},
+		},
 		{name: "native off-CPU", language: "go", typ: "cpu", args: []string{"--cpu-mode", "offcpu"}},
 		{
 			name:      "Java off-CPU",
@@ -186,8 +191,8 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "off-CPU rejects hardware PMU",
 			language:  "go",
 			typ:       "cpu",
-			args:      []string{"--cpu-mode", "offcpu", "--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--cpu-mode", "offcpu", "--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "off-CPU minimum duration requires mode",
@@ -221,8 +226,8 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "Java hardware PMU",
 			language:  "java",
 			typ:       "cpu",
-			args:      []string{"--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "Python BPF debug",
