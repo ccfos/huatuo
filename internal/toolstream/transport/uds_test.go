@@ -15,33 +15,13 @@
 package transport
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
-
-func TestDialUDSExpiredDeadline(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "toolstream.sock")
-	listener, err := ListenUDS(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-
-	conn, err := DialUDS(path, time.Now().Add(-time.Second))
-	if conn != nil {
-		_ = conn.Close()
-		t.Fatal("DialUDS returned a connection after its deadline")
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("DialUDS = %v, want deadline exceeded", err)
-	}
-}
 
 func TestListenUDSCreatesMissingSocket(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "toolstream.sock")

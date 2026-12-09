@@ -81,8 +81,14 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 		sendTimeout = DefaultSendTimeout
 	}
 
-	deadline := time.Now().Add(sendTimeout)
-	conn, err := transport.NewClient(opts.SockPath, opts.ServiceName, opts.ToolName, opts.Version, opts.TaskID, deadline)
+	conn, err := transport.NewClient(&transport.ClientOptions{
+		SockPath:     opts.SockPath,
+		ServiceName:  opts.ServiceName,
+		ToolName:     opts.ToolName,
+		Version:      opts.Version,
+		TaskID:       opts.TaskID,
+		SetupTimeout: sendTimeout,
+	})
 	if err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, errors.Join(err, ErrOutputTimeout, context.DeadlineExceeded)

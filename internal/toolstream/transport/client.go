@@ -24,6 +24,19 @@ import (
 	capnp "capnproto.org/go/capnp/v3"
 )
 
+// ClientOptions configures a client connection and its Connect frame.
+type ClientOptions struct {
+	SockPath    string
+	ServiceName string
+	ToolName    string
+	Version     string
+	TaskID      string
+
+	// SetupTimeout is the shared budget for dialing and writing the Connect frame.
+	// A nonpositive budget is already expired.
+	SetupTimeout time.Duration
+}
+
 // Client is the transport-side connection; use NewClient to create one.
 type Client struct {
 	encoder *capnp.Encoder
@@ -168,10 +181,12 @@ func (c *Client) receiveCommitResult() error {
 	return nil
 }
 
-// NewClient dials path and sends the handshake within deadline.
-// The caller supplies a finite deadline; subsequent sends set their own deadlines.
-func NewClient(path, serviceName, toolName, version, taskID string, deadline time.Time) (_ *Client, returnedErr error) {
-	conn, err := DialUDS(path, deadline)
+// NewClient dials the socket and writes the Connect frame within SetupTimeout.
+// It clears the setup deadline before returning the client.
+func NewClient(opts *ClientOptions) (_ *Client, returnedErr error) {
+	deadline := time.Now().Add(opts.SetupTimeout)
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.Dial("unix", opts.SockPath)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +204,12 @@ func NewClient(path, serviceName, toolName, version, taskID string, deadline tim
 		encoder: capnp.NewEncoder(conn),
 		conn:    conn,
 	}
-	if err := c.handshake(serviceName, toolName, version, taskID); err != nil {
+	if err := c.handshake(
+		opts.ServiceName,
+		opts.ToolName,
+		opts.Version,
+		opts.TaskID,
+	); err != nil {
 		return nil, fmt.Errorf("transport: send connect: %w", err)
 	}
 	if err := conn.SetWriteDeadline(time.Time{}); err != nil {

@@ -15,6 +15,7 @@
 package transport
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -25,6 +26,29 @@ import (
 
 	capnp "capnproto.org/go/capnp/v3"
 )
+
+func TestClientExpiredSetup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s")
+	listener, err := ListenUDS(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	client, err := NewClient(&ClientOptions{
+		SockPath:     path,
+		ServiceName:  "test",
+		Version:      "test",
+		SetupTimeout: 0,
+	})
+	if client != nil {
+		_ = client.Close()
+		t.Fatal("NewClient returned a client with an expired setup budget")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("NewClient = %v, want deadline exceeded", err)
+	}
+}
 
 func TestClientClearsHandshakeDeadline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "handshake.sock")
@@ -40,8 +64,14 @@ func TestClientClearsHandshakeDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(200 * time.Millisecond)
-	client, err := NewClient(path, "test", "", "test", "task", deadline)
+	const setupTimeout = 200 * time.Millisecond
+	client, err := NewClient(&ClientOptions{
+		SockPath:     path,
+		ServiceName:  "test",
+		Version:      "test",
+		TaskID:       "task",
+		SetupTimeout: setupTimeout,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +92,7 @@ func TestClientClearsHandshakeDeadline(t *testing.T) {
 	handshake.Release()
 
 	// Transport users may send after initialization without installing a deadline.
-	time.Sleep(time.Until(deadline) + 20*time.Millisecond)
+	time.Sleep(setupTimeout)
 	if err := client.Send([]byte("event"), SendOptions{}); err != nil {
 		t.Fatalf("handshake deadline leaked into Send: %v", err)
 	}

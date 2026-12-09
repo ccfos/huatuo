@@ -346,10 +346,17 @@ func TestClientRoundTrip(t *testing.T) {
 
 	t.Cleanup(func() { _ = srv.Close() })
 
+	opts := &ClientOptions{
+		SockPath:     sockPath,
+		ServiceName:  "client-tool",
+		Version:      "9.9",
+		TaskID:       "task-rt",
+		SetupTimeout: time.Second,
+	}
 	var c *Client
 
 	for range 20 {
-		c, err = NewClient(sockPath, "client-tool", "", "9.9", "task-rt", time.Now().Add(time.Second))
+		c, err = NewClient(opts)
 		if err == nil {
 			break
 		}
