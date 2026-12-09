@@ -673,9 +673,11 @@ write_config_bamai_dload_autotracing() {
 	local -a enabled=(tracing_status)
 	[[ ${dload_disabled} == true ]] || enabled+=(dload)
 	write_config_blacklist_except "${enabled[@]}"
-	write_config_bamai_http "127.0.0.1:${DLOAD_PORT}"
+	write_config_bamai_http
 	write_config_bamai_auth
-	write_config_bamai_kubelet "${DLOAD_KUBELET_PORT}" "${KUBELET_CERT}" "${KUBELET_KEY}"
+	if [[ -n ${DLOAD_KUBELET_PORT:-} ]]; then
+		write_config_bamai_kubelet "${DLOAD_KUBELET_PORT}" "${KUBELET_CERT}" "${KUBELET_KEY}"
+	fi
 	cat << EOF
 
 [AutoTracing]
@@ -688,7 +690,7 @@ write_config_bamai_dload_autotracing() {
     EnableProfiling = ${dload_profiling}
 EOF
 	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
-	if [[ -n ${STORAGE_ADDR} ]]; then
+	if [[ -n ${STORAGE_ADDR:-} ]]; then
 		write_config_bamai_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${dload_index}"
 	fi
 }

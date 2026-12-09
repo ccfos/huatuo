@@ -144,13 +144,20 @@ sudo bash e2e/run.sh test_metrics_cpu_stat.sh
 sudo bash e2e/run.sh test_metrics_cpu_runqlat_tracing.sh
 sudo bash e2e/run.sh test_autotracing_cpuidle.sh
 sudo bash e2e/run.sh test_autotracing_dload.sh
+sudo bash e2e/run.sh test_autotracing_dload_profiling.sh
+sudo bash e2e/run.sh test_autotracing_dload_recovery.sh
 ```
 
-These cases need local Kubernetes/kubelet access. The reference environment is a VM with 4 CPUs and 8 GB of memory. Install `stress-ng`; CPU util/stat also require `sysstat`. The container runtime must be able to obtain workload images. CPU reference collection, cpuidle, and dload also require Docker.
+These cases need local Kubernetes/kubelet access. The reference environment is a VM with 4 CPUs and 8 GB of memory. Install `stress-ng`. CPU util/stat also require `sysstat`. The container runtime must be able to obtain workload images. CPU reference collection and cpuidle also require Docker.
 
-CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. Dload functional checks require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. Other cgroup modes report unsupported behavior and a skip reason.
+CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. All three Dload E2E tests require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. The Dload functional test checks local events. The profiling and recovery tests use Docker to start Elasticsearch. The profiling test also requires Python 3 and starts an apiserver to check flame graph queries and Grafana link configuration.
 
-The dload case also requires Python 3 and starts an isolated apiserver. Grafana checks validate link configuration, without testing browser rendering.
+The startup configuration and non-Legacy cgroup tests run without Kubernetes or block devices.
+
+```bash
+sudo bash integration/run.sh test_autotracing_dload_config.sh
+sudo bash integration/run.sh test_autotracing_dload_cgroup.sh
+```
 
 ### Apiserver
 
