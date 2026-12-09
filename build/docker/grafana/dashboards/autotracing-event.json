@@ -4532,8 +4532,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -4618,11 +4618,51 @@
                     "value": true
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 150
+                  }
+                ]
               }
             ]
           },
           "gridPos": {
-            "h": 7,
+            "h": 10,
             "w": 24,
             "x": 0,
             "y": 70
@@ -4667,10 +4707,58 @@
               "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=dload&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
             {
               "id": "organize",
               "options": {
@@ -4720,10 +4808,10 @@
                   "tracer_data.stack": 26,
                   "tracer_data.threshold": 27,
                   "tracer_name": 14,
-                  "started_timestamp": 0,
+                  "started_timestamp": 1,
                   "tracer_type": 28,
-                  "uploaded_timestamp": 1,
-                  "tracer_data.profile_status": 31
+                  "tracer_data.profile_status": 31,
+                  "view_url": 0
                 },
                 "renameByName": {
                   "tracer_data.dload_avg": "dload_avg",
@@ -4743,173 +4831,6 @@
             }
           ],
           "type": "table"
-        },
-        {
-          "id": 203,
-          "type": "table",
-          "title": "Dload flame graphs",
-          "gridPos": {
-            "h": 3,
-            "w": 24,
-            "x": 0,
-            "y": 77
-          },
-          "datasource": {
-            "type": "datasource",
-            "uid": "-- Mixed --"
-          },
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "settings": {
-                    "limit": "500"
-                  },
-                  "type": "logs"
-                }
-              ],
-              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname AND tracer_data.profile_status.keyword:\"ready\"",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            },
-            {
-              "refId": "B",
-              "datasource": {
-                "type": "yesoreyeram-infinity-datasource",
-                "uid": "huatuo-apiserver"
-              },
-              "type": "json",
-              "source": "url",
-              "format": "table",
-              "parser": "backend",
-              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=dload&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
-              "url_options": {
-                "method": "GET"
-              },
-              "root_selector": "$.rows",
-              "columns": [
-                {
-                  "selector": "_id",
-                  "text": "_id",
-                  "type": "string"
-                },
-                {
-                  "selector": "view_url",
-                  "text": "view_url",
-                  "type": "string"
-                }
-              ]
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {},
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "_id"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "region"
-                },
-                "properties": [
-                  {
-                    "id": "custom.hidden",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "view_url"
-                },
-                "properties": [
-                  {
-                    "id": "displayName",
-                    "value": "Flame graph"
-                  },
-                  {
-                    "id": "mappings",
-                    "value": [
-                      {
-                        "type": "regex",
-                        "options": {
-                          "pattern": "^d/.+",
-                          "result": {
-                            "text": "Open flame graph"
-                          }
-                        }
-                      }
-                    ]
-                  },
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "title": "Open flame graph",
-                        "url": "${__value.raw:raw}",
-                        "targetBlank": true
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          "transformations": [
-            {
-              "id": "merge",
-              "options": {}
-            },
-            {
-              "id": "filterByValue",
-              "options": {
-                "type": "include",
-                "match": "all",
-                "filters": [
-                  {
-                    "fieldName": "_index",
-                    "config": {
-                      "id": "isNotNull",
-                      "options": {}
-                    }
-                  }
-                ]
-              }
-            },
-            {
-              "id": "filterFieldsByName",
-              "options": {
-                "include": {
-                  "names": [
-                    "started_timestamp",
-                    "container_hostname",
-                    "tracer_id",
-                    "_id",
-                    "region",
-                    "view_url"
-                  ]
-                }
-              }
-            }
-          ]
         },
         {
           "gridPos": {

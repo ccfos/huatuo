@@ -105,8 +105,13 @@ dload_verify_flamegraph() {
 
 assert_dload_dashboard_link() {
 	jq -e '
-		first(.. | objects | select(.title? == "Dload flame graphs")) |
-		(.targets[0].query | contains("tracer_data.profile_status.keyword:\"ready\"")) and
+		first(.. | objects | select(.id? == 51 and .title? == "details")) |
+		(.targets[0].query | contains("tracer_name:dload") and (contains("profile_status") | not)) and
+		(.targets[1] | (.url | contains("autotracing-views?tracer_name=dload")) and
+			([.columns[].selector] == ["_id", "view_url"])) and
+		(.transformations | map(.id) == ["merge", "filterByValue", "organize"]) and
+		(.transformations[1].options.filters[0] | .fieldName == "_index" and .config.id == "isNotNull") and
+		(.transformations[2].options.indexByName.view_url == 0) and
 		any(.fieldConfig.overrides[];  .matcher.options == "view_url" and
 			any(.properties[]; .id == "links" and
 				.value[0].url == "${__value.raw:raw}"))
@@ -153,7 +158,7 @@ run_dload_publish_failure_case() (
 dload_fixture_start
 require_commands python3
 dload_storage_start
-assert_dload_dashboard_link || fatal "Dload flame graph dashboard does not expose the published link"
+assert_dload_dashboard_link || fatal "Dload details must show the published flame graph link in the first column"
 dload_start_apiserver
 run_dload_published_case
 run_dload_profile_disabled_case

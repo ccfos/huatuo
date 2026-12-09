@@ -174,7 +174,7 @@ Example of a cgroup v1 event with some common fields omitted:
 
 The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The container branch uses the container hostname, then the container name or ID. A container branch named `host` appears as `host (container)`. The host branch appears as `host`.
 
-Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. Select the flame graph link in **Dload flame graphs** to open **Continuous Profiling**. Only published snapshots appear in this table. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In the Dload **details** table in Grafana, select the link in the first column, **Flame graph**, to open **Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
 | Field | Meaning |
 | --- | --- |
