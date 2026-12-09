@@ -282,7 +282,7 @@ if [[ $MANAGED_MODE == missing_log ]]; then
 fi
 huatuo_bamai_stop
 EOF
-	printf '\nrunner_test_bamai_startup["e2e/test_managed.sh"]=case\n' >> "${RUNNER_FIXTURE}/integration/lib_runner.sh"
+	printf '\nrunner_test_bamai_startup["e2e/test_managed.sh"]=script-self-managed\n' >> "${RUNNER_FIXTURE}/integration/lib_runner.sh"
 	# An arbitrary new case exercises the declaration without production names.
 	MANAGED_MODE=pass assert_runner_result e2e managed_pass 0 '{"total":1,"passed":1,"skipped":0,"failed":0}' test_managed.sh 1
 	MANAGED_MODE=pass assert_runner_result e2e managed_repeat 0 '{"total":2,"passed":2,"skipped":0,"failed":0}' test_managed.sh 2
@@ -295,7 +295,7 @@ EOF
 	local report
 	report=$(assert_runner_summary "${HUATUO_BAMAI_TEST_TMPDIR}/e2e-managed_log_failure.log" | jq -r .results_path)
 	jq -e '.test_executions[0] | .exit_code == 0 and (.reason | contains("huatuo-bamai log verification failed"))' "${report}" > /dev/null \
-		|| fatal "case-managed daemon escaped strict log verification"
+		|| fatal "script-self-managed daemon escaped strict log verification"
 	# Later checks clone this fixture without its E2E case files.
 	printf '\nunset "runner_test_bamai_startup[e2e/test_managed.sh]"\n' >> "${RUNNER_FIXTURE}/integration/lib_runner.sh"
 	rm "${RUNNER_FIXTURE}/e2e/test_managed.sh"

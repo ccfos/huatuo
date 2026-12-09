@@ -94,15 +94,15 @@ declare -A runner_test_namespaces=(
 # E2E defaults to a runner-owned baseline. Cases needing their own configuration
 # opt out before any daemon starts, including prerequisite/skip paths.
 declare -A runner_test_bamai_startup=(
-	["e2e/test_autotracing_cpuidle.sh"]=case
-	["e2e/test_autotracing_dload.sh"]=case
-	["e2e/test_autotracing_memburst.sh"]=case
-	["e2e/test_autotracing_memory_threshold_snapshot_lifecycle.sh"]=case
-	["e2e/test_autotracing_memory_threshold_snapshot_runtimes.sh"]=case
-	["e2e/test_metrics_cpu_runqlat_tracing.sh"]=case
-	["e2e/test_metrics_cpu_stat.sh"]=case
-	["e2e/test_metrics_cpu_util.sh"]=case
-	["e2e/test_metrics_system_softirq.sh"]=case
+	["e2e/test_autotracing_cpuidle.sh"]=script-self-managed
+	["e2e/test_autotracing_dload.sh"]=script-self-managed
+	["e2e/test_autotracing_memburst.sh"]=script-self-managed
+	["e2e/test_autotracing_memory_threshold_snapshot_lifecycle.sh"]=script-self-managed
+	["e2e/test_autotracing_memory_threshold_snapshot_runtimes.sh"]=script-self-managed
+	["e2e/test_metrics_cpu_runqlat_tracing.sh"]=script-self-managed
+	["e2e/test_metrics_cpu_stat.sh"]=script-self-managed
+	["e2e/test_metrics_cpu_util.sh"]=script-self-managed
+	["e2e/test_metrics_system_softirq.sh"]=script-self-managed
 )
 
 declare -A runner_shared_storage_tests=(
@@ -123,7 +123,7 @@ runner_validate_test_metadata() {
 				|| fatal "$table references an unknown test: $key"
 			value=${entries[$key]}
 			case $table:$value in
-			runner_test_bamai_startup:runner | runner_test_bamai_startup:case) ;;
+			runner_test_bamai_startup:runner | runner_test_bamai_startup:script-self-managed) ;;
 			runner_test_groups:exclusive | runner_test_groups:independent | runner_test_groups:network | runner_test_groups:profiler | runner_test_groups:profiler-java | runner_test_namespaces:mount | "runner_test_namespaces:mount net" | "runner_test_namespaces:mount pid" | runner_shared_storage_tests:1) ;;
 			*) fatal "unsupported $table value for $key: $value" ;;
 			esac
