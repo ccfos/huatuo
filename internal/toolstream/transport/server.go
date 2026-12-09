@@ -161,9 +161,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 	}
 
-	log.Infof("connected service=%s version=%s task_id=%s",
+	log.Debugf("connected service=%s version=%s task_id=%s",
 		sess.ServiceName, sess.Version, sess.TaskID)
-	defer log.Infof("disconnected service=%s task_id=%s",
+	defer log.Debugf("disconnected service=%s task_id=%s",
 		sess.ServiceName, sess.TaskID)
 
 	for {
