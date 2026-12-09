@@ -19,24 +19,25 @@ source "${ROOT_DIR}/integration/lib_runner_report.sh"
 # Test execution inside the runner's UTS and mount namespaces.
 
 # Unreviewed tests run alone. A group serializes cases sharing kernel resources.
+# nodeps cases each get their own group so they can run alongside other cases.
 # Network tests share traffic and devices.
 declare -A runner_test_groups=(
-	["integration/test_apiserver_continuous_profiling_api.sh"]=independent
-	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=independent
-	["integration/test_apiserver_continuous_profiling_control.sh"]=independent
-	["integration/test_apiserver_job_recovery.sh"]=independent
-	["integration/test_apiserver_profile_disabled.sh"]=independent
-	["integration/test_apiserver_profile_filters.sh"]=independent
-	["integration/test_apiserver_readiness_metrics.sh"]=independent
-	["integration/test_autotracing_cpusys.sh"]=independent
-	["integration/test_autotracing_memburst_window_fill.sh"]=independent
-	["integration/test_autotracing_iotracing.sh"]=independent
-	["integration/test_autotracing_irqtracing.sh"]=independent
-	["integration/test_basic_bpf_debug_macro.sh"]=independent
-	["integration/test_basic_dockerfile_check.sh"]=independent
-	["integration/test_basic_storage_elasticsearch_values.sh"]=independent
+	["integration/test_apiserver_continuous_profiling_api.sh"]=nodeps
+	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=nodeps
+	["integration/test_apiserver_continuous_profiling_control.sh"]=nodeps
+	["integration/test_apiserver_job_recovery.sh"]=nodeps
+	["integration/test_apiserver_profile_disabled.sh"]=nodeps
+	["integration/test_apiserver_profile_filters.sh"]=nodeps
+	["integration/test_apiserver_readiness_metrics.sh"]=nodeps
+	["integration/test_autotracing_cpusys.sh"]=nodeps
+	["integration/test_autotracing_memburst_window_fill.sh"]=nodeps
+	["integration/test_autotracing_iotracing.sh"]=nodeps
+	["integration/test_autotracing_irqtracing.sh"]=nodeps
+	["integration/test_basic_bpf_debug_macro.sh"]=nodeps
+	["integration/test_basic_dockerfile_check.sh"]=nodeps
+	["integration/test_basic_storage_elasticsearch_values.sh"]=nodeps
 	["integration/test_basic_storage_opensearch_elasticsearch.sh"]=network
-	["integration/test_basic_startup_log.sh"]=independent
+	["integration/test_basic_startup_log.sh"]=nodeps
 	["integration/test_dropwatch_devlink.sh"]=network
 	["integration/test_dropwatch_icmpv6.sh"]=network
 	["integration/test_dropwatch_ipv4_options.sh"]=network
@@ -44,15 +45,15 @@ declare -A runner_test_groups=(
 	["integration/test_dropwatch_reason.sh"]=network
 	["integration/test_events_net_rx_latency.sh"]=network
 	["integration/test_events_tcp_retransmit.sh"]=network
-	["integration/test_metrics.sh"]=independent
-	["integration/test_metrics_exclude_filter.sh"]=independent
-	["integration/test_metrics_include_filter.sh"]=independent
-	["integration/test_metrics_memory_host.sh"]=independent
-	["integration/test_metrics_netdev_qdisc.sh"]=independent
-	["integration/test_node_cloud_events_api.sh"]=independent
-	["integration/test_node_config_api.sh"]=independent
-	["integration/test_node_sched_blame_disable.sh"]=independent
-	["integration/test_profiler_config.sh"]=independent
+	["integration/test_metrics.sh"]=nodeps
+	["integration/test_metrics_exclude_filter.sh"]=nodeps
+	["integration/test_metrics_include_filter.sh"]=nodeps
+	["integration/test_metrics_memory_host.sh"]=nodeps
+	["integration/test_metrics_netdev_qdisc.sh"]=nodeps
+	["integration/test_node_cloud_events_api.sh"]=nodeps
+	["integration/test_node_config_api.sh"]=nodeps
+	["integration/test_node_sched_blame_disable.sh"]=nodeps
+	["integration/test_profiler_config.sh"]=nodeps
 	["integration/test_profiler_java_cpu_container.sh"]=profiler-java
 	["integration/test_profiler_java_cpu_multi_pid.sh"]=profiler-java
 	["integration/test_profiler_java_memory_usage_alloc.sh"]=profiler-java
@@ -62,12 +63,12 @@ declare -A runner_test_groups=(
 	["integration/test_profiler_native_cpu_cpp_symbols.sh"]=profiler
 	["integration/test_profiler_native_cpu_rust_symbols.sh"]=profiler
 	["integration/test_profiler_native_cpu_thread_group.sh"]=profiler
-	["integration/test_profiler_native_memory_thread_group.sh"]=independent
+	["integration/test_profiler_native_memory_thread_group.sh"]=nodeps
 	["integration/test_profiler_native_memory_physical_usage.sh"]=exclusive
-	["integration/test_profiler_native_memory_virtual_alloc.sh"]=independent
-	["integration/test_profiler_output_flags.sh"]=independent
+	["integration/test_profiler_native_memory_virtual_alloc.sh"]=nodeps
+	["integration/test_profiler_output_flags.sh"]=nodeps
 	["integration/test_profiler_python_cpu_multi_pid.sh"]=profiler
-	["integration/test_profiler_user_kernel_frames.sh"]=independent
+	["integration/test_profiler_user_kernel_frames.sh"]=nodeps
 	["integration/test_tcp_retransmit_ratelimit.sh"]=network
 	["integration/test_tcp_retransmit_syn.sh"]=network
 	["integration/test_tcp_retransmit_synack.sh"]=network
@@ -124,7 +125,7 @@ runner_validate_test_metadata() {
 			value=${entries[$key]}
 			case $table:$value in
 			runner_test_bamai_startup:runner | runner_test_bamai_startup:script-self-managed) ;;
-			runner_test_groups:exclusive | runner_test_groups:independent | runner_test_groups:network | runner_test_groups:profiler | runner_test_groups:profiler-java | runner_test_namespaces:mount | "runner_test_namespaces:mount net" | "runner_test_namespaces:mount pid" | runner_shared_storage_tests:1) ;;
+			runner_test_groups:exclusive | runner_test_groups:nodeps | runner_test_groups:network | runner_test_groups:profiler | runner_test_groups:profiler-java | runner_test_namespaces:mount | "runner_test_namespaces:mount net" | "runner_test_namespaces:mount pid" | runner_shared_storage_tests:1) ;;
 			*) fatal "unsupported $table value for $key: $value" ;;
 			esac
 		done
@@ -134,7 +135,7 @@ runner_validate_test_metadata() {
 runner_test_group() {
 	local name=${1##*/} group
 	group=${runner_test_groups["${runner_suite}/${name}"]:-exclusive}
-	if [[ ${group} == independent || ${group} == profiler ]]; then group=${name}; fi
+	if [[ ${group} == nodeps || ${group} == profiler ]]; then group=${name}; fi
 	printf '%s\n' "${group}"
 }
 
