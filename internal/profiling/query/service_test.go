@@ -1696,6 +1696,32 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("an untyped selector cannot match dload_scope", func(t *testing.T) {
+		var document profilingstore.Document
+		if err := json.Unmarshal(labelQueryDocument(t, profileType, 1), &document); err != nil {
+			t.Fatal(err)
+		}
+		document.ContainerID = "container-1"
+		profile := document.ProfileData.Profile
+		index := int64(len(profile.StringTable))
+		profile.StringTable = append(profile.StringTable, types.ProfileLabelStackScope, "dload_scope", "host")
+		profile.Sample[0].Label = []*googlev1.Label{{Key: index, Str: index + 2}, {Key: index + 1, Str: index + 2}}
+		raw, err := json.Marshal(&document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for matcher, want := range map[string]bool{`stack_scope="host"`: true, `dload_scope="host"`: false, `dload_scope=~"host|container"`: false} {
+			names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: []string{selector + "," + matcher + "}"}})
+			if err != nil || slices.Contains(names.GetNames(), types.ProfileLabelStackScope) != want {
+				t.Errorf("untyped selector %s: names=%v, error=%v, want stack_scope: %v", matcher, names, err, want)
+			}
+		}
+	})
 }
 
 func labelQueryDocument(t testing.TB, profileType string, observed int64) json.RawMessage {

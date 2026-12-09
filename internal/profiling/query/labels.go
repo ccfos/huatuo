@@ -438,6 +438,13 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 	}
 	documentNames["id"] = true
 	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
+		profileType := document.ProfileData.ProfileType
+		for _, matcher := range selector.SampleMatchers {
+			if !supportsSampleLabel(profileType, matcher.Name) {
+				return nil
+			}
+		}
+
 		profile := document.ProfileData.Profile
 		for _, sample := range profile.Sample {
 			if err := ctx.Err(); err != nil {
@@ -455,7 +462,7 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 
 			for _, label := range sample.Label {
 				key, _ := profileString(profile.StringTable, label.Key)
-				if documentNames[key] || strings.HasPrefix(key, "__") || !supportsSampleLabel(document.ProfileData.ProfileType, key) {
+				if documentNames[key] || strings.HasPrefix(key, "__") || !supportsSampleLabel(profileType, key) {
 					continue
 				}
 
