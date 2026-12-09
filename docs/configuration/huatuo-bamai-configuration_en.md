@@ -703,7 +703,7 @@ Monitoring covers running regular containers and restartable init sidecars. Each
 
 #### 7.7 Interrupt utilization anomalies
 
-This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. IRQ results use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
+This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. Automatic IRQ triggers write an Autotracing event with the trigger rule, CPU and publication status. The event shares its `tracer_id` with the profile. IRQ profiles use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
 
 ```toml
 # irqtracing
@@ -713,7 +713,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # RunTracingToolTimeout seconds to capture the softirq source/victim stacks
 # and a flame graph.
 #
-# - Interval
+# - SampleInterval
 # The sample interval of /proc/stat per-cpu irq+softirq utilization.
 # Default: 2s
 #
@@ -734,33 +734,33 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # - Rules
 # Trigger conditions. Evaluated in order; the first match wins.
 #
-# Spike rule: fires when >= MinCPUs cpus simultaneously rise by >=
-# DeltaUsageThreshold percentage points and >= RelativeIncreaseThreshold%
+# Spike rule: fires when >= CPUsThreshold cpus simultaneously rise by >=
+# PercentDeltaThreshold percentage points and >= RelativeIncreaseThreshold%
 # relative to the previous sample.
 #
 # Sustained rule: fires when a single CPU's irq+softirq util stays >=
-# UsageThreshold for SustainedIntervals consecutive samples.
+# PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
-    # Interval = 2
+    # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
     # MaxEventsPerSecond = 1000
-    # MinCPUs = 3
-    # DeltaUsageThreshold = 20
+    # CPUsThreshold = 3
+    # PercentDeltaThreshold = 20
     # RelativeIncreaseThreshold = 30
-    # SustainedIntervals = 10
-    # UsageThreshold = 80
+    # SampleThreshold = 10
+    # PercentThreshold = 80
 ```
 
 | Field | Description |
 | --- | --- |
-| `Interval` | Per-CPU irq+softirq utilization sampling interval in seconds, using `/proc/stat`. Default: `2`. |
+| `SampleInterval` | Per-CPU irq+softirq utilization sampling interval in seconds, using `/proc/stat`. Default: `2`. |
 | `RunTracingToolTimeout` | Duration of one `irqtracing` capture in seconds. Default: `3`. |
 | `IntervalTracing` | Minimum interval between triggers, in seconds. Default: `300`. |
 | `MaxEventsPerSecond` | Combined limit on source and victim stack samples per second across the traced CPUs. Default: `1000`; range: `2–8589934590`. The quota is divided as evenly as possible between `softirq_raise` and `softirq_entry`, with `500` samples per second each by default. |
-| `MinCPUs`, `DeltaUsageThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
-| `SustainedIntervals` and `UsageThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
+| `CPUsThreshold`, `PercentDeltaThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
+| `SampleThreshold` and `PercentThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
 
 #### 7.8 SchedBlame CPU Contention Attribution
 

@@ -189,6 +189,24 @@ keep their original branches when viewing all stacks.
 
 Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
 
+### Host IRQ
+
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`.
+
+| `tracer_data` field | Meaning |
+| --- | --- |
+| `mode` | Trigger type. `spike` indicates a spike and `sustained` indicates sustained high usage. |
+| `profile_cpu` | CPU selected for profiling. The spike rule picks the largest usage increase; the sustained rule picks the highest current usage. |
+| `profile_should_cpus` | Matched CPUs and their usage. `previous_usage` is the previous sample for a spike or the first sample in the sustained window. `current_usage` is the latest sample. Both are percentages. `delta_usage` is the difference in percentage points |
+| `irq_percent` | Hardware and software interrupt usage on the selected CPU at trigger time, as a percentage |
+| `irq_sample_interval_secs` | Configured usage sampling interval in seconds |
+| `irq_percent_delta`, `irq_percent_delta_threshold` | Observed usage increase and threshold for the spike rule, in percentage points |
+| `irq_cpus_threshold` | Minimum number of CPUs that must meet the spike rule simultaneously |
+| `irq_percent_threshold`, `irq_sample_threshold` | Usage threshold (percent) and minimum consecutive sample count for sustained high usage |
+| `profile_status` | `ready` means publication was confirmed. `failed` means publication was unconfirmed. |
+
+Rule-specific fields appear only when that rule triggers.
+
 ### Disk I/O
 
 Tracer: `iotracing`.

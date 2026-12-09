@@ -391,15 +391,15 @@ write_config_bamai_irqtracing_autotracing() {
 	cat << EOF
 
 [AutoTracing.IRQTracing]
-    Interval = 1
+    SampleInterval = 1
     IntervalTracing = 60
     RunTracingToolTimeout = 1
     MaxEventsPerSecond = 1000
-    MinCPUs = 1
-    DeltaUsageThreshold = 1
+    CPUsThreshold = 1
+    PercentDeltaThreshold = 1
     RelativeIncreaseThreshold = 1
-    SustainedIntervals = 10
-    UsageThreshold = 100
+    SampleThreshold = 10
+    PercentThreshold = 100
 
 EOF
 	write_config_bamai_elasticsearch "${STORAGE_ADDR}" "integration" "integration" "$(storage_test_index irqtracing-integration)"

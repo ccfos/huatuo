@@ -16,6 +16,7 @@ package autotracing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -29,21 +30,20 @@ import (
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/toolstream"
-	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func validIRQTracingConfig() IRQTracingConfig {
 	return IRQTracingConfig{
-		Interval:                  2,
+		SampleInterval:            2,
 		RunTracingToolTimeout:     3,
 		IntervalTracing:           300,
 		MaxEventsPerSecond:        1000,
-		MinCPUs:                   3,
-		DeltaUsageThreshold:       20,
+		CPUsThreshold:             3,
+		PercentDeltaThreshold:     20,
 		RelativeIncreaseThreshold: 30,
-		SustainedIntervals:        10,
-		UsageThreshold:            80,
+		SampleThreshold:           10,
+		PercentThreshold:          80,
 	}
 }
 
@@ -55,8 +55,8 @@ func TestIRQTracingConfigValidate(t *testing.T) {
 	}{
 		{name: "valid"},
 		{name: "maximum rate limit", mutate: func(c *IRQTracingConfig) { c.MaxEventsPerSecond = maxIRQTracingEventsPerSecond }},
-		{name: "zero sampling interval", mutate: func(c *IRQTracingConfig) { c.Interval = 0 }, wantErr: "sampling interval"},
-		{name: "sampling interval overflow", mutate: func(c *IRQTracingConfig) { c.Interval = maxTimerDurationSeconds + 1 }, wantErr: "sampling interval"},
+		{name: "zero sampling interval", mutate: func(c *IRQTracingConfig) { c.SampleInterval = 0 }, wantErr: "SampleInterval"},
+		{name: "sampling interval overflow", mutate: func(c *IRQTracingConfig) { c.SampleInterval = maxTimerDurationSeconds + 1 }, wantErr: "SampleInterval"},
 		{name: "zero trace interval", mutate: func(c *IRQTracingConfig) { c.IntervalTracing = 0 }, wantErr: "minimum trace interval"},
 		{name: "trace interval overflow", mutate: func(c *IRQTracingConfig) { c.IntervalTracing = maxTimerDurationSeconds + 1 }, wantErr: "minimum trace interval"},
 		{name: "zero trace duration", mutate: func(c *IRQTracingConfig) { c.RunTracingToolTimeout = 0 }, wantErr: "profile duration"},
@@ -64,13 +64,13 @@ func TestIRQTracingConfigValidate(t *testing.T) {
 		{name: "zero rate limit", mutate: func(c *IRQTracingConfig) { c.MaxEventsPerSecond = 0 }, wantErr: "max events per second"},
 		{name: "rate limit of one", mutate: func(c *IRQTracingConfig) { c.MaxEventsPerSecond = 1 }, wantErr: "max events per second"},
 		{name: "rate limit overflow", mutate: func(c *IRQTracingConfig) { c.MaxEventsPerSecond = maxIRQTracingEventsPerSecond + 1 }, wantErr: "max events per second"},
-		{name: "zero minimum CPUs", mutate: func(c *IRQTracingConfig) { c.MinCPUs = 0 }, wantErr: "minimum CPUs"},
-		{name: "negative usage delta", mutate: func(c *IRQTracingConfig) { c.DeltaUsageThreshold = -1 }, wantErr: "usage delta threshold"},
-		{name: "usage delta over 100", mutate: func(c *IRQTracingConfig) { c.DeltaUsageThreshold = 101 }, wantErr: "usage delta threshold"},
+		{name: "zero minimum CPUs", mutate: func(c *IRQTracingConfig) { c.CPUsThreshold = 0 }, wantErr: "CPUsThreshold"},
+		{name: "negative usage delta", mutate: func(c *IRQTracingConfig) { c.PercentDeltaThreshold = -1 }, wantErr: "PercentDeltaThreshold"},
+		{name: "usage delta over 100", mutate: func(c *IRQTracingConfig) { c.PercentDeltaThreshold = 101 }, wantErr: "PercentDeltaThreshold"},
 		{name: "negative relative increase", mutate: func(c *IRQTracingConfig) { c.RelativeIncreaseThreshold = -1 }, wantErr: "relative increase threshold"},
-		{name: "zero sustained intervals", mutate: func(c *IRQTracingConfig) { c.SustainedIntervals = 0 }, wantErr: "sustained intervals"},
-		{name: "negative usage threshold", mutate: func(c *IRQTracingConfig) { c.UsageThreshold = -1 }, wantErr: "usage threshold"},
-		{name: "usage threshold over 100", mutate: func(c *IRQTracingConfig) { c.UsageThreshold = 101 }, wantErr: "usage threshold"},
+		{name: "zero consecutive samples", mutate: func(c *IRQTracingConfig) { c.SampleThreshold = 0 }, wantErr: "SampleThreshold"},
+		{name: "negative usage threshold", mutate: func(c *IRQTracingConfig) { c.PercentThreshold = -1 }, wantErr: "PercentThreshold"},
+		{name: "usage threshold over 100", mutate: func(c *IRQTracingConfig) { c.PercentThreshold = 101 }, wantErr: "PercentThreshold"},
 	}
 
 	for _, test := range tests {
@@ -93,28 +93,29 @@ func TestIRQTracingConfigValidate(t *testing.T) {
 	}
 }
 
-func TestRunIRQTracingCLIPassesArguments(t *testing.T) {
-	stream, err := toolstream.NewServerDefault()
-	if err != nil {
-		t.Fatal(err)
-	}
-	toolstream.Register(stream, profilingapi.StoreServiceName, func(context.Context, *toolstream.Request[types.ProfilingWindow]) error { return nil })
+func writeIRQTracingTestCommand(t *testing.T, script string) string {
+	t.Helper()
 	originalCoreBinDir := internalconfig.CoreBinDir
 	t.Cleanup(func() { internalconfig.CoreBinDir = originalCoreBinDir })
 	internalconfig.CoreBinDir = t.TempDir()
-	path := filepath.Join(internalconfig.CoreBinDir, irqTracingToolName)
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nexit 2\n"
-	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+	path := filepath.Join(internalconfig.CoreBinDir, types.TracerNameIRQTracing)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o600); err != nil {
 		t.Fatalf("write fake irqtracing: %v", err)
 	}
 	if err := os.Chmod(path, 0o700); err != nil {
 		t.Fatalf("make fake irqtracing executable: %v", err)
 	}
+	return path
+}
 
-	err = runIRQTracingCLI(t.Context(), 4, 3, 1000)
+func TestRunIRQTracingPassesArguments(t *testing.T) {
+	path := writeIRQTracingTestCommand(t, `printf '%s\n' "$@" > "$0.args"
+exit 2`)
+
+	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
-		t.Fatalf("runIRQTracingCLI() error = %v, want exit code 2", err)
+		t.Fatalf("runIRQTracing() error = %v, want exit code 2", err)
 	}
 	output, err := os.ReadFile(path + ".args")
 	if err != nil {
@@ -128,371 +129,399 @@ func TestRunIRQTracingCLIPassesArguments(t *testing.T) {
 		"--max-events-per-second-per-cpu", "1000",
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
-		"--task-id",
+		"--task-id", "irq-task",
 	}
-	if len(args) != len(want)+1 {
-		t.Fatalf("args = %v, want %d arguments", args, len(want)+1)
-	}
-	assert.Equal(t, want, args[:len(want)])
-	assert.NotEmpty(t, args[len(want)], "task ID must be generated")
+	assert.Equal(t, want, args)
 }
 
-func TestRunIRQTracingProcessKeepsStderrTail(t *testing.T) {
-	originalCoreBinDir := internalconfig.CoreBinDir
-	t.Cleanup(func() { internalconfig.CoreBinDir = originalCoreBinDir })
-
-	internalconfig.CoreBinDir = t.TempDir()
-	path := filepath.Join(internalconfig.CoreBinDir, irqTracingToolName)
-	script := `#!/bin/sh
-head -c 70000 /dev/zero | tr '\000' x
+func TestRunIRQTracingKeepsStderrTail(t *testing.T) {
+	writeIRQTracingTestCommand(t, `head -c 70000 /dev/zero | tr '\000' x
 printf 'stderr-start\n' >&2
 head -c 70000 /dev/zero | tr '\000' y >&2
 printf 'stderr-tail\n' >&2
-exit 2
-`
-	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
-		t.Fatalf("write fake irqtracing: %v", err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatalf("make fake irqtracing executable: %v", err)
-	}
+exit 2`)
 
-	err := runIRQTracingProcess(t.Context(), nil)
+	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
 	if err == nil {
-		t.Fatal("runIRQTracingProcess() error = nil")
+		t.Fatal("runIRQTracing() error = nil")
 	}
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
-		t.Fatalf("runIRQTracingProcess() error = %v, want exit code 2", err)
+		t.Fatalf("runIRQTracing() error = %v, want exit code 2", err)
 	}
 	message := err.Error()
 	wantDiagnostic := strings.Repeat("y", (4<<10)-len("stderr-tail\n")) + "stderr-tail"
 	if !strings.Contains(message, "output=\""+wantDiagnostic+"\"") {
-		t.Fatalf("runIRQTracingProcess() error = %v, want the final 4 KiB of stderr", err)
+		t.Fatalf("runIRQTracing() error = %v, want the final 4 KiB of stderr", err)
 	}
 	for _, unwanted := range []string{"stderr-start", "(truncated)"} {
 		if strings.Contains(message, unwanted) {
-			t.Fatalf("runIRQTracingProcess() error contains %q", unwanted)
+			t.Fatalf("runIRQTracing() error contains %q", unwanted)
 		}
 	}
 	if len(message) > (4<<10)+1024 {
-		t.Fatalf("runIRQTracingProcess() error length = %d", len(message))
+		t.Fatalf("runIRQTracing() error length = %d", len(message))
 	}
 }
 
-// ---------------------------------------------------------------------------
-// computeUtil
-// ---------------------------------------------------------------------------
-
-func TestComputeUtil(t *testing.T) {
-	t.Run("nil prev returns nil", func(t *testing.T) {
-		now := []cpuIrqRaw{{cpu: 0, irq: 10, softirq: 20, total: 100}}
-		assert.Nil(t, computeUtil(nil, now))
-	})
-
-	t.Run("empty prev returns nil", func(t *testing.T) {
-		now := []cpuIrqRaw{{cpu: 0, irq: 10, softirq: 20, total: 100}}
-		assert.Nil(t, computeUtil([]cpuIrqRaw{}, now))
-	})
-
-	t.Run("cpu missing from prev is skipped", func(t *testing.T) {
-		prev := []cpuIrqRaw{{cpu: 0, total: 50}}
-		now := []cpuIrqRaw{{cpu: 1, total: 100}}
-		assert.Empty(t, computeUtil(prev, now))
-	})
-
-	t.Run("basic computation correlated by cpu id", func(t *testing.T) {
-		prev := []cpuIrqRaw{
-			{cpu: 2, irq: 10, softirq: 20, total: 100},
-			{cpu: 0, irq: 5, softirq: 5, total: 100},
-		}
-		now := []cpuIrqRaw{
-			{cpu: 0, irq: 30, softirq: 40, total: 200},
-			{cpu: 2, irq: 10, softirq: 20, total: 200},
-		}
-		// cpu0: irqDelta=25, softDelta=35, totalDelta=100 -> 60%
-		// cpu2: irqDelta=0,  softDelta=0,  totalDelta=100 -> 0%
-		util := computeUtil(prev, now)
-		assert.Equal(t, []cpuIrqUtil{{cpu: 0, util: 60}, {cpu: 2, util: 0}}, util)
-	})
-
-	t.Run("zero total delta yields no sample", func(t *testing.T) {
-		prev := []cpuIrqRaw{{cpu: 0, irq: 10, softirq: 20, total: 100}}
-		now := []cpuIrqRaw{{cpu: 0, irq: 10, softirq: 20, total: 100}}
-		assert.Empty(t, computeUtil(prev, now))
-	})
-}
-
-// ---------------------------------------------------------------------------
-// shouldCareThisIRQTracing — spike rule
-// ---------------------------------------------------------------------------
-
-func newTestSpikeThreshold() *irqTracingThreshold {
-	return &irqTracingThreshold{
-		minCPUs:            2, // >= 2 → need 2+ CPUs
-		delta:              10,
-		relativeIncrease:   50,
-		sustainedIntervals: 10,
-		usage:              80,
+func TestIRQTracingEventFields(t *testing.T) {
+	for _, test := range []struct {
+		mode        string
+		command     string
+		cpu         int64
+		minCPUs     int
+		samples     [][]int64
+		wantPayload string
+	}{
+		{
+			mode:    irqTracingModeSpike,
+			command: "exit 0",
+			cpu:     4,
+			minCPUs: 1,
+			samples: [][]int64{{35}, {35}},
+			wantPayload: `{
+				"mode":"spike", "profile_cpu":4, "profile_status":"ready",
+				"profile_should_cpus":[{"cpu":4,"previous_usage":35,"current_usage":35,"delta_usage":0}],
+				"irq_percent":35, "irq_sample_interval_secs":2, "irq_percent_delta":0,
+				"irq_percent_delta_threshold":0, "irq_cpus_threshold":1
+			}`,
+		},
+		{
+			mode:    irqTracingModeSustained,
+			command: "exit 2",
+			cpu:     5,
+			minCPUs: 2,
+			samples: [][]int64{{80}, {90}, {95}},
+			wantPayload: `{
+				"mode":"sustained", "profile_cpu":5, "profile_status":"failed",
+				"profile_should_cpus":[{"cpu":5,"previous_usage":80,"current_usage":95,"delta_usage":15}],
+				"irq_percent":95, "irq_sample_interval_secs":2,
+				"irq_percent_threshold":80, "irq_sample_threshold":3
+			}`,
+		},
+	} {
+		t.Run(test.mode, func(t *testing.T) {
+			writeIRQTracingTestCommand(t, test.command)
+			events := subscribeAutotracingEvents(t)
+			config := validIRQTracingConfig()
+			config.CPUsThreshold = test.minCPUs
+			config.PercentDeltaThreshold = 0
+			config.RelativeIncreaseThreshold = 0
+			config.SampleThreshold = 3
+			var tracer irqTracing
+			if err := tracer.applyConfig(config); err != nil {
+				t.Fatal(err)
+			}
+			match, ok := observeIRQPercentages(&tracer.detector, &tracer.config, []int64{test.cpu}, test.samples...)
+			if !ok {
+				t.Fatalf("expected mode %q", test.mode)
+			}
+			if err := tracer.buildTracingAndSave(t.Context(), match); err != nil {
+				t.Fatal(err)
+			}
+			event := readAutotracingEvent(t, events)
+			if err := tracer.applyConfig(validIRQTracingConfig()); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, types.TracerNameIRQTracing, event.TracerName)
+			assert.Equal(t, types.TracerRunTypeAutotracing, event.TracerRunType)
+			assert.NotEmpty(t, event.TracerID)
+			data, err := json.Marshal(event.TracerData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assert.JSONEq(t, test.wantPayload, string(data))
+		})
 	}
 }
 
-func TestShouldCareSpikeRule(t *testing.T) {
-	t.Run("matches when enough cpus spike", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}, {cpu: 2, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 30}, {cpu: 1, util: 30}, {cpu: 2, util: 10}}
-		rule, cpuID, hits, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.True(t, ok)
-		assert.Equal(t, irqTracingRuleSpike, rule)
-		assert.Equal(t, 0, cpuID) // cpu0 has same delta as cpu1, first wins
-		assert.Len(t, hits, 2)
-	})
-
-	t.Run("no match when not enough cpus", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 30}, {cpu: 1, util: 10}} // only cpu0 spikes
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.False(t, ok)
-	})
-
-	t.Run("no match and no panic when zero cpus spike with non-positive threshold", func(t *testing.T) {
-		// A non-positive MinCPUs must not let an empty matched slice fall
-		// through to matched[0] (index out of range).
-		th := &irqTracingThreshold{
-			minCPUs:          0,
-			delta:            10,
-			relativeIncrease: 50,
+func observeIRQPercentages(
+	detector *irqTracingDetector,
+	config *IRQTracingConfig,
+	cpus []int64,
+	samples ...[]int64,
+) (irqTracingMatch, bool) {
+	counters := make(map[int64]procfs.CPUStat, len(cpus))
+	for i, cpu := range cpus {
+		if samples[0][i] >= 0 {
+			counters[cpu] = procfs.CPUStat{Idle: 10}
 		}
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 5}, {cpu: 1, util: 5}} // no cpu spikes
-		_, _, _, ok := shouldCareThisIRQTracing(th, prev, now, nil)
-		assert.False(t, ok)
-	})
+	}
+	sampledAt := time.Unix(0, 0)
+	detector.Observe(counters, sampledAt, time.Time{}, config)
 
-	t.Run("no match when absolute delta too small", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}, {cpu: 2, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 15}, {cpu: 1, util: 15}, {cpu: 2, util: 10}}
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.False(t, ok)
-	})
-
-	t.Run("no match when relative increase too small", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 100}, {cpu: 1, util: 100}, {cpu: 2, util: 100}}
-		now := []cpuIrqUtil{{cpu: 0, util: 115}, {cpu: 1, util: 115}, {cpu: 2, util: 100}}
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.False(t, ok)
-	})
-
-	t.Run("zero prev allows abs delta alone to decide", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0}, {cpu: 1}, {cpu: 2}}
-		now := []cpuIrqUtil{{cpu: 0, util: 20}, {cpu: 1, util: 20}, {cpu: 2}}
-		rule, cpuID, hits, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.True(t, ok)
-		assert.Equal(t, irqTracingRuleSpike, rule)
-		assert.Equal(t, 0, cpuID)
-		assert.Len(t, hits, 2)
-	})
-
-	t.Run("cpu missing from prev is ignored", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 2, util: 90}}
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSpikeThreshold(), prev, now, nil)
-		assert.False(t, ok)
-	})
+	var match irqTracingMatch
+	var ok bool
+	for _, percents := range samples {
+		sampledAt = sampledAt.Add(time.Second)
+		for i, cpu := range cpus {
+			percent := percents[i]
+			if percent < 0 {
+				delete(counters, cpu)
+				continue
+			}
+			stat := counters[cpu]
+			stat.IRQ += float64(percent) / 100
+			stat.Idle += float64(100-percent) / 100
+			counters[cpu] = stat
+		}
+		match, ok = detector.Observe(counters, sampledAt, time.Time{}, config)
+	}
+	return match, ok
 }
 
-// ---------------------------------------------------------------------------
-// shouldCareThisIRQTracing — sustained rule
-// ---------------------------------------------------------------------------
-
-func newTestSustainedThreshold() *irqTracingThreshold {
-	return &irqTracingThreshold{
-		minCPUs:            3,
-		delta:              20,
-		relativeIncrease:   30,
-		sustainedIntervals: 3,
-		usage:              80,
+func TestIRQSpike(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		samples [][]int64
+		want    []CPUIrqUsageStatus
+	}{
+		{
+			name:    "equal spikes on sparse CPUs keep ID order",
+			samples: [][]int64{{10, 10, 10}, {30, 30, 10}},
+			want: []CPUIrqUsageStatus{
+				{CPU: 2, PreviousPercent: 10, CurrentPercent: 30, DeltaPercent: 20},
+				{CPU: 9, PreviousPercent: 10, CurrentPercent: 30, DeltaPercent: 20},
+			},
+		},
+		{name: "too few CPUs", samples: [][]int64{{10, 10, 10}, {30, 10, 10}}},
+		{name: "absolute increase too small", samples: [][]int64{{10, 10, 10}, {15, 15, 10}}},
+		{name: "relative increase too small", samples: [][]int64{{60, 60, 60}, {75, 75, 60}}},
+		{
+			name:    "zero baseline can spike",
+			samples: [][]int64{{0, 0, 0}, {20, 20, 0}},
+			want: []CPUIrqUsageStatus{
+				{CPU: 2, PreviousPercent: 0, CurrentPercent: 20, DeltaPercent: 20},
+				{CPU: 9, PreviousPercent: 0, CurrentPercent: 20, DeltaPercent: 20},
+			},
+		},
+		{name: "returning CPU requires a baseline", samples: [][]int64{{10, -1, 10}, {30, 90, 10}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := IRQTracingConfig{
+				CPUsThreshold:             2,
+				PercentDeltaThreshold:     10,
+				RelativeIncreaseThreshold: 50,
+				SampleThreshold:           10,
+				PercentThreshold:          80,
+			}
+			var detector irqTracingDetector
+			match, ok := observeIRQPercentages(&detector, &config, []int64{9, 2, 17}, test.samples...)
+			if test.want == nil {
+				assert.False(t, ok)
+				return
+			}
+			if !ok {
+				t.Fatal("expected spike")
+			}
+			assert.Equal(t, irqTracingModeSpike, match.mode)
+			assert.Equal(t, test.want[0], match.selected)
+			assert.Equal(t, test.want, match.candidates)
+		})
 	}
 }
 
-func TestShouldCareSustainedRule(t *testing.T) {
-	t.Run("no match when history is nil", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 90}}
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, nil)
-		assert.False(t, ok)
-	})
-
-	t.Run("no match when insufficient history", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 90}}
-		history := map[int][]int64{0: {90, 90}} // only 2 entries, need 3
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.False(t, ok)
-	})
-
-	t.Run("no match when below threshold", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 70}}
-		history := map[int][]int64{0: {70, 70, 70}} // all below 80
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.False(t, ok)
-	})
-
-	t.Run("no match when not all samples above threshold", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 95}}
-		history := map[int][]int64{0: {90, 50, 95}} // middle sample is low
-		_, _, _, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.False(t, ok)
-	})
-
-	t.Run("matches when cpu stays above threshold", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 95}}
-		history := map[int][]int64{0: {80, 85, 90}}
-		name, cpu, hits, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.True(t, ok)
-		assert.Equal(t, irqTracingRuleSustained, name)
-		assert.Equal(t, 0, cpu)
-		assert.Len(t, hits, 1)
-		assert.Equal(t, int64(80), hits[0].PrevUtil)
-		assert.Equal(t, int64(95), hits[0].NowUtil)
-	})
-
-	t.Run("picks cpu with highest current util among hits", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 85}, {cpu: 1, util: 99}}
-		history := map[int][]int64{
-			0: {80, 82, 85},
-			1: {90, 95, 99},
-		}
-		_, cpu, _, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.True(t, ok)
-		assert.Equal(t, 1, cpu) // cpu1 has 99 > cpu0's 85
-	})
-
-	t.Run("matches when multiple cpus qualify", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 80}, {cpu: 1, util: 81}}
-		history := map[int][]int64{
-			0: {80, 80, 80},
-			1: {81, 81, 81},
-		}
-		_, cpu, hits, ok := shouldCareThisIRQTracing(newTestSustainedThreshold(), prev, now, history)
-		assert.True(t, ok)
-		assert.Equal(t, 1, cpu) // cpu1 has 81 > cpu0's 80
-		assert.Len(t, hits, 2)
-	})
+func TestIRQSustained(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		samples   [][]int64
+		intervals int64
+		want      []CPUIrqUsageStatus
+	}{
+		{name: "too few samples", intervals: 3, samples: [][]int64{{90, 90}, {90, 90}}},
+		{name: "below threshold", intervals: 3, samples: [][]int64{{70, 70}, {70, 70}, {70, 70}}},
+		{name: "low sample breaks continuity", intervals: 3, samples: [][]int64{{90, 90}, {50, 50}, {95, 95}}},
+		{name: "low sample resets a full window", intervals: 2, samples: [][]int64{{90, 0}, {95, 0}, {70, 0}, {90, 0}}},
+		{name: "offline CPU loses history", intervals: 3, samples: [][]int64{{90, 0}, {-1, 0}, {90, 0}, {90, 0}}},
+		{
+			name:      "CPU replacement with the same online count loses history",
+			intervals: 2,
+			samples:   [][]int64{{90, -1}, {90, -1}, {-1, 90}, {90, -1}, {90, -1}},
+		},
+		{
+			name:      "uses first of the latest N samples and selects highest utilization",
+			intervals: 3,
+			samples:   [][]int64{{80, 81}, {86, 83}, {89, 85}, {99, 90}},
+			want: []CPUIrqUsageStatus{
+				{CPU: 2, PreviousPercent: 83, CurrentPercent: 90, DeltaPercent: 7},
+				{CPU: 9, PreviousPercent: 86, CurrentPercent: 99, DeltaPercent: 13},
+			},
+		},
+		{
+			name:      "one sample qualifies on the first usable interval",
+			intervals: 1,
+			samples:   [][]int64{{90, 10}},
+			want:      []CPUIrqUsageStatus{{CPU: 9, PreviousPercent: 90, CurrentPercent: 90}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := IRQTracingConfig{
+				CPUsThreshold:             3,
+				PercentDeltaThreshold:     20,
+				RelativeIncreaseThreshold: 30,
+				SampleThreshold:           test.intervals,
+				PercentThreshold:          80,
+			}
+			var detector irqTracingDetector
+			match, ok := observeIRQPercentages(&detector, &config, []int64{9, 2}, test.samples...)
+			if test.want == nil {
+				assert.False(t, ok)
+				return
+			}
+			if !ok {
+				t.Fatal("expected sustained IRQ usage")
+			}
+			assert.Equal(t, irqTracingModeSustained, match.mode)
+			assert.Equal(t, 9, match.selected.CPU)
+			assert.Equal(t, test.want, match.candidates)
+		})
+	}
 }
 
-// ---------------------------------------------------------------------------
-// shouldCareThisIRQTracing — rule precedence
-// ---------------------------------------------------------------------------
+func TestIRQRulePrecedence(t *testing.T) {
+	config := IRQTracingConfig{
+		CPUsThreshold:             2,
+		PercentDeltaThreshold:     10,
+		RelativeIncreaseThreshold: 15,
+		SampleThreshold:           3,
+		PercentThreshold:          80,
+	}
+	for _, test := range []struct {
+		name string
+		last []int64
+		mode string
+		cpu  int
+	}{
+		{name: "spike is preferred", last: []int64{100, 93}, mode: irqTracingModeSpike, cpu: 9},
+		{name: "sustained with only one spike", last: []int64{85, 99}, mode: irqTracingModeSustained, cpu: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var detector irqTracingDetector
+			match, ok := observeIRQPercentages(&detector, &config, []int64{9, 2}, []int64{80, 80}, []int64{80, 80}, test.last)
+			if !ok {
+				t.Fatalf("expected mode %q", test.mode)
+			}
+			assert.Equal(t, test.mode, match.mode)
+			assert.Equal(t, test.cpu, match.selected.CPU)
+		})
+	}
+}
 
-func TestShouldCareRulePrecedence(t *testing.T) {
-	th := &irqTracingThreshold{
-		minCPUs:            2, // >= 2 → need 2+ cpus to trigger spike
-		delta:              10,
-		relativeIncrease:   50,
-		sustainedIntervals: 3,
-		usage:              80,
+func TestIRQCounterDiscontinuity(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		sample procfs.CPUStat
+	}{
+		{name: "unchanged counters", sample: procfs.CPUStat{Idle: 9.0, IRQ: 0.5, SoftIRQ: 0.5}},
+		{name: "total counter rollback", sample: procfs.CPUStat{Idle: 1.0, IRQ: 0.5, SoftIRQ: 0.5}},
+		{name: "IRQ counter rollback", sample: procfs.CPUStat{Idle: 9.7, IRQ: 0.4, SoftIRQ: 0.5}},
+		{name: "softIRQ counter rollback", sample: procfs.CPUStat{Idle: 9.7, IRQ: 0.5, SoftIRQ: 0.4}},
+		{name: "interrupt delta exceeds total", sample: procfs.CPUStat{Idle: 8.9, IRQ: 1.2, SoftIRQ: 0.5}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := IRQTracingConfig{
+				CPUsThreshold:         1,
+				PercentDeltaThreshold: 10,
+				SampleThreshold:       2,
+				PercentThreshold:      80,
+			}
+			var detector irqTracingDetector
+			sampledAt := time.Unix(0, 0)
+			_, ok := detector.Observe(map[int64]procfs.CPUStat{4: {Idle: 9.0}}, sampledAt, time.Time{}, &config)
+			assert.False(t, ok)
+			_, ok = detector.Observe(map[int64]procfs.CPUStat{4: {
+				Idle: 9.0, IRQ: 0.5, SoftIRQ: 0.5,
+			}}, sampledAt.Add(time.Second), time.Time{}, &config)
+			assert.False(t, ok)
+			_, ok = detector.Observe(map[int64]procfs.CPUStat{4: test.sample}, sampledAt.Add(2*time.Second), time.Time{}, &config)
+			assert.False(t, ok)
+
+			sample := test.sample
+			sample.IRQ++
+			_, ok = detector.Observe(map[int64]procfs.CPUStat{4: sample}, sampledAt.Add(3*time.Second), time.Time{}, &config)
+			assert.False(t, ok)
+			sample.IRQ++
+			match, ok := detector.Observe(map[int64]procfs.CPUStat{4: sample}, sampledAt.Add(4*time.Second), time.Time{}, &config)
+			if !ok {
+				t.Fatal("expected sustained IRQ usage after rebuilding the baseline")
+			}
+			assert.Equal(t, irqTracingModeSustained, match.mode)
+			assert.Equal(t, 4, match.selected.CPU)
+		})
 	}
 
-	t.Run("spike rule evaluated before sustained", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 30}, {cpu: 1, util: 30}}
-		history := map[int][]int64{
-			0: {80, 85, 90},
-			1: {80, 85, 90},
+	t.Run("interrupt delta sum overflows", func(t *testing.T) {
+		config := validIRQTracingConfig()
+		config.SampleThreshold = 2
+		state := irqCPUState{
+			total:       30,
+			irq:         27,
+			samples:     []int64{90, 90},
+			next:        1,
+			highSamples: 2,
 		}
-		rule, _, _, ok := shouldCareThisIRQTracing(th, prev, now, history)
-		assert.True(t, ok)
-		assert.Equal(t, irqTracingRuleSpike, rule)
-	})
 
-	t.Run("sustained rule fires when spike does not", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 95}, {cpu: 1, util: 15}}
-		history := map[int][]int64{
-			0: {80, 85, 90},
-			1: {10, 10, 15},
-		}
-		rule, cpu, _, ok := shouldCareThisIRQTracing(th, prev, now, history)
-		assert.True(t, ok)
-		assert.Equal(t, irqTracingRuleSustained, rule)
-		assert.Equal(t, 0, cpu)
-	})
+		const delta = uint64(1) << 63
+		state.observe(30+delta, 27+delta, delta, &config)
 
-	t.Run("neither rule fires", func(t *testing.T) {
-		prev := []cpuIrqUtil{{cpu: 0, util: 10}, {cpu: 1, util: 10}}
-		now := []cpuIrqUtil{{cpu: 0, util: 5}, {cpu: 1, util: 5}}
-		history := map[int][]int64{
-			0: {30, 30, 30},
-			1: {30, 30, 30},
-		}
-		_, _, _, ok := shouldCareThisIRQTracing(th, prev, now, history)
-		assert.False(t, ok)
+		assert.Equal(t, uint64(30)+delta, state.total)
+		assert.Equal(t, uint64(27)+delta, state.irq)
+		assert.Equal(t, delta, state.softIRQ)
+		assert.Empty(t, state.samples)
+		assert.Zero(t, state.next)
+		assert.Zero(t, state.highSamples)
 	})
 }
 
-// ---------------------------------------------------------------------------
-// readCPUIrqRaw
-// ---------------------------------------------------------------------------
+func TestIRQCooldownUpdatesSamples(t *testing.T) {
+	config := IRQTracingConfig{
+		CPUsThreshold:             1,
+		PercentDeltaThreshold:     20,
+		RelativeIncreaseThreshold: 30,
+		SampleThreshold:           2,
+		PercentThreshold:          80,
+	}
+	var detector irqTracingDetector
+	start := time.Unix(1000, 0)
+	nextTraceAt := start.Add(2 * time.Second)
+	_, ok := detector.Observe(map[int64]procfs.CPUStat{0: {Idle: 9.0}}, start, nextTraceAt, &config)
+	assert.False(t, ok)
+	_, ok = detector.Observe(map[int64]procfs.CPUStat{0: {Idle: 9.1, IRQ: 0.9}}, start.Add(time.Second), nextTraceAt, &config)
+	assert.False(t, ok)
+	match, ok := detector.Observe(map[int64]procfs.CPUStat{0: {Idle: 9.21, IRQ: 1.79}}, nextTraceAt, nextTraceAt, &config)
+	if !ok {
+		t.Fatal("expected a sustained observation after cooldown")
+	}
+	assert.Equal(t, irqTracingModeSustained, match.mode)
+	assert.Equal(t, int64(90), match.candidates[0].PreviousPercent)
+	assert.Equal(t, int64(89), match.selected.CurrentPercent)
+}
 
-func readStatHelper(t *testing.T, content string) ([]cpuIrqRaw, error) {
-	t.Helper()
+func TestIRQReadsProcStat(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(content), 0o600); err != nil {
-		t.Fatalf("write stat fixture: %v", err)
+	path := filepath.Join(dir, "stat")
+	if err := os.WriteFile(path, []byte(`intr 123
+cpu2 20 0 0 0 0 10 4 0 7 8
+cpu0 10 0 0 0 0 5 2 0 3 4
+ctxt 999
+`), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	fs, err := procfs.NewFS(dir)
 	if err != nil {
-		t.Fatalf("open procfs fixture: %v", err)
+		t.Fatal(err)
 	}
-	return readCPUIrqRaw(fs)
-}
-
-func TestReadCPUIrqRaw(t *testing.T) {
-	t.Run("reads and sorts per-cpu stats", func(t *testing.T) {
-		content := "cpu  100 0 0 0 0 50 25 0\n" +
-			"cpu2 20 0 0 0 0 10 4 0 7 8\n" +
-			"cpu0 10 0 0 0 0 5 2 0 3 4\n"
-		raws, err := readStatHelper(t, content)
-		assert.NoError(t, err)
-		assert.Len(t, raws, 2)
-		// Guest time is excluded because it is already included in user/nice.
-		assert.Equal(t, 0, raws[0].cpu)
-		assert.Equal(t, uint64(5), raws[0].irq)
-		assert.Equal(t, uint64(2), raws[0].softirq)
-		assert.Equal(t, uint64(17), raws[0].total)
-		assert.Equal(t, 2, raws[1].cpu)
-		assert.Equal(t, uint64(10), raws[1].irq)
-		assert.Equal(t, uint64(4), raws[1].softirq)
-		assert.Equal(t, uint64(34), raws[1].total)
-	})
-
-	t.Run("ignores non-cpu stats", func(t *testing.T) {
-		content := "intr 123\n" +
-			"cpu0 10 0 0 0 0 5 2 0\n" +
-			"ctxt 999\n"
-		raws, err := readStatHelper(t, content)
-		assert.NoError(t, err)
-		assert.Len(t, raws, 1)
-	})
-
-	t.Run("reports parse failure", func(t *testing.T) {
-		content := "cpu0 10 0 0 0 0 5 abc 0\n"
-		_, err := readStatHelper(t, content)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "cpu0")
-	})
-
-	t.Run("empty input returns empty slice", func(t *testing.T) {
-		raws, err := readStatHelper(t, "")
-		assert.NoError(t, err)
-		assert.Len(t, raws, 0)
-	})
+	stat, err := fs.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detector irqTracingDetector
+	config := validIRQTracingConfig()
+	_, ok := detector.Observe(stat.CPU, time.Time{}, time.Time{}, &config)
+	assert.False(t, ok)
+	assert.Len(t, detector.cpus, 2)
+	assert.Equal(t, &irqCPUState{total: 17, irq: 5, softIRQ: 2}, detector.cpus[0])
+	assert.Equal(t, &irqCPUState{total: 34, irq: 10, softIRQ: 4}, detector.cpus[2])
 }
 
 func TestIRQTracingStartLoadsCurrentConfig(t *testing.T) {
@@ -500,15 +529,15 @@ func TestIRQTracingStartLoadsCurrentConfig(t *testing.T) {
 	t.Cleanup(func() { Set(previous) })
 
 	config := &Config{IRQTracing: validIRQTracingConfig()}
-	config.IRQTracing.Interval = 7
+	config.IRQTracing.SampleInterval = 7
 	config.IRQTracing.IntervalTracing = 90
 	config.IRQTracing.RunTracingToolTimeout = 4
 	config.IRQTracing.MaxEventsPerSecond = 800
-	config.IRQTracing.MinCPUs = 2
-	config.IRQTracing.DeltaUsageThreshold = 15
+	config.IRQTracing.CPUsThreshold = 2
+	config.IRQTracing.PercentDeltaThreshold = 15
 	config.IRQTracing.RelativeIncreaseThreshold = 25
-	config.IRQTracing.SustainedIntervals = 6
-	config.IRQTracing.UsageThreshold = 70
+	config.IRQTracing.SampleThreshold = 6
+	config.IRQTracing.PercentThreshold = 70
 	Set(config)
 
 	tracer := &irqTracing{}
@@ -518,56 +547,9 @@ func TestIRQTracingStartLoadsCurrentConfig(t *testing.T) {
 		t.Fatalf("Start() error = %v", err)
 	}
 
-	assert.Equal(t, 7*time.Second, tracer.interval)
-	assert.Equal(t, 90*time.Second, tracer.minTraceInterval)
+	assert.Equal(t, 7*time.Second, tracer.sampleInterval)
+	assert.Equal(t, 90*time.Second, tracer.intervalTracing)
 	assert.Equal(t, 4*time.Second, tracer.traceDuration)
 	assert.Equal(t, uint64(800), tracer.maxEventsPerSecond)
-	assert.Equal(t, irqTracingThreshold{
-		minCPUs:            2,
-		delta:              15,
-		relativeIncrease:   25,
-		sustainedIntervals: 6,
-		usage:              70,
-	}, tracer.threshold)
-	assert.Equal(t, 6, tracer.historyCap)
-}
-
-// ---------------------------------------------------------------------------
-// appendHistory
-// ---------------------------------------------------------------------------
-
-func TestAppendHistory(t *testing.T) {
-	t.Run("trims to historyCap", func(t *testing.T) {
-		c := &irqTracing{historyCap: 3}
-		for _, u := range [][]cpuIrqUtil{
-			{{cpu: 0, util: 1}, {cpu: 1, util: 1}},
-			{{cpu: 0, util: 2}, {cpu: 1, util: 2}},
-			{{cpu: 0, util: 3}, {cpu: 1, util: 3}},
-			{{cpu: 0, util: 4}, {cpu: 1, util: 4}},
-		} {
-			c.appendHistory(u)
-		}
-		assert.Equal(t, map[int][]int64{0: {2, 3, 4}, 1: {2, 3, 4}}, c.utilHistory)
-	})
-
-	t.Run("no-op when historyCap is zero", func(t *testing.T) {
-		c := &irqTracing{}
-		c.appendHistory([]cpuIrqUtil{{cpu: 0, util: 1}})
-		assert.Nil(t, c.utilHistory)
-	})
-
-	t.Run("clears history on empty util", func(t *testing.T) {
-		c := &irqTracing{historyCap: 3}
-		c.appendHistory([]cpuIrqUtil{{cpu: 0, util: 1}})
-		c.appendHistory(nil)
-		assert.Nil(t, c.utilHistory)
-	})
-
-	t.Run("drops cpus absent from the sample", func(t *testing.T) {
-		c := &irqTracing{historyCap: 2}
-		c.appendHistory([]cpuIrqUtil{{cpu: 0, util: 1}, {cpu: 1, util: 2}})
-		c.appendHistory([]cpuIrqUtil{{cpu: 0, util: 1}, {cpu: 1, util: 2}, {cpu: 2, util: 3}})
-		c.appendHistory([]cpuIrqUtil{{cpu: 0, util: 4}})
-		assert.Equal(t, map[int][]int64{0: {1, 4}}, c.utilHistory)
-	})
+	assert.Equal(t, config.IRQTracing, tracer.config)
 }

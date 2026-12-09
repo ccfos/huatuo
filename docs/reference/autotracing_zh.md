@@ -187,6 +187,24 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 
 火焰图宽度按有效栈记录计数。容器侧从 cgroup 的任务列表读取，宿主机侧遍历进程，可能遗漏非主线程。宿主机侧也可能采到目标容器的进程，因此合并计数是两组栈记录数之和。
 
+### 宿主机 IRQ
+
+追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。
+
+| `tracer_data` 字段 | 说明 |
+| --- | --- |
+| `mode` | 本次触发类型。`spike` 表示突增，`sustained` 表示持续高位 |
+| `profile_cpu` | 选中剖析的 CPU 编号。突增取占用率增量最大的 CPU，持续高位取当前占用率最高的 CPU |
+| `profile_should_cpus` | 命中规则的 CPU 及其占用率。`previous_usage` 在突增模式下取上一次采样，在持续高位模式下取窗口首个采样。`current_usage` 取当前采样，两者单位均为百分比。`delta_usage` 为两者的差值，单位为百分点 |
+| `irq_percent` | 触发时选中 CPU 的硬中断与软中断占用率，单位为百分比 |
+| `irq_sample_interval_secs` | 配置的占用率采样间隔，单位为秒 |
+| `irq_percent_delta`、`irq_percent_delta_threshold` | 突增规则的实际增量和增量阈值，单位为百分点 |
+| `irq_cpus_threshold` | 突增规则要求同时达标的最少 CPU 数 |
+| `irq_percent_threshold`、`irq_sample_threshold` | 持续高位规则的占用率阈值（百分比）及连续达标的最少样本数 |
+| `profile_status` | `ready` 表示已确认发布，`failed` 表示采集未确认发布 |
+
+规则专属字段仅在该规则命中时写入。
+
 ### 磁盘 I/O
 
 追踪器：`iotracing`。

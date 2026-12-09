@@ -21,27 +21,27 @@ import (
 
 const maxIRQTracingEventsPerSecond = uint64(math.MaxUint32) * 2
 
-// IRQTracingConfig holds irq spike tracing configuration.
+// IRQTracingConfig configures IRQ utilization sampling and profiling.
 type IRQTracingConfig struct {
-	Interval              int64  `default:"2"`
+	SampleInterval        int64  `default:"2"`
 	RunTracingToolTimeout int64  `default:"3"`
 	IntervalTracing       int64  `default:"300"`
 	MaxEventsPerSecond    uint64 `default:"1000"`
-	// Spike rule: fires when >= MinCPUs cpus simultaneously rise by
-	// >= DeltaUsageThreshold percentage points and >=
-	// RelativeIncreaseThreshold% relative to the previous sample.
-	MinCPUs                   int   `default:"3"`
-	DeltaUsageThreshold       int64 `default:"20"`
+	// A spike requires at least CPUsThreshold CPUs to meet both increase thresholds
+	// in one sample. PercentDeltaThreshold is measured in percentage points.
+	// RelativeIncreaseThreshold is a percentage of the previous utilization.
+	CPUsThreshold             int   `default:"3"`
+	PercentDeltaThreshold     int64 `default:"20"`
 	RelativeIncreaseThreshold int64 `default:"30"`
 	// Sustained rule: fires when a single cpu's irq+softirq util stays
-	// >= UsageThreshold for SustainedIntervals consecutive samples.
-	SustainedIntervals int64 `default:"10"`
-	UsageThreshold     int64 `default:"80"`
+	// >= PercentThreshold for SampleThreshold consecutive samples.
+	SampleThreshold  int64 `default:"10"`
+	PercentThreshold int64 `default:"80"`
 }
 
 func (c IRQTracingConfig) validate() error {
-	if err := validateTimerSeconds(c.Interval); err != nil {
-		return fmt.Errorf("sampling interval: %w", err)
+	if err := validateTimerSeconds(c.SampleInterval); err != nil {
+		return fmt.Errorf("SampleInterval: %w", err)
 	}
 	if err := validateTimerSeconds(c.IntervalTracing); err != nil {
 		return fmt.Errorf("minimum trace interval: %w", err)
@@ -55,21 +55,21 @@ func (c IRQTracingConfig) validate() error {
 	if c.MaxEventsPerSecond > maxIRQTracingEventsPerSecond {
 		return fmt.Errorf("max events per second must not exceed %d, got %d", maxIRQTracingEventsPerSecond, c.MaxEventsPerSecond)
 	}
-	if c.MinCPUs < 1 {
-		return fmt.Errorf("minimum CPUs must be at least 1, got %d", c.MinCPUs)
+	if c.CPUsThreshold < 1 {
+		return fmt.Errorf("CPUsThreshold must be at least 1, got %d", c.CPUsThreshold)
 	}
-	if err := validateCPUPercentage(c.DeltaUsageThreshold); err != nil {
-		return fmt.Errorf("usage delta threshold: %w", err)
+	if err := validateCPUPercentage(c.PercentDeltaThreshold); err != nil {
+		return fmt.Errorf("PercentDeltaThreshold: %w", err)
 	}
 	if c.RelativeIncreaseThreshold < 0 {
 		return fmt.Errorf("relative increase threshold must not be negative, got %d",
 			c.RelativeIncreaseThreshold)
 	}
-	if c.SustainedIntervals < 1 {
-		return fmt.Errorf("sustained intervals must be at least 1, got %d", c.SustainedIntervals)
+	if c.SampleThreshold < 1 {
+		return fmt.Errorf("SampleThreshold must be at least 1, got %d", c.SampleThreshold)
 	}
-	if err := validateCPUPercentage(c.UsageThreshold); err != nil {
-		return fmt.Errorf("usage threshold: %w", err)
+	if err := validateCPUPercentage(c.PercentThreshold); err != nil {
+		return fmt.Errorf("PercentThreshold: %w", err)
 	}
 	return nil
 }

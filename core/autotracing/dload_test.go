@@ -498,7 +498,7 @@ func startDloadToolstream(t *testing.T, handler func(context.Context, *toolstrea
 	return socket
 }
 
-func subscribeDloadEvents(t *testing.T) <-chan *tracingstore.Document {
+func subscribeAutotracingEvents(t *testing.T) <-chan *tracingstore.Document {
 	t.Helper()
 	store, err := tracingstore.NewFromConfig(t.Context(), tracingstore.Config{})
 	if err != nil {
@@ -521,13 +521,13 @@ func subscribeDloadEvents(t *testing.T) <-chan *tracingstore.Document {
 	return events
 }
 
-func readDloadEvent(t *testing.T, events <-chan *tracingstore.Document) *tracingstore.Document {
+func readAutotracingEvent(t *testing.T, events <-chan *tracingstore.Document) *tracingstore.Document {
 	t.Helper()
 	select {
 	case event := <-events:
 		return event
 	case <-time.After(time.Second):
-		t.Fatal("Dload event was not published")
+		t.Fatal("autotracing event was not published")
 		return nil
 	}
 }
@@ -541,7 +541,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			events := subscribeDloadEvents(t)
+			events := subscribeAutotracingEvents(t)
 			target := []dloadTaskStack{{pid: 7, comm: "worker", raw: "[<0>] leaf+0x1/0x2\n[<0>] root+0x3/0x4\n"}}
 			var socket, wantProfileError string
 			var received chan *toolstream.Request[types.AggregationWindow]
@@ -574,7 +574,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if err := d.publishAndSaveDloadEvent(t.Context(), container, cadvisorV1.LoadStats{NrUninterruptible: 1}, started, target, nil, socket); err != nil {
 				t.Fatal(err)
 			}
-			saved := readDloadEvent(t, events)
+			saved := readAutotracingEvent(t, events)
 			if saved.TracerID == "" {
 				t.Fatal("saved event has no task ID")
 			}
@@ -621,7 +621,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 }
 
 func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
-	events := subscribeDloadEvents(t)
+	events := subscribeAutotracingEvents(t)
 	config := &Config{}
 	config.Dload.Interval = 1
 	d, err := newDloadTracing(config)
@@ -639,7 +639,7 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 		[]dloadTaskStack{{raw: "kernel_frame\n"}}, nil, socket); err != nil {
 		t.Fatal(err)
 	}
-	event := readDloadEvent(t, events)
+	event := readAutotracingEvent(t, events)
 	data := event.TracerData.(*DloadTracingData)
 	if event.ContainerID != container.ID || event.ContainerHostname != container.Hostname ||
 		event.ContainerNamespace != "test" || data.ProfileStatus != dloadProfileFailed ||
@@ -760,7 +760,7 @@ func checkDloadCaptureFailuresAndEmptyTarget(t *testing.T, emptyCgroup string) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			events := subscribeDloadEvents(t)
+			events := subscribeAutotracingEvents(t)
 			container := &containerDloadInfo{cgroupName: test.cgroup, container: &pod.Container{
 				ID: "container", Name: "worker", Hostname: "worker-pod",
 				Labels: map[string]any{observation.FieldContainerNamespace: "test"},

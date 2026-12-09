@@ -26,6 +26,7 @@ import (
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/version"
 )
@@ -73,6 +74,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		bpfPath:                  cfg.bpfPath,
 		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
+		requireProfile:           cfg.output == profileroutput.FormatRemoteStore,
 	})
 	return profile.Run(ctx, profile.RunConfig{
 		ID:                cliCtx.String(cliFlagTaskID),

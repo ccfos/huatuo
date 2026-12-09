@@ -41,6 +41,7 @@ type collector struct {
 	bpfPath                  string
 	cpuID                    int32
 	maxEventsPerSecondPerCPU uint64
+	requireProfile           bool
 	bpfObj                   bpf.BPF
 }
 
@@ -129,10 +130,12 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 		return err
 	}
 
+	hasSamples := false
 	deliver := func(batch *pipeline.SampleBatch) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		hasSamples = hasSamples || len(batch.Samples) > 0
 		return enqueue(batch)
 	}
 
@@ -143,6 +146,9 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 
 	if err := enqueueIRQStacks(c.bpfObj, deliver); err != nil {
 		return fmt.Errorf("decode IRQ stacks: %w", err)
+	}
+	if c.requireProfile && !hasSamples && dropped == 0 {
+		return errors.New("no IRQ profile window to publish")
 	}
 
 	return deliver(&pipeline.SampleBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: dropped}})

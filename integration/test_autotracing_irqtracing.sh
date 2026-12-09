@@ -65,9 +65,12 @@ stat_sample_consumed() {
 }
 
 serve_stat_samples() {
-	write_stat_sample 100 0
-	write_stat_sample 150 0
-	write_stat_sample 200 0
+	local mode=$1
+	if [[ $mode == spike ]]; then
+		write_stat_sample 100 0
+		write_stat_sample 150 0
+		write_stat_sample 200 0
+	fi
 
 	local irq=0
 	while :; do
@@ -76,19 +79,32 @@ serve_stat_samples() {
 	done
 }
 
-assert_irqtracing_result_published() {
+irq_profile_is_published() {
+	local mode=$1 task_id
 	storage_curl --fail -H 'Content-Type: application/json' \
 		"${STORAGE_ADDR}/${IRQTRACING_INDEX}*/_search" \
 		-d '{"query":{"term":{"tracer_name.keyword":"irqtracing"}}}' \
 		> "${IRQTRACING_RESULT}" || return 1
-	jq -e '.hits.hits | length == 1 and all(.[]._source;
-        .tracer_type == "profiling" and
-        .profile_data.profile_type == "irqtracing:irq:count:irq:count" and
-        .profile_data.profile.time_nanos > 0 and
-        .profile_data.profile.duration_nanos > 0 and
-        (has("tracer_data") | not))' "${IRQTRACING_RESULT}" > /dev/null || return 1
-	local task_id
-	task_id=$(jq -r '.hits.hits[0]._source.tracer_id' "${IRQTRACING_RESULT}")
+	task_id=$(jq -er --arg mode "$mode" '
+		.hits.hits | map(._source) as $documents |
+		($documents | map(select(.tracer_type == "autotracing" and .tracer_data.mode == $mode))) as $events |
+		($documents | map(select(.tracer_type == "profiling" and .tracer_id == $events[0].tracer_id))) as $profiles |
+		select(($events | length) == 1 and ($profiles | length) == 1 and
+		    ($events[0] | .tracer_id != "" and .started_timestamp <= $profiles[0].started_timestamp and
+		        .uploaded_timestamp >= $profiles[0].uploaded_timestamp and
+		        (.tracer_data | .profile_status == "ready" and .profile_cpu == 0 and
+		            .irq_sample_interval_secs == 1 and .irq_percent == 100 and
+		            (if $mode == "spike" then
+		                .irq_percent_delta == 100 and .irq_percent_delta_threshold == 1 and .irq_cpus_threshold == 1 and
+		                .profile_should_cpus == [{cpu:0, previous_usage:0, current_usage:100, delta_usage:100}]
+		            else
+		                .irq_percent_threshold == 100 and .irq_sample_threshold == 10 and
+		                .profile_should_cpus == [{cpu:0, previous_usage:100, current_usage:100, delta_usage:0}]
+		            end))) and
+		    ($profiles[0] | .profile_data.profile_type == "irqtracing:irq:count:irq:count" and
+		        .profile_data.profile.time_nanos > 0 and .profile_data.profile.duration_nanos > 0 and
+		        (has("tracer_data") | not))) | $events[0].tracer_id
+	' "${IRQTRACING_RESULT}") || return 1
 	storage_curl --fail -H 'Content-Type: application/json' \
 		"${STORAGE_ADDR}/${IRQTRACING_INDEX}*/_search" \
 		-d "$(jq -nc --arg id "profiling-publication:${task_id}" '{query:{ids:{values:[$id]}}}')" \
@@ -96,33 +112,45 @@ assert_irqtracing_result_published() {
 	jq -e '.hits.hits | length == 1' "${IRQTRACING_PUBLICATION}" > /dev/null
 }
 
+write_irqtracing_test_config() {
+	write_config_bamai_irqtracing_autotracing
+	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
+}
+
 mkfifo "${IRQTRACING_STAT}"
-stat_writer_pid=""
+irqtracing_stat_writer_pid=""
+stop_irqtracing_case() {
+	huatuo_bamai_stop "${HUATUO_BAMAI_TEST_TMPDIR}" || true
+	if [[ -n "${irqtracing_stat_writer_pid}" ]]; then
+		kill "${irqtracing_stat_writer_pid}" 2> /dev/null || true
+		wait "${irqtracing_stat_writer_pid}" 2> /dev/null || true
+		irqtracing_stat_writer_pid=""
+	fi
+}
+
 cleanup_stat_writer() {
 	local status=$?
 	if ((status != 0)); then storage_dump_logs || true; fi
-	huatuo_bamai_stop "${HUATUO_BAMAI_TEST_TMPDIR}" || true
+	stop_irqtracing_case
 	storage_stop || true
-	if [[ -n "${stat_writer_pid}" ]]; then
-		kill "${stat_writer_pid}" 2> /dev/null || true
-		wait "${stat_writer_pid}" 2> /dev/null || true
-	fi
 }
 trap cleanup_stat_writer EXIT
 
 storage_start
 
-serve_stat_samples &
-stat_writer_pid=$!
-
 HUATUO_BAMAI_BIN="${IRQTRACING_FIXTURE_ROOT}/bin/huatuo-bamai"
-integration_huatuo_bamai_start \
-	write_config_bamai_irqtracing_autotracing \
-	--region dev \
-	--procfs-prefix "${IRQTRACING_FIXTURE_ROOT}" \
-	--disable-kubelet \
-	--log-debug
+for mode in spike sustained; do
+	serve_stat_samples "$mode" &
+	irqtracing_stat_writer_pid=$!
 
-wait_until 30 1 assert_irqtracing_result_published \
-	|| fatal "IRQ profiling window or durable publication is missing; inspect irq-result.json and irq-publication.json"
-cat "${IRQTRACING_RESULT}"
+	integration_huatuo_bamai_start \
+		write_irqtracing_test_config \
+		--region dev \
+		--procfs-prefix "${IRQTRACING_FIXTURE_ROOT}" \
+		--disable-kubelet \
+		--log-debug
+
+	wait_until 30 1 irq_profile_is_published "$mode" \
+		|| fatal "IRQ ${mode} event, profiling window or publication marker is missing; inspect irq-result.json and irq-publication.json"
+	stop_irqtracing_case
+done

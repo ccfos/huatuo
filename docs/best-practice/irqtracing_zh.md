@@ -113,11 +113,17 @@ sudo ./_output/bin/irqtracing \
 
 调用时传入 `--bpf-path <CoreBpfDir>/irqtracing.o`、`--cpu-list <cpu>`、`--duration <RunTracingToolTimeout>` 和 `--max-events-per-second-per-cpu <MaxEventsPerSecond>`。`MaxEventsPerSecond` 默认是 1000，因此 raise 和 entry 默认各限制为 500/s。
 
-该路径要求配置 Elasticsearch，仅配置 tracing 本地文件存储不足以保存 IRQ profile。触发规则及命中 CPU 利用率保留在守护进程日志中。
+配置 Elasticsearch 后可保存 IRQ profile。仅配置 tracing 本地文件存储时，仍可查看
+自动追踪事件中的命中规则、选中 CPU、占用率和发布状态。
 
 ### 结果与兼容性
 
-IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`、`tracer_type=profiling`，可通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询。历史 tracing 文档继续通过原 tracing 查询读取，不改写历史数据。旧 `flamedata`/`nmissed` 传输格式已移除，协议版本 3 要求 CLI 与守护进程同时升级。
+自动追踪事件使用 `tracer_name=irqtracing` 和 `tracer_type=autotracing`。
+独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_id`。
+通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询 profile。
+[宿主机 IRQ 事件字段](../reference/autotracing_zh.md#宿主机-irq)描述事件内容。
+历史 tracing 文档仍可通过 tracing 查询读取。协议版本 3 替换了
+`flamedata`/`nmissed` 传输格式，要求 CLI 和守护进程版本匹配。
 
 ### Grafana
 

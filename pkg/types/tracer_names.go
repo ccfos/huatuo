@@ -30,6 +30,7 @@ const (
 	TracerNameSchedBlameExternal      = "sched-blame-external"
 	TracerNameCPUIdle                 = "cpuidle"
 	TracerNameCPUSys                  = "cpusys"
+	TracerNameIRQTracing              = "irqtracing"
 	TracerNameDLoad                   = "dload"
 	TracerNameMemBurst                = "memburst"
 	TracerNameMemoryThresholdSnapshot = "memory_threshold_snapshot"

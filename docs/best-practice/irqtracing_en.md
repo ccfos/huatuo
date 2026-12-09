@@ -113,11 +113,19 @@ When its rules detect a spike or sustained high irq/softirq utilization on a CPU
 
 It passes `--bpf-path <CoreBpfDir>/irqtracing.o`, `--cpu-list <cpu>`, `--duration <RunTracingToolTimeout>`, and `--max-events-per-second-per-cpu <MaxEventsPerSecond>`. `MaxEventsPerSecond` defaults to 1000, giving raise and entry a default limit of 500/s each.
 
-This path requires Elasticsearch configuration. Tracing local-file storage alone cannot save IRQ profiles. Trigger rules and the triggering CPU's utilization are recorded in daemon logs.
+Configure Elasticsearch to save IRQ profiles. With only local-file tracing
+storage configured, you can still inspect the Autotracing event, including the
+matched rule, selected CPU, utilization, and publication status.
 
 ### Results and Compatibility
 
-IRQ results are written to `profile_data` in profiling storage with `tracer_name=irqtracing` and `tracer_type=profiling`. Query them through the profiling API using `irqtracing:irq:count:irq:count`. Historical tracing documents remain accessible through the original tracing queries and are not rewritten. The old `flamedata`/`nmissed` transport format has been removed; protocol version 3 requires the CLI and daemon to be upgraded together.
+An automatic capture writes an event with `tracer_name=irqtracing` and
+`tracer_type=autotracing`. Its separate profile uses `tracer_type=profiling` and
+shares the event's `tracer_id`. Query profiles through the profiling API using
+`irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
+Historical tracing documents remain accessible through tracing queries.
+Protocol version 3 replaced the `flamedata`/`nmissed` transport format and
+requires matching CLI and daemon versions.
 
 ### Grafana
 

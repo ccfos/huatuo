@@ -703,7 +703,8 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 #### 7.7 中断利用率异常
 
 该模块检测单个 CPU 的 irq+softirq 利用率异常，并调用 `irqtracing` 采集
-softirq source 和 victim 调用栈。IRQ 结果统一写入 profiling 存储，需要
+softirq source 和 victim 调用栈。自动触发事件记录触发规则、CPU 和发布状态，通过 `tracer_id` 关联独立 profile。
+IRQ profile 写入 profiling 存储，需要
 配置 Elasticsearch。窗口可查询且发布标记保存成功后，任务才成功；仅配置
 LocalFile 不足以保存该结果。
 
@@ -715,7 +716,7 @@ LocalFile 不足以保存该结果。
 # RunTracingToolTimeout seconds to capture the softirq source/victim stacks
 # and a flame graph.
 #
-# - Interval
+# - SampleInterval
 # The sample interval of /proc/stat per-cpu irq+softirq utilization.
 # Default: 2s
 #
@@ -736,33 +737,33 @@ LocalFile 不足以保存该结果。
 # - Rules
 # Trigger conditions. Evaluated in order; the first match wins.
 #
-# Spike rule: fires when >= MinCPUs cpus simultaneously rise by >=
-# DeltaUsageThreshold percentage points and >= RelativeIncreaseThreshold%
+# Spike rule: fires when >= CPUsThreshold cpus simultaneously rise by >=
+# PercentDeltaThreshold percentage points and >= RelativeIncreaseThreshold%
 # relative to the previous sample.
 #
 # Sustained rule: fires when a single CPU's irq+softirq util stays >=
-# UsageThreshold for SustainedIntervals consecutive samples.
+# PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
-    # Interval = 2
+    # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
     # MaxEventsPerSecond = 1000
-    # MinCPUs = 3
-    # DeltaUsageThreshold = 20
+    # CPUsThreshold = 3
+    # PercentDeltaThreshold = 20
     # RelativeIncreaseThreshold = 30
-    # SustainedIntervals = 10
-    # UsageThreshold = 80
+    # SampleThreshold = 10
+    # PercentThreshold = 80
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `Interval` | 各 CPU 的 irq+softirq 利用率采样间隔，数据来自 `/proc/stat`，单位秒，默认 `2`。 |
+| `SampleInterval` | 各 CPU 的 irq+softirq 利用率采样间隔，数据来自 `/proc/stat`，单位秒，默认 `2`。 |
 | `RunTracingToolTimeout` | 单次 `irqtracing` 采集时长，单位秒，默认 `3`。 |
 | `IntervalTracing` | 两次触发之间的最小间隔，单位秒，默认 `300`。 |
 | `MaxEventsPerSecond` | 被跟踪 CPU 上每秒采集的 source 与 victim 栈样本总上限，默认 `1000`，范围 `2–8589934590`。额度尽量均分给 `softirq_raise` 和 `softirq_entry`，默认各 `500` 条/秒。 |
-| `MinCPUs`、`DeltaUsageThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
-| `SustainedIntervals` 和 `UsageThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
+| `CPUsThreshold`、`PercentDeltaThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
+| `SampleThreshold` 和 `PercentThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
 
 #### 7.8 SchedBlame CPU 竞争归因
 

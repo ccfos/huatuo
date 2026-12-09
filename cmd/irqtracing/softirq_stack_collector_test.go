@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -102,6 +103,27 @@ func TestSoftIRQNormalStopPreservesDetachFailure(t *testing.T) {
 				t.Fatalf("error=%v", err)
 			}
 		})
+	}
+}
+
+type emptyIRQMaps struct{ orderMockBPF }
+
+func (*emptyIRQMaps) DumpMapByName(string) ([]bpf.MapItem, error) { return nil, nil }
+
+func TestSoftIRQRemoteOutputRequiresAWindow(t *testing.T) {
+	c := &collector{
+		requireProfile: true,
+		bpfObj: &emptyIRQMaps{orderMockBPF: orderMockBPF{
+			ids:  map[string]uint32{droppedSamplesMap: 1},
+			vals: map[uint32][]byte{1: make([]byte, 8)},
+		}},
+	}
+	err := c.Finalize(t.Context(), func(*pipeline.SampleBatch) error {
+		t.Fatal("empty collection was enqueued")
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "no IRQ profile window to publish") {
+		t.Fatalf("Finalize() error = %v, want an empty publication error", err)
 	}
 }
 

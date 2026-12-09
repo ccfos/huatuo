@@ -82,6 +82,13 @@ MaxRotatedFiles = 4
 [AutoTracing]
 IssuesList = [["dload", "jbd2"]]
 
+[AutoTracing.IRQTracing]
+SampleInterval = 4
+CPUsThreshold = 2
+PercentDeltaThreshold = 25
+SampleThreshold = 8
+PercentThreshold = 85
+
 [EventTracing]
 IssuesList = [["net_rx_latency", "kernel_sched_tick"]]
 
@@ -160,6 +167,10 @@ ExcludedOnContainer = "writeback"
 	}
 	if len(Get().AutoTracing.IssuesList) != 1 {
 		t.Errorf("unexpected AutoTracing.IssuesList length: %d", len(Get().AutoTracing.IssuesList))
+	}
+	if irq := Get().AutoTracing.IRQTracing; irq.SampleInterval != 4 || irq.CPUsThreshold != 2 ||
+		irq.PercentDeltaThreshold != 25 || irq.SampleThreshold != 8 || irq.PercentThreshold != 85 {
+		t.Errorf("AutoTracing.IRQTracing = %+v, want configured sample interval and thresholds", irq)
 	}
 	if Get().EventTracing.SchedTick.IntervalThreshold != 20000000 {
 		t.Errorf(
@@ -595,10 +606,10 @@ func TestIRQTracingConfigValidatedWhenBlacklisted(t *testing.T) {
 BlackList = ["irqtracing"]
 
 [AutoTracing.IRQTracing]
-    Interval = -1
+    SampleInterval = -1
 `)
 	err := Load(path, Options{})
-	if err == nil || !strings.Contains(err.Error(), "sampling interval") {
+	if err == nil || !strings.Contains(err.Error(), "SampleInterval") {
 		t.Fatalf("Load() error = %v, want invalid irq tracing interval", err)
 	}
 }
