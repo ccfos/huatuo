@@ -99,6 +99,7 @@ func (g flameGraphGrouping) normalizeNumericLabels(profile *googlev1.Profile) {
 
 func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.Sample, stack []string) []string {
 	var values [4]string
+	var javaEntries []string
 	var irqType string
 	for _, label := range sample.Label {
 		if label == nil {
@@ -106,7 +107,14 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 		}
 		key, _ := profileString(stringTable, label.Key)
 		if i := slices.Index(g.keys, key); i >= 0 {
-			values[i], _ = profileString(stringTable, label.Str)
+			value, _ := profileString(stringTable, label.Str)
+			if key == types.ProfileLabelJavaEntry && values[i] != "" {
+				if value != "" && value != values[i] {
+					javaEntries = append(javaEntries, value)
+				}
+				continue
+			}
+			values[i] = value
 		} else if key == types.ProfileLabelIRQType && g.profileType == profiling.ProfileTypeIRQTracingSample {
 			irqType, _ = profileString(stringTable, label.Str)
 		}
@@ -133,7 +141,17 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 		if g.profileType == profiling.ProfileTypeOffCpuSample {
 			name = string(profiling.ModeOffCPU)
 		}
-		stack = append(stack, formatFlameGraphGroup(name, g.keys, values[:len(g.keys)]))
+		keys := g.keys
+		groupValues := values[:len(keys)]
+		if len(javaEntries) > 0 {
+			javaEntries = append(javaEntries, values[2])
+			slices.Sort(javaEntries)
+			javaEntries = slices.Compact(javaEntries)
+			// Repeat the key for each value so distinct sets cannot share a frame name.
+			keys = append([]string{keys[0], keys[1]}, slices.Repeat(keys[2:3], len(javaEntries))...)
+			groupValues = append(groupValues[:2], javaEntries...)
+		}
+		stack = append(stack, formatFlameGraphGroup(name, keys, groupValues))
 	case profiling.ProfileTypeDloadSample:
 		scope := observation.Scope(values[0])
 		// Dload encodes one synthetic user frame outside the kernel stack.

@@ -1386,6 +1386,18 @@ func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
 			want: map[string]int64{"oncpu[comm=worker,pid=123]": 1, "oncpu[comm=java,pid=456,java_entry=com.example.Main]": 2, "work": 3},
 		},
 		{
+			name:        "Java samples retain all entries in the grouping",
+			profileType: profiling.ProfileTypeCpuSample,
+			labelSets: [][]types.ProfileLabel{
+				{types.ProfileStringLabel(types.ProfileLabelComm, "java"), types.ProfileStringLabel(types.ProfileLabelJavaEntry, "com.example.One"), types.ProfileStringLabel(types.ProfileLabelJavaEntry, "com.example.Two"), types.ProfilePIDLabel(456)},
+				{types.ProfileStringLabel(types.ProfileLabelComm, "java"), types.ProfileStringLabel(types.ProfileLabelJavaEntry, "com.example.Two"), types.ProfilePIDLabel(456)},
+			},
+			want: map[string]int64{
+				"oncpu[comm=java,pid=456,java_entry=com.example.One,java_entry=com.example.Two]": 1,
+				"oncpu[comm=java,pid=456,java_entry=com.example.Two]":                            2,
+			},
+		},
+		{
 			name:        "offcpu reasons split identical stacks",
 			profileType: profiling.ProfileTypeOffCpuSample,
 			labelSets: [][]types.ProfileLabel{

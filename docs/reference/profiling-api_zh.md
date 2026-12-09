@@ -323,7 +323,7 @@ curl -sS \
 
 火焰图根节点 `total` 表示当前查询的总权重。下级分组使用 `分组名[key=value,...]`，如
 `oncpu[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
-分组中显示该字段。Dload 使用 `stack_scope` 查询容器侧和宿主机侧采集的栈。
+分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。Dload 使用 `stack_scope` 查询容器侧和宿主机侧采集的栈。
 
 Grafana 使用 `GET /v1/profiling/flamegraph/autotracing-view` 获取自动追踪火焰图链接。请求需管理员权限，
 提供 `region`、Elasticsearch 文档 `id` 和 `kind`。事件文档使用 `autotracing`，IRQ profile 文档使用 `irq`。

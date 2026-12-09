@@ -302,7 +302,7 @@ The JSON response lists `default_grouping_label_keys` in display priority order.
 
 The root `total` shows the total weight for the query. Group names use
 `group[key=value,...]`, for example `oncpu[comm=worker,pid=123]`. CPU groups include
-`java_entry` or `offcpu_reason` when present for their profile type. Dload uses
+`java_entry` or `offcpu_reason` when present for their profile type. Java groups show each `java_entry` value in sorted order. Dload uses
 `stack_scope` to query stacks collected from the container or the host.
 
 Grafana requests Autotracing flame graph links from `GET /v1/profiling/flamegraph/autotracing-view`.
