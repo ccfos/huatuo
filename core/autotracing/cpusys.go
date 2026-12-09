@@ -17,9 +17,7 @@ package autotracing
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -121,81 +119,56 @@ func (t cpuSysThreshold) additionalTrigger(percent, delta int64) bool {
 	return percent > t.usage && delta > t.delta
 }
 
-func parseCPUUsage(r io.Reader) (cpuUsage, error) {
-	scanner := bufio.NewScanner(r)
+func readHostCPUTimes(statPath string) (cpuUsage, error) {
+	stat, err := os.Open(statPath)
+	if err != nil {
+		return cpuUsage{}, fmt.Errorf("open CPU statistics %s: %w", statPath, err)
+	}
+	defer stat.Close()
+
+	scanner := bufio.NewScanner(stat)
 	if !scanner.Scan() {
 		if err := scanner.Err(); err != nil {
-			return cpuUsage{}, fmt.Errorf("scan cpu statistics: %w", err)
+			return cpuUsage{}, fmt.Errorf("read aggregate CPU counters from %s: %w", statPath, err)
 		}
-		return cpuUsage{}, errors.New("cpu statistics are empty")
+		return cpuUsage{}, fmt.Errorf("aggregate CPU counters are missing from %s", statPath)
 	}
 
 	fields := strings.Fields(scanner.Text())
+	if len(fields) == 0 || fields[0] != "cpu" {
+		return cpuUsage{}, fmt.Errorf("aggregate CPU counters are missing from the first line of %s", statPath)
+	}
 	if len(fields) < 5 {
-		return cpuUsage{}, errors.New("cpu statistics require at least 4 counters")
-	}
-	if fields[0] != "cpu" {
-		return cpuUsage{}, fmt.Errorf("unexpected cpu statistics label %q", fields[0])
+		return cpuUsage{}, fmt.Errorf("aggregate CPU counters in %s require user, nice, system and idle", statPath)
 	}
 
-	// user and nice already include guest time, so guest fields must not be
-	// added again when calculating the total.
-	counterNames := [...]string{
-		"user",
-		"nice",
-		"system",
-		"idle",
-		"iowait",
-		"irq",
-		"softirq",
-		"steal",
-	}
-	counters := fields[1:]
-	if len(counters) > len(counterNames) {
-		counters = counters[:len(counterNames)]
-	}
-
-	var usage cpuUsage
-	for i, field := range counters {
+	// The user and nice counters already include guest time.
+	names := [...]string{"user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"}
+	var ticks [len(names)]uint64
+	counterFields := fields[1:]
+	for i, field := range counterFields[:min(len(counterFields), len(ticks))] {
 		value, err := strconv.ParseUint(field, 10, 64)
 		if err != nil {
-			return cpuUsage{}, fmt.Errorf(
-				"parse cpu %s counter %q: %w",
-				counterNames[i],
-				field,
-				err,
-			)
+			return cpuUsage{}, fmt.Errorf("parse aggregate CPU %s counter in %s: %w", names[i], statPath, err)
 		}
-
-		usage.total += value
-		if i == 2 {
-			usage.system = value
-		}
-		if i < 2 {
-			usage.user += value
-		}
-		// Waiting and stolen time cannot be explained by a local CPU profile.
-		if i < 3 || i == 5 || i == 6 {
-			usage.busy += value
-		}
+		ticks[i] = value
 	}
 
-	return usage, nil
-}
-
-func readCPUUsage() (cpuUsage, error) {
-	statPath := procfs.Path("stat")
-	f, err := os.Open(statPath)
-	if err != nil {
-		return cpuUsage{}, fmt.Errorf("open %s: %w", statPath, err)
+	user, system, idle := ticks[0]+ticks[1], ticks[2], ticks[3]
+	iowait, irq, softIRQ, steal := ticks[4], ticks[5], ticks[6], ticks[7]
+	// I/O wait and stolen time cannot be explained by a local CPU profile.
+	busy := user + system + irq + softIRQ
+	total := busy + idle + iowait + steal
+	if total == 0 {
+		return cpuUsage{}, fmt.Errorf("aggregate CPU counters are empty in %s", statPath)
 	}
-	defer f.Close()
 
-	usage, err := parseCPUUsage(f)
-	if err != nil {
-		return cpuUsage{}, fmt.Errorf("parse %s: %w", statPath, err)
-	}
-	return usage, nil
+	return cpuUsage{
+		system: system,
+		total:  total,
+		user:   user,
+		busy:   busy,
+	}, nil
 }
 
 func (s *cpuSysState) update(usage cpuUsage) bool {
@@ -306,8 +279,11 @@ func (c *cpuSysTracing) saveCPUSysTrace(
 }
 
 func (c *cpuSysTracing) Start(ctx context.Context) error {
+	// CPUSys needs only the aggregate CPU counters. Reading the first line
+	// avoids the per-CPU and interrupt parsing done by procfs.FS.Stat.
+	statPath := procfs.Path("stat")
 	var state cpuSysState
-	initialUsage, err := readCPUUsage()
+	initialUsage, err := readHostCPUTimes(statPath)
 	if err != nil {
 		return err
 	}
@@ -321,7 +297,7 @@ func (c *cpuSysTracing) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return types.ErrExitByCancelCtx
 		case sampledAt := <-ticker.C:
-			usage, err := readCPUUsage()
+			usage, err := readHostCPUTimes(statPath)
 			if err != nil {
 				return err
 			}

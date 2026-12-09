@@ -16,8 +16,6 @@ package autotracing
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,14 +24,6 @@ import (
 
 	"github.com/ccfos/huatuo/internal/procfs"
 )
-
-type failingCPUStatReader struct {
-	err error
-}
-
-func (r failingCPUStatReader) Read([]byte) (int, error) {
-	return 0, r.err
-}
 
 func TestNewCPUSysBindsConfig(t *testing.T) {
 	originalConfig := configSnapshot()
@@ -82,83 +72,55 @@ func TestNewCPUSysBindsConfig(t *testing.T) {
 	}
 }
 
-func TestParseCPUUsage(t *testing.T) {
+func TestReadHostCPUTimes(t *testing.T) {
 	t.Parallel()
 
-	readErr := errors.New("read failed")
-	tests := []struct {
+	for _, test := range []struct {
 		name      string
 		input     string
-		reader    io.Reader
 		expected  cpuUsage
 		wantError string
 	}{
 		{
-			name:  "all counters",
-			input: "cpu 100 10 30 860 5 2 3 1 50 4\n",
-			expected: cpuUsage{
-				system: 30,
-				total:  1011,
-				user:   110,
-				busy:   145,
-			},
+			name:     "aggregate counters and guest time",
+			input:    "cpu 100 10 30 860 5 2 3 1 50 4\ncpu0 10 1 3 86\n",
+			expected: cpuUsage{system: 30, total: 1011, user: 110, busy: 145},
 		},
 		{
-			name:  "minimum counters",
-			input: "cpu 1 2 3 4\n",
-			expected: cpuUsage{
-				system: 3,
-				total:  10,
-				user:   3,
-				busy:   6,
-			},
+			name:     "minimum counters",
+			input:    "cpu 1 2 3 4\n",
+			expected: cpuUsage{system: 3, total: 10, user: 3, busy: 6},
 		},
 		{
-			name:      "empty input",
-			wantError: "cpu statistics are empty",
+			name:     "unrelated counters can be ignored",
+			input:    "cpu 1 2 3 4\nintr invalid\ncpu0 invalid\n",
+			expected: cpuUsage{system: 3, total: 10, user: 3, busy: 6},
 		},
-		{
-			name:      "reader failure",
-			reader:    failingCPUStatReader{err: readErr},
-			wantError: "scan cpu statistics: read failed",
-		},
-		{
-			name:      "unexpected label",
-			input:     "cpu0 1 2 3 4\n",
-			wantError: `unexpected cpu statistics label "cpu0"`,
-		},
-		{
-			name:      "too few counters",
-			input:     "cpu 1 2 3\n",
-			wantError: "cpu statistics require at least 4 counters",
-		},
-		{
-			name:      "invalid counter",
-			input:     "cpu 1 2 invalid 4\n",
-			wantError: `parse cpu system counter "invalid"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		{name: "missing aggregate", input: "cpu0 1 2 3 4\n", wantError: "aggregate CPU counters are missing"},
+		{name: "missing idle", input: "cpu 1 2 3\n", wantError: "require user, nice, system and idle"},
+		{name: "invalid counter", input: "cpu 1 2 invalid 4\n", wantError: "parse aggregate CPU system counter"},
+		{name: "negative counter", input: "cpu 1 2 3 -4\n", wantError: "parse aggregate CPU idle counter"},
+		{name: "zero counters", input: "cpu 0 0 0 0\n", wantError: "aggregate CPU counters are empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			reader := tt.reader
-			if reader == nil {
-				reader = strings.NewReader(tt.input)
+			statPath := filepath.Join(t.TempDir(), "stat")
+			if err := os.WriteFile(statPath, []byte(test.input), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			actual, err := parseCPUUsage(reader)
-			if tt.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-					t.Fatalf("parseCPUUsage() error = %v, want contain %q", err, tt.wantError)
+			actual, err := readHostCPUTimes(statPath)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("readHostCPUTimes() error = %v, want containing %q", err, test.wantError)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("parseCPUUsage() error = %v", err)
+				t.Fatal(err)
 			}
-			if actual != tt.expected {
-				t.Fatalf("parseCPUUsage() = %+v, want %+v", actual, tt.expected)
+			if actual != test.expected {
+				t.Fatalf("readHostCPUTimes() = %+v, want %+v", actual, test.expected)
 			}
 		})
 	}
@@ -184,9 +146,9 @@ func TestReadCPUUsageUsesProcfsPrefix(t *testing.T) {
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 
-	actual, err := readCPUUsage()
+	actual, err := readHostCPUTimes(procfs.Path("stat"))
 	if err != nil {
-		t.Fatalf("readCPUUsage() error = %v", err)
+		t.Fatalf("readHostCPUTimes() error = %v", err)
 	}
 	expected := cpuUsage{
 		system: 30,
@@ -195,7 +157,7 @@ func TestReadCPUUsageUsesProcfsPrefix(t *testing.T) {
 		busy:   140,
 	}
 	if actual != expected {
-		t.Fatalf("readCPUUsage() = %+v, want %+v", actual, expected)
+		t.Fatalf("readHostCPUTimes() = %+v, want %+v", actual, expected)
 	}
 }
 
@@ -388,12 +350,15 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 	}
 }
 
-func BenchmarkParseCPUUsage(b *testing.B) {
-	const input = "cpu 100 10 30 860 5 2 3 1 50 4\n"
+func BenchmarkReadHostCPUTimes(b *testing.B) {
+	statPath := filepath.Join(b.TempDir(), "stat")
+	if err := os.WriteFile(statPath, []byte("cpu 100 10 30 860 5 2 3 1 50 4\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
 
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := parseCPUUsage(strings.NewReader(input)); err != nil {
+		if _, err := readHostCPUTimes(statPath); err != nil {
 			b.Fatal(err)
 		}
 	}
