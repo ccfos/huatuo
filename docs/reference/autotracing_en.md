@@ -129,11 +129,13 @@ Example with some common fields omitted:
 
 Tracer: `dload`.
 
-Reads container process states through netlink and cgroups to calculate an exponential moving average (EMA) of uninterruptible (D-state) process load. It triggers when the EMA exceeds the threshold (default: 5), with a default 30-minute cooldown per container.
+In normal mode, dload reads container process states through the cgroup v1 netlink interface to calculate an exponential moving average (EMA) of uninterruptible (D-state) process load. It triggers when the EMA exceeds the threshold (default: 5), with a default 30-minute cooldown per container.
 
 Results include kernel stacks of container and host D-state processes. `AutoTracing.IssuesList` labels known issues.
 
-Example with some common fields omitted:
+With `EnableDebug` on cgroup v2, dload attempts to collect stacks for tasks in all states in one container and on the host at each `Interval`. Debug events omit `nr_sleeping`, `nr_running`, `nr_stopped`, `nr_uninterruptible`, `nr_iowait`, `load_avg`, and `dload_avg`.
+
+Example of a cgroup v1 event with some common fields omitted:
 
 ```json
 {

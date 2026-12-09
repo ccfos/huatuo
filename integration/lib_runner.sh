@@ -97,6 +97,7 @@ declare -A runner_test_namespaces=(
 declare -A runner_test_bamai_startup=(
 	["e2e/test_autotracing_cpuidle.sh"]=script-self-managed
 	["e2e/test_autotracing_dload.sh"]=script-self-managed
+	["e2e/test_autotracing_dload_debug.sh"]=script-self-managed
 	["e2e/test_autotracing_dload_profiling.sh"]=script-self-managed
 	["e2e/test_autotracing_dload_recovery.sh"]=script-self-managed
 	["e2e/test_autotracing_memburst.sh"]=script-self-managed

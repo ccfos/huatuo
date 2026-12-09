@@ -144,13 +144,14 @@ sudo bash e2e/run.sh test_metrics_cpu_stat.sh
 sudo bash e2e/run.sh test_metrics_cpu_runqlat_tracing.sh
 sudo bash e2e/run.sh test_autotracing_cpuidle.sh
 sudo bash e2e/run.sh test_autotracing_dload.sh
+sudo bash e2e/run.sh test_autotracing_dload_debug.sh
 sudo bash e2e/run.sh test_autotracing_dload_profiling.sh
 sudo bash e2e/run.sh test_autotracing_dload_recovery.sh
 ```
 
 These cases need local Kubernetes/kubelet access. The reference environment is a VM with 4 CPUs and 8 GB of memory. Install `stress-ng`. CPU util/stat also require `sysstat`. The container runtime must be able to obtain workload images. CPU reference collection and cpuidle also require Docker.
 
-CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. All three Dload E2E tests require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. The Dload functional test checks local events. The profiling and recovery tests use Docker to start Elasticsearch. The profiling test also requires Python 3 and starts an apiserver to check flame graph queries and Grafana link configuration.
+CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. The Dload functional, profiling, and recovery tests require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. The Dload Debug test requires cgroup v2 and running containers visible to the kubelet. The Debug, profiling, and recovery tests use Docker to start Elasticsearch. The profiling test also requires Python 3 and starts an apiserver to check flame graph queries and Grafana link configuration.
 
 The startup configuration and non-Legacy cgroup tests run without Kubernetes or block devices.
 

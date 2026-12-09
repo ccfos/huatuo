@@ -513,7 +513,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 
 #### 7.3 容器 D 状态负载
 
-依赖 cgroup v1 的负载统计接口；cgroup v2 下跳过该追踪器。
+常规阈值触发依赖 Legacy cgroup v1 的负载统计接口。cgroup v2 可通过 `EnableDebug = true` 采集栈。
 
 火焰图快照默认关闭。将 `EnableProfiling` 设为 `true` 并配置 Elasticsearch 后，dload 才会发布采到的有效任务栈。仅配置 LocalFile 时，文本仍写入本地，`profile_status` 为 `disabled`。`--disable-storage` 关闭持久化。状态与看板用法见 [dload 参考页](../reference/autotracing_zh.md#容器-d-状态负载)。
 
@@ -554,7 +554,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 | `ThresholdLoad` | 容器 D 状态（不可中断睡眠）任务的负载平均值阈值，默认 `5`。D 状态负载严格大于该值且满足 `IntervalTracing` 时触发追踪；不使用包含运行中任务的总负载判断。 |
 | `Interval` | 容器负载采样间隔，单位秒，默认 `10`。 |
 | `IntervalTracing` | 两次自动追踪之间的最小间隔，单位秒，默认 `1800`（30 分钟）。 |
-| `EnableDebug` | 调试开关，默认 `false`。启用后跳过负载阈值和最小追踪间隔检查，尝试采集容器及宿主机各状态任务的栈，可能增加开销，仅用于调试。 |
+| `EnableDebug` | 调试开关，默认 `false`。支持 Legacy cgroup v1 和 cgroup v2。启用后跳过负载阈值和最小追踪间隔检查，尝试采集容器及宿主机各状态任务的栈，可能增加开销，仅用于调试。cgroup v2 的调试事件省略负载统计字段。 |
 | `EnableProfiling` | 发布 Dload 火焰图快照，默认 `false`。需要启用 Elasticsearch。修改后重启 huatuo-bamai 生效。 |
 
 #### 7.4 容器 I/O 性能

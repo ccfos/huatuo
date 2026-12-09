@@ -144,13 +144,14 @@ sudo bash e2e/run.sh test_metrics_cpu_stat.sh
 sudo bash e2e/run.sh test_metrics_cpu_runqlat_tracing.sh
 sudo bash e2e/run.sh test_autotracing_cpuidle.sh
 sudo bash e2e/run.sh test_autotracing_dload.sh
+sudo bash e2e/run.sh test_autotracing_dload_debug.sh
 sudo bash e2e/run.sh test_autotracing_dload_profiling.sh
 sudo bash e2e/run.sh test_autotracing_dload_recovery.sh
 ```
 
 这些用例需要本机 Kubernetes/kubelet 访问权限；基准环境为 4 核、8 GB 内存的 VM。安装 `stress-ng`，CPU util/stat 还需要 `sysstat`。容器运行时需能获取负载镜像，CPU 参考采集和 cpuidle 还需要 Docker。
 
-CPU 指标支持 cgroup v1/v2；runqlat 和 cpuidle 需要相应内核采样能力。三个 dload E2E 用例都需要 Legacy cgroup、taskstats、dm-delay、`dmsetup`、`losetup`、`mkfs.ext4`、`modprobe`、`nsenter`、挂载权限和可用 loop 设备。dload 功能用例检查本地事件。profiling 和 recovery 用例用 Docker 启动 Elasticsearch；profiling 还需要 Python 3，并自行启动 apiserver 检查火焰图和 Grafana 链接配置。
+CPU 指标支持 cgroup v1/v2；runqlat 和 cpuidle 需要相应内核采样能力。Dload 功能、profiling 和 recovery 用例需要 Legacy cgroup、taskstats、dm-delay、`dmsetup`、`losetup`、`mkfs.ext4`、`modprobe`、`nsenter`、挂载权限和可用 loop 设备。Dload Debug 用例需要 cgroup v2 和 kubelet 中可见的运行中容器。Debug、profiling 和 recovery 用例用 Docker 启动 Elasticsearch。profiling 还需要 Python 3，并自行启动 apiserver 检查火焰图和 Grafana 链接配置。
 
 启动参数和非 Legacy cgroup 行为可独立验证，无需 Kubernetes 或块设备。
 

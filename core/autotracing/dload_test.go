@@ -43,7 +43,6 @@ import (
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 
-	cadvisorV1 "github.com/google/cadvisor/info/v1"
 	"golang.org/x/sys/unix"
 )
 
@@ -566,12 +565,14 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				})
 			}
 
-			container := &containerDloadInfo{container: &pod.Container{
-				ID: "container", Name: "redis", Hostname: "redis-cache-0",
-				Labels: map[string]any{observation.FieldContainerNamespace: "test"},
-			}}
+			container := &pod.Container{
+				ID:       "container",
+				Name:     "redis",
+				Hostname: "redis-cache-0",
+				Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
+			}
 			started := timeutil.Now()
-			if err := d.publishAndSaveDloadEvent(t.Context(), container, cadvisorV1.LoadStats{NrUninterruptible: 1}, started, target, nil, socket); err != nil {
+			if err := d.publishAndSaveDloadEvent(t.Context(), container, &DloadLoadStats{NrUninterruptible: 1}, started, target, nil, socket); err != nil {
 				t.Fatal(err)
 			}
 			saved := readAutotracingEvent(t, events)
@@ -613,6 +614,16 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if err != nil || strings.Contains(string(encoded), "secret") {
 				t.Fatalf("unsafe event error: %s, %v", encoded, err)
 			}
+			if !strings.Contains(string(encoded), `"nr_running":0`) {
+				t.Fatalf("missing measured zero in load statistics: %s", encoded)
+			}
+			var decoded DloadTracingData
+			if err := json.Unmarshal(encoded, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.DloadLoadStats == nil || decoded.NrUninterruptible != 1 {
+				t.Fatalf("decoded load statistics = %+v, want one uninterruptible task", decoded.DloadLoadStats)
+			}
 		})
 	}
 	if got := formatDloadTaskStacks(observation.ScopeTypeHost, []dloadTaskStack{{pid: 8, comm: "host", raw: "raw\n"}}); got != "\nstacktrace of D task in host:\nComm: host\tPid: 8\nraw\n\n" {
@@ -635,7 +646,7 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 		Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
 	}
 	socket := filepath.Join(t.TempDir(), "unavailable.sock")
-	if err := d.publishAndSaveDloadEvent(t.Context(), &containerDloadInfo{container: container}, cadvisorV1.LoadStats{}, timeutil.Now(),
+	if err := d.publishAndSaveDloadEvent(t.Context(), container, nil, timeutil.Now(),
 		[]dloadTaskStack{{raw: "kernel_frame\n"}}, nil, socket); err != nil {
 		t.Fatal(err)
 	}
@@ -649,6 +660,20 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 	want := "dload profile connect: check bamai Toolstream and Elasticsearch profiling storage"
 	if data.ProfileError != want {
 		t.Fatalf("connect error = %q, want %q", data.ProfileError, want)
+	}
+
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"nr_sleeping", "nr_running", "nr_stopped", "nr_uninterruptible", "nr_iowait", "load_avg", "dload_avg"} {
+		if _, ok := fields[field]; ok {
+			t.Errorf("unmeasured statistic %s was serialized: %s", field, encoded)
+		}
 	}
 }
 
@@ -752,10 +777,12 @@ func checkDloadCaptureFailuresAndEmptyTarget(t *testing.T, emptyCgroup string) {
 	for _, test := range []struct {
 		name, cgroup, errorPrefix string
 		debug                     bool
+		withoutLoad               bool
 	}{
 		{name: "container read failure", cgroup: "/missing", errorPrefix: "capture container task stacks:"},
 		{name: "empty container skips host capture", cgroup: emptyCgroup},
 		{name: "host read failure", cgroup: emptyCgroup, debug: true, errorPrefix: "capture host task stacks:"},
+		{name: "debug skips a removed v2 cgroup", cgroup: "/missing", debug: true, withoutLoad: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := &Config{}
@@ -766,11 +793,19 @@ func checkDloadCaptureFailuresAndEmptyTarget(t *testing.T, emptyCgroup string) {
 				t.Fatal(err)
 			}
 			events := subscribeAutotracingEvents(t)
-			container := &containerDloadInfo{cgroupName: test.cgroup, container: &pod.Container{
-				ID: "container", Name: "worker", Hostname: "worker-pod",
-				Labels: map[string]any{observation.FieldContainerNamespace: "test"},
-			}}
-			err = d.buildAndSave(t.Context(), container, cadvisorV1.LoadStats{}, "")
+			container := &pod.Container{
+				ID:         "container",
+				Name:       "worker",
+				Hostname:   "worker-pod",
+				CgroupPath: test.cgroup,
+				Labels:     map[string]any{observation.FieldContainerNamespace: "test"},
+			}
+			stats := &DloadLoadStats{}
+			if test.withoutLoad {
+				stats = nil
+			}
+
+			err = d.buildAndSave(t.Context(), container, stats, "")
 			if test.errorPrefix == "" {
 				if err != nil {
 					t.Fatalf("empty target reached host capture: %v", err)

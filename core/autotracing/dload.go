@@ -37,7 +37,6 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
-	cadvisorV1 "github.com/google/cadvisor/info/v1"
 	"github.com/google/cadvisor/utils/cpuload/netlink"
 	"github.com/prometheus/procfs"
 	"github.com/shirou/gopsutil/v4/process"
@@ -72,9 +71,8 @@ type containerDloadInfo struct {
 	lastTraceAt time.Time
 }
 
-// DloadTracingData contains the load and task stacks captured by dload tracing.
-type DloadTracingData struct {
-	Threshold         uint64  `json:"threshold"`
+// DloadLoadStats contains the measured cgroup v1 load statistics for an event.
+type DloadLoadStats struct {
 	NrSleeping        uint64  `json:"nr_sleeping"`
 	NrRunning         uint64  `json:"nr_running"`
 	NrStopped         uint64  `json:"nr_stopped"`
@@ -82,8 +80,14 @@ type DloadTracingData struct {
 	NrIoWait          uint64  `json:"nr_iowait"`
 	LoadAvg           float64 `json:"load_avg"`
 	DLoadAvg          float64 `json:"dload_avg"`
-	KnownIssue        string  `json:"known_issue"`
-	Stack             string  `json:"stack"`
+}
+
+// DloadTracingData contains task stacks and any available load statistics.
+type DloadTracingData struct {
+	*DloadLoadStats
+	Threshold  uint64 `json:"threshold"`
+	KnownIssue string `json:"known_issue"`
+	Stack      string `json:"stack"`
 
 	ProfileType   string             `json:"profile_type"`
 	ProfileStatus dloadProfileStatus `json:"profile_status"`
@@ -168,10 +172,10 @@ func (d *dloadTracing) shouldTrace(container *containerDloadInfo, sampledAt time
 
 func (d *dloadTracing) selectTraceTarget(
 	sampledAt time.Time,
-) (*containerDloadInfo, cadvisorV1.LoadStats, error) {
+) (*containerDloadInfo, *DloadLoadStats, error) {
 	n, err := netlink.New()
 	if err != nil {
-		return nil, cadvisorV1.LoadStats{}, fmt.Errorf("open dload netlink connection: %w", err)
+		return nil, nil, fmt.Errorf("open dload netlink connection: %w", err)
 	}
 	defer n.Stop()
 
@@ -195,10 +199,34 @@ func (d *dloadTracing) selectTraceTarget(
 			WithField("load_average", container.loadAvg[0]).
 			WithField("dload_average", container.dLoad[0]).
 			Info("dload threshold exceeded")
-		return container, stats, nil
+		return container, &DloadLoadStats{
+			NrSleeping:        stats.NrSleeping,
+			NrRunning:         stats.NrRunning,
+			NrStopped:         stats.NrStopped,
+			NrUninterruptible: stats.NrUninterruptible,
+			NrIoWait:          stats.NrIoWait,
+			LoadAvg:           container.loadAvg[0],
+			DLoadAvg:          container.dLoad[0],
+		}, nil
 	}
 
-	return nil, cadvisorV1.LoadStats{}, nil
+	return nil, nil, nil
+}
+
+func (d *dloadTracing) traceDebugContainer(
+	ctx context.Context,
+	containers map[string]*pod.Container,
+	profileSocketPath string,
+) error {
+	for _, container := range containers {
+		if container.CgroupPath == "" || container.CgroupPath == "/" {
+			continue
+		}
+
+		return d.buildAndSave(ctx, container, nil, profileSocketPath)
+	}
+
+	return nil
 }
 
 type dloadTaskStack struct {
@@ -226,13 +254,18 @@ func formatDloadTaskStacks(scope observation.Scope, tasks []dloadTaskStack) stri
 
 func (d *dloadTracing) buildAndSave(
 	ctx context.Context,
-	container *containerDloadInfo,
-	loadStats cadvisorV1.LoadStats,
+	container *pod.Container,
+	loadStats *DloadLoadStats,
 	profileSocketPath string,
 ) error {
 	startedTimestamp := timeutil.Now()
-	cgroupTasks, err := collectDloadTaskStacks(observation.ScopeTypeContainer, container.cgroupName, d.threshold.isDebug)
+	cgroupTasks, err := collectDloadTaskStacks(observation.ScopeTypeContainer, container.CgroupPath, d.threshold.isDebug)
 	if err != nil {
+		// The v2 debug path can select a container just before its cgroup disappears.
+		if loadStats == nil && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
 		return fmt.Errorf("capture container task stacks: %w", err)
 	}
 
@@ -249,13 +282,13 @@ func (d *dloadTracing) buildAndSave(
 
 func (d *dloadTracing) publishAndSaveDloadEvent(
 	ctx context.Context,
-	container *containerDloadInfo,
-	loadStats cadvisorV1.LoadStats,
+	container *pod.Container,
+	loadStats *DloadLoadStats,
 	startedTimestamp timeutil.Timestamp,
 	cgroupTasks, hostTasks []dloadTaskStack,
 	profileSocketPath string,
 ) error {
-	containerMetadata := container.container.ObservationMetadata()
+	containerMetadata := container.ObservationMetadata()
 	taskID, err := randomid.New()
 	if err != nil {
 		return fmt.Errorf("allocate dload task id: %w", err)
@@ -264,17 +297,11 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 	hostStack := formatDloadTaskStacks(observation.ScopeTypeHost, hostTasks)
 
 	data := &DloadTracingData{
-		NrSleeping:        loadStats.NrSleeping,
-		NrRunning:         loadStats.NrRunning,
-		NrStopped:         loadStats.NrStopped,
-		NrUninterruptible: loadStats.NrUninterruptible,
-		NrIoWait:          loadStats.NrIoWait,
-		LoadAvg:           container.loadAvg[0],
-		DLoadAvg:          container.dLoad[0],
-		Threshold:         uint64(d.threshold.load),
-		Stack:             cgroupStack + hostStack,
-		ProfileType:       profiling.ProfileTypeDloadSample,
-		ProfileStatus:     dloadProfileDisabled,
+		DloadLoadStats: loadStats,
+		Threshold:      uint64(d.threshold.load),
+		Stack:          cgroupStack + hostStack,
+		ProfileType:    profiling.ProfileTypeDloadSample,
+		ProfileStatus:  dloadProfileDisabled,
 	}
 
 	// Check if this is caused by known issues.
@@ -431,9 +458,10 @@ func collectDloadTaskStacks(scope observation.Scope, path string, all bool) ([]d
 }
 
 // Start detect work, monitor the load of containers.
-// CGROUPSTATS_CMD_GET netlink API only works with cgroup v1.
 func (d *dloadTracing) Start(ctx context.Context) error {
-	if cgroups.CgroupMode() != cgroups.Legacy {
+	mode := cgroups.CgroupMode()
+	// CGROUPSTATS_CMD_GET requires a v1 hierarchy. Debug can collect stacks on v2.
+	if mode != cgroups.Legacy && !(mode == cgroups.Unified && d.threshold.isDebug) {
 		log.Info("skipping dload tracing because cgroup v2 lacks load statistics")
 		<-ctx.Done()
 		return types.ErrExitByCancelCtx
@@ -456,6 +484,14 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("list containers for dload sampling: %w", err)
 			}
+			if mode == cgroups.Unified {
+				if err := d.traceDebugContainer(ctx, containers, profileSocketPath); err != nil {
+					return err
+				}
+
+				continue
+			}
+
 			d.reconcileContainers(containers)
 
 			container, loadStats, err := d.selectTraceTarget(sampledAt)
@@ -466,7 +502,7 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 				continue
 			}
 
-			if err := d.buildAndSave(ctx, container, loadStats, profileSocketPath); err != nil {
+			if err := d.buildAndSave(ctx, container.container, loadStats, profileSocketPath); err != nil {
 				return err
 			}
 			container.lastTraceAt = sampledAt

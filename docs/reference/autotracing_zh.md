@@ -129,11 +129,13 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 追踪器：`dload`。
 
-通过 netlink 及 cgroup 读取容器内进程状态，计算不可中断（D 状态）进程负载的指数加权移动平均值（EMA）。EMA 超过阈值（默认 5）时触发，同一容器默认冷却 30 分钟。
+常规模式通过 cgroup v1 的 netlink 接口读取容器内进程状态，计算不可中断（D 状态）进程负载的指数加权移动平均值（EMA）。EMA 超过阈值（默认 5）时触发，同一容器默认冷却 30 分钟。
 
 结果包含容器及宿主机 D 状态进程的内核栈，通过 `AutoTracing.IssuesList` 标记已知问题。
 
-示例（省略部分公共字段）：
+在 cgroup v2 上开启 `EnableDebug` 后，dload 按 `Interval` 尝试采集一个容器及宿主机各状态任务的栈。调试事件省略 `nr_sleeping`、`nr_running`、`nr_stopped`、`nr_uninterruptible`、`nr_iowait`、`load_avg` 和 `dload_avg`。
+
+cgroup v1 事件示例（省略部分公共字段）：
 
 ```json
 {

@@ -514,7 +514,7 @@ All three host conditions share the CPUSys capture cooldown.
 
 #### 7.3 Container D-state load
 
-This tracer requires the cgroup v1 load statistics interface and is skipped on cgroup v2.
+Threshold-based tracing requires the Legacy cgroup v1 load statistics interface. Set `EnableDebug = true` to collect stacks on cgroup v2.
 
 Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` and configure Elasticsearch for dload to publish usable task stacks. With LocalFile only, the text event is saved locally with `profile_status` set to `disabled`. The `--disable-storage` flag disables persistence. See the [dload reference](../reference/autotracing_en.md#container-d-state-load) for status values and dashboard use.
 
@@ -555,7 +555,7 @@ Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` a
 | `ThresholdLoad` | Load average threshold for container tasks in D state (uninterruptible sleep). Default: `5`. Tracing starts when D-state load strictly exceeds this value and `IntervalTracing` has elapsed. The decision does not use total load, which includes runnable tasks. |
 | `Interval` | Container load sampling interval in seconds. Default: `10`. |
 | `IntervalTracing` | Minimum interval between automatic traces, in seconds. Default: `1800` (30 minutes). |
-| `EnableDebug` | Debug switch. Default: `false`. Bypasses load threshold and minimum tracing interval checks and attempts to collect stacks for tasks in all states in the container and on the host. May increase overhead; use only for debugging. |
+| `EnableDebug` | Debug switch. Default: `false`. Supports Legacy cgroup v1 and cgroup v2. Bypasses the load threshold and minimum tracing interval and attempts to collect stacks for tasks in all states in the container and on the host. Use for debugging because it can increase overhead. Debug events on cgroup v2 omit load statistics. |
 | `EnableProfiling` | Publish Dload flame graph snapshots. Default: `false`. Requires Elasticsearch. Restart huatuo-bamai to apply changes. |
 
 #### 7.4 Container I/O performance
