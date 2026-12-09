@@ -2841,38 +2841,14 @@
           },
           "id": 156,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    cpusys\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 23
-          },
-          "id": 119,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## cpusys(Autotracing)\n\nDetects abnormal spikes in system CPU usage (`sys`, kernel space) on physical hosts.  \nWhen triggered, it automatically generates flame graphs and provides process-level context for root cause analysis.\n\nHelps identify and resolve application jitter and latency issues caused by abnormal system load.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- `sys` CPU usage > 50%\n- `sys` CPU usage fluctuation > 30% within 1 second",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "cpusys",
+          "description": "Profiles host CPU spikes when user, system, or total usage and its rise both exceed their limits. Default usage and rise: system 45% and 20 percentage points, user 75% and 45, total 90% and 55."
         },
         {
           "datasource": {
@@ -2899,7 +2875,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 23
           },
           "id": 120,
@@ -3048,8 +3024,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 23
           },
           "id": 121,
@@ -3262,7 +3238,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -3502,38 +3478,14 @@
           },
           "id": 155,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    cpuidle\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 43
-          },
-          "id": 113,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## cpuidle (Autotracing)\n\nDetects abnormal decreases in container CPU idle rate, automatically generates flame graphs and provides process context information.\n\nAddresses abnormal container CPU usage and helps analyze process hotspots.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- `sys` CPU usage > 45%  \n- `user` CPU usage > 75% AND fluctuation > 30% within 10 seconds  \n- `usage` CPU usage > 90% AND fluctuation > 30% within 10 seconds  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "cpuidle",
+          "description": "Profiles container CPU spikes when user, system, or total usage and its rise both exceed their limits. Default usage and rise: system 45% and 20 percentage points, user 75% and 45, total 90% and 55."
         },
         {
           "datasource": {
@@ -3560,7 +3512,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 43
           },
           "id": 154,
@@ -3709,8 +3661,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 43
           },
           "id": 115,
@@ -3947,7 +3899,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -4231,38 +4183,14 @@
           },
           "id": 157,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    loadavg\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 63
-          },
-          "id": 11,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## container loadavg (Autotracing)\n\nDetects sudden increases in container load average.  \nAutomatically captures call stack information of D-state processes within the container.\n\nHelps identify and resolve issues caused by spikes in D-state processes, resource contention, or long-held locks.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- D-state process detected in container",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "loadavg",
+          "description": "Captures kernel stacks when container D-state load exceeds its threshold (default 5). Debug mode samples all task states on cgroup v1 or v2. Open published profiles from **details**."
         },
         {
           "datasource": {
@@ -4289,7 +4217,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 63
           },
           "id": 101,
@@ -4438,8 +4366,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 63
           },
           "id": 50,
@@ -4676,7 +4604,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -4841,38 +4769,14 @@
           },
           "id": 158,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    waitrate\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 82
-          },
-          "id": 20,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## waitrate (Autotracing)\n\nDetects abnormal increases in container wait rate based on statistical anomaly detection.  \nContinuously analyzes historical wait rate behavior and identifies significant deviations.\n\nHelps identify performance degradation caused by resource contention, scheduling delays, or blocking operations.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- For each container, compute `mean` and `std` of wait rate over the past 30 minutes  \n- Alert is triggered when:\n  - `waitrate > mean + std × factor`\n\n**Service levels:**\n- Level 0: factor = 30  \n- Level 1: factor = 40  \n- Level 2: factor = 60  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "waitrate",
+          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
         },
         {
           "datasource": {
@@ -4899,7 +4803,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 82
           },
           "id": 110,
@@ -5048,8 +4952,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 82
           },
           "id": 77,
@@ -5296,38 +5200,14 @@
           },
           "id": 198,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    irqtracing\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 102
-          },
-          "id": 199,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## IRQ tracing (Profiling)\n\nProfiles softirq sources and directly preempted tasks when IRQ/softirq utilization rises or remains high.\n\nThe count and trend show automatic IRQ events. Use the flame graph link on a published collection.\n\nFlame graph weights are stack sample counts, not interrupt duration. Nonzero **dropped_samples** means some samples were not collected.",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "irqtracing",
+          "description": "Profiles softirq sources and preempted tasks when IRQ or softirq utilization rises or stays high. Flame graph weights count stack samples. `dropped_samples` counts missed samples."
         },
         {
           "datasource": {
@@ -5354,7 +5234,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 102
           },
           "id": 200,
@@ -5465,8 +5345,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 102
           },
           "id": 201,
@@ -5721,7 +5601,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -5887,38 +5767,14 @@
           },
           "id": 159,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    reclaim\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 24
-          },
-          "id": 21,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## reclaim (Event)\n\nDetects direct memory reclaim events, recording reclaim duration along with process and container context.\n\nHelps identify and resolve application stalls caused by memory pressure.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Within a 1-second sampling window, cumulative time a process spends in `sys` state > 900 ms  \n  *(Note: due to non-preemptible kernel execution, observed duration may exceed 1 second)*",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "reclaim",
+          "description": "Shows direct memory reclaim stalls longer than the configured duration (default 900 ms), with process and container context."
         },
         {
           "datasource": {
@@ -5945,7 +5801,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 24
           },
           "id": 100,
@@ -6094,8 +5950,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 24
           },
           "id": 47,
@@ -6272,7 +6128,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -6371,38 +6227,14 @@
           },
           "id": 161,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    memory_oom_kill\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 45
-          },
-          "id": 13,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## memory_oom_kill (Event)\n\nDetects Out-Of-Memory (OOM) events on the host or within containers.\n\nFocuses on memory exhaustion issues and provides detailed fault snapshots for analysis.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- OOM event detected on host or container",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "memory_oom_kill",
+          "description": "Shows host and container out-of-memory kills with process and memory details."
         },
         {
           "datasource": {
@@ -6429,7 +6261,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 45
           },
           "id": 107,
@@ -6578,8 +6410,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 45
           },
           "id": 68,
@@ -6728,7 +6560,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -6835,38 +6667,14 @@
           },
           "id": 162,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    memburst\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 66
-          },
-          "id": 18,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## memburst (Autotracing)\n\nDetects sudden bursts in memory allocation on physical hosts.  \nAutomatically captures process-level memory usage context.\n\nHelps identify scenarios with rapid memory growth that may trigger direct reclaim or OOM conditions.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Memory usage doubles within the last 5 minutes AND current anonymous memory usage on the host ≥ 70%",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "memburst",
+          "description": "Captures process memory snapshots during sharp growth in host anonymous memory. By default, usage must double and reach 70% of host RAM."
         },
         {
           "datasource": {
@@ -6893,7 +6701,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 66
           },
           "id": 105,
@@ -7042,8 +6850,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 66
           },
           "id": 62,
@@ -7204,7 +7012,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -7311,39 +7119,14 @@
           },
           "id": 163,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    iotracing\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 25
-          },
-          "id": 16,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## iotracing (Autotracing)\n\nDetects abnormal disk I/O latency on physical hosts.  \nAutomatically captures related process, container, disk, and file-level context.\n\nHelps identify and resolve application latency and system performance jitter caused by I/O saturation or sudden spikes in disk access.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n\n**1. HDD / SATA SSD:**\n- `io.util` > 90% sustained for > 2 seconds  \n- 2-second average I/O latency > 100 ms  \n\n**2. NVMe SSD:**\n- `io.util` > 90% AND I/O bandwidth exceeds:\n  - Read > 2000 MB/s **OR**\n  - Write > 1500 MB/s  \n- 2-second average I/O latency > 100 ms",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "iotracing",
+          "description": "Traces disk saturation and slow I/O, with process and file context. Default thresholds across two samples:\n\n- Read or write wait exceeds 100 ms.\n- Utilization exceeds 90%. NVMe also requires read throughput above 2,000 MiB/s or write throughput above 1,500 MiB/s."
         },
         {
           "datasource": {
@@ -7370,7 +7153,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 25
           },
           "id": 104,
@@ -7519,8 +7302,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 25
           },
           "id": 59,
@@ -7709,7 +7492,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -7837,39 +7620,14 @@
           },
           "id": 164,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    dropwatch\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 8,
-            "w": 4,
-            "x": 0,
-            "y": 26
-          },
-          "id": 19,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## dropwatch (Event)\n\nShows reported software and hardware packet drops that match the configured filter. Inspect the device, packet headers, drop reason and kernel stack.",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "dropwatch",
+          "description": "Shows software and hardware packet drops that match the configured filter. Inspect the device, packet headers, drop reason, and kernel stack."
         },
         {
           "datasource": {
@@ -7896,7 +7654,7 @@
           "gridPos": {
             "h": 8,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 26
           },
           "id": 102,
@@ -8048,8 +7806,8 @@
           },
           "gridPos": {
             "h": 8,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 26
           },
           "id": 53,
@@ -8211,7 +7969,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -8526,39 +8284,14 @@
           },
           "id": 165,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    net rx latency\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 64
-          },
-          "id": 12,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## net rx latency (Event)\n\nDetects latency events along the network receive path (driver → protocol stack → user space).\n\nHelps identify and resolve application timeouts and jitter caused by receive-side latency.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- NIC → driver receive latency > 5 ms  \n- NIC → protocol stack receive latency > 10 ms  \n- NIC → user-space copy latency > 115 ms  \n\n**Latency location filters (`where`):**\n- `TO_NETIF_RCV`  \n- `TO_TCPV4_RCV`  \n- `TO_USER_COPY`  \n\n> Note: Most events are attributed to `TO_USER_COPY`, indicating delays caused by user-space read operations exceeding the threshold.",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "net rx latency",
+          "description": "Shows slow receive paths. Default limits from the driver: network stack 5 ms, TCP 10 ms, and userspace copy 115 ms."
         },
         {
           "datasource": {
@@ -8585,7 +8318,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 64
           },
           "id": 106,
@@ -8734,8 +8467,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 64
           },
           "id": 65,
@@ -9004,39 +8737,14 @@
           },
           "id": 166,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_carrier_down\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 85
-          },
-          "id": 173,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## netdev carrier down (Event)\n\nDetects network device link status changes.\n\nIdentifies physical link failures on network interfaces.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Network interface down event detected (physical layer)",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_carrier_down",
+          "description": "Reports network interfaces that lose physical carrier."
         },
         {
           "datasource": {
@@ -9063,7 +8771,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 85
           },
           "id": 137,
@@ -9176,8 +8884,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 85
           },
           "id": 131,
@@ -9290,7 +8998,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -9378,39 +9086,14 @@
           },
           "id": 167,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_admin_down\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 105
-          },
-          "id": 174,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## netdev admin down (Event)\n\nDetects network device link status changes.\n\nIdentifies administrative (software-triggered) link-down events on network interfaces.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Network interface down event detected (administrative down)",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_admin_down",
+          "description": "Reports interfaces brought down administratively."
         },
         {
           "datasource": {
@@ -9437,7 +9120,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 105
           },
           "id": 139,
@@ -9550,8 +9233,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 105
           },
           "id": 133,
@@ -9659,7 +9342,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true
           },
@@ -9744,39 +9427,14 @@
           },
           "id": 168,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_bonding_lacp\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 125
-          },
-          "id": 175,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## lacp (Event)\n\nDetects status changes in bonding LACP (Link Aggregation Control Protocol).\n\nHelps identify fault boundaries between physical hosts and network switches.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Bonding (mode 4) aggregated link state changes to down",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_bonding_lacp",
+          "description": "Reports aggregated links that go down in an 802.3ad (LACP) bond."
         },
         {
           "datasource": {
@@ -9803,7 +9461,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 125
           },
           "id": 141,
@@ -9916,8 +9574,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 125
           },
           "id": 135,
@@ -10042,7 +9700,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -10148,39 +9806,14 @@
           },
           "id": 169,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    sched_tick\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 27
-          },
-          "id": 10,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## sched_tick (Event)\n\nDetects scheduler tick intervals that reach the configured threshold.  \nOutputs kernel call stack and sampled process context for analysis.\n\nHelps identify and resolve system stalls, network latency, and scheduling delays.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Scheduler tick interval >= 10 ms",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "sched_tick",
+          "description": "Captures kernel stacks and process context when the scheduler tick interval reaches its threshold (default 10 ms)."
         },
         {
           "datasource": {
@@ -10207,7 +9840,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 27
           },
           "id": 108,
@@ -10356,8 +9989,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 27
           },
           "id": 71,
@@ -10566,7 +10199,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -10662,38 +10295,14 @@
           },
           "id": 170,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    softlockup\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 47
-          },
-          "id": 14,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## softlockup (Event)\n\nDetects softlockup events and provides target process and kernel stack information.\n\nHelps locate and resolve system softlockup issues.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Softlockup event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "softlockup",
+          "description": "Reports kernel soft lockups with the affected process and kernel stack."
         },
         {
           "datasource": {
@@ -10720,7 +10329,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 47
           },
           "id": 109,
@@ -10869,8 +10478,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 47
           },
           "id": 74,
@@ -11031,7 +10640,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -11122,38 +10731,14 @@
           },
           "id": 172,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    hungtask\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 67
-          },
-          "id": 17,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## hungtask (Event)\n\nDetects hung task events and outputs all processes in D-state along with their stack traces.\n\nCaptures transient scenarios with large numbers of D-state processes and preserves the fault context for analysis.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Hung task event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "hungtask",
+          "description": "Reports hung tasks and captures kernel stacks of tasks in uninterruptible sleep (D state)."
         },
         {
           "datasource": {
@@ -11180,7 +10765,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 67
           },
           "id": 103,
@@ -11329,8 +10914,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 67
           },
           "id": 56,
@@ -11491,7 +11076,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -11582,38 +11167,14 @@
           },
           "id": 171,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    ras\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 87
-          },
-          "id": 180,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## ras (Event)\n\nDetects hardware faults across CPU, memory, PCIe, and other subsystems.\n\nEnables timely detection of hardware failures to minimize impact on applications.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Hardware error event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "ras",
+          "description": "Reports hardware errors from CPU, memory, PCIe, and other subsystems."
         },
         {
           "datasource": {
@@ -11640,7 +11201,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 87
           },
           "id": 181,
@@ -11789,8 +11350,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 87
           },
           "id": 182,
@@ -11952,7 +11513,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -12048,38 +11609,14 @@
           },
           "id": 179,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    waitrate\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 107
-          },
-          "id": 185,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## waitrate (Autotracing)\n\nDetects abnormal increases in container wait rate based on statistical anomaly detection.  \nContinuously analyzes historical wait rate behavior and identifies significant deviations.\n\nHelps identify performance degradation caused by resource contention, scheduling delays, or blocking operations.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- For each container, compute `mean` and `std` of wait rate over the past 30 minutes  \n- Alert is triggered when:\n  - `waitrate > mean + std × factor`\n\n**Service levels:**\n- Level 0: factor = 30  \n- Level 1: factor = 40  \n- Level 2: factor = 60  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "waitrate",
+          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
         },
         {
           "datasource": {
@@ -12106,7 +11643,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 107
           },
           "id": 186,
@@ -12255,8 +11792,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 107
           },
           "id": 187,
@@ -12418,7 +11955,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
