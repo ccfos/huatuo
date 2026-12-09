@@ -113,7 +113,8 @@ func prepareSocketPath(path string) error {
 	return nil
 }
 
-// DialUDS connects to a Unix socket at path.
-func DialUDS(path string) (net.Conn, error) {
-	return net.Dial("unix", path)
+// DialUDS connects to a Unix socket at path within deadline.
+func DialUDS(path string, deadline time.Time) (net.Conn, error) {
+	dialer := net.Dialer{Deadline: deadline}
+	return dialer.Dial("unix", path)
 }

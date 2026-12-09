@@ -349,7 +349,7 @@ func TestClientRoundTrip(t *testing.T) {
 	var c *Client
 
 	for range 20 {
-		c, err = NewClient(sockPath, "client-tool", "", "9.9", "task-rt")
+		c, err = NewClient(sockPath, "client-tool", "", "9.9", "task-rt", time.Now().Add(time.Second))
 		if err == nil {
 			break
 		}

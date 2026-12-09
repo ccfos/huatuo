@@ -25,7 +25,7 @@ import (
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 )
 
-// DefaultSendTimeout is the default per-send timeout.
+// DefaultSendTimeout bounds connection setup and each send by default.
 const DefaultSendTimeout = 5 * time.Second
 
 var (
@@ -43,7 +43,8 @@ type ClientOptions struct {
 	Version     string
 	TaskID      string
 
-	// SendTimeout limits each Send, including Commit acknowledgement.
+	// SendTimeout bounds connection setup (dial and handshake) and each Send,
+	// including Commit acknowledgement. Each operation gets its own budget.
 	// Zero selects DefaultSendTimeout; negative values are invalid.
 	SendTimeout time.Duration
 }
@@ -59,7 +60,7 @@ type Client struct {
 	terminalErr error
 }
 
-// NewClient connects to the server and returns a ready Client.
+// NewClient connects and handshakes within SendTimeout, then returns a ready Client.
 func NewClient(opts *ClientOptions) (*Client, error) {
 	if opts.SockPath == "" {
 		return nil, fmt.Errorf("SockPath must not be empty")
@@ -80,8 +81,13 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 		sendTimeout = DefaultSendTimeout
 	}
 
-	conn, err := transport.NewClient(opts.SockPath, opts.ServiceName, opts.ToolName, opts.Version, opts.TaskID)
+	deadline := time.Now().Add(sendTimeout)
+	conn, err := transport.NewClient(opts.SockPath, opts.ServiceName, opts.ToolName, opts.Version, opts.TaskID, deadline)
 	if err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.Join(err, ErrOutputTimeout, context.DeadlineExceeded)
+		}
+
 		return nil, err
 	}
 

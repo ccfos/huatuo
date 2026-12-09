@@ -18,12 +18,72 @@ import (
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	capnp "capnproto.org/go/capnp/v3"
 )
+
+func TestClientClearsHandshakeDeadline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "handshake.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{
+		Name: path,
+		Net:  "unix",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(200 * time.Millisecond)
+	client, err := NewClient(path, "test", "", "test", "task", deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	decoder := capnp.NewDecoder(peer)
+	handshake, err := decoder.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handshake.Release()
+
+	// Transport users may send after initialization without installing a deadline.
+	time.Sleep(time.Until(deadline) + 20*time.Millisecond)
+	if err := client.Send([]byte("event"), SendOptions{}); err != nil {
+		t.Fatalf("handshake deadline leaked into Send: %v", err)
+	}
+	message, err := decoder.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer message.Release()
+	root, err := ReadRootMessage(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk, err := root.Chunk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := chunk.Data()
+	if err != nil || string(data) != "event" {
+		t.Fatalf("received payload = %q, error = %v", data, err)
+	}
+}
 
 func TestSendDoesNotOwnConnectionCleanup(t *testing.T) {
 	writeErr := errors.New("write failed")
