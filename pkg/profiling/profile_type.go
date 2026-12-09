@@ -37,6 +37,14 @@ const (
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
 )
 
+var dloadSampleLabels = [...]string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelStackScope}
+
+// SupportsStoredSampleLabel limits Dload queries to producer-defined labels.
+// Other profile types also accept custom labels from stored profiles.
+func SupportsStoredSampleLabel(profileTypeID, name string) bool {
+	return profileTypeID != ProfileTypeDloadSample || slices.Contains(dloadSampleLabels[:], name)
+}
+
 // SampleLabels selects producer-defined labels for a stored profile type.
 func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) {
 	var names []string
@@ -54,7 +62,7 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileTypeDloadSample:
-		names = []string{types.ProfileLabelStackScope}
+		names = dloadSampleLabels[:]
 	default:
 		return nil, fmt.Errorf("sample label definitions unavailable for profile type %q", profileTypeID)
 	}

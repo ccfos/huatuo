@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
@@ -79,7 +80,7 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 		return nil, err
 	}
 	for _, matcher := range selector.SampleMatchers {
-		if !supportsSampleLabel(selector.DocumentFilter.ProfileType, matcher.Name) {
+		if !profiling.SupportsStoredSampleLabel(selector.DocumentFilter.ProfileType, matcher.Name) {
 			return nil, fmt.Errorf("%w: sample label %q is unavailable for profile type %q", ErrInvalidQuery, matcher.Name, selector.DocumentFilter.ProfileType)
 		}
 	}

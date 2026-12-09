@@ -24,7 +24,6 @@ source "${ROOT_DIR}/e2e/lib_dload_workload.sh"
 source "${ROOT_DIR}/e2e/lib_dload_storage.sh"
 source "${ROOT_DIR}/integration/lib_apiserver_query.sh"
 
-readonly DLOAD_API_TOKEN=e2e-dload-admin
 readonly DLOAD_REJECTING_INDEX="${DLOAD_INDEX}_reject"
 
 cleanup() {
@@ -38,21 +37,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
-
-write_config_apiserver_dload() {
-	API_TOKEN=$DLOAD_API_TOKEN write_config_apiserver_base
-	write_config_apiserver_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${DLOAD_INDEX}"
-}
-
-dload_start_apiserver() {
-	local HUATUO_BAMAI_TEST_TMPDIR="${DLOAD_DIR}/apiserver"
-	local port
-	port=$(allocate_available_port) || fatal "cannot allocate dload query port"
-	APISERVER_PORT=${port}
-	APISERVER_ADDR="http://127.0.0.1:${port}"
-	mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
-	integration_huatuo_apiserver_start write_config_apiserver_dload
-}
 
 dload_verify_flamegraph() {
 	local event="${dload_work}/profile-event.json" weights="${dload_work}/root-weights.json"

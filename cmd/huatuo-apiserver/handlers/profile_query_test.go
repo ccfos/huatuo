@@ -129,7 +129,7 @@ func TestGetFlameGraphMetadata(t *testing.T) {
 			name:        "Dload grouping",
 			profileType: profiling.ProfileTypeDloadSample,
 			admin:       true,
-			wantKeys:    []string{"stack_scope"},
+			wantKeys:    []string{"stack_scope", "comm", "pid"},
 		},
 		{
 			name:        "memory without grouping",

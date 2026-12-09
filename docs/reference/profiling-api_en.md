@@ -297,13 +297,19 @@ The JSON response lists `default_grouping_label_keys` in display priority order.
 | IRQ | `["irq_context","comm","pid","irq_vector"]` |
 | On-CPU, including Java CPU | `["comm","pid","java_entry"]` |
 | Off-CPU | `["comm","pid","offcpu_reason"]` |
-| Dload | `["stack_scope"]` |
+| Dload | `["stack_scope","comm","pid"]` |
 | Other types | `[]` |
 
 The root `total` shows the total weight for the query. Label groups use
 `[key=value,...]`, for example `[comm=worker,pid=123]`. CPU groups include
-`java_entry` or `offcpu_reason` when present for their profile type. Java groups show each `java_entry` value in sorted order. Dload uses
-`stack_scope` to query stacks collected from the container or the host.
+`java_entry` or `offcpu_reason` when present for their profile type. Java groups show each `java_entry` value in sorted order.
+
+For Dload, use `scope="container"` for the profile. Within it, `stack_scope`
+selects container or host stacks, `comm` selects the sampled task name, and
+`pid` selects the host process ID (TGID) as a decimal string. Combine them
+in a selector such as `{scope="container",id="job-1",stack_scope="host",comm="worker",pid="1234"}`.
+Only profiles collected after the upgrade contain the new labels. Older
+profiles with `stack_scope` still support filtering by collection scope.
 
 Grafana uses the `huatuo-apiserver` data source to request links for published Autotracing profiles
 from `GET /v1/profiling/flamegraph/autotracing-views`. The request requires administrator access,

@@ -1523,6 +1523,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 		storedLabel   string
 		containerRoot string
 		kernelOnly    bool
+		processLabels bool
+		wantGroups    map[string]int64
 		wantError     error
 		wantRoots     map[string]int64
 	}{
@@ -1544,6 +1546,40 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			name:      "both scopes by regexp",
 			filter:    `,stack_scope=~"container|host"`,
 			wantRoots: map[string]int64{containerGroup: 3, hostGroup: 5},
+		},
+		{
+			name:          "all process groups and partial metadata",
+			processLabels: true,
+			wantRoots:     map[string]int64{containerGroup: 28, hostGroup: 5},
+			wantGroups: map[string]int64{
+				"[comm=writer,pid=20]": 8, "[comm=writer,pid=30]": 2,
+				"[comm=reader,pid=20]": 4, "[pid=20]": 6, "[comm=reader]": 12, "work_[k]": 1,
+			},
+		},
+		{
+			name:          "task name across processes and scopes",
+			processLabels: true,
+			filter:        `,comm="writer"`,
+			wantRoots:     map[string]int64{containerGroup: 5, hostGroup: 5},
+			wantGroups:    map[string]int64{"[comm=writer,pid=20]": 8, "[comm=writer,pid=30]": 2},
+		},
+		{
+			name:          "process across thread names and scopes",
+			processLabels: true,
+			filter:        `,pid="20"`,
+			wantRoots:     map[string]int64{containerGroup: 13, hostGroup: 5},
+			wantGroups:    map[string]int64{"[comm=writer,pid=20]": 8, "[comm=reader,pid=20]": 4, "[pid=20]": 6},
+		},
+		{
+			name:          "task name and process within container stacks",
+			processLabels: true,
+			filter:        `,stack_scope="container",comm=~"writ.*",pid="20"`,
+			wantRoots:     map[string]int64{containerGroup: 3},
+			wantGroups:    map[string]int64{"[comm=writer,pid=20]": 3},
+		},
+		{
+			name:   "historical scope-only profile by process",
+			filter: `,pid="20"`,
 		},
 		{
 			name:   "unknown scope",
@@ -1606,7 +1642,7 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if tc.kernelOnly {
 				userStack = 0
 			}
-			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
+			w := &types.AggregationWindow{
 				ProfileType: profileType,
 				Aggregated: types.AggregatedProfile{
 					TimeNanos: 1,
@@ -1631,7 +1667,32 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 						},
 					},
 				},
-			})
+			}
+			if tc.processLabels {
+				a := &w.Aggregated
+				writer := types.ProfileStringLabel(types.ProfileLabelComm, "writer")
+				reader := types.ProfileStringLabel(types.ProfileLabelComm, "reader")
+				pid := types.ProfilePIDLabel(20)
+				for i, labels := range a.LabelSets {
+					a.LabelSets[i] = append([]types.ProfileLabel{writer, pid}, labels...)
+				}
+				for _, task := range []struct {
+					labels []types.ProfileLabel
+					weight int64
+				}{
+					{[]types.ProfileLabel{writer, types.ProfilePIDLabel(30)}, 2},
+					{[]types.ProfileLabel{reader, pid}, 4},
+					{[]types.ProfileLabel{pid}, 6},
+					{[]types.ProfileLabel{reader}, 12},
+					{nil, 1},
+				} {
+					a.LabelSets = append(a.LabelSets, append(task.labels, types.ProfileStringLabel(labelName, "container")))
+					a.Samples = append(a.Samples, types.AggregatedSample{
+						UserStack: 1, KernelStack: 3, LabelSet: uint32(len(a.LabelSets)), Value: task.weight,
+					})
+				}
+			}
+			profile, err := window.BuildProfile(t.Context(), w)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1660,8 +1721,12 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				t.Fatal(err)
 			}
 			graph := response.Flamegraph
-			if len(tc.wantRoots) > 0 && len(graph.Levels) != 3 {
-				t.Fatalf("Dload graph depth = %d, want 3", len(graph.Levels))
+			wantDepth := 3
+			if tc.processLabels {
+				wantDepth = 4
+			}
+			if len(tc.wantRoots) > 0 && len(graph.Levels) != wantDepth {
+				t.Fatalf("Dload graph depth = %d, want %d", len(graph.Levels), wantDepth)
 			}
 			roots := make(map[string]int64)
 			if len(graph.Levels) > 1 {
@@ -1683,8 +1748,18 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			if graph.Total != total {
 				t.Errorf("total=%d, want %d", graph.Total, total)
 			}
-			if len(graph.Levels) > 2 {
+			if tc.processLabels {
+				groups := make(map[string]int64)
 				values := graph.Levels[2].Values
+				for i := 0; i < len(values); i += 4 {
+					groups[graph.Names[values[i+3]]] += values[i+1]
+				}
+				if !maps.Equal(groups, tc.wantGroups) {
+					t.Errorf("process groups = %v, want %v", groups, tc.wantGroups)
+				}
+			}
+			if len(graph.Levels) > 2 {
+				values := graph.Levels[wantDepth-1].Values
 				for i := 0; i < len(values); i += 4 {
 					if name := graph.Names[values[i+3]]; name != "work_[k]" {
 						t.Errorf("kernel frame = %q, want work_[k]", name)
@@ -1695,7 +1770,9 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				matchers := []string{selector + `,__profile_type__="` + profileType + `"}`}
 				names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: matchers})
 				if err != nil || slices.Contains(names.GetNames(), "dload_scope") ||
-					slices.Contains(names.GetNames(), types.ProfileLabelStackScope) != (tc.storedLabel == "") {
+					slices.Contains(names.GetNames(), types.ProfileLabelStackScope) != (tc.storedLabel == "") ||
+					slices.Contains(names.GetNames(), types.ProfileLabelComm) != tc.processLabels ||
+					slices.Contains(names.GetNames(), types.ProfileLabelPID) != tc.processLabels {
 					t.Fatalf("scope label discovery: names=%v error=%v", names, err)
 				}
 				if tc.storedLabel != "" {
@@ -2547,15 +2624,18 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dloadScope := false
+	var sampleNames []string
 	for i := range dloadLabels {
 		label := &dloadLabels[i]
-		if label.Name == types.ProfileLabelStackScope {
-			dloadScope = label.Level == LabelQueryLevelSample && slices.Equal(label.Operators, []string{"eq", "regex"})
+		if label.Level == LabelQueryLevelSample {
+			if !slices.Equal(label.Operators, []string{"eq", "regex"}) {
+				t.Errorf("dload label %q operators = %v", label.Name, label.Operators)
+			}
+			sampleNames = append(sampleNames, label.Name)
 		}
 	}
-	if !dloadScope {
-		t.Fatal("dload sample scope missing from query declarations")
+	if !slices.Equal(sampleNames, []string{"comm", "pid", "stack_scope"}) {
+		t.Fatalf("dload sample labels = %v", sampleNames)
 	}
 	declarations[0].Operators[0] = "modified"
 	again, err := QueryLabels("process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", observation.ScopeTypeHost)

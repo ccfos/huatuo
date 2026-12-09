@@ -318,12 +318,17 @@ curl -sS \
 | IRQ | `["irq_context","comm","pid","irq_vector"]` |
 | CPU on，含 Java CPU | `["comm","pid","java_entry"]` |
 | CPU off | `["comm","pid","offcpu_reason"]` |
-| Dload | `["stack_scope"]` |
+| Dload | `["stack_scope","comm","pid"]` |
 | 其他类型 | `[]` |
 
 火焰图根节点 `total` 表示当前查询的总权重。标签分组使用 `[key=value,...]`，如
 `[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
-分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。Dload 使用 `stack_scope` 查询容器侧和宿主机侧采集的栈。
+分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。
+
+Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿主机侧的栈，
+`comm` 为采样任务名称，`pid` 为十进制字符串形式的宿主机进程 ID（TGID）。
+三者可单独或组合筛选，例如 `{scope="container",id="job-1",stack_scope="host",comm="worker",pid="1234"}`。
+升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
 请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、

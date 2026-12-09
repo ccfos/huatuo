@@ -121,19 +121,30 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 		},
 	} {
 		prefix := []types.ProfileFrame{{Name: group.name}}
-		labels := []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelStackScope, string(group.scope))}
+		scopeLabel := types.ProfileStringLabel(types.ProfileLabelStackScope, string(group.scope))
+		labels := make([]types.ProfileLabel, 0, 3)
 		for i := range group.tasks {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			frames, err := dloadKernelFrames(group.tasks[i].raw)
+			task := &group.tasks[i]
+			frames, err := dloadKernelFrames(task.raw)
 			if err != nil {
 				return nil, err
 			}
 			if len(frames) == 0 {
 				continue
 			}
-			// A real prefix survives profile queries, which do not render labels.
+			// Add borrows labels in canonical key order.
+			labels = labels[:0]
+			if task.comm != "" {
+				labels = append(labels, types.ProfileStringLabel(types.ProfileLabelComm, task.comm))
+			}
+			if task.tgid > 0 {
+				labels = append(labels, types.ProfilePIDLabel(uint32(task.tgid)))
+			}
+			labels = append(labels, scopeLabel)
+
 			sample := aggregation.Sample{
 				UserFrames:   prefix,
 				KernelFrames: frames,

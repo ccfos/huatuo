@@ -182,12 +182,20 @@ Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to pu
 | `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: snapshot publishing turned off or profiling storage unavailable by configuration, `failed`: publication unconfirmed |
 | `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
 
-The flame graph groups stacks by collection scope directly below `total`, for example
-`[stack_scope=container,container=redis-cache-0]` and `[stack_scope=host]`. In **Labels**,
-select `stack_scope="container"` or `stack_scope="host"` to see stacks collected
-from the target container or the host. Both groups belong to the container profile,
-so leave the top-level **Scope** set to `container`. Samples without `stack_scope`
-keep their original branches when viewing all stacks.
+Under `total`, the flame graph groups samples by collection scope, for example
+`[stack_scope=container,container=redis-cache-0]` and `[stack_scope=host]`.
+Within each scope, a group such as `[comm=worker,pid=1234]` shows the sampled
+task name from `/proc/<tid>/comm` and the host process ID (TGID). Threads in the
+same process can have different names. The event’s `Pid` identifies the task
+whose stack was read. Its `Comm` field may display a longer executable name.
+
+Keep **Scope** set to `container`. In **Labels**, select `stack_scope`, `comm`,
+or `pid` individually or together. Leave `stack_scope` at **all** to compare
+both collection scopes. Only newly collected profiles have the process labels.
+Samples without `pid` can contribute to the total when the PID filter is unset.
+Selecting a PID counts only matching samples. The same rule applies to `comm`.
+Historical profiles with only `stack_scope` retain their scope branches, and
+samples without it retain their original paths.
 
 Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
 

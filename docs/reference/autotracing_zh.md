@@ -183,9 +183,13 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 | `profile_error` | `failed` 时提供失败阶段和排查方向 |
 
 火焰图在 `total` 下按采集范围分组，例如 `[stack_scope=container,container=redis-cache-0]` 和
-`[stack_scope=host]`。在 **Labels** 中选择 `stack_scope="container"` 或
-`stack_scope="host"` 可分别查看容器或宿主机采集的栈。两组样本属于同一份容器 profile，
-页面顶部的 **Scope** 保持为 `container`。缺少 `stack_scope` 的样本在查看全部栈时保留原始分支。
+`[stack_scope=host]`。各范围下的 `[comm=worker,pid=1234]` 表示采样任务的名称和宿主机进程 ID（TGID）。
+标签 `comm` 取自 `/proc/<tid>/comm`，同一进程的线程可以有不同的名称。事件详情中的 `Pid` 表示读取栈时使用的任务 ID，`Comm` 可能显示更长的可执行文件名。
+
+顶部 **Scope** 保持为 `container`，在 **Labels** 中可单独或组合筛选 `stack_scope`、`comm` 和 `pid`。
+`stack_scope` 选 **all** 可同时查看两个采集范围。升级后采集的 profile 才有进程标签。
+未筛选 `pid` 时，缺少 `pid` 的样本也可计入总数。选择具体 PID 后，总数仅包含匹配的样本。`comm` 同理。
+仅有 `stack_scope` 的历史样本保留采集范围分支，缺少该标签的样本保留原始路径。
 
 火焰图宽度按有效栈记录计数。容器侧从 cgroup 的任务列表读取，宿主机侧遍历进程，可能遗漏非主线程。宿主机侧也可能采到目标容器的进程，因此合并计数是两组栈记录数之和。
 

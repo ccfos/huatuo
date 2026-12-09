@@ -230,9 +230,11 @@ func (d *dloadTracing) traceDebugContainer(
 }
 
 type dloadTaskStack struct {
-	pid  int32
-	comm string
-	raw  string
+	tid       int32
+	tgid      int32
+	eventName string
+	comm      string
+	raw       string
 }
 
 func formatDloadTaskStacks(scope observation.Scope, tasks []dloadTaskStack) string {
@@ -247,7 +249,7 @@ func formatDloadTaskStacks(scope observation.Scope, tasks []dloadTaskStack) stri
 	}
 	for i := range tasks {
 		task := &tasks[i]
-		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.comm, task.pid, task.raw)
+		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.eventName, task.tid, task.raw)
 	}
 	return stacks.String()
 }
@@ -259,7 +261,8 @@ func (d *dloadTracing) buildAndSave(
 	profileSocketPath string,
 ) error {
 	startedTimestamp := timeutil.Now()
-	cgroupTasks, err := collectDloadTaskStacks(observation.ScopeTypeContainer, container.CgroupPath, d.threshold.isDebug)
+	profilingEnabled := profileSocketPath != ""
+	cgroupTasks, err := d.collectTaskStacks(observation.ScopeTypeContainer, container.CgroupPath, profilingEnabled)
 	if err != nil {
 		// The v2 debug path can select a container just before its cgroup disappears.
 		if loadStats == nil && errors.Is(err, os.ErrNotExist) {
@@ -273,7 +276,7 @@ func (d *dloadTracing) buildAndSave(
 		return nil
 	}
 
-	hostTasks, err := collectDloadTaskStacks(observation.ScopeTypeHost, "", d.threshold.isDebug)
+	hostTasks, err := d.collectTaskStacks(observation.ScopeTypeHost, "", profilingEnabled)
 	if err != nil {
 		return fmt.Errorf("capture host task stacks: %w", err)
 	}
@@ -418,41 +421,38 @@ func cgroupHostTasks(scope observation.Scope, path string) ([]int32, error) {
 	}
 }
 
-func collectDloadTaskStacks(scope observation.Scope, path string, all bool) ([]dloadTaskStack, error) {
+func (d *dloadTracing) collectTaskStacks(scope observation.Scope, path string, profilingEnabled bool) ([]dloadTaskStack, error) {
 	tasks, err := cgroupHostTasks(scope, path)
 	if err != nil {
 		return nil, err
 	}
 
 	var stacks []dloadTaskStack
-	for _, pid := range tasks {
-		proc, err := process.NewProcess(pid)
+	for _, tid := range tasks {
+		proc, err := process.NewProcess(tid)
 		if err != nil {
 			continue
 		}
 
 		status, err := proc.Status()
-		if err != nil {
+		if !d.threshold.isDebug && (err != nil || !slices.Contains(status, process.Blocked)) {
 			continue
 		}
-
-		if !all && !slices.Contains(status, process.Blocked) {
-			continue
-		}
-		comm, err := proc.Name()
-		if err != nil {
-			continue
-		}
-		stack := pidStack(pid)
+		stack := pidStack(tid)
 		if stack == "" {
 			continue
 		}
 
-		stacks = append(stacks, dloadTaskStack{
-			pid:  pid,
-			comm: comm,
-			raw:  stack,
-		})
+		task := dloadTaskStack{tid: tid, raw: stack}
+		task.eventName, _ = proc.Name()
+		if profilingEnabled {
+			// Event matching uses gopsutil's display name, which can expand comm from argv[0].
+			if comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", tid)); err == nil {
+				task.comm = string(bytes.TrimSuffix(comm, []byte("\n")))
+			}
+			task.tgid, _ = proc.Tgid()
+		}
+		stacks = append(stacks, task)
 	}
 	return stacks, nil
 }

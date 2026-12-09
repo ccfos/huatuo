@@ -45,7 +45,7 @@ func flameGraphGroupingForType(profileType string) flameGraphGrouping {
 	case profiling.ProfileTypeOffCpuSample:
 		keys = []string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelOffCPUReason}
 	case profiling.ProfileTypeDloadSample:
-		keys = []string{types.ProfileLabelStackScope}
+		keys = []string{types.ProfileLabelStackScope, types.ProfileLabelComm, types.ProfileLabelPID}
 	}
 	return flameGraphGrouping{profileType: profileType, keys: keys}
 }
@@ -165,12 +165,14 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 				return stack
 			}
 		}
-		keys := g.keys
-		if scope == observation.ScopeTypeContainer {
-			keys = []string{types.ProfileLabelStackScope, "container"}
-			values[1] = root
+		stack = stack[:len(stack)-1]
+		if values[1] != "" || values[2] != "" {
+			stack = append(stack, formatFlameGraphGroup(g.keys[1:], values[1:3]))
 		}
-		stack[len(stack)-1] = formatFlameGraphGroup(keys, values[:len(keys)])
+		if scope == observation.ScopeTypeContainer {
+			return append(stack, formatFlameGraphGroup([]string{types.ProfileLabelStackScope, "container"}, []string{values[0], root}))
+		}
+		stack = append(stack, formatFlameGraphGroup(g.keys[:1], values[:1]))
 	}
 	return stack
 }

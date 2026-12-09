@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -252,18 +253,7 @@ func TestUpdateLoad(t *testing.T) {
 
 func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 	raw := "  [<ff0011>] io_schedule+0x12/0x40 [disk_mod]\t\n[<ff0022>] worker+0x44/0xae\n"
-	target := []dloadTaskStack{
-		{
-			pid:  1,
-			comm: "one",
-			raw:  raw,
-		},
-		{
-			pid:  2,
-			comm: "two",
-			raw:  raw,
-		},
-	}
+	target := []dloadTaskStack{{raw: raw}, {raw: raw}}
 	// Every difference must survive instead of being normalized to a function name.
 	for _, changed := range []string{
 		strings.ReplaceAll(raw, "ff0011", "ff0012"),
@@ -279,7 +269,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 	w, err := buildDloadProfile(t.Context(), "target-id", "redis-cache", started, target,
 		[]dloadTaskStack{
 			{
-				pid: 1,
+				tid: 1,
 				raw: raw,
 			},
 		})
@@ -342,6 +332,54 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 		if !found {
 			t.Fatalf("pprof lost original frame %q", name)
 		}
+	}
+}
+
+func TestDloadProfileTaskLabels(t *testing.T) {
+	tasks := []dloadTaskStack{
+		{tid: 41, tgid: 40, comm: "worker", raw: "wait"},
+		{tid: 42, tgid: 40, comm: "worker", raw: "wait"},
+		{tid: 43, tgid: 40, comm: "reader", raw: "wait"},
+		{tid: 50, tgid: 50, comm: "worker", raw: "wait"},
+		{tid: 61, tgid: 60, raw: "wait"},
+		{tid: 70, comm: "worker", raw: "wait"},
+		{tid: 80, raw: "wait"},
+	}
+	w, err := buildDloadProfile(t.Context(), "target", "pod", time.Unix(100, 0), tasks, tasks[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := profilewindow.BuildProfile(t.Context(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	weights := make(map[string]int64)
+	for _, sample := range profile.Sample {
+		var labels []string
+		for _, label := range sample.Label {
+			if label.Str == 0 {
+				t.Fatalf("sample label %q is not a string", profile.StringTable[label.Key])
+			}
+			labels = append(labels, profile.StringTable[label.Key]+"="+profile.StringTable[label.Str])
+		}
+		key := strings.Join(labels, ",")
+		if _, exists := weights[key]; exists {
+			t.Fatalf("identical stack and labels were not aggregated: %s", key)
+		}
+		weights[key] = sample.Value[0]
+	}
+	want := map[string]int64{
+		"comm=worker,pid=40,stack_scope=container": 2,
+		"comm=reader,pid=40,stack_scope=container": 1,
+		"comm=worker,pid=50,stack_scope=container": 1,
+		"pid=60,stack_scope=container":             1,
+		"comm=worker,stack_scope=container":        1,
+		"stack_scope=container":                    1,
+		"comm=worker,pid=40,stack_scope=host":      1,
+	}
+	if !reflect.DeepEqual(weights, want) {
+		t.Fatalf("pprof sample weights = %v, want %v", weights, want)
 	}
 }
 
@@ -541,7 +579,10 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			events := subscribeAutotracingEvents(t)
-			target := []dloadTaskStack{{pid: 7, comm: "worker", raw: "[<0>] leaf+0x1/0x2\n[<0>] root+0x3/0x4\n"}}
+			target := []dloadTaskStack{{
+				tid: 7, tgid: 5, eventName: "kube-controller-manager", comm: "kube-controller",
+				raw: "[<0>] leaf+0x1/0x2\n[<0>] root+0x3/0x4\n",
+			}}
 			var socket, wantProfileError string
 			var received chan *toolstream.Request[types.AggregationWindow]
 			switch state {
@@ -580,7 +621,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				t.Fatal("saved event has no task ID")
 			}
 			data := saved.TracerData.(*DloadTracingData)
-			wantText := "\nstacktrace of D task in cgroup:\nComm: worker\tPid: 7\n" + target[0].raw + "\n"
+			wantText := "\nstacktrace of D task in cgroup:\nComm: kube-controller-manager\tPid: 7\n" + target[0].raw + "\n"
 			if data.Stack != wantText || data.NrUninterruptible != 1 || data.ProfileStatus != state || data.ProfileType != profiling.ProfileTypeDloadSample {
 				t.Fatalf("saved data = %+v", data)
 			}
@@ -597,6 +638,10 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				w := sample.Data
 				if w == nil || w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
 					t.Fatalf("unexpected publication: %+v", w)
+				}
+				labels := w.Aggregated.LabelSets[w.Aggregated.Samples[0].LabelSet-1]
+				if !slices.Contains(labels, types.ProfileStringLabel(types.ProfileLabelComm, "kube-controller")) {
+					t.Fatalf("profile labels omit kernel comm: %+v", labels)
 				}
 				prefix := w.Aggregated.Stacks[w.Aggregated.Samples[0].UserStack-1]
 				if name := w.Aggregated.Frames[prefix[0]].Name; name != "redis-cache-0" {
@@ -626,7 +671,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			}
 		})
 	}
-	if got := formatDloadTaskStacks(observation.ScopeTypeHost, []dloadTaskStack{{pid: 8, comm: "host", raw: "raw\n"}}); got != "\nstacktrace of D task in host:\nComm: host\tPid: 8\nraw\n\n" {
+	if got := formatDloadTaskStacks(observation.ScopeTypeHost, []dloadTaskStack{{tid: 8, eventName: "host", raw: "raw\n"}}); got != "\nstacktrace of D task in host:\nComm: host\tPid: 8\nraw\n\n" {
 		t.Fatalf("host text changed: %q", got)
 	}
 }
@@ -832,6 +877,8 @@ func BenchmarkDloadProfile(b *testing.B) {
 					if distinct {
 						id = i
 					}
+					tasks[i].tgid = int32(1000 + i)
+					tasks[i].comm = "worker"
 					tasks[i].raw = fmt.Sprintf("[<%x>] leaf+0x12/0x40 [module]\n[<0>] caller+0x44/0xae\n", id)
 				}
 				started := time.Unix(100, 0)
@@ -856,6 +903,15 @@ func BenchmarkDloadProfile(b *testing.B) {
 						b.ReportMetric(float64(len(w.Aggregated.Samples)), "samples")
 						if encoded != nil {
 							b.ReportMetric(float64(len(encoded)), "bytes")
+							profile, err := profilewindow.BuildProfile(b.Context(), w)
+							if err != nil {
+								b.Fatal(err)
+							}
+							stored, err := json.Marshal(profile)
+							if err != nil {
+								b.Fatal(err)
+							}
+							b.ReportMetric(float64(len(stored)), "pprof-json-bytes")
 						}
 					})
 				}

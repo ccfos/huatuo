@@ -19,6 +19,7 @@ set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib_storage.sh"
 
+readonly DLOAD_API_TOKEN=e2e-dload-admin
 readonly DLOAD_INDEX="huatuo_e2e_${DLOAD_PREFIX}"
 dload_index=${DLOAD_INDEX}
 
@@ -29,6 +30,21 @@ dload_storage_start() {
 	storage_request "${DLOAD_DIR}/index-created.json" -X PUT "${STORAGE_ADDR}/${DLOAD_INDEX}" -H 'Content-Type: application/json' \
 		--data '{"settings":{"number_of_shards":1,"number_of_replicas":0}}'
 	assert_storage_index_created "${DLOAD_DIR}/index-created.json"
+}
+
+write_config_apiserver_dload() {
+	API_TOKEN=$DLOAD_API_TOKEN write_config_apiserver_base
+	write_config_apiserver_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME}" "${STORAGE_PASSWORD}" "${DLOAD_INDEX}"
+}
+
+dload_start_apiserver() {
+	local HUATUO_BAMAI_TEST_TMPDIR="${DLOAD_DIR}/apiserver"
+	local port
+	port=$(allocate_available_port) || fatal "cannot allocate dload query port"
+	APISERVER_PORT=${port}
+	APISERVER_ADDR="http://127.0.0.1:${port}"
+	mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}"
+	integration_huatuo_apiserver_start write_config_apiserver_dload
 }
 
 dload_remote_events() {
