@@ -15,6 +15,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -185,6 +186,9 @@ func (r *runtime) reconcileJobWithOperation(
 		}
 		switch operation.Terminal.Outcome {
 		case nodeapi.OperationOutcomeCompleted:
+			if current.Kind == KindTracing && len(operation.Result) > 0 {
+				updated.TracingResult = bytes.Clone(operation.Result)
+			}
 			setTerminal(updated, &TerminalResult{Outcome: OutcomeCompleted}, now)
 		case nodeapi.OperationOutcomeFailed:
 			setTerminal(updated, mapOperationFailure(operation.Terminal), now)

@@ -379,7 +379,7 @@ func (h *APIHandler) CreateTracingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(createdJob)
+	payload := mapTracingJob(createdJob, false)
 	return serverapi.CreateTracingJob201JSONResponse{
 		Body: serverapi.TracingJobResponse{Data: payload},
 		Headers: serverapi.CreateTracingJob201ResponseHeaders{
@@ -402,7 +402,7 @@ func (h *APIHandler) ListTracingJobs(
 	result := serverapi.TracingJobListResponse{}
 	result.Data.Items = make([]serverapi.TracingJob, len(page.Items))
 	for i, item := range page.Items {
-		result.Data.Items[i] = mapTracingJob(item)
+		result.Data.Items[i] = mapTracingJob(item, false)
 	}
 	result.Data.HasMore = page.HasMore
 	result.Data.Limit = limit
@@ -420,7 +420,7 @@ func (h *APIHandler) GetTracingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(currentJob)
+	payload := mapTracingJob(currentJob, true)
 	return serverapi.GetTracingJob200JSONResponse(
 		serverapi.TracingJobResponse{Data: payload},
 	), nil
@@ -436,7 +436,7 @@ func (h *APIHandler) StopTracingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(updatedJob)
+	payload := mapTracingJob(updatedJob, false)
 	return serverapi.StopTracingJob200JSONResponse(
 		serverapi.TracingJobResponse{Data: payload},
 	), nil
@@ -464,13 +464,13 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 	}
 }
 
-func mapTracingJob(source *job.Job) serverapi.TracingJob {
+func mapTracingJob(source *job.Job, includeResult bool) serverapi.TracingJob {
 	common := mapCommonJob(source)
 	args := slices.Clone(source.Spec.Tracing.Args)
 	if args == nil {
 		args = []string{}
 	}
-	return serverapi.TracingJob{
+	mapped := serverapi.TracingJob{
 		RequestID:       common.RequestID,
 		Hostname:        common.Hostname,
 		DurationSeconds: common.DurationSeconds,
@@ -485,6 +485,14 @@ func mapTracingJob(source *job.Job) serverapi.TracingJob {
 		Command:         source.Spec.Tracing.Command,
 		Args:            args,
 	}
+	if includeResult &&
+		source.Status == job.StatusTerminal &&
+		source.Terminal != nil &&
+		source.Terminal.Outcome == job.OutcomeCompleted &&
+		len(source.TracingResult) > 0 {
+		mapped.Result = bytes.Clone(source.TracingResult)
+	}
+	return mapped
 }
 
 func mapCommonJob(source *job.Job) serverapi.Job {

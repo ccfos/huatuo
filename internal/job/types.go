@@ -15,6 +15,8 @@
 package job
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -100,12 +102,13 @@ type Job struct {
 	ContainerID string
 	Spec        Spec
 
-	Status    Status
-	Terminal  *TerminalResult
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	StartedAt time.Time
-	EndedAt   time.Time
+	Status        Status
+	Terminal      *TerminalResult
+	TracingResult json.RawMessage
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	StartedAt     time.Time
+	EndedAt       time.Time
 
 	PendingDeadline         time.Time
 	ExecutionDeadline       time.Time
@@ -192,6 +195,9 @@ func cloneJob(source *Job) *Job {
 	if source.Terminal != nil {
 		terminal := *source.Terminal
 		cloned.Terminal = &terminal
+	}
+	if len(source.TracingResult) > 0 {
+		cloned.TracingResult = bytes.Clone(source.TracingResult)
 	}
 	return &cloned
 }

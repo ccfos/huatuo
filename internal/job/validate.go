@@ -15,6 +15,7 @@
 package job
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -171,6 +172,15 @@ func (j *Job) validateState() error {
 	if j.Status == StatusStopping &&
 		(j.StopReason == "" || j.StopDeadline.IsZero()) {
 		return errors.New("stopping job requires a persisted stop intent and deadline")
+	}
+	if len(j.TracingResult) > 0 {
+		if j.Kind != KindTracing || j.Status != StatusTerminal ||
+			j.Terminal == nil || j.Terminal.Outcome != OutcomeCompleted {
+			return errors.New("tracing result is allowed only for completed tracing jobs")
+		}
+		if !json.Valid(j.TracingResult) {
+			return errors.New("tracing result must be valid JSON")
+		}
 	}
 	return nil
 }
