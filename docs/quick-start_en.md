@@ -12,17 +12,17 @@ Choose one of three paths: [view the demo](#view-the-demo), [run containers](#ru
 
 Log in to the [demo site](http://console.huatuo.tech) to view kernel metrics, abnormal events, and flame graphs. The demo username is `huatuo` and the password is `huatuo1024`.
 
-- [Events and AutoTracing](http://console.huatuo.tech/d/autotracing-event)
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/autotracing-event)
 
-  ![Events and AutoTracing dashboard](/docs/img/quickstart-autotracing-event.png)
+  ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [Host Metrics](http://console.huatuo.tech/d/metrics-host)
+- [Metric Dashboard - Host View](http://console.huatuo.tech/d/metrics-host)
 
-  ![Host metrics dashboard](/docs/img/quickstart-metrics-host.png)
+  ![Metric Dashboard - Host View](/docs/img/quickstart-metrics-host.png)
 
-- [Container Metrics](http://console.huatuo.tech/d/metrics-container)
+- [Metric Dashboard - Container View](http://console.huatuo.tech/d/metrics-container)
 
-  ![Container metrics dashboard](/docs/img/quickstart-metrics-container.png)
+  ![Metric Dashboard - Container View](/docs/img/quickstart-metrics-container.png)
 
 ## Run Containers
 
@@ -52,7 +52,7 @@ From the repository root, start [Elasticsearch](https://www.elastic.co), [Promet
 $ docker compose --project-directory ./build/docker up
 ```
 
-Once the services start, open [Grafana](http://localhost:3000). Both the default administrator username and password are `admin`. Event and AutoTracing panels show data only when corresponding results have been collected. See [Data Sources](/docs/best-practice/datasource_en.md) for data source and dashboard configuration.
+Once the services start, open [Grafana](http://localhost:3000). Both the default administrator username and password are `admin`. Panels in **HuaTuo AutoTracing Event** show data once the corresponding results have been collected. See [Data Sources](/docs/best-practice/datasource_en.md) for data source and dashboard configuration.
 
 ![huatuo-bamai processing flow](/docs/img/quickstart-components.png)
 

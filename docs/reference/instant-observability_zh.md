@@ -436,4 +436,4 @@ OOM kill 追踪器现命名为 `memory_oom_kill`（此前为 `memory_oom`，更�
 
 指标前缀现为 `huatuo_bamai_memory_oom_kill_`，替代 `huatuo_bamai_memory_oom_` 及更早的 `huatuo_bamai_oom_`，需同步更新指标仪表盘和记录规则。
 
-历史事件保留原名称，跨版本查询需匹配这三个名称；内置事件仪表盘已覆盖三者。
+历史事件保留原名称，跨版本查询需匹配这三个名称。**HuaTuo AutoTracing Event** 大盘已覆盖三者。

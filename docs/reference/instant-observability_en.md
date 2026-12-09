@@ -436,4 +436,4 @@ The OOM kill tracer is now `memory_oom_kill`, previously `memory_oom` and earlie
 
 The metric prefix is now `huatuo_bamai_memory_oom_kill_`, replacing `huatuo_bamai_memory_oom_` and the earlier `huatuo_bamai_oom_`. Update metric dashboards and recording rules accordingly.
 
-Historical events retain their original names. Cross-version queries must match all three; the built-in event dashboard already covers them.
+Historical events retain their original names. Cross-version queries must match all three. The **HuaTuo AutoTracing Event** dashboard already covers them.
