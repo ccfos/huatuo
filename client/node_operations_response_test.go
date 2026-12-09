@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
@@ -66,6 +67,28 @@ func TestParseNodeOperationResponseRejectsProtocolViolations(t *testing.T) {
 			name:       "mismatched response ID",
 			statusCode: http.StatusOK,
 			body:       nodeOperationJSON("other-job", "running"),
+		},
+		{
+			name:       "result on profiling operation",
+			statusCode: http.StatusOK,
+			body: `{"data":{"created_at":"2026-08-24T12:00:00Z",` +
+				`"request_id":"job-1","kind":"profiling","status":"terminal",` +
+				`"terminal":{"outcome":"completed"},"result":{"ok":true}}}`,
+		},
+		{
+			name:       "result on running tracing operation",
+			statusCode: http.StatusOK,
+			body: `{"data":{"created_at":"2026-08-24T12:00:00Z",` +
+				`"request_id":"job-1","kind":"tracing","status":"running",` +
+				`"result":{"ok":true}}}`,
+		},
+		{
+			name:       "result on failed tracing operation",
+			statusCode: http.StatusOK,
+			body: `{"data":{"created_at":"2026-08-24T12:00:00Z",` +
+				`"request_id":"job-1","kind":"tracing","status":"terminal",` +
+				`"terminal":{"outcome":"failed","reason":"execution_failed"},` +
+				`"result":{"ok":true}}}`,
 		},
 	}
 	for _, tt := range tests {
@@ -129,5 +152,36 @@ func TestParseNodeOperationResponseParsesTerminalOperation(t *testing.T) {
 			operation.Status,
 			nodeapi.OperationStatusTerminal,
 		)
+	}
+}
+
+func TestParseNodeOperationResponseParsesTracingResultAndLargePayload(t *testing.T) {
+	largeValue := `{"payload":"` + strings.Repeat("a", 2<<20) + `"}`
+	for _, tc := range []struct {
+		name   string
+		result string
+	}{
+		{name: "object", result: `{"ok":true}`},
+		{name: "null", result: `null`},
+		{name: "large", result: largeValue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(
+				`{"data":{"created_at":"2026-08-24T12:00:00Z",`+
+					`"request_id":"job-1","kind":"tracing","status":"terminal",`+
+					`"terminal":{"outcome":"completed"},"result":%s}}`,
+				tc.result,
+			)
+			response := nodeJSONResponse(http.StatusOK, body)
+			defer response.Body.Close()
+
+			operation, err := parseNodeOperationResponse(response, "job-1", nodeSuccessResponseOK)
+			if err != nil {
+				t.Fatalf("parseNodeOperationResponse() error = %v", err)
+			}
+			if string(operation.Result) != tc.result {
+				t.Fatalf("operation.Result len = %d, want %d", len(operation.Result), len(tc.result))
+			}
+		})
 	}
 }
