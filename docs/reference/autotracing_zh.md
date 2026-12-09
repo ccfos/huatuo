@@ -172,9 +172,9 @@ cgroup v1 事件示例（省略部分公共字段）：
 | `known_issue` | 命中的已知问题描述（为空表示未命中） |
 | `stack` | D 状态进程的内核调用栈（多进程多行文本） |
 
-dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。容器分支使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器分支显示为 `host (container)`，宿主机分支显示为 `host`。
+dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。分组中的 `container` 使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器显示为 `host (container)`。
 
-设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 Grafana 的 Dload **details** 表格中，点击第一列 **Flame graph** 的链接可打开 **Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
+设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → loadavg → details**，点击第一列 **Flame graph** 的链接可打开 **Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -182,8 +182,8 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 | `profile_status` | `ready` 已确认发布，`empty` 无可用栈，`disabled` 未开启快照发布或未启用 profiling 存储，`failed` 未确认发布 |
 | `profile_error` | `failed` 时提供失败阶段和排查方向 |
 
-火焰图在已有分支上标注采集范围，例如 `redis-cache-0[stack_scope=container]` 和
-`host[stack_scope=host]`。在 **Labels** 中选择 `stack_scope="container"` 或
+火焰图在 `total` 下按采集范围分组，例如 `[stack_scope=container,container=redis-cache-0]` 和
+`[stack_scope=host]`。在 **Labels** 中选择 `stack_scope="container"` 或
 `stack_scope="host"` 可分别查看容器或宿主机采集的栈。两组样本属于同一份容器 profile，
 页面顶部的 **Scope** 保持为 `container`。缺少 `stack_scope` 的样本在查看全部栈时保留原始分支。
 
@@ -191,7 +191,7 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 
 ### 宿主机 IRQ
 
-追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。在 Grafana 的 **IRQ autotracing details** 表格中查看触发 CPU 的占用率，采集结果发布后可点击火焰图链接。
+追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → irqtracing → IRQ autotracing details**，查看触发 CPU 的占用率。采集结果发布后可点击火焰图链接。
 
 | `tracer_data` 字段 | 说明 |
 | --- | --- |

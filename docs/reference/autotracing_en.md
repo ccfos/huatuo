@@ -172,9 +172,9 @@ Example of a cgroup v1 event with some common fields omitted:
 | `known_issue` | Matched known-issue description; empty if none matched |
 | `stack` | Kernel stacks of D-state processes as multiline text |
 
-The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The container branch uses the container hostname, then the container name or ID. A container branch named `host` appears as `host (container)`. The host branch appears as `host`.
+The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
 
-Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In the Dload **details** table in Grafana, select the link in the first column, **Flame graph**, to open **Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → details** and select the link in the first column, **Flame graph**, to open **Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
 | Field | Meaning |
 | --- | --- |
@@ -182,8 +182,8 @@ Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to pu
 | `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: snapshot publishing turned off or profiling storage unavailable by configuration, `failed`: publication unconfirmed |
 | `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
 
-The flame graph displays the collection scope on the existing branches, such as
-`redis-cache-0[stack_scope=container]` and `host[stack_scope=host]`. In **Labels**,
+The flame graph groups stacks by collection scope directly below `total`, for example
+`[stack_scope=container,container=redis-cache-0]` and `[stack_scope=host]`. In **Labels**,
 select `stack_scope="container"` or `stack_scope="host"` to see stacks collected
 from the target container or the host. Both groups belong to the container profile,
 so leave the top-level **Scope** set to `container`. Samples without `stack_scope`
@@ -193,7 +193,7 @@ Flame graph widths count usable stack records. Container collection reads the cg
 
 ### Host IRQ
 
-The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`. The **IRQ autotracing details** table in Grafana shows the selected CPU's usage and links to the flame graph after publication.
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → IRQ autotracing details** to view the selected CPU's usage and open the flame graph after publication.
 
 | `tracer_data` field | Meaning |
 | --- | --- |

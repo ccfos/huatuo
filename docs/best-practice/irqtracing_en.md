@@ -129,7 +129,7 @@ requires matching CLI and daemon versions.
 
 ### Grafana
 
-The **CPU → irqtracing** section of the Autotracing dashboard shows the count,
+The **CPU → irqtracing** section in **HuaTuo AutoTracing Event** shows the count,
 trend, and details of automatic IRQ events for the selected region, node, and
 time range. Counts include events whose profile publication failed. Find
 profiles from manual API or CLI captures through the profiling API.
@@ -140,11 +140,11 @@ the event's `started_timestamp` and `uploaded_timestamp`. Flame graph weights
 count stack samples. A nonzero `dropped_samples` value in the profile indicates
 collection losses.
 
-The flame graph uses `irq_context` to group stacks under **source (total)** and
-**victim (total)**. These roots show the total sample counts for the triggering
+The flame graph groups stacks under `[irq_context=source]` and
+`[irq_context=victim]`. These groups show the total sample counts for the triggering
 context and the directly preempted task in the current query.
-Detail groups show names such as `source[comm=raiser,pid=11,irq_vector=NET_RX]`
-or `victim[comm=worker,pid=22,irq_vector=NET_RX]`.
+Detail groups show names such as `[irq_context=source,comm=raiser,pid=11,irq_vector=NET_RX]`
+or `[irq_context=victim,comm=worker,pid=22,irq_vector=NET_RX]`.
 Each detail group uses `comm`, `pid`, and `irq_vector`. Known softirq vectors
 use names, and unknown vectors display their numbers. Samples missing any of
 these three labels are grouped directly under their category root. The graph

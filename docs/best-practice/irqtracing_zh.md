@@ -127,7 +127,7 @@ sudo ./_output/bin/irqtracing \
 
 ### Grafana
 
-在自动追踪仪表盘的 **CPU → irqtracing** 区域查看所选区域、节点和时间范围内的
+在 **HuaTuo AutoTracing Event** 的 **CPU → irqtracing** 分组查看所选区域、节点和时间范围内的
 IRQ 自动追踪事件数量、趋势和明细。统计包含 profile 发布失败的事件。
 通过 API 或命令行手动采集的 profile 可在 profiling API 中查询。
 
@@ -136,10 +136,10 @@ IRQ 自动追踪事件数量、趋势和明细。统计包含 profile 发布失�
 `uploaded_timestamp` 打开宿主机火焰图。火焰图权重为栈样本数，profile 中的
 `dropped_samples` 非零表示采集存在丢样。
 
-火焰图按 `irq_context` 分为 **source (total)** 和 **victim (total)** 两类根节点，
+火焰图按 `irq_context` 分为 `[irq_context=source]` 和 `[irq_context=victim]` 两类分组，
 分别汇总当前查询中触发来源和被直接抢占任务的栈样本。
-两类明细节点使用同一格式，例如 `source[comm=raiser,pid=11,irq_vector=NET_RX]` 和
-`victim[comm=worker,pid=22,irq_vector=NET_RX]`。
+两类明细节点使用同一格式，例如 `[irq_context=source,comm=raiser,pid=11,irq_vector=NET_RX]` 和
+`[irq_context=victim,comm=worker,pid=22,irq_vector=NET_RX]`。
 明细按 `comm`、`pid` 和 `irq_vector` 聚合。已知软中断向量显示为名称，未知向量保留编号。
 缺少其中任一标签的样本直接归入所属分类根。原始栈帧完整保留，即使名称与分类根或明细组相同。
 

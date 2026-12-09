@@ -300,8 +300,8 @@ The JSON response lists `default_grouping_label_keys` in display priority order.
 | Dload | `["stack_scope"]` |
 | Other types | `[]` |
 
-The root `total` shows the total weight for the query. Group names use
-`group[key=value,...]`, for example `oncpu[comm=worker,pid=123]`. CPU groups include
+The root `total` shows the total weight for the query. Label groups use
+`[key=value,...]`, for example `[comm=worker,pid=123]`. CPU groups include
 `java_entry` or `offcpu_reason` when present for their profile type. Java groups show each `java_entry` value in sorted order. Dload uses
 `stack_scope` to query stacks collected from the container or the host.
 

@@ -321,8 +321,8 @@ curl -sS \
 | Dload | `["stack_scope"]` |
 | 其他类型 | `[]` |
 
-火焰图根节点 `total` 表示当前查询的总权重。下级分组使用 `分组名[key=value,...]`，如
-`oncpu[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
+火焰图根节点 `total` 表示当前查询的总权重。标签分组使用 `[key=value,...]`，如
+`[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
 分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。Dload 使用 `stack_scope` 查询容器侧和宿主机侧采集的栈。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。

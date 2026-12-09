@@ -130,16 +130,12 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 			if irqType == "softirq" {
 				values[3] = formatter.SoftIRQVectorName(values[3])
 			}
-			stack = append(stack, formatFlameGraphGroup(category, g.keys[1:], values[1:]))
+			stack = append(stack, formatFlameGraphGroup(g.keys, values[:len(g.keys)]))
 		}
-		stack = append(stack, category+" (total)")
+		stack = append(stack, formatFlameGraphGroup(g.keys[:1], values[:1]))
 	case profiling.ProfileTypeCpuSample, profiling.ProfileTypeOffCpuSample:
 		if values[0] == "" || values[1] == "" {
 			return stack
-		}
-		name := string(profiling.ModeOnCPU)
-		if g.profileType == profiling.ProfileTypeOffCpuSample {
-			name = string(profiling.ModeOffCPU)
 		}
 		keys := g.keys
 		groupValues := values[:len(keys)]
@@ -151,7 +147,7 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 			keys = append([]string{keys[0], keys[1]}, slices.Repeat(keys[2:3], len(javaEntries))...)
 			groupValues = append(groupValues[:2], javaEntries...)
 		}
-		stack = append(stack, formatFlameGraphGroup(name, keys, groupValues))
+		stack = append(stack, formatFlameGraphGroup(keys, groupValues))
 	case profiling.ProfileTypeDloadSample:
 		scope := observation.Scope(values[0])
 		// Dload encodes one synthetic user frame outside the kernel stack.
@@ -169,14 +165,18 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 				return stack
 			}
 		}
-		stack[len(stack)-1] = formatFlameGraphGroup(root, g.keys, values[:len(g.keys)])
+		keys := g.keys
+		if scope == observation.ScopeTypeContainer {
+			keys = []string{types.ProfileLabelStackScope, "container"}
+			values[1] = root
+		}
+		stack[len(stack)-1] = formatFlameGraphGroup(keys, values[:len(keys)])
 	}
 	return stack
 }
 
-func formatFlameGraphGroup(name string, keys, values []string) string {
+func formatFlameGraphGroup(keys, values []string) string {
 	var result strings.Builder
-	result.WriteString(name)
 	result.WriteByte('[')
 	first := true
 	for i, key := range keys {

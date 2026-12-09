@@ -79,12 +79,12 @@ dload_verify_flamegraph() {
 	jq '
 		def tasks: split("\n") | map(select(startswith("Comm: "))) | length;
 		.container_hostname as $pod | (.tracer_data.stack | split("stacktrace of D task in host:")) as $parts |
-		{($pod + "[stack_scope=container]"): ($parts[0] | tasks),
-		 "host[stack_scope=host]": ($parts[1] | tasks)}
+		{("[stack_scope=container,container=" + $pod + "]"): ($parts[0] | tasks),
+		 "[stack_scope=host]": ($parts[1] | tasks)}
 	' "$event" > "$weights"
 	for mode in all container host; do
 		expected=$(jq -c --arg mode "$mode" 'with_entries(select($mode == "all" or
-			(.key | endswith("[stack_scope=" + $mode + "]"))))' "$weights")
+			(.key | startswith("[stack_scope=" + $mode))))' "$weights")
 		query=$(jq -nc --arg mode "$mode" --argjson window "$window" --slurpfile event "$event" '
 			$event[0] as $e |
 			{profileTypeID:$e.tracer_data.profile_type,
