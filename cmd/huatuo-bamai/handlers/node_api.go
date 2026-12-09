@@ -15,6 +15,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -269,6 +270,13 @@ func operationResponse(snapshot *operation.Operation) nodeapi.OperationResponse 
 		FinishedAt: snapshot.FinishedAt,
 	}
 	payload.Terminal = operationTerminal(snapshot)
+	if snapshot.Kind == operation.KindTracing &&
+		snapshot.Status == operation.StatusTerminal &&
+		snapshot.Terminal != nil &&
+		snapshot.Terminal.Outcome == operation.OutcomeCompleted &&
+		len(snapshot.Result) > 0 {
+		payload.Result = bytes.Clone(snapshot.Result)
+	}
 	return nodeapi.OperationResponse{Data: payload}
 }
 
@@ -298,10 +306,9 @@ func nodeAPIError(err error) error {
 		return response.NewAPIError(apiv1.ErrorCodeInvalidRequest, err.Error())
 	case errors.Is(err, nodecloudevents.ErrLimitExceeded):
 		return response.NewAPIError(nodeapi.ErrorCodeEventStreamLimitExceeded, "event stream capacity is exhausted")
-	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported):
+	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported),
+		errors.Is(err, nodetracing.ErrEnvironmentUnsupported):
 		return response.NewAPIError(nodeapi.ErrorCodeExecutionEnvironmentUnsupported, err.Error())
-	case errors.Is(err, nodetracing.ErrNotImplemented):
-		return response.NewAPIError(nodeapi.ErrorCodeServiceNotImplemented, "tracing service is not implemented")
 	case errors.Is(err, operation.ErrNotFound):
 		return response.NewAPIError(nodeapi.ErrorCodeOperationNotFound, "operation was not found")
 	case errors.Is(err, operation.ErrRequestIDConflict):

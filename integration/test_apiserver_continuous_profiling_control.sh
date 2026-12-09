@@ -84,8 +84,8 @@ start_control_stack() {
 		write_config_apiserver_profiling_control
 }
 
-exercise_unimplemented_tracing() {
-	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-not-implemented.json"
+exercise_missing_tracing_command() {
+	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-missing-command.json"
 	local status
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
@@ -93,18 +93,18 @@ exercise_unimplemented_tracing() {
 		-H 'Authorization: Bearer integration-node-token' \
 		-H 'Content-Type: application/json' \
 		"${HUATUO_BAMAI_ADDR}/v1/operations" \
-		-d '{"request_id":"tracing-not-implemented","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"type":"tcp_retransmit"}}')
-	assert_eq "${status}" "501" "Node Tracing without executor" \
-		|| fatal "Node Tracing status ${status}, want 501"
-	jq -e '.error.code == "service_not_implemented"' "${response_file}" \
-		> /dev/null || fatal "Node Tracing did not return service_not_implemented"
+		-d '{"request_id":"tracing-missing-command","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"command":"nonexistent-command","args":[]}}')
+	assert_eq "${status}" "422" "Node Tracing with missing command" \
+		|| fatal "Node Tracing status ${status}, want 422"
+	jq -e '.error.code == "execution_environment_unsupported"' "${response_file}" \
+		> /dev/null || fatal "Node Tracing did not return execution_environment_unsupported"
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
 		-w '%{http_code}' \
 		-H 'Authorization: Bearer integration-node-token' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-not-implemented")
-	assert_eq "${status}" "404" "unimplemented Tracing Operation lookup" \
-		|| fatal "unimplemented Tracing created an Operation"
+		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-missing-command")
+	assert_eq "${status}" "404" "rejected Tracing Operation lookup" \
+		|| fatal "rejected Tracing created an Operation"
 	jq -e '.error.code == "operation_not_found"' "${response_file}" \
 		> /dev/null || fatal "missing Tracing Operation returned an invalid error"
 }
@@ -185,7 +185,7 @@ stop_running_profile() {
 }
 
 start_control_stack
-exercise_unimplemented_tracing
+exercise_missing_tracing_command
 continuous_profiling_start_native_cpu_fixture TARGET_PID
 
 # Duration expiry must still publish: API abort must not turn every stop into discard.
