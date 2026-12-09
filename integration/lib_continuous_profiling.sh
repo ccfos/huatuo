@@ -21,6 +21,9 @@ if [[ -n "${__HUATUO_LIB_CONTINUOUS_PROFILING_SH_LOADED:-}" ]]; then
 fi
 readonly __HUATUO_LIB_CONTINUOUS_PROFILING_SH_LOADED=1
 
+# Leave more than two aggregation intervals for sample processing on busy CI VMs.
+readonly CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS=25
+
 CONTINUOUS_PROFILE_DIAGNOSTIC="no raw profile request made"
 continuous_profile_status_diagnostic="no job status request made"
 

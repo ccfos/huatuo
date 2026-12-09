@@ -88,7 +88,7 @@ functional_cases() {
 
 	CURRENT_CASE=invalid-requests
 	# Pagination validation needs a completed task after lifecycle cases moved to e2e.
-	create
+	create "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}"
 	local completed=$JOB_ID
 	check_oncpu_result "$completed"
 	CURRENT_CASE=sample-label-filters
@@ -115,7 +115,8 @@ functional_cases() {
 	CURRENT_CASE=cpu-list-range
 	local cpu_list
 	cpu_list=$(cat /sys/devices/system/cpu/online)
-	create 12 "$(jq -nc --arg cpus "${cpu_list}" '{host_cpu_list:$cpus}')"
+	create "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}" \
+		"$(jq -nc --arg cpus "${cpu_list}" '{host_cpu_list:$cpus}')"
 	local cpu_job=$JOB_ID
 	check_oncpu_result "$cpu_job"
 	request GET "/v1/profiling/${cpu_job}" 200

@@ -28,7 +28,6 @@ source "${ROOT_DIR}/integration/lib_continuous_profiling.sh"
 readonly ES_PASSWORD="huatuo-integration"
 readonly API_TOKEN="integration-admin"
 readonly OTHER_API_TOKEN="integration-other"
-readonly PROFILE_DURATION=12
 readonly PROFILE_INTERVAL=5
 
 continuous_profiling_requirements
@@ -68,7 +67,7 @@ exercise_profile_lifecycle() {
 	wait_until 60 2 continuous_profile_completed \
 		"${PROFILE_ID}" "${PROFILE_STATUS_RESPONSE}" \
 		|| fatal "profile did not complete: ${continuous_profile_status_diagnostic}; last response: $(< "${PROFILE_STATUS_RESPONSE}")"
-	jq -e --argjson duration "${PROFILE_DURATION}" \
+	jq -e --argjson duration "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}" \
 		'.data.duration_seconds == $duration
 			and .data.created_at != null
 			and .data.ended_at != null
@@ -120,7 +119,7 @@ exercise_profile_zero_limit() {
 continuous_profiling_start_stack
 
 continuous_profiling_start_native_cpu_fixture TARGET_PID
-continuous_profile_create_cpu "${PROFILE_CREATE_RESPONSE}" "${PROFILE_DURATION}"
+continuous_profile_create_cpu "${PROFILE_CREATE_RESPONSE}" "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}"
 PROFILE_ID=$(jq -er '.data.request_id' "${PROFILE_CREATE_RESPONSE}") \
 	|| fatal "profile creation response has no Job request ID"
 exercise_profile_lifecycle

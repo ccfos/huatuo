@@ -27,7 +27,7 @@ exercise_offcpu_reason_filters() {
 	local job_id selector request_json
 	local result="${HUATUO_BAMAI_TEST_TMPDIR}/offcpu-labels.json"
 	continuous_profiling_start_native_cpu_fixture TARGET_PID "${ROOT_DIR}/integration/testdata/test_profiler_offcpu.user.c"
-	create 12 '{"mode":"offcpu"}'
+	create "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}" '{"mode":"offcpu"}'
 	job_id=$JOB_ID
 	wait_job "$job_id" completed
 	profiling_results_fetch "$job_id" "$HUATUO_BAMAI_TEST_TMPDIR" "$profile_type" \
