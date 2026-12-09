@@ -680,6 +680,7 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 	const (
 		fixtureRootEnv = "HUATUO_TEST_DLOAD_CAPTURE_ROOT"
 		fixtureCgroup  = "/cgroup"
+		fixtureTempDir = "tmp"
 		emptyCgroup    = "/empty"
 		chrootSkip     = "Dload proc fixture requires chroot"
 	)
@@ -704,6 +705,9 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 
 	// The child gets real cgroup files and an absent /proc without changing the daemon's procfs path.
 	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, fixtureTempDir), 0o700); err != nil {
+		t.Fatalf("create temporary directory for the Dload subprocess: %v", err)
+	}
 	for _, taskFile := range []string{
 		filepath.Join(root, fixtureCgroup, subsystem.SubsystemCPU, emptyCgroup, "tasks"),
 		filepath.Join(root, fixtureCgroup, emptyCgroup, "cgroup.threads"),
@@ -721,7 +725,9 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^"+t.Name()+"$", "-test.v")
-	cmd.Env = append(os.Environ(), fixtureRootEnv+"="+root)
+	// Coverage uses the same writable directory before and after the child changes root.
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), fixtureRootEnv+"="+root, "TMPDIR="+fixtureTempDir, "GOCOVERDIR="+fixtureTempDir)
 	if os.Geteuid() != 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			Cloneflags:  unix.CLONE_NEWUSER,
@@ -739,7 +745,6 @@ func TestDloadCaptureFailuresAndEmptyTarget(t *testing.T) {
 	if !strings.Contains(string(output), "--- PASS: "+t.Name()+" ") {
 		t.Fatalf("isolated Dload capture test did not run:\n%s", output)
 	}
-	t.Logf("isolated capture results:\n%s", output)
 }
 
 func checkDloadCaptureFailuresAndEmptyTarget(t *testing.T, emptyCgroup string) {
