@@ -115,10 +115,10 @@ run_dload_pod_lifecycle_case() (
 		|| fatal "profile did not reach storage before the ACK; inspect pending-profile-index.json"
 	dload_blocked || fatal "stress-ng workers were no longer blocked before Pod deletion"
 	old_id=${dload_id}
-	started_ms=$(date +%s%3N)
+	started_ms=$(unix_time_millis)
 	kubectl --request-timeout=30s delete pod -n "${DLOAD_NS}" "${dload_pod}" --timeout=20s \
 		> "${dload_work}/delete.log" 2>&1
-	printf 'deletion_elapsed_ms=%s\n' "$(($(date +%s%3N) - started_ms))" | tee "${dload_work}/deletion.txt"
+	printf 'deletion_elapsed_ms=%s\n' "$(($(unix_time_millis) - started_ms))" | tee "${dload_work}/deletion.txt"
 	dload_workers_gone || fatal "stress-ng worker survived Pod deletion"
 	assert_huatuo_bamai_containers_absent 'deleted dload container' "${old_id}"
 	dload_change_profile_refresh null || fatal "cannot resume profile index refresh"

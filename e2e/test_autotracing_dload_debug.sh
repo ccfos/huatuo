@@ -159,7 +159,7 @@ dload_query_thread_profile() {
 	selector=$(jq -r '.[0] | "{scope=\"container\",container_id=" + (.container_id|tojson) +
 		",id=" + (.tracer_id|tojson) + ",stack_scope=\"container\""' "${dload_work}/local.json")
 
-	end_ms=$(date +%s%3N)
+	end_ms=$(unix_time_millis)
 	request=$(jq -nc --arg base "$selector" --arg type "$profile_type" --argjson end_ms "$end_ms" '{end:$end_ms,matchers:[($base + ",__profile_type__=" + ($type|tojson) + "}")]}')
 	response="${dload_work}/label-names.json"
 	assert_profile_query "$APISERVER_ADDR" "$DLOAD_API_TOKEN" LabelNames "$request" "$response"

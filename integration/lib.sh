@@ -56,6 +56,11 @@ log_error() {
 		"$(TZ=UTC-8 date '+%Y-%m-%dT%H:%M:%S+08:00')" "${TEST_LOG_TAG}" "$*" >&2
 }
 
+# Some versions of date print all nine fractional digits even for %3N.
+unix_time_millis() {
+	jq -n 'now * 1000 | floor'
+}
+
 # Keep phase timings separate so the runner can show them on successful cases.
 record_test_timing() {
 	printf '[TIMING] case=%s subject=%s phase=%s duration=%ss\n' \
