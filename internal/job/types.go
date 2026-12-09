@@ -15,6 +15,7 @@
 package job
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -168,7 +169,7 @@ func (s Spec) subtype(kind Kind) string {
 		}
 	case KindTracing:
 		if s.Tracing != nil {
-			return string(s.Tracing.Type)
+			return s.Tracing.Command
 		}
 	}
 	return ""
@@ -185,6 +186,7 @@ func cloneJob(source *Job) *Job {
 	}
 	if source.Spec.Tracing != nil {
 		tracingSpec := *source.Spec.Tracing
+		tracingSpec.Args = slices.Clone(source.Spec.Tracing.Args)
 		cloned.Spec.Tracing = &tracingSpec
 	}
 	if source.Terminal != nil {

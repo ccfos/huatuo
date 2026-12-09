@@ -14,13 +14,41 @@
 
 package tracing
 
-// Spec contains stable on-demand tracing service parameters.
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+const maxCommandLength = 255
+
+var validCommandPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// Spec contains on-demand tracing command parameters.
 type Spec struct {
-	Type Type `json:"type"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
 }
 
-// Validate checks whether the tracing type is defined by the protocol.
+// Validate checks whether the command name and argument list satisfy the protocol.
 func (s Spec) Validate() error {
-	_, err := ParseType(string(s.Type))
-	return err
+	if s.Command == "" {
+		return errors.New("tracing command is required")
+	}
+	if len(s.Command) > maxCommandLength {
+		return fmt.Errorf("tracing command %q exceeds %d bytes", s.Command, maxCommandLength)
+	}
+	if !validCommandPattern.MatchString(s.Command) {
+		return fmt.Errorf("invalid tracing command %q", s.Command)
+	}
+	if s.Args == nil {
+		return errors.New("tracing args must not be nil")
+	}
+	for i, arg := range s.Args {
+		if strings.IndexByte(arg, 0) >= 0 {
+			return fmt.Errorf("tracing arg %d contains a NUL byte", i)
+		}
+	}
+	return nil
 }

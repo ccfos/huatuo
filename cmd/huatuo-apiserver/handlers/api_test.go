@@ -97,12 +97,14 @@ func TestMapTracingJobUsesIndependentDomainState(t *testing.T) {
 		Status:   job.StatusTerminal,
 		Terminal: &job.TerminalResult{Outcome: job.OutcomeUnknown},
 		Spec: job.Spec{Tracing: &tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
+			Command: "dropwatch",
+			Args:    []string{"--limit", "10"},
 		}},
 	}
 	got := mapTracingJob(input)
 	if got.Status != serverapi.JobStatusTerminal || got.Terminal == nil ||
-		got.Terminal.Outcome != serverapi.JobOutcomeUnknown {
+		got.Terminal.Outcome != serverapi.JobOutcomeUnknown ||
+		got.Command != "dropwatch" || len(got.Args) != 2 {
 		t.Fatalf("mapTracingJob() = %+v", got)
 	}
 }

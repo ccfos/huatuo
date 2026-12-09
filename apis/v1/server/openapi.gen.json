@@ -214,11 +214,20 @@
       "CreateTracingJobRequest": {
         "additionalProperties": false,
         "properties": {
-          "container_id": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "command": {
+            "maxLength": 255,
             "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
             "type": "string"
           },
           "duration_seconds": {
+            "description": "Execution timeout in seconds. Enforced by the apiserver; not passed to the command.",
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -226,19 +235,13 @@
           "hostname": {
             "minLength": 1,
             "type": "string"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
-          },
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
           }
         },
         "required": [
           "hostname",
-          "duration_seconds",
-          "scope",
-          "type"
+          "command",
+          "args",
+          "duration_seconds"
         ],
         "type": "object"
       },
@@ -675,52 +678,6 @@
         ],
         "type": "object"
       },
-      "TracingCapabilities": {
-        "additionalProperties": false,
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TracingCapability"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
-      },
-      "TracingCapabilitiesResponse": {
-        "additionalProperties": false,
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/TracingCapabilities"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "type": "object"
-      },
-      "TracingCapability": {
-        "additionalProperties": false,
-        "properties": {
-          "supported_scopes": {
-            "items": {
-              "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
-            },
-            "type": "array"
-          },
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
-          }
-        },
-        "required": [
-          "type",
-          "supported_scopes"
-        ],
-        "type": "object"
-      },
       "TracingJob": {
         "allOf": [
           {
@@ -729,12 +686,25 @@
           {
             "additionalProperties": false,
             "properties": {
-              "type": {
-                "$ref": "#/components/schemas/TracingType"
+              "args": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "command": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "result": {
+                "description": "Raw JSON output produced by the tracing command. Present only on single-job GET when completed.",
+                "x-go-type": "json.RawMessage",
+                "x-go-type-skip-optional-pointer": true
               }
             },
             "required": [
-              "type"
+              "command",
+              "args"
             ],
             "type": "object"
           }
@@ -787,19 +757,6 @@
           "data"
         ],
         "type": "object"
-      },
-      "TracingType": {
-        "enum": [
-          "networking_drop",
-          "io_tracing",
-          "tcp_retransmit"
-        ],
-        "type": "string",
-        "x-enum-varnames": [
-          "TracingTypeNetworkingDrop",
-          "TracingTypeIO",
-          "TracingTypeTCPRetransmit"
-        ]
       },
       "apis_v1_components_Error": {
         "additionalProperties": false,
@@ -1524,40 +1481,6 @@
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "tags": [
-          "tracing"
-        ]
-      }
-    },
-    "/v1/tracing/capabilities": {
-      "get": {
-        "operationId": "getTracingCapabilities",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TracingCapabilitiesResponse"
-                }
-              }
-            },
-            "description": "Static tracing capabilities."
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/PermissionDenied"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
           }
         },
         "security": [

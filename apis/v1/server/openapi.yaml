@@ -394,25 +394,6 @@ paths:
           $ref: '#/components/responses/PermissionDenied'
         '500':
           $ref: '#/components/responses/InternalError'
-  /v1/tracing/capabilities:
-    get:
-      operationId: getTracingCapabilities
-      tags: [tracing]
-      security:
-        - BearerAuth: []
-      responses:
-        '200':
-          description: Static tracing capabilities.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TracingCapabilitiesResponse'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/PermissionDenied'
-        '500':
-          $ref: '#/components/responses/InternalError'
   /v1/tracing/{request_id}:
     parameters:
       - $ref: '#/components/parameters/RequestID'
@@ -657,13 +638,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     JobStatus:
       type: string
       enum: [pending, running, stopping, terminal]
@@ -745,31 +719,43 @@ components:
     CreateTracingJobRequest:
       type: object
       additionalProperties: false
-      required: [hostname, duration_seconds, scope, type]
+      required: [hostname, command, args, duration_seconds]
       properties:
         hostname:
           type: string
           minLength: 1
+        command:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$'
+        args:
+          type: array
+          items:
+            type: string
         duration_seconds:
           type: integer
           format: int64
           minimum: 1
-        scope:
-          $ref: '../components.yaml#/components/schemas/ObservationScope'
-        container_id:
-          type: string
-          minLength: 1
-        type:
-          $ref: '#/components/schemas/TracingType'
+          description: Execution timeout in seconds. Enforced by the apiserver; not passed to the command.
     TracingJob:
       allOf:
         - $ref: '#/components/schemas/Job'
         - type: object
           additionalProperties: false
-          required: [type]
+          required: [command, args]
           properties:
-            type:
-              $ref: '#/components/schemas/TracingType'
+            command:
+              type: string
+              minLength: 1
+            args:
+              type: array
+              items:
+                type: string
+            result:
+              description: Raw JSON output produced by the tracing command. Present only on single-job GET when completed.
+              x-go-type: json.RawMessage
+              x-go-type-skip-optional-pointer: true
     Job:
       type: object
       additionalProperties: false
@@ -859,26 +845,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProfilingCapability'
-    TracingCapability:
-      type: object
-      additionalProperties: false
-      required: [type, supported_scopes]
-      properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
-        supported_scopes:
-          type: array
-          items:
-            $ref: '../components.yaml#/components/schemas/ObservationScope'
-    TracingCapabilities:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/TracingCapability'
     RawProfile:
       type: object
       additionalProperties: false
@@ -996,13 +962,6 @@ components:
               type: integer
             has_more:
               type: boolean
-    TracingCapabilitiesResponse:
-      type: object
-      additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          $ref: '#/components/schemas/TracingCapabilities'
     RawProfilePageResponse:
       type: object
       additionalProperties: false

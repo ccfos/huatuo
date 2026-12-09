@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
@@ -370,10 +371,9 @@ func (h *APIHandler) CreateTracingJob(
 	createdJob, err := h.tracing.Create(ctx, principal, tracehandler.CreateInput{
 		Hostname:        request.Body.Hostname,
 		DurationSeconds: request.Body.DurationSeconds,
-		Scope:           observation.Scope(request.Body.Scope),
-		ContainerID:     optionalValue(request.Body.ContainerID),
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(request.Body.Type),
+			Command: request.Body.Command,
+			Args:    request.Body.Args,
 		},
 	})
 	if err != nil {
@@ -408,23 +408,6 @@ func (h *APIHandler) ListTracingJobs(
 	result.Data.Limit = limit
 	result.Data.Offset = offset
 	return serverapi.ListTracingJobs200JSONResponse(result), nil
-}
-
-// GetTracingCapabilities returns static product capabilities.
-func (h *APIHandler) GetTracingCapabilities(
-	_ context.Context,
-	_ serverapi.GetTracingCapabilitiesRequestObject,
-) (serverapi.GetTracingCapabilitiesResponseObject, error) {
-	capabilities := h.tracing.Capabilities()
-	items := make([]serverapi.TracingCapability, len(capabilities))
-	for i := range capabilities {
-		items[i] = tracingCapability(&capabilities[i])
-	}
-	return serverapi.GetTracingCapabilities200JSONResponse(
-		serverapi.TracingCapabilitiesResponse{
-			Data: serverapi.TracingCapabilities{Items: items},
-		},
-	), nil
 }
 
 // GetTracingJob returns one authorized Tracing Job.
@@ -483,6 +466,10 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 
 func mapTracingJob(source *job.Job) serverapi.TracingJob {
 	common := mapCommonJob(source)
+	args := slices.Clone(source.Spec.Tracing.Args)
+	if args == nil {
+		args = []string{}
+	}
 	return serverapi.TracingJob{
 		RequestID:       common.RequestID,
 		Hostname:        common.Hostname,
@@ -495,7 +482,8 @@ func mapTracingJob(source *job.Job) serverapi.TracingJob {
 		UpdatedAt:       common.UpdatedAt,
 		StartedAt:       common.StartedAt,
 		EndedAt:         common.EndedAt,
-		Type:            serverapi.TracingType(source.Spec.Tracing.Type),
+		Command:         source.Spec.Tracing.Command,
+		Args:            args,
 	}
 }
 
@@ -556,17 +544,6 @@ func profilingCapability(capability *profilingdomain.Capability) serverapi.Profi
 		Modes:               modes,
 		SupportsBinaryMatch: capability.SupportsBinaryMatch,
 		SupportedScopes:     scopes,
-	}
-}
-
-func tracingCapability(capability *tracingdomain.Capability) serverapi.TracingCapability {
-	scopes := make([]apiv1.ObservationScope, len(capability.SupportedScopes))
-	for i, scope := range capability.SupportedScopes {
-		scopes[i] = apiv1.ObservationScope(scope)
-	}
-	return serverapi.TracingCapability{
-		Type:            serverapi.TracingType(capability.Type),
-		SupportedScopes: scopes,
 	}
 }
 

@@ -57,7 +57,8 @@ func TestStartValidatesThenReportsExecutorUnavailable(t *testing.T) {
 		Duration:  time.Minute,
 		Scope:     observation.ScopeTypeHost,
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
+			Command: "dropwatch",
+			Args:    []string{},
 		},
 	}
 	operationSnapshot, created, err := service.Start(t.Context(), &request)
@@ -77,7 +78,8 @@ func TestStartRejectsUnsupportedScopeBeforeAvailability(t *testing.T) {
 		Scope:       observation.ScopeTypeContainer,
 		ContainerID: "container-1",
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
+			Command: "dropwatch",
+			Args:    []string{},
 		},
 	})
 	if !errors.Is(err, ErrInvalidRequest) {

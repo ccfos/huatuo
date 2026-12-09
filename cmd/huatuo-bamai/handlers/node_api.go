@@ -137,7 +137,8 @@ func (h *NodeAPIHandler) startTracingOperation(
 		Scope:       observation.Scope(body.Scope),
 		ContainerID: optionalString(body.ContainerID),
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(spec.Type),
+			Command: spec.Command,
+			Args:    spec.Args,
 		},
 	}
 	snapshot, created, err := h.tracing.Start(ctx, &request)

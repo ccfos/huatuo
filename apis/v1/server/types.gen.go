@@ -18,6 +18,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	externalRef0 "github.com/ccfos/huatuo/apis/v1"
@@ -161,27 +162,6 @@ func (e ProfilingType) Valid() bool {
 	}
 }
 
-// Defines values for TracingType.
-const (
-	TracingTypeIO             TracingType = "io_tracing"
-	TracingTypeNetworkingDrop TracingType = "networking_drop"
-	TracingTypeTCPRetransmit  TracingType = "tcp_retransmit"
-)
-
-// Valid indicates whether the value is a known member of the TracingType enum.
-func (e TracingType) Valid() bool {
-	switch e {
-	case TracingTypeIO:
-		return true
-	case TracingTypeNetworkingDrop:
-		return true
-	case TracingTypeTCPRetransmit:
-		return true
-	default:
-		return false
-	}
-}
-
 // CreateProfilingJobRequest defines model for CreateProfilingJobRequest.
 type CreateProfilingJobRequest struct {
 	BinaryMatchPath *string `json:"binary_match_path,omitempty"`
@@ -201,13 +181,12 @@ type CreateProfilingJobRequest struct {
 
 // CreateTracingJobRequest defines model for CreateTracingJobRequest.
 type CreateTracingJobRequest struct {
-	ContainerID     *string `json:"container_id,omitempty"`
-	DurationSeconds int64   `json:"duration_seconds"`
-	Hostname        string  `json:"hostname"`
+	Args    []string `json:"args"`
+	Command string   `json:"command"`
 
-	// Scope Boundary observed by an on-demand operation.
-	Scope externalRef0.ObservationScope `json:"scope"`
-	Type  TracingType                   `json:"type"`
+	// DurationSeconds Execution timeout in seconds. Enforced by the apiserver; not passed to the command.
+	DurationSeconds int64  `json:"duration_seconds"`
+	Hostname        string `json:"hostname"`
 }
 
 // FlameGraphMetadata defines model for FlameGraphMetadata.
@@ -352,38 +331,26 @@ type RawProfilePageResponse struct {
 	Data RawProfilePage `json:"data"`
 }
 
-// TracingCapabilities defines model for TracingCapabilities.
-type TracingCapabilities struct {
-	Items []TracingCapability `json:"items"`
-}
-
-// TracingCapabilitiesResponse defines model for TracingCapabilitiesResponse.
-type TracingCapabilitiesResponse struct {
-	Data TracingCapabilities `json:"data"`
-}
-
-// TracingCapability defines model for TracingCapability.
-type TracingCapability struct {
-	SupportedScopes []externalRef0.ObservationScope `json:"supported_scopes"`
-	Type            TracingType                     `json:"type"`
-}
-
 // TracingJob defines model for TracingJob.
 type TracingJob struct {
+	Args            []string   `json:"args"`
+	Command         string     `json:"command"`
 	ContainerID     *string    `json:"container_id,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	DurationSeconds int64      `json:"duration_seconds"`
 	EndedAt         *time.Time `json:"ended_at,omitempty"`
 	Hostname        string     `json:"hostname"`
 	RequestID       string     `json:"request_id"`
-	ResultURL       *string    `json:"result_url,omitempty"`
+
+	// Result Raw JSON output produced by the tracing command. Present only on single-job GET when completed.
+	Result    json.RawMessage `json:"result,omitempty"`
+	ResultURL *string         `json:"result_url,omitempty"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
 	StartedAt *time.Time                    `json:"started_at,omitempty"`
 	Status    JobStatus                     `json:"status"`
 	Terminal  *JobTerminal                  `json:"terminal,omitempty"`
-	Type      TracingType                   `json:"type"`
 	UpdatedAt time.Time                     `json:"updated_at"`
 }
 
@@ -401,9 +368,6 @@ type TracingJobListResponse struct {
 type TracingJobResponse struct {
 	Data TracingJob `json:"data"`
 }
-
-// TracingType defines model for TracingType.
-type TracingType string
 
 // Limit defines model for Limit.
 type Limit = int

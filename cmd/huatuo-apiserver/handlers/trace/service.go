@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,8 +34,6 @@ import (
 type CreateInput struct {
 	Hostname        string
 	DurationSeconds int64
-	Scope           observation.Scope
-	ContainerID     string
 	Spec            tracingdomain.Spec
 }
 
@@ -60,13 +59,16 @@ func (s *Service) Create(
 	if err := validateCreateInput(input); err != nil {
 		return nil, fmt.Errorf("%w: %w", job.ErrInvalidQuery, err)
 	}
+	spec := tracingdomain.Spec{
+		Command: input.Spec.Command,
+		Args:    slices.Clone(input.Spec.Args),
+	}
 	return s.jobs.Create(ctx, &job.CreateRequest{
-		UserID:      principal.ID,
-		Hostname:    input.Hostname,
-		Duration:    time.Duration(input.DurationSeconds) * time.Second,
-		Scope:       input.Scope,
-		ContainerID: input.ContainerID,
-		Spec:        job.Spec{Tracing: &input.Spec},
+		UserID:   principal.ID,
+		Hostname: input.Hostname,
+		Duration: time.Duration(input.DurationSeconds) * time.Second,
+		Scope:    observation.ScopeTypeHost,
+		Spec:     job.Spec{Tracing: &spec},
 	})
 }
 
@@ -116,11 +118,6 @@ func (s *Service) Stop(
 		return nil, err
 	}
 	return s.jobs.Stop(ctx, requestID)
-}
-
-// Capabilities returns the versioned static Tracing capability table.
-func (*Service) Capabilities() []tracingdomain.Capability {
-	return tracingdomain.Capabilities()
 }
 
 // NormalizePage applies the public pagination defaults.

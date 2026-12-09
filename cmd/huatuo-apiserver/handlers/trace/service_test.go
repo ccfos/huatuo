@@ -22,7 +22,6 @@ import (
 
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
-	"github.com/ccfos/huatuo/pkg/observation"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
@@ -30,8 +29,10 @@ func TestValidateCreateInput(t *testing.T) {
 	valid := CreateInput{
 		Hostname:        "node-1",
 		DurationSeconds: 60,
-		Scope:           observation.ScopeTypeHost,
-		Spec:            tracingdomain.Spec{Type: tracingdomain.TypeNetworkingDrop},
+		Spec: tracingdomain.Spec{
+			Command: "dropwatch",
+			Args:    []string{},
+		},
 	}
 	tests := []struct {
 		name    string
@@ -94,24 +95,13 @@ func TestCreateRejectsInvalidDurationAtServiceBoundary(t *testing.T) {
 	_, err = service.Create(t.Context(), auth.Principal{}, CreateInput{
 		Hostname:        "node-1",
 		DurationSeconds: 0,
-		Scope:           observation.ScopeTypeHost,
-		Spec:            tracingdomain.Spec{Type: tracingdomain.TypeNetworkingDrop},
+		Spec: tracingdomain.Spec{
+			Command: "dropwatch",
+			Args:    []string{},
+		},
 	})
 	if !errors.Is(err, job.ErrInvalidQuery) {
 		t.Fatalf("Create() error = %v, want ErrInvalidQuery", err)
-	}
-}
-
-func TestCapabilitiesRemainStatic(t *testing.T) {
-	service := &Service{}
-	first := service.Capabilities()
-	if len(first) != 3 {
-		t.Fatalf("Capabilities() count = %d, want 3", len(first))
-	}
-	first[0].SupportedScopes[0] = observation.ScopeTypeContainer
-	second := service.Capabilities()
-	if second[0].SupportedScopes[0] != observation.ScopeTypeHost {
-		t.Fatalf("Capabilities() retained caller mutation: %+v", second[0])
 	}
 }
 

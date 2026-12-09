@@ -22,7 +22,6 @@ import (
 
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 const maxJobPageSize = 1000
@@ -195,7 +194,7 @@ func (s Spec) validate(kind Kind, scope observation.Scope) error {
 		if err := s.Tracing.Validate(); err != nil {
 			return fmt.Errorf("validate tracing job spec: %w", err)
 		}
-		if !tracingdomain.SupportsScope(s.Tracing.Type, scope) {
+		if scope != observation.ScopeTypeHost {
 			return fmt.Errorf("tracing job does not support scope %q", scope)
 		}
 	default:

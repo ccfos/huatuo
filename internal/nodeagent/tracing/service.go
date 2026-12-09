@@ -85,12 +85,11 @@ func validateRequest(request *StartRequest) error {
 	if err := request.Spec.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	if !tracingdomain.SupportsScope(request.Spec.Type, request.Scope) {
+	if request.Scope != observation.ScopeTypeHost {
 		return fmt.Errorf(
-			"%w: scope %q is not supported for type %q",
+			"%w: scope %q is not supported for tracing",
 			ErrInvalidRequest,
 			request.Scope,
-			request.Spec.Type,
 		)
 	}
 	return nil

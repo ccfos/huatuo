@@ -214,7 +214,8 @@ func TestStartOperationTracingReportsNotImplemented(t *testing.T) {
 		Kind:            nodeapi.OperationKindTracing,
 	}
 	if err := body.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
-		Type: nodeapi.TracingTypeNetworkingDrop,
+		Command: "dropwatch",
+		Args:    []string{},
 	}); err != nil {
 		t.Fatalf("set tracing spec: %v", err)
 	}
