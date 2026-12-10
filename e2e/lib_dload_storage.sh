@@ -65,17 +65,23 @@ dload_remote_ready() {
 	jq -e 'length > 0' "${dload_work}/remote.json" > /dev/null
 }
 
+dload_remote_events_match_local() {
+	dload_remote_events || return 1
+	jq -e --slurpfile remote "${dload_work}/remote.json" '
+		(length == (map(.tracer_id) | unique | length))
+		and (sort_by(.tracer_id) == ($remote[0] | sort_by(.tracer_id)))
+	' "${dload_work}/local.json" > /dev/null
+}
+
 dload_verify_storage() {
 	local expected=$1
 	dload_local_events > "${dload_work}/local.json"
 	dload_log_events "${dload_work##*/}"
 	storage_request "${dload_work}/refresh.json" -X POST "${STORAGE_ADDR}/${dload_index}/_refresh"
 	jq -e '._shards.failed == 0' "${dload_work}/refresh.json" > /dev/null || fatal "ES refresh failed"
-	dload_remote_events || fatal "cannot query dload events from ES; inspect search.json/search.json.err"
-	jq -e --slurpfile remote "${dload_work}/remote.json" '
-		(length == (map(.tracer_id) | unique | length))
-		and (sort_by(.tracer_id) == ($remote[0] | sort_by(.tracer_id)))
-	' "${dload_work}/local.json" > /dev/null || fatal "local/ES dload event IDs or contents differ"
+	# Refresh can finish while bamai still has local events queued for bulk indexing.
+	wait_until 30 0.5 dload_remote_events_match_local \
+		|| fatal "ES did not match local dload events within 30s; inspect ${dload_work}/{local,remote,search}.json"
 	log_info "dload storage: phase=${dload_work##*/} pods=$(jq -c 'map(.container_hostname) | unique' "${dload_work}/local.json") local=$(jq length "${dload_work}/local.json") ES=$(jq length "${dload_work}/remote.json")"
 	dload_verify_profile_storage "$expected"
 }
