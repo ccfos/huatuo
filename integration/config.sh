@@ -551,7 +551,7 @@ write_config_bamai_memory_oom_kill() {
 
 # The caller supplies the real kubelet endpoint, certificates, and output limits.
 write_config_bamai_memory_threshold_snapshot() {
-	write_config_blacklist_except memory_threshold_snapshot net_conntrack tracing_status xfs
+	write_config_blacklist_except memory_threshold_snapshot tracing_status
 	write_config_bamai_http
 	write_config_bamai_auth
 	write_config_bamai_kubelet "${GO_SNAPSHOT_KUBELET_PORT}" "${KUBELET_CERT}" "${KUBELET_KEY}"
