@@ -168,8 +168,19 @@ continuous_profile_windows_are_stored() {
 	[[ "${status}" == "200" && "${count}" -ge 2 ]]
 }
 
+continuous_profiling_start_storage() {
+	local index response="${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json"
+	storage_start "$@"
+	index=$(storage_test_index huatuo_continuous_profiling_test)
+	# Allocate the primary before the first timed profile commit on a cold node.
+	storage_request "${response}" --max-time 65 -X PUT "${STORAGE_ADDR}/${index}" \
+		-H 'Content-Type: application/json' --data '{"settings":{"number_of_replicas":0}}'
+	jq -e '.acknowledged and .shards_acknowledged' "${response}" > /dev/null \
+		|| fatal "profiling index ${index} has no acknowledged primary shard; see ${response}"
+}
+
 continuous_profiling_start_stack() {
-	storage_start
+	continuous_profiling_start_storage
 	integration_huatuo_bamai_start \
 		write_config_bamai_continuous_profiling \
 		--region integration \

@@ -21,11 +21,12 @@ source "${ROOT_DIR}/integration/lib_runner_report.sh"
 # Unreviewed tests run alone. A group serializes cases sharing kernel resources.
 # nodeps cases each get their own group so they can run alongside other cases.
 # Network tests share traffic and devices.
+# Host-wide API profiles need CPU and storage for collection and finalization.
 declare -A runner_test_groups=(
-	["integration/test_apiserver_continuous_profiling_api.sh"]=nodeps
-	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=nodeps
-	["integration/test_apiserver_continuous_profiling_control.sh"]=nodeps
-	["integration/test_apiserver_job_recovery.sh"]=nodeps
+	["integration/test_apiserver_continuous_profiling_api.sh"]=exclusive
+	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=exclusive
+	["integration/test_apiserver_continuous_profiling_control.sh"]=exclusive
+	["integration/test_apiserver_job_recovery.sh"]=exclusive
 	["integration/test_apiserver_profile_disabled.sh"]=nodeps
 	["integration/test_apiserver_profile_filters.sh"]=nodeps
 	["integration/test_apiserver_readiness_metrics.sh"]=nodeps
