@@ -67,9 +67,10 @@ sleep 1
 
 ip netns exec "${NETNS_SERVER}" timeout 10 python3 "${ROOT_DIR}/integration/testdata/tcp_server.py" \
 	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" \
-	--payload-bytes "${PAYLOAD_SIZE}" > /dev/null 2>&1 &
+	--payload-bytes "${PAYLOAD_SIZE}" > "${OUTPUT_DIR}/server.log" 2>&1 &
 SRV_PID=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
+	|| fatal "TCP server did not listen on ${NETNS_SERVER_ADDR}:${TEST_PORT}; see ${OUTPUT_DIR}/server.log"
 
 ip netns exec "${NETNS_CLIENT}" timeout 8 bash -c \
 	"exec 3<>/dev/tcp/${NETNS_SERVER_ADDR}/${TEST_PORT}; cat <&3 >/dev/null" 2> /dev/null &

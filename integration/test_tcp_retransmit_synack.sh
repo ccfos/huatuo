@@ -49,9 +49,10 @@ namespace_setup_with_pair synack "${S_ADDR}" "${C_ADDR}"
 
 # 1. Hold a listening socket while the kernel handles the 3-way handshake.
 ip netns exec "${NETNS_SERVER}" timeout 8 python3 "${ROOT_DIR}/integration/testdata/tcp_server.py" \
-	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" > /dev/null 2>&1 &
+	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" > "${OUTPUT_DIR}/server.log" 2>&1 &
 SRV_PID=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
+	|| fatal "TCP server did not listen on ${NETNS_SERVER_ADDR}:${TEST_PORT}; see ${OUTPUT_DIR}/server.log"
 
 # 2. Drop the client's pure ACK (handshake completion) to the server.
 #    --tcp-flags SYN,ACK ACK = ACK set, SYN NOT set → matches pure ACK, not SYNACK.
