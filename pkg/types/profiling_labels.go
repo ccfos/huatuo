@@ -51,6 +51,11 @@ const (
 	ProfileLabelStackScope   = "stack_scope"
 	ProfileLabelJavaEntry    = "java_entry"
 	ProfileLabelPythonEntry  = "python_entry"
+
+	ProfileLabelSampleContainerID = "sample_container_id"
+	ProfileLabelIODirection       = "direction"
+	ProfileLabelIOAttribution     = "attribution"
+	ProfileLabelIOResult          = "result"
 )
 
 // ProfileLabelDefinition describes sample data independently of query protocols.
@@ -63,6 +68,26 @@ type ProfileLabelDefinition struct {
 // ProfileSampleLabelDefinitions returns owned descriptions of producer-defined labels.
 func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 	return []ProfileLabelDefinition{
+		{
+			Name: ProfileLabelSampleContainerID,
+			Kind: ProfileLabelString,
+			Help: "Container ID attributed to a sample in a host profile",
+		},
+		{
+			Name: ProfileLabelIODirection,
+			Kind: ProfileLabelString,
+			Help: "File IO direction",
+		},
+		{
+			Name: ProfileLabelIOAttribution,
+			Kind: ProfileLabelString,
+			Help: "File IO attributed to a container or other processes",
+		},
+		{
+			Name: ProfileLabelIOResult,
+			Kind: ProfileLabelString,
+			Help: "File IO operation outcome",
+		},
 		{
 			Name: ProfileLabelPID,
 			Kind: ProfileLabelString,

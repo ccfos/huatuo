@@ -569,6 +569,11 @@
           "ProfilingTypeIRQ"
         ]
       },
+      "ProtobufJSONPayload": {
+        "description": "Standard Protobuf JSON encoding. 64-bit values are returned as decimal strings.",
+        "type": "object",
+        "x-go-type": "json.RawMessage"
+      },
       "ProtobufPayload": {
         "format": "binary",
         "type": "string"
@@ -1216,6 +1221,66 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      }
+    },
+    "/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile": {
+      "post": {
+        "description": "The selector must match one window of a published task identified by tracer_id or id.",
+        "operationId": "selectMergeProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtobufJSONPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtobufJSONPayload"
+                }
+              }
+            },
+            "description": "One pprof window retaining every stored sample value."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "security": [

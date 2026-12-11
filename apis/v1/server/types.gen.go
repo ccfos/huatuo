@@ -18,6 +18,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	externalRef0 "github.com/ccfos/huatuo/apis/v1"
@@ -315,6 +316,9 @@ type ProfilingMode string
 // ProfilingType defines model for ProfilingType.
 type ProfilingType string
 
+// ProtobufJSONPayload Standard Protobuf JSON encoding. 64-bit values are returned as decimal strings.
+type ProtobufJSONPayload = json.RawMessage
+
 // ProtobufPayload defines model for ProtobufPayload.
 type ProtobufPayload = openapi_types.File
 
@@ -479,6 +483,9 @@ type ListTracingJobsParams struct {
 
 // CreateProfilingJobJSONRequestBody defines body for CreateProfilingJob for application/json ContentType.
 type CreateProfilingJobJSONRequestBody = CreateProfilingJobRequest
+
+// SelectMergeProfileJSONRequestBody defines body for SelectMergeProfile for application/json ContentType.
+type SelectMergeProfileJSONRequestBody = ProtobufJSONPayload
 
 // CreateTracingJobJSONRequestBody defines body for CreateTracingJob for application/json ContentType.
 type CreateTracingJobJSONRequestBody = CreateTracingJobRequest

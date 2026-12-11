@@ -63,7 +63,13 @@ func init() {
 	toolstream.RegisterDefault[types.IOTracingSnapshot](types.TracerNameIOTracing, handleIotracingEvent)
 }
 
-func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.IOTracingSnapshot]) error {
+func handleIotracingEvent(ctx context.Context, request *toolstream.Request[types.IOTracingSnapshot]) error {
+	return saveIotracingEvent(ctx, request, publishIOProfile)
+}
+
+func saveIotracingEvent(ctx context.Context, request *toolstream.Request[types.IOTracingSnapshot],
+	publish func(context.Context, string, *types.ProfilingWindow) error,
+) error {
 	if request.Data == nil {
 		return nil
 	}
@@ -79,17 +85,45 @@ func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.I
 	}
 	conditionSnapshot := pending.conditionSnapshot
 
-	err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameIOTracing,
-		StartedTimestamp: pending.startedTimestamp,
-		TracerData: &types.IOPayload{
+	profileError := ev.IOProfileError
+	var profile *ioProfileWindow
+	if ev.IOProfile != nil {
+		profileCtx, cancelProfile := context.WithTimeout(ctx, iotracingSnapshotTimeout)
+		var err error
+		profile, err = storeIOProfile(profileCtx, request.TaskID, ev, publish)
+		cancelProfile()
+		if err != nil {
+			profile = nil
+			if profileError != "" {
+				profileError += ". "
+			}
+			profileError += err.Error()
+		}
+	}
+	data := &ioStatusData{
+		IOPayload: types.IOPayload{
 			Condition:     conditionSnapshot,
 			FailureReason: ev.FailureReason,
 			Processes:     ev.Processes,
 			StallStacks:   ev.StallStacks,
 		},
-		TracerRunType: types.TracerRunTypeAutotracing,
+		IOProfile:      profile,
+		IOProfileError: profileError,
+	}
+	if profile != nil {
+		data.ProfileStatus = "ready"
+	}
+	err := tracing.Save(&tracing.WriteRequest{
+		TracerName:       types.TracerNameIOTracing,
+		TracerID:         request.TaskID,
+		StartedTimestamp: pending.startedTimestamp,
+		TracerData:       data,
+		TracerRunType:    types.TracerRunTypeAutotracing,
 	})
+	if profileError != "" {
+		log.WithField("task_id", request.TaskID).WithField("reason", profileError).
+			Error("iotracing IO profile is incomplete")
+	}
 	if err != nil {
 		err = fmt.Errorf("save iotracing snapshot: %w", err)
 	}
@@ -533,8 +567,8 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		received:          make(chan struct{}),
 		result:            make(chan error, 1),
 	}
-	pendingIOConditions.Store(taskID, pending)
 
+	pendingIOConditions.Store(taskID, pending)
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
 		"--output-storage", toolstream.DefaultSockPath,

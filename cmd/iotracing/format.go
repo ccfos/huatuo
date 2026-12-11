@@ -15,63 +15,23 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 
-	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// writer is the single sink for an iotracing run's snapshot.
-type writer interface {
-	Write(snapshot *types.IOTracingSnapshot) error
-}
-
-type textWriter struct{ w io.Writer }
-
-func (s *textWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	printIOTracingSnapshot(s.w, snapshot)
-	return nil
-}
-
-type jsonWriter struct{ w io.Writer }
-
-func (s *jsonWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	b, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-
-	b = append(b, '\n')
-	_, err = s.w.Write(b)
-
-	return err
-}
-
-type socketWriter struct {
-	client    *toolstream.Client
-	outputCtx context.Context
-}
-
-func (s *socketWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	return s.client.Send(s.outputCtx, snapshot, toolstream.SendOptions{})
-}
-
-// newWriter returns the appropriate writer based on flags. client may be nil.
-func newWriter(ctx context.Context, outputFmt string, client *toolstream.Client) writer {
-	switch {
-	case client != nil:
-		return &socketWriter{
-			client:    client,
-			outputCtx: ctx,
+func localSnapshotWriter(out io.Writer, format string) func(*types.IOTracingSnapshot) error {
+	if format == outputJSON {
+		encoder := json.NewEncoder(out)
+		return func(snapshot *types.IOTracingSnapshot) error {
+			return encoder.Encode(snapshot)
 		}
-	case outputFmt == "json":
-		return &jsonWriter{w: os.Stdout}
-	default:
-		return &textWriter{w: os.Stdout}
+	}
+	return func(snapshot *types.IOTracingSnapshot) error {
+		printIOTracingSnapshot(out, snapshot)
+		return nil
 	}
 }
 

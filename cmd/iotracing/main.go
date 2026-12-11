@@ -94,6 +94,11 @@ func mainAction(c *cli.Context) (returnErr error) {
 		return err
 	}
 
+	profileOptions, err := loadIOProfileOptions(c, cfg.durationSecond)
+	if err != nil {
+		return err
+	}
+
 	if c.Bool(cliFlagEnablePProf) {
 		server, err := serverpprof.StartDefault(c.Context)
 		if err != nil {
@@ -129,15 +134,25 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters)
+	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters, profileOptions, loadIOTracingBPF)
 	if client != nil {
-		return writeToolstreamReport(c.Context, client, result, err)
+		return writeToolstreamSnapshot(c.Context, client, result, err)
 	}
 
-	return writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	if result != nil && result.IOProfileError != "" {
+		fmt.Fprintf(os.Stderr, "%s: IO profile error: %s\n", iotracingToolName, result.IOProfileError)
+	}
+	// Deliver the diagnostics before touching the optional SVG destination.
+	reportErr := writeReport(localSnapshotWriter(os.Stdout, c.String(cliFlagOutput)), result, err)
+	if result != nil && profileOptions.exportSVG {
+		if svgErr := writeIOProfileSVGs(c.Context, result); svgErr != nil {
+			fmt.Fprintf(os.Stderr, "%s: IO profile error: %v\n", iotracingToolName, svgErr)
+		}
+	}
+	return reportErr
 }
 
-func writeToolstreamReport(
+func writeToolstreamSnapshot(
 	ctx context.Context,
 	client *toolstream.Client,
 	result *types.IOTracingSnapshot,
@@ -145,7 +160,10 @@ func writeToolstreamReport(
 ) error {
 	outputCtx := context.WithoutCancel(ctx)
 
-	writeErr := writeReport(newWriter(outputCtx, "", client), result, traceErr)
+	writeSnapshot := func(snapshot *types.IOTracingSnapshot) error {
+		return client.Send(outputCtx, snapshot, toolstream.SendOptions{})
+	}
+	writeErr := writeReport(writeSnapshot, result, traceErr)
 	endErr := client.Send(outputCtx, nil, toolstream.SendOptions{End: true})
 	if endErr != nil && errors.Is(writeErr, endErr) {
 		endErr = nil
@@ -158,12 +176,16 @@ func writeToolstreamReport(
 }
 
 // Preserve a captured report alongside any independent collection failure.
-func writeReport(sink writer, result *types.IOTracingSnapshot, traceErr error) error {
+func writeReport(
+	write func(*types.IOTracingSnapshot) error,
+	result *types.IOTracingSnapshot,
+	traceErr error,
+) error {
 	if result == nil {
 		return traceErr
 	}
 
-	writeErr := sink.Write(result)
+	writeErr := write(result)
 	if writeErr != nil {
 		writeErr = fmt.Errorf("write output: %w", writeErr)
 	}

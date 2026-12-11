@@ -1,0 +1,74 @@
+{
+  "panels": [
+    {
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "huatuo-apiserver"
+      },
+      "gridPos": {
+        "h": 25,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "renderer": "canvas",
+        "editorMode": "code",
+        "getOption": "// Read standard pprof and keep byte/count/duration totals together per frame.\nconst collectGroups = (profile) => {\n  const strings = profile.stringTable || [];\n  const string = (index) => strings[Number(index || 0)];\n  const columns = (profile.sampleType || []).map(({ type }) => string(type));\n  const bytesColumn = columns.indexOf(\"bytes\");\n  const countColumn = columns.indexOf(\"operations\");\n  const durationColumn = columns.indexOf(\"duration\");\n  if ([bytesColumn, countColumn, durationColumn].includes(-1)) return [];\n\n  const functions = new Map((profile.function || []).map((fn) => [fn.id, fn]));\n  const locations = new Map((profile.location || []).map(({ id, line }) => {\n    const frame = line?.[0];\n    const fn = frame && functions.get(frame.functionId);\n    return [id, { name: string(fn?.name) || \"[unknown user stack]\", file: string(fn?.filename), line: frame?.line }];\n  }));\n  const groups = new Map();\n  const emptyStats = () => ({ bytes: 0n, count: 0n, duration_ns: 0n });\n  const addStats = (total, stats) => {\n    total.bytes += stats.bytes;\n    total.count += stats.count;\n    total.duration_ns += stats.duration_ns;\n  };\n  const groupFor = (scope, containerID, direction) => {\n    const key = JSON.stringify([scope, containerID, direction]);\n    if (!groups.has(key)) {\n      groups.set(key, { scope, container_id: containerID, direction, stats: emptyStats(), failed_operations: 0n, children: new Map() });\n    }\n    return groups.get(key);\n  };\n  for (const sample of profile.sample || []) {\n    const labels = Object.fromEntries((sample.label || []).map(({ key, str }) => [string(key), string(str)]));\n    if (labels.direction !== \"read\" && labels.direction !== \"write\") continue;\n    const stats = {\n      bytes: BigInt(sample.value[bytesColumn]),\n      count: BigInt(sample.value[countColumn]),\n      duration_ns: BigInt(sample.value[durationColumn]),\n    };\n    const containerID = labels.sample_container_id;\n    const groupsForSample = [groupFor(\"host\", \"\", labels.direction),\n      groupFor(containerID ? \"container\" : \"other\", containerID || \"\", labels.direction)];\n    for (const group of groupsForSample) {\n      if (labels.result === \"error\") {\n        group.failed_operations += stats.count;\n        continue;\n      }\n      addStats(group.stats, stats);\n      if (stats.bytes === 0n) continue;\n      const process = [\"pid\", \"comm\", \"container_hostname\"].filter((key) => labels[key])\n        .map((key) => `${key}=${JSON.stringify(labels[key])}`).join(\" \");\n      const stack = (sample.locationId || []).slice().reverse().map((id) => locations.get(id));\n      if (!stack.length) stack.push({ name: \"[unknown user stack]\" });\n      if (process) stack.unshift({ name: process });\n      let node = group;\n      for (const frame of stack) {\n        if (!frame) continue;\n        const key = JSON.stringify(frame);\n        if (!node.children.has(key)) node.children.set(key, { ...frame, ...emptyStats(), children: new Map() });\n        node = node.children.get(key);\n        addStats(node, stats);\n      }\n    }\n  }\n  return Array.from(groups.values()).sort((a, b) => a.direction.localeCompare(b.direction));\n};\n\nconst flatten = (group) => {\n  const frames = [];\n  const stack = Array.from(group.children.values()).reverse().map((frame) => [frame, 0]);\n  while (stack.length) {\n    const [frame, level] = stack.pop();\n    frames.push({ ...frame, level });\n    for (const child of Array.from(frame.children.values()).reverse()) stack.push([child, level + 1]);\n  }\n  return frames;\n};\n\nconst root = context.panel.chart.getDom();\nconst fields = context.panel.data.series[0]?.fields ?? [];\nconst profile = JSON.parse(fields.find((field) => field.name === \"profile\")?.values[0] || \"null\");\nlet view = root.querySelector(\"[data-io-flamegraph]\");\n\nif (!view) {\n  view = document.createElement(\"div\");\n  view.setAttribute(\"data-io-flamegraph\", \"\");\n  view.tabIndex = 0;\n  view.setAttribute(\"aria-label\", \"IO flame graph\");\n  Object.assign(view.style, { position: \"absolute\", inset: \"0\", overflow: \"auto\" });\n  root.style.position = \"relative\";\n  root.appendChild(view);\n}\nview.replaceChildren();\n\nlet openMenu;\nconst dismissMenu = () => {\n  if (openMenu) openMenu.button.hidden = true;\n  openMenu = undefined;\n};\nview.onclick = (event) => {\n  if (openMenu && !openMenu.button.contains(event.target)) dismissMenu();\n};\nview.onkeydown = (event) => {\n  if (event.key !== \"Escape\" || !openMenu) return;\n  const opener = openMenu.opener;\n  dismissMenu();\n  opener.focus();\n  event.stopPropagation();\n};\n\nconst add = (parent, tag, text) => {\n  const element = document.createElement(tag);\n  if (text !== undefined) element.textContent = text;\n  parent.appendChild(element);\n  return element;\n};\nconst statsText = ({ bytes, count, duration_ns }) => {\n  const means = count ? ` · ${(Number(bytes) / Number(count)).toFixed(1)} B/op · ${(Number(duration_ns) / Number(count) / 1e6).toFixed(3)} ms/op` : \"\";\n  return `${bytes.toLocaleString(\"en-US\")} B · ${count.toLocaleString(\"en-US\")} operations${means}`;\n};\nconst latencyColor = (frame, name) => {\n  if (name === \"[unknown user stack]\") return \"#b6bec7\";\n  const latency = Number(frame.duration_ns) / Number(frame.count);\n  const t = Math.min(1, Math.log10(Math.max(1, latency / 10000)) / 4);\n  const green = [65, 171, 93];\n  const yellow = [254, 224, 139];\n  const red = [215, 48, 39];\n  const [from, to, factor] = t <= 0.5 ? [green, yellow, t * 2] : [yellow, red, t * 2 - 1];\n  return `rgb(${from.map((value, channel) => Math.trunc(value + (to[channel] - value) * factor)).join(\",\")})`;\n};\n\nif (!profile) return {};\nconst groups = collectGroups(profile);\nfor (const index of profile.comment || []) add(view, \"p\", profile.stringTable[Number(index)]);\nif (profile.timeNanos && profile.durationNanos) {\n  const started = new Date(Number(BigInt(profile.timeNanos) / 1000000n));\n  add(view, \"p\", `${started.toISOString()} · ${Number(profile.durationNanos) / 1e9} s`);\n}\nif (!groups.length) {\n  add(view, \"p\", \"No synchronous ext4/XFS I/O was recorded.\");\n  return {};\n}\nconst scope = add(view, \"select\");\nscope.setAttribute(\"aria-label\", \"IO scope\");\nfor (const value of new Set([\"host\", ...groups.map((group) => group.container_id || group.scope)])) {\n  add(scope, \"option\", value).value = value;\n}\nif (groups.some((group) => group.children.size)) {\n  const legend = add(view, \"p\", \"Width: bytes · Color: mean latency · 10 µs to 100 ms\");\n  const scale = add(legend, \"span\");\n  Object.assign(scale.style, {\n    display: \"inline-block\", width: \"8em\", height: \"0.7em\", marginLeft: \"0.7em\",\n    background: \"linear-gradient(to right, #41ab5d, #fee08b, #d73027)\",\n  });\n}\nconst charts = add(view, \"div\");\nconst render = () => {\n  dismissMenu();\n  charts.replaceChildren();\n  for (const group of groups) {\n    if ((group.container_id || group.scope) !== scope.value) continue;\n    const frames = flatten(group);\n    const heading = [group.direction.toUpperCase(), group.scope, group.container_id].filter(Boolean).join(\" / \");\n    add(charts, \"h4\", heading);\n    const failed = group.failed_operations ? ` · ${group.failed_operations} failed` : \"\";\n    add(charts, \"p\", statsText(group.stats) + failed);\n    if (!frames.length) continue;\n\n    const levelHeight = 20;\n    const levels = frames.reduce((max, frame) => Math.max(max, frame.level + 1), 0);\n    const reset = add(charts, \"button\", \"Reset Zoom\");\n    reset.type = \"button\";\n    reset.hidden = true;\n    const graph = add(charts, \"div\");\n    Object.assign(graph.style, { position: \"relative\", height: `${levels * levelHeight}px`, minWidth: \"900px\" });\n    const focus = add(graph, \"button\", \"Focus block\");\n    focus.type = \"button\";\n    focus.hidden = true;\n    Object.assign(focus.style, { position: \"absolute\", zIndex: \"1\" });\n    const blocks = [];\n    const total = group.stats.bytes;\n    let selected;\n    // Grafana's native panel focuses a block by narrowing the horizontal range.\n    const setRange = (start, end) => {\n      for (const { block, left, right } of blocks) {\n        const x = start > left ? start : left;\n        const clippedEnd = end < right ? end : right;\n        block.hidden = clippedEnd <= x;\n        if (block.hidden) continue;\n        block.style.left = `${100 * Number(x - start) / Number(end - start)}%`;\n        block.style.width = `${100 * Number(clippedEnd - x) / Number(end - start)}%`;\n      }\n      reset.hidden = start === 0n && end === total;\n    };\n    focus.onclick = () => {\n      dismissMenu();\n      setRange(selected.left, selected.right);\n      (reset.hidden ? selected.block : reset).focus();\n    };\n    reset.onclick = () => {\n      dismissMenu();\n      setRange(0n, total);\n      selected.block.focus();\n    };\n    const nextLeft = [0n];\n    for (const frame of frames) {\n      const left = nextLeft[frame.level];\n      nextLeft[frame.level] = left + frame.bytes;\n      nextLeft[frame.level + 1] = left;\n      const identity = frame;\n      const name = identity.name;\n      const block = add(graph, \"button\", name);\n      block.type = \"button\";\n      const entry = { block, left, right: left + frame.bytes };\n      blocks.push(entry);\n      block.onclick = (event) => {\n        event.stopPropagation();\n        dismissMenu();\n        selected = entry;\n        openMenu = { button: focus, opener: block };\n        focus.hidden = false;\n        focus.style.left = `${Math.max(0, Math.min(block.offsetLeft, graph.clientWidth - focus.offsetWidth))}px`;\n        focus.style.top = `${Math.max(0, Math.min(block.offsetTop + levelHeight, graph.clientHeight - focus.offsetHeight))}px`;\n        focus.focus();\n      };\n      block.title = `${name} · ${statsText(frame)}` + (identity.file ? ` · ${identity.file}:${identity.line ?? 0}` : \"\");\n      Object.assign(block.style, {\n        position: \"absolute\", bottom: `${frame.level * levelHeight}px`,\n        left: `${100 * Number(left) / Number(group.stats.bytes)}%`, width: `${100 * Number(frame.bytes) / Number(group.stats.bytes)}%`,\n        height: `${levelHeight}px`, boxSizing: \"border-box\", border: \"1px solid #fff\",\n        background: latencyColor(frame, identity.name), color: \"#111\", whiteSpace: \"nowrap\", overflow: \"hidden\",\n        textOverflow: \"ellipsis\", font: \"12px/18px monospace\", textAlign: \"left\", padding: \"0 2px\", cursor: \"pointer\",\n      });\n    }\n  }\n};\nscope.onchange = render;\nrender();\nreturn {};\n"
+      },
+      "pluginVersion": "7.2.2",
+      "targets": [
+        {
+          "columns": [
+            {
+              "selector": "profile",
+              "text": "profile",
+              "type": "string"
+            }
+          ],
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "huatuo-apiserver"
+          },
+          "format": "table",
+          "parser": "jq-backend",
+          "refId": "A",
+          "root_selector": "[{profile: (. | tojson)}]",
+          "source": "url",
+          "type": "json",
+          "url": "/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile",
+          "url_options": {
+            "method": "POST",
+            "body_type": "raw",
+            "body_content_type": "application/json",
+            "data": "{\"profileTypeID\": \"filesystem_io:bytes:bytes:operations:count\", \"labelSelector\": \"{scope=\\\"host\\\",tracer_id=\\\"${id:percentencode}\\\"}\", \"start\": \"${__from}\", \"end\": \"${__to}\"}"
+          }
+        }
+      ],
+      "title": "Synchronous ext4/XFS I/O flame graph",
+      "type": "volkovlabs-echarts-panel"
+    }
+  ],
+  "schemaVersion": 41,
+  "tags": [
+    "autotracing"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "label": "Event ID",
+        "name": "id",
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "title": "Synchronous ext4/XFS I/O flame graph",
+  "uid": "autotracing-io-flamegraph",
+  "version": 1
+}
