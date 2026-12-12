@@ -292,10 +292,10 @@ func TestUsymResolverLoadProcMaps(t *testing.T) {
 	mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
 
 	resolver := NewUsymResolver()
-	if err := resolver.loadProcMaps(processID); err != nil {
+	if err := resolver.loadProcMaps(processID, false); err != nil {
 		t.Fatalf("loadProcMaps first: %v", err)
 	}
-	if err := resolver.loadProcMaps(processID); err != nil {
+	if err := resolver.loadProcMaps(processID, false); err != nil {
 		t.Fatalf("loadProcMaps second: %v", err)
 	}
 
@@ -308,7 +308,7 @@ func TestUsymResolverLoadProcMapsNotFound(t *testing.T) {
 	setTestXfsMounts(t, []string{"/"})
 	setupTempProcRoot(t)
 	resolver := NewUsymResolver()
-	if err := resolver.loadProcMaps(uint32(1001)); err == nil {
+	if err := resolver.loadProcMaps(uint32(1001), false); err == nil {
 		t.Errorf("loadProcMaps not-found: got nil error, want non-nil")
 	}
 }
@@ -437,6 +437,26 @@ func TestUsymStackStrsLibraryFallback(t *testing.T) {
 		want := []string{functionName}
 		if !slices.Equal(got, want) {
 			t.Errorf("UsymStackStrs: got %v, want %v", got, want)
+		}
+	})
+
+	t.Run("missing-exe-link-retains-library-resolution", func(t *testing.T) {
+		resolver, pid, functionName, addr := setupLibraryResolverFixture(t)
+		cache, err := resolver.loadElfCaches(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The copied Go test binary need not be PIE. Exercise the PIE branch
+		// while retaining real ELF lookup and maps parsing for the library.
+		cache.typ = elf.ET_DYN
+		if err := os.Remove(resolver.processes[pid].path); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolver.UsymStackStrs(pid, []uint64{addr}, 1); !slices.Equal(got, []string{functionName}) {
+			t.Fatalf("library fallback = %v, want %q", got, functionName)
+		}
+		if resolver.processes[pid].module != "" {
+			t.Fatal("missing exe link established executable identity")
 		}
 	})
 
@@ -697,7 +717,7 @@ func TestResolveRunningExecutableAfterUpgrade(t *testing.T) {
 						}
 					}
 					if warm == "preloaded-maps" {
-						if err := resolver.loadProcMaps(pid); err != nil {
+						if err := resolver.loadProcMaps(pid, false); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -779,7 +799,7 @@ func TestRunningExecutableCacheKeepsXFSMountIdentity(t *testing.T) {
 	}
 }
 
-func TestExecutableModuleSnapshotRetriesFailures(t *testing.T) {
+func TestLoadProcMapsWithExecutableCanRetryOnLaterLookup(t *testing.T) {
 	for _, failure := range []string{"readlink", "maps", "mismatch"} {
 		t.Run(failure, func(t *testing.T) {
 			root := setupTempProcRoot(t)
@@ -804,7 +824,7 @@ func TestExecutableModuleSnapshotRetriesFailures(t *testing.T) {
 			resolver.processes[pid] = processELF{path: exe}
 			oldMap := &procfs.ProcMap{Pathname: "/previous-map"}
 			resolver.procmaps[pid] = sections{oldMap}
-			if _, err := resolver.loadExecutableModule(pid); err == nil {
+			if err := resolver.loadProcMaps(pid, true); err == nil {
 				t.Fatal("incomplete snapshot accepted")
 			}
 			if resolver.processes[pid].module != "" || resolver.procmaps[pid][0] != oldMap {
@@ -814,9 +834,14 @@ func TestExecutableModuleSnapshotRetriesFailures(t *testing.T) {
 				mustSymlink(t, module, exe)
 			}
 			mustWriteFile(t, mapsPath, maps)
-			got, err := resolver.loadExecutableModule(pid)
-			if err != nil || got != module || resolver.procmaps[pid][0].Pathname != module {
-				t.Fatalf("retry snapshot = %q, %v", got, err)
+			if err := resolver.loadProcMaps(pid, false); err != nil || resolver.procmaps[pid][0] != oldMap {
+				t.Fatalf("maps-only fallback did not retain existing mappings: %v", err)
+			}
+			if err := resolver.loadProcMaps(pid, true); err != nil {
+				t.Fatalf("later snapshot: %v", err)
+			}
+			if got := resolver.processes[pid].module; got != module || resolver.procmaps[pid][0].Pathname != module {
+				t.Fatalf("later snapshot = %q, want %q and paired maps", got, module)
 			}
 			if err := os.Remove(exe); err != nil {
 				t.Fatal(err)
@@ -824,8 +849,8 @@ func TestExecutableModuleSnapshotRetriesFailures(t *testing.T) {
 			if err := os.Remove(mapsPath); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := resolver.loadExecutableModule(pid); err != nil || got != module {
-				t.Fatalf("warm snapshot reread process: %q, %v", got, err)
+			if err := resolver.loadProcMaps(pid, true); err != nil || resolver.processes[pid].module != module {
+				t.Fatalf("warm snapshot reread process: %v", err)
 			}
 		})
 	}

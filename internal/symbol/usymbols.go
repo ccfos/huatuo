@@ -168,13 +168,14 @@ func (r *UsymResolver) resolveAddrs(pid uint32, addrs []uint64) []string {
 		module = strings.TrimPrefix(path, procfs.Path(fmt.Sprintf("%d/root", pid)))
 		if cache.typ == elf.ET_DYN && path == procfs.Path(fmt.Sprintf("%d/exe", pid)) {
 			// Keep the executable identity and its mappings in the same snapshot.
-			module, _ = r.loadExecutableModule(pid)
+			_ = r.loadProcMaps(pid, true)
+			module = r.processes[pid].module
 		}
 	}
 	groups := make(map[string]*pendingELFPCs)
 	for index, addr := range addrs {
 		if cache.typ == elf.ET_DYN && module != "" {
-			if err = r.loadProcMaps(pid); err == nil {
+			if err = r.loadProcMaps(pid, false); err == nil {
 				if m := r.procmaps[pid].find(addr); m != nil && m.Pathname == module {
 					baseAddr := uint64(m.StartAddr) - uint64(m.Offset)
 					addPendingELFPC(groups, path, &cache.symbols, addr-baseAddr, index, failFrame("elf-no-sym", ""))
@@ -187,7 +188,7 @@ func (r *UsymResolver) resolveAddrs(pid uint32, addrs []uint64) []string {
 			continue
 		}
 
-		if err = r.loadProcMaps(pid); err != nil {
+		if err = r.loadProcMaps(pid, false); err != nil {
 			result[index] = failFrame("procmap-fail", "")
 			continue
 		}
@@ -355,47 +356,37 @@ func (r *UsymResolver) loadElfCaches(pid uint32) (*executableCache, error) {
 	return cache, nil
 }
 
-// loadExecutableModule snapshots the pathname together with the process maps.
-// A later unlink or rename must not pair a new pathname with old mappings.
-func (r *UsymResolver) loadExecutableModule(pid uint32) (string, error) {
-	process := r.processes[pid]
-	if process.module != "" {
-		return process.module, nil
-	}
-	for range 2 {
-		module, err := os.Readlink(process.path)
-		if err != nil {
-			return "", err
-		}
-		// Maps may already have been loaded for another address. Refresh them
-		// when establishing executable identity, and publish neither on failure.
-		maps, err := parseMaps(pid)
-		if err != nil {
-			return "", err
-		}
-		for _, m := range maps {
-			if m.Pathname == module {
-				process.module = module
-				r.processes[pid] = process
-				r.procmaps[pid] = maps
-				return module, nil
-			}
-		}
-		// A rename or unlink between readlink and reading maps can change the
-		// pathname. Retry once without caching an inconsistent pair.
-	}
-	return "", fmt.Errorf("executable pathname missing from process %d maps", pid)
-}
-
-func (r *UsymResolver) loadProcMaps(pid uint32) error {
-	_, ok := r.procmaps[pid]
-	if ok {
+// loadProcMaps can pair the procfs executable pathname with fresh maps.
+func (r *UsymResolver) loadProcMaps(pid uint32, withExecutable bool) error {
+	if _, ok := r.procmaps[pid]; ok && (!withExecutable || r.processes[pid].module != "") {
 		return nil
+	}
+
+	var process processELF
+	var module string
+	if withExecutable {
+		process = r.processes[pid]
+		var err error
+		module, err = os.Readlink(process.path)
+		if err != nil {
+			return err
+		}
 	}
 
 	maps, err := parseMaps(pid)
 	if err != nil {
 		return err
+	}
+	if withExecutable {
+		// Maps-only callers may have preloaded an old pathname. Publish the
+		// refreshed maps and executable identity only when they agree.
+		if !slices.ContainsFunc(maps, func(m *procfs.ProcMap) bool {
+			return m.Pathname == module
+		}) {
+			return fmt.Errorf("executable pathname missing from process %d maps", pid)
+		}
+		process.module = module
+		r.processes[pid] = process
 	}
 	r.procmaps[pid] = maps
 	return nil
