@@ -16,6 +16,7 @@
 // Continuously allocates and frees memory via mmap/munmap to trigger
 // virtual_alloc profiling events.
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -67,6 +68,15 @@ static KEEP_FRAME void test_alloc_free_loop(void) {
 	for (int i = 0; i < num_sizes; i++) {
 		blocks[i] = test_mmap_allocator(block_sizes[i]);
 	}
+
+	/* The occupied address must fail without adding allocation bytes. */
+	errno = 0;
+	void *failed = (void *)syscall(SYS_mmap, blocks[0], ALLOC_SIZE_1,
+				      PROT_READ | PROT_WRITE,
+				      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
+				      -1, 0);
+	fprintf(stderr, "occupied_mmap_failed=%d errno=%d\n",
+		failed == MAP_FAILED, errno);
 
 	// Do some work
 	unsigned long acc = 0;
