@@ -100,7 +100,7 @@ assert_irq_profile_roots() {
 }
 
 write_config_bamai_irq_profiling() {
-	write_config_blacklist_except
+	write_config_enabled_modules tracing_status
 	write_config_bamai_http
 	write_config_bamai_auth "integration-node-token"
 	write_config_bamai_elasticsearch "${STORAGE_ADDR}" "elastic" "${ES_PASSWORD}" \

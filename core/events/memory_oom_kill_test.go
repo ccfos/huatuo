@@ -29,7 +29,7 @@ func TestMemoryEventsBlacklist(t *testing.T) {
 		"netdev_txqueue_timeout", "ras", "sched_tick", "softlockup",
 		"tcp_retransmit", "mthreads_xid",
 	}
-	registered, err := tracing.NewRegister(blacklist)
+	registered, err := tracing.NewRegister(tracing.WithBlacklist(blacklist))
 	if err != nil {
 		t.Fatalf("initialize blacklisted events: %v", err)
 	}

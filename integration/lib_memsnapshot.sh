@@ -49,8 +49,13 @@ assert_memsnapshot_event_prefix() {
 assert_memsnapshot_logs() {
 	local file=$1
 	[[ -r ${file} ]] || fatal "snapshot log is not readable: ${file}"
-	if grep -qiE 'level="?(warn|warning|error|panic|fatal)"?|"level":"(warn|warning|error|panic|fatal)"|panic:' "${file}"; then
-		cat "${file}" >&2
+	if ! scan_bamai_test_warnings filter "${file}" | awk '
+		tolower($0) ~ /level="?(warn|warning|error|panic|fatal)"?|"level":"(warn|warning|error|panic|fatal)"|panic:/ {
+			print > "/dev/stderr"
+			unexpected = 1
+		}
+		END { exit unexpected ? 1 : 0 }
+	'; then
 		fatal "unexpected warning/error in ${file}"
 	fi
 }

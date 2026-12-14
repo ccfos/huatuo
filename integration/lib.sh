@@ -252,6 +252,32 @@ assert_process_alive() {
 	return 0
 }
 
+# Keep startup-warning filtering and occurrence assertions on the same predicate.
+scan_bamai_test_warnings() {
+	local mode=$1
+	shift
+	case ${mode} in
+	filter | count) ;;
+	*)
+		printf 'scan_bamai_test_warnings: expected filter or count, got %s\n' "${mode}" >&2
+		return 1
+		;;
+	esac
+	awk -v mode="${mode}" '
+		{
+			line = $0
+			gsub(/\033\[[0-9;]*m/, "", line)
+			if (line ~ /(^|[[:space:]])level="?(warn|warning)"?([[:space:]]|$)/ &&
+				index(line, "msg=\"EnabledModules is for functional testing only; BlackList and --disable-tracing are ignored; not recommended for production\"")) {
+				count++
+				next
+			}
+			if (mode == "filter") print
+		}
+		END { if (mode == "count") print count + 0 }
+	' "$@"
+}
+
 assert_log_has_no_failure() {
 	local log_file=$1 component=$2 status=0
 	local failure_pattern='(^|[[:space:]])panic:|(^|[[:space:]])level=(error|panic|fatal)([[:space:]]|$)|(^|[[:space:]])level="(error|panic|fatal)"([[:space:]]|$)|(^|[,{])[[:space:]]*"level"[[:space:]]*:[[:space:]]*"(error|panic|fatal)"'

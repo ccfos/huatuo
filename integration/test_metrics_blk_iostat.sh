@@ -22,7 +22,7 @@ io_test_isolate_run_directory
 source "${ROOT_DIR}/integration/config.sh"
 
 write_config_bamai_blk_iostat() {
-	write_config_blacklist_except blk_iostat
+	write_config_enabled_modules blk_iostat
 	write_config_bamai_auth
 }
 

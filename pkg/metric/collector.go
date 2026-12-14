@@ -23,6 +23,7 @@ package metric
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -59,12 +60,43 @@ type CollectorManager struct {
 	scrapeSuccessDesc  *prometheus.Desc
 }
 
-func NewCollectorManager(blackListed []string, metadata *observation.Metadata) (*CollectorManager, error) {
+type collectorOptions struct {
+	blacklist      []string
+	enabledModules []string
+}
+
+// CollectorOption configures module selection for metric collection.
+type CollectorOption func(*collectorOptions)
+
+// WithBlacklist excludes modules when no explicit enabled list is configured.
+func WithBlacklist(names []string) CollectorOption {
+	names = slices.Clone(names)
+	return func(options *collectorOptions) { options.blacklist = names }
+}
+
+// WithEnabledModules restricts registration to the named modules when nonempty.
+func WithEnabledModules(names []string) CollectorOption {
+	names = slices.Clone(names)
+	return func(options *collectorOptions) { options.enabledModules = names }
+}
+
+func NewCollectorManager(metadata *observation.Metadata, opts ...CollectorOption) (*CollectorManager, error) {
+	var options collectorOptions
+	for _, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("%w: collector option must not be nil", tracing.ErrInvalidTracer)
+		}
+		opt(&options)
+	}
+
 	// Init defaultRegion, defaultHostname firstly,
 	// NewGaugeData may be used for data caching in tracing.NewRegister.
 	defaultRegion, defaultHostname = metadata.Region, metadata.Hostname
 
-	tracings, err := tracing.NewRegister(blackListed)
+	tracings, err := tracing.NewRegister(
+		tracing.WithBlacklist(options.blacklist),
+		tracing.WithEnabledModules(options.enabledModules),
+	)
 	if err != nil {
 		return nil, err
 	}

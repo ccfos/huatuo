@@ -15,6 +15,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -896,5 +897,55 @@ func TestUpdatePublishesConsistentSnapshots(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatal(err)
+	}
+}
+
+func TestEnabledModulesConfiguration(t *testing.T) {
+	path := writeConfigFile(t, t.TempDir(), "bamai.conf", "")
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(Get().EnabledModules) != 0 {
+		t.Fatalf("default EnabledModules = %v", Get().EnabledModules)
+	}
+	names := []string{"cpu_stat", "cpu_stat"}
+	if err := UpdateAndSync(map[string]any{"EnabledModules": names}); err != nil {
+		t.Fatal(err)
+	}
+	names[0] = "missing"
+	if got := Get().EnabledModules[0]; got != "cpu_stat" {
+		t.Fatalf("caller changed published modules: %s", got)
+	}
+	clone := Get().Clone()
+	clone.EnabledModules[0] = "missing"
+	before := Get()
+	fileBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{""}, {"missing"}, {"CPU_STAT"}, {"cpu_stat "}, {"diskio"}} {
+		if err := UpdateAndSync(map[string]any{"EnabledModules": names}); !errors.Is(err, ErrInvalidUpdate) {
+			t.Fatalf("EnabledModules %v: error = %v", names, err)
+		}
+		fileAfter, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(fileAfter, fileBefore) || Get() != before {
+			t.Fatalf("invalid update changed configuration: error = %v", err)
+		}
+	}
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(Get().EnabledModules, []string{"cpu_stat", "cpu_stat"}) {
+		t.Fatalf("persisted EnabledModules = %v", Get().EnabledModules)
+	}
+	invalid := writeConfigFile(t, t.TempDir(), "bamai.conf", `EnabledModules = ["missing"]`)
+	if err := Load(invalid, Options{}); err == nil {
+		t.Fatal("invalid module accepted on load")
+	}
+	if err := UpdateAndSync(map[string]any{"EnabledModules": []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(Get().EnabledModules) != 0 {
+		t.Fatal("failed to restore default mode")
 	}
 }

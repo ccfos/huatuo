@@ -44,7 +44,7 @@ stop_event_stream() {
 }
 
 write_config_bamai_cloud_events_api() {
-	write_config_blacklist_except
+	write_config_enabled_modules tracing_status
 	write_config_bamai_auth
 	write_config_bamai_http
 	cat << 'EOF'

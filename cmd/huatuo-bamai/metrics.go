@@ -25,7 +25,12 @@ import (
 )
 
 func setupMetrics(d *Daemon) (func(context.Context) error, error) {
-	nc, err := metric.NewCollectorManager(config.Get().BlackList, &d.metadata)
+	cfg := config.Get()
+	nc, err := metric.NewCollectorManager(
+		&d.metadata,
+		metric.WithBlacklist(cfg.BlackList),
+		metric.WithEnabledModules(cfg.EnabledModules),
+	)
 	if err != nil {
 		return nil, err
 	}

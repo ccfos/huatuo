@@ -228,8 +228,8 @@ for softirq_signal in TERM KILL; do
 done
 softirq_disabled=true
 softirq_restart
-assert_cpu_collector_disabled softirq || fatal "blacklisted softirq still exports metrics"
-assert_cpu_tracing_status softirq 0 || fatal "blacklisted softirq is still running"
+assert_cpu_collector_disabled softirq || fatal "unselected softirq still exports metrics"
+assert_cpu_tracing_status softirq 0 || fatal "unselected softirq is still running"
 softirq_disabled=false
 softirq_restart
 softirq_phase reenabled

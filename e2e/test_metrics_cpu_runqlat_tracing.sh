@@ -318,8 +318,8 @@ runqlat_phase recreated "${RUNQLAT_POD_A}" 0
 
 runqlat_disabled=true
 runqlat_restart
-assert_cpu_collector_disabled runqlat || fatal "blacklisted runqlat still exports metrics"
-assert_cpu_tracing_status runqlat 0 || fatal "blacklisted runqlat is still running"
+assert_cpu_collector_disabled runqlat || fatal "unselected runqlat still exports metrics"
+assert_cpu_tracing_status runqlat 0 || fatal "unselected runqlat is still running"
 runqlat_disabled=false
 runqlat_restart
 runqlat_phase reenabled "${RUNQLAT_POD_A}" 0

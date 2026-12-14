@@ -107,7 +107,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 write_config_bamai_kubelet_service_account() {
-	write_config_blacklist_except
+	write_config_enabled_modules tracing_status
 	write_config_bamai_http "127.0.0.1:${KUBELET_SYNC_PORT}"
 	write_config_bamai_auth
 	cat << EOF

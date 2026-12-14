@@ -30,7 +30,6 @@ HUATUO_BAMAI_TEST_TMPDIR=${go_snapshot_case_dir}
 mkdir -p "${go_snapshot_case_dir}"
 
 GO_SNAPSHOT_KUBELET_PORT=10250
-go_snapshot_top_k=10
 memburst_container_name="huatuo-memburst-daemon-${BASHPID}-${RANDOM}"
 memburst_container_client=""
 
@@ -87,8 +86,8 @@ assert_memburst_container_event() {
 }
 
 write_config_bamai_container_memburst() {
-	write_config_bamai_memory_threshold_snapshot \
-		| sed 's/"memburst", //; s/^BlackList = \[/BlackList = ["memory_threshold_snapshot", /'
+	write_config_enabled_modules memburst tracing_status
+	write_config_bamai_memory_snapshot
 	cat << 'CONFIG'
 [AutoTracing.MemoryBurst]
  DeltaMemoryBurst = 1

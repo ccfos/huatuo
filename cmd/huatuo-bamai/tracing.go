@@ -63,7 +63,11 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 }
 
 func startTracing(d *Daemon) (func(context.Context) error, error) {
-	mgr, err := tracing.NewManager(config.Get().BlackList)
+	cfg := config.Get()
+	mgr, err := tracing.NewManager(
+		tracing.WithBlacklist(cfg.BlackList),
+		tracing.WithEnabledModules(cfg.EnabledModules),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("new tracing manager: %w", err)
 	}

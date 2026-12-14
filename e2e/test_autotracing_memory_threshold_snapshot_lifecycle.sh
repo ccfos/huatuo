@@ -33,17 +33,27 @@ assert_lifecycle_logs() {
 }
 
 write_config_bamai_snapshot_lifecycle() {
-	local filters=(-e "s/ThresholdPercent = 50/ThresholdPercent = ${lifecycle_threshold}/; s/IntervalTracing = 300/IntervalTracing = 30/")
-	if [[ ${lifecycle_mode} == blacklist ]]; then
-		filters+=(-e 's/^BlackList = \[/BlackList = ["memory_threshold_snapshot", /')
-	fi
+	local duration=10
+	local -a modules=(memory_threshold_snapshot tracing_status)
 	if [[ ${lifecycle_mode} == contention_* ]]; then
-		filters+=(-e 's/"memburst", //')
+		modules+=(memburst)
 		if [[ ${lifecycle_mode} == contention_burst || ${lifecycle_mode} == contention_target_exit ]]; then
-			filters+=(-e 's/RunTracingToolTimeout = 10/RunTracingToolTimeout = 1/')
+			duration=1
 		fi
 	fi
-	write_config_bamai_memory_threshold_snapshot | sed "${filters[@]}"
+	if [[ ${lifecycle_mode} == blacklist ]]; then
+		write_config_blacklist_except tracing_status
+	else
+		write_config_enabled_modules "${modules[@]}"
+	fi
+	write_config_bamai_memory_snapshot
+	cat << CONFIG
+[AutoTracing.MemoryThresholdSnapshot]
+    ThresholdPercent = ${lifecycle_threshold}
+    IntervalTracing = 30
+    RunTracingToolTimeout = ${duration}
+    MaxMemoryObjectEntries = ${go_snapshot_top_k}
+CONFIG
 	if [[ ${lifecycle_mode} == contention_* ]]; then
 		cat << CONFIG
 [AutoTracing.MemoryBurst]

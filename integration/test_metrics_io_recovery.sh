@@ -311,12 +311,9 @@ run_io_recovery() {
 	record_recovery_stage end "leaf=${recovery_leaf} collectors=${recovery_collectors[*]}"
 
 	write_config_bamai_io_recovery() {
-		local collector
-		local -a substitutions=()
-		for collector in "${recovery_collectors[@]}"; do
-			substitutions+=(-e "s/\"${collector}\"/\"sched_tick\"/")
-		done
-		write_config_bamai_sched_tick | sed "${substitutions[@]}"
+		write_config_enabled_modules "${recovery_collectors[@]}"
+		write_config_bamai_auth
+		write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	}
 
 	assert_recovery_same_daemon() {

@@ -216,11 +216,12 @@ assert_cpuidle_reference() {
 assert_cpuidle_logs() {
 	assert_huatuo_bamai_log_clean || fatal "cpuidle daemon logged an unexpected failure"
 	# Discovery races are retried; target metadata and flame graphs are verified.
-	awk '/level="?warn|"level":"warn"/ &&
+	scan_bamai_test_warnings filter "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" | awk '
+	/level="?warn|"level":"warn"/ &&
 		!/creation is not yet reflected by kubelet/ &&
 		!/msg="lost BPF perf event samples".*func="internal\/pod\.cgroupCssEventSyncHandler\.func1"/ {
 			print; unexpected = 1
-		} END {exit unexpected}' "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
+		} END {exit unexpected}' \
 		|| fatal "cpuidle daemon logged an unexpected warning"
 }
 

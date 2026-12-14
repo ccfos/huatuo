@@ -43,29 +43,83 @@ const (
 	statusInitError = "initError"
 )
 
+type registerOptions struct {
+	blacklist      []string
+	enabledModules []string
+}
+
+// Option configures module selection before registration.
+type Option func(*registerOptions)
+
+// WithBlacklist excludes modules when no explicit enabled list is configured.
+func WithBlacklist(names []string) Option {
+	names = slices.Clone(names)
+	return func(options *registerOptions) { options.blacklist = names }
+}
+
+// WithEnabledModules restricts registration to the named modules when nonempty.
+func WithEnabledModules(names []string) Option {
+	names = slices.Clone(names)
+	return func(options *registerOptions) { options.enabledModules = names }
+}
+
+// ValidateEnabledModules checks names without initializing module factories.
+func ValidateEnabledModules(names []string) error {
+	for _, name := range names {
+		if name == "" {
+			return errors.New("module name must not be empty")
+		}
+		if _, ok := factories[name]; !ok {
+			return fmt.Errorf("unknown module %q; use a registered module name", name)
+		}
+	}
+	return nil
+}
+
 var (
 	factories             = make(map[string]func() (*EventTracingAttr, error))
 	tracingEventAttrCache = make(map[string]*EventTracingAttr)
 	tracingStatusCache    = make(map[string]string)
 	registrationOnce      sync.Once
 	errRegistration       error
-	registrationBlacklist []string
+	registrationSelection registerOptions
 )
 
 func RegisterEventTracing(name string, factory func() (*EventTracingAttr, error)) {
 	factories[name] = factory
 }
 
-func NewRegister(blacklist []string) (map[string]*EventTracingAttr, error) {
-	normalizedBlacklist := slices.Clone(blacklist)
-	slices.Sort(normalizedBlacklist)
-	normalizedBlacklist = slices.Compact(normalizedBlacklist)
+func NewRegister(opts ...Option) (map[string]*EventTracingAttr, error) {
+	var selection registerOptions
+	for _, opt := range opts {
+		if opt == nil {
+			return nil, fmt.Errorf("%w: registration option must not be nil", ErrInvalidTracer)
+		}
+		opt(&selection)
+	}
+	if err := ValidateEnabledModules(selection.enabledModules); err != nil {
+		return nil, fmt.Errorf("%w: EnabledModules: %w", ErrInvalidTracer, err)
+	}
+	if len(selection.enabledModules) > 0 {
+		selection.enabledModules = slices.Clone(selection.enabledModules)
+		slices.Sort(selection.enabledModules)
+		selection.enabledModules = slices.Compact(selection.enabledModules)
+		selection.blacklist = nil
+	} else {
+		selection.blacklist = slices.Clone(selection.blacklist)
+		slices.Sort(selection.blacklist)
+		selection.blacklist = slices.Compact(selection.blacklist)
+	}
 
 	registrationOnce.Do(func() {
-		registrationBlacklist = normalizedBlacklist
+		registrationSelection = selection
 		registrations := make(map[string]*EventTracingAttr)
 		for name, factory := range factories {
-			if slices.Contains(normalizedBlacklist, name) {
+			isEnabled := !slices.Contains(selection.blacklist, name)
+			if len(selection.enabledModules) > 0 {
+				isEnabled = slices.Contains(selection.enabledModules, name)
+			}
+			if !isEnabled {
 				tracingStatusCache[name] = statusDisabled
 				continue
 			}
@@ -104,8 +158,9 @@ func NewRegister(blacklist []string) (map[string]*EventTracingAttr, error) {
 	if errRegistration != nil {
 		return nil, errRegistration
 	}
-	if !slices.Equal(normalizedBlacklist, registrationBlacklist) {
-		return nil, fmt.Errorf("%w: blacklist differs from the initialized registry", ErrInvalidTracer)
+	if !slices.Equal(selection.blacklist, registrationSelection.blacklist) ||
+		!slices.Equal(selection.enabledModules, registrationSelection.enabledModules) {
+		return nil, fmt.Errorf("%w: module selection differs from the initialized registry; restart required", ErrInvalidTracer)
 	}
 	return cloneEventTracingAttrs(tracingEventAttrCache), nil
 }

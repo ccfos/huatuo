@@ -73,3 +73,20 @@ run_sched_blame_registration cli 0 --disable-tracing sched_blame
 
 write_config_bamai_sched_blame_registration > "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf"
 run_sched_blame_registration blacklist 0
+scan_bamai_test_warnings count "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" | grep -Fxq 0 \
+	|| fatal "default selection unexpectedly logged the test-only warning"
+
+# The explicit list overrides both file and CLI exclusions for both roles.
+{
+	write_config_enabled_modules sched_blame tracing_status
+	write_config_bamai_sched_blame_registration
+} > "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf"
+run_sched_blame_registration explicit 1 --disable-tracing sched_blame
+scan_bamai_test_warnings count "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" | grep -Fxq 1 \
+	|| fatal "explicit module selection must log its test-only warning once"
+
+{
+	write_config_enabled_modules tracing_status
+	write_config_bamai_auth
+} > "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf"
+run_sched_blame_registration unselected 0

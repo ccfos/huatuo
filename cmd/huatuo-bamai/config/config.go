@@ -29,6 +29,7 @@ import (
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/strutil"
+	"github.com/ccfos/huatuo/internal/tracing"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
@@ -91,7 +92,8 @@ type ProfilingConfig struct {
 
 // Config is the global huatuo-bamai configuration.
 type Config struct {
-	BlackList []string
+	EnabledModules []string
+	BlackList      []string
 
 	Log        LogConfig
 	Runtime    RuntimeConfig
@@ -171,6 +173,9 @@ func (c *Config) ProfilingStoreConfig() *profilingstore.Config {
 
 // Validate rejects invalid operational settings before startup side effects.
 func (c *Config) Validate() error {
+	if err := tracing.ValidateEnabledModules(c.EnabledModules); err != nil {
+		return fmt.Errorf("validating EnabledModules: %w", err)
+	}
 	if err := c.Log.Validate(); err != nil {
 		return fmt.Errorf("validating log config: %w", err)
 	}
@@ -397,6 +402,7 @@ func (c *Config) Clone() *Config {
 	}
 
 	dst := *c
+	dst.EnabledModules = slices.Clone(c.EnabledModules)
 	dst.BlackList = slices.Clone(c.BlackList)
 	dst.AutoTracing = *c.AutoTracing.Clone()
 	dst.EventTracing = *c.EventTracing.Clone()

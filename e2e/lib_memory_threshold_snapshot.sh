@@ -155,10 +155,10 @@ assert_snapshot_daemon_logs() {
 		checkpoint="validated snapshot"
 	fi
 	recovered_at=$(snapshot_log_timestamp "${recovered_at}") || return 1
-	awk '{
+	scan_bamai_test_warnings filter "${file}" | awk '{
 		gsub(/\033\[[0-9;]*m/, "")
 		if (tolower($0) ~ /level="?(warn|warning|error|panic|fatal)"?|"level":"(warn|warning|error|panic|fatal)"|panic:/) print
-	}' "${file}" | while IFS= read -r line; do
+	}' | while IFS= read -r line; do
 		# CSS hints may precede kubelet status for unrelated containers. Their
 		# bounded discovery retries do not invalidate this target's assertions.
 		if [[ ${line} == *'level="warning"'* &&

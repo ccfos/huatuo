@@ -19,7 +19,7 @@ weight: 4
 
 使用内置默认值无需取消注释。手动修改配置文件后需重启；通过 Node API 更新时，生效范围见 5.1 节。
 
-### 2. 全局黑名单
+### 2. 全局模块选择
 
 ```toml
 # Global tracing and metrics configuration.
@@ -27,6 +27,8 @@ weight: 4
 # Uncommented assignments override those values; commented assignments are
 # inactive examples and may differ from the built-in defaults.
 #
+EnabledModules = []
+
 # - BlackList
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
@@ -36,7 +38,10 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 
 | 字段 | 说明 |
 | --- | --- |
-| `BlackList` | 禁用的追踪器和指标采集器名称数组，内置默认值为 `[]`。启用模块需从黑名单移除对应名称，满足其依赖和开关条件，并重启以完成注册。 |
+| `EnabledModules` | 功能测试专用，默认 `[]`。非空时仅启用列表中的模块，忽略 `BlackList` 和 `--disable-tracing`；为空时按黑名单筛选。修改后需重启，不建议用于生产。 |
+| `BlackList` | 禁用的模块名称数组，默认 `[]`，仅在 `EnabledModules` 为空时生效。修改后需重启。 |
+
+`EnabledModules` 覆盖自动追踪、事件追踪和指标采集，使用当前注册名并区分大小写；未知名称或空字符串校验失败。模块自身的开关和依赖仍需满足。
 
 `BlackList` 和 `--disable-tracing` 兼容旧名称 `io_health`、`iolatency`、`iocost`、`diskio`，分别转换为 `blk_device_health`、`blk_iotrace`、`blk_iocost`、`blk_iostat`。旧配置仍禁用相同的采集器，新配置请使用新名称。
 

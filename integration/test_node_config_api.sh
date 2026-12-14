@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 
 write_config_bamai_config_api() {
-	write_config_blacklist_except
+	write_config_enabled_modules tracing_status
 	write_config_bamai_auth
 	write_config_bamai_http
 }
@@ -105,6 +105,7 @@ assert_openapi_contract() {
 
 assert_persisted_config() {
 	assert_toml_values "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf" '{
+		"EnabledModules": ["tracing_status", "cpu_stat"],
 		"BlackList": ["dropwatch", "netdev_hw"],
 		"Runtime.CPULimitCores": 1.5,
 		"Runtime.MemoryLimitMiB": 1024,
@@ -139,11 +140,18 @@ assert_config_error invalid-tracing-tool-timeout /v1/config application/json \
 	'{"config":{"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":0}}' 400 invalid_request true
 assert_config_error invalid-max-memory-object-entries /v1/config application/json \
 	'{"config":{"AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries":101}}' 400 invalid_request true
+assert_config_error unknown-module /v1/config application/json \
+	'{"config":{"EnabledModules":["missing"]}}' 400 invalid_request true
+assert_config_error empty-module-name /v1/config application/json \
+	'{"config":{"EnabledModules":[""]}}' 400 invalid_request true
+assert_config_error invalid-module-type /v1/config application/json \
+	'{"config":{"EnabledModules":"cpu_stat"}}' 400 invalid_request true
 assert_config_error legacy-route /config application/json \
 	'{"config":{"Runtime.MemoryLimitMiB":1024}}' 404 route_not_found true
 
 request_config_api update-config /v1/config application/json \
 	'{"config":{
+        "EnabledModules":["tracing_status","cpu_stat"],
         "BlackList":["dropwatch","netdev_hw"],
         "Runtime.CPULimitCores":1.5,
         "Runtime.MemoryLimitMiB":1024,
@@ -152,4 +160,10 @@ request_config_api update-config /v1/config application/json \
         "AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries":7
     }}' true
 assert_config_updated
+huatuo_bamai_collect_metrics
+assert_metrics "module selection waits for restart" -- 'scrape_collector_success\{.*collector="cpu_stat"'
+assert_huatuo_bamai_shutdown
+integration_huatuo_bamai_start :
+huatuo_bamai_collect_metrics
+assert_metrics "module selection after restart" 'scrape_collector_success\{.*collector="cpu_stat"'
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" huatuo-bamai

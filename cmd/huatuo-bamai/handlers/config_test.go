@@ -41,6 +41,7 @@ func TestUpdateConfigUpdatesTypedValues(t *testing.T) {
 	got, err := handler.UpdateConfig(t.Context(), nodeapi.UpdateConfigRequestObject{
 		Body: &nodeapi.UpdateConfigJSONRequestBody{
 			Config: map[string]json.RawMessage{
+				"EnabledModules":         json.RawMessage(`["cpu_stat"]`),
 				"BlackList":              json.RawMessage(`["dropwatch","netdev_hw"]`),
 				"Runtime.CPULimitCores":  json.RawMessage(`1.5`),
 				"Runtime.MemoryLimitMiB": json.RawMessage(`1024`),
@@ -55,6 +56,9 @@ func TestUpdateConfigUpdatesTypedValues(t *testing.T) {
 	}
 
 	snapshot := config.Get()
+	if len(snapshot.EnabledModules) != 1 || snapshot.EnabledModules[0] != "cpu_stat" {
+		t.Fatalf("EnabledModules = %v", snapshot.EnabledModules)
+	}
 	if snapshot.Runtime.CPULimitCores != 1.5 || snapshot.Runtime.MemoryLimitMiB != 1024 {
 		t.Fatalf("Runtime = %+v, want typed numeric updates", snapshot.Runtime)
 	}
@@ -74,6 +78,9 @@ func TestUpdateConfigRejectsInvalidValues(t *testing.T) {
 		key   string
 		value json.RawMessage
 	}{
+		{name: "unknown module", key: "EnabledModules", value: json.RawMessage(`["missing"]`)},
+		{name: "invalid modules type", key: "EnabledModules", value: json.RawMessage(`"cpu_stat"`)},
+		{name: "null modules", key: "EnabledModules", value: json.RawMessage(`null`)},
 		{name: "unknown key", key: "NotExist", value: json.RawMessage(`1`)},
 		{name: "invalid type", key: "Runtime.MemoryLimitMiB", value: json.RawMessage(`"large"`)},
 	}

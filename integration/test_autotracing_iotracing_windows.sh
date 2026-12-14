@@ -297,8 +297,7 @@ wait_until 5 0.1 test -f "${WINDOW_ROOT}/proc/diskstats" \
 	|| fatal "diskstats supplier did not publish a startup snapshot; inspect iotracing-windows.log"
 
 io_test_start_bamai write_config_bamai_iotracing_windows \
-	--region dev --procfs-prefix "${WINDOW_ROOT}" --disable-kubelet \
-	--disable-tracing blk_throtl,blk_device_health,irqtracing,tcp_retransmit --log-debug
+	--region dev --procfs-prefix "${WINDOW_ROOT}" --disable-kubelet --log-debug
 window_clock
 window_deadline_ms=$((window_now_ms + 240000))
 

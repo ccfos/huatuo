@@ -78,13 +78,13 @@ assert_dload_logs() {
 		expected+='|msg="dload profile publication failed"|profiling_store_service: handler:.*(mapper_parsing_exception|document_parsing_exception)'
 	fi
 
-	awk -v expected="$expected" '
+	scan_bamai_test_warnings filter "${log_file}" | awk -v expected="$expected" '
 		/level="?warn|"level":"warn"/ && $0 !~ expected {
 			print > "/dev/stderr"
 			unexpected = 1
 		}
 		END { exit unexpected ? 1 : 0 }
-	' "$log_file" || return 1
+	' || return 1
 }
 
 dload_stop() {

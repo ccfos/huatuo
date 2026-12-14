@@ -19,7 +19,7 @@ This document quotes `huatuo-bamai.conf` from the repository and describes its f
 
 You do not need to uncomment a field to use its built-in default. Restart after editing the configuration file manually. For updates through the Node API, see Section 5.1 for when changes take effect.
 
-### 2. Global blacklist
+### 2. Global module selection
 
 ```toml
 # Global tracing and metrics configuration.
@@ -27,6 +27,8 @@ You do not need to uncomment a field to use its built-in default. Restart after 
 # Uncommented assignments override those values; commented assignments are
 # inactive examples and may differ from the built-in defaults.
 #
+EnabledModules = []
+
 # - BlackList
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
@@ -36,7 +38,10 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 
 | Field | Description |
 | --- | --- |
-| `BlackList` | Array of tracer and metric collector names to disable. The built-in default is `[]`. To enable a module, remove its name, satisfy its dependencies and enablement conditions, and restart to register it. |
+| `EnabledModules` | For functional testing only. Default: `[]` (use `BlackList`). A nonempty list enables only the named modules and ignores `BlackList` and `--disable-tracing`. Restart required; not recommended for production. |
+| `BlackList` | Module names to disable. Default: `[]`. Applies only when `EnabledModules` is empty. Restart required. |
+
+`EnabledModules` covers autotracing, event tracing, and metric collection. Use current, case-sensitive registration names; unknown names and empty strings fail validation. Module switches and dependencies still apply.
 
 `BlackList` and `--disable-tracing` accept the legacy names `io_health`, `iolatency`, `iocost`, and `diskio`, mapping them to `blk_device_health`, `blk_iotrace`, `blk_iocost`, and `blk_iostat`, respectively. Existing configurations continue to disable the same collectors; use the new names in new configurations.
 

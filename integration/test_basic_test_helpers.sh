@@ -83,6 +83,24 @@ exercise_helper_log_levels() {
 	log_info "text and JSON log levels checked"
 }
 
+exercise_module_selection_logs() (
+	source "${ROOT_DIR}/integration/lib_memsnapshot.sh"
+	local file="${HUATUO_BAMAI_TEST_TMPDIR}/module-selection.log" level message
+	local expected='EnabledModules is for functional testing only; BlackList and --disable-tracing are ignored; not recommended for production'
+	printf 'level="warning" msg="%s"\n' "${expected}" > "${file}"
+	assert_memsnapshot_logs "${file}"
+	assert_eq "$(scan_bamai_test_warnings count "${file}")" 1 "module selection warning count"
+	for level in warning error; do
+		message=${expected}
+		[[ ${level} != warning ]] || message='unexpected module failure'
+		printf 'level="%s" msg="%s"\n' "${level}" "${message}" > "${file}"
+		assert_eq "$(scan_bamai_test_warnings count "${file}")" 0 "unexpected log is not a test warning"
+		if (assert_memsnapshot_logs "${file}") > "${file}.assertion" 2>&1; then
+			fatal "module selection log checker accepted ${level}: ${message}"
+		fi
+	done
+)
+
 exercise_helper_toml_values() {
 	local helpers_config="${HUATUO_BAMAI_TEST_TMPDIR}/persisted.conf" helpers_case helpers_status
 	local helpers_expected='{"BlackList":["dropwatch","netdev_hw"],"Runtime.CPULimitCores":1.5,"Runtime.MemoryLimitMiB":1024}'
@@ -143,10 +161,16 @@ exercise_helper_config_fragments() (
 	assert_eq "${selected}" "${expected}" "collector exceptions preserve unrelated exclusions"
 	assert_eq "$(jq -c 'unique' <<< "${all}")" "${all}" "collector blacklist has no duplicates"
 
+	if write_config_enabled_modules > "${config}" 2> "${config}.err"; then
+		fatal "empty module selection unexpectedly accepted"
+	fi
+	[[ ! -s ${config} ]] || fatal "empty module selection wrote a default-enabling configuration"
+	write_config_enabled_modules cpu_stat tracing_status > "${config}"
+	assert_toml_values "${config}" '{"EnabledModules":["cpu_stat","tracing_status"]}'
 	local STORAGE_ADDR=http://storage ES_PASSWORD=fixture PROFILE_INTERVAL=5
 	write_config_bamai_continuous_profiling '/tmp/profiler tools' > "${config}"
-	selected=$(read_toml_json "${config}" | jq -c '.BlackList | sort')
-	assert_eq "${selected}" "${all}" "profiling excludes unrelated collectors" || return 1
+	selected=$(read_toml_json "${config}" | jq -c '.EnabledModules | sort')
+	assert_eq "${selected}" '["tracing_status"]' "profiling selects only status observation" || return 1
 	assert_toml_values "${config}" '{
 		"Profiling.AggregationIntervalSeconds":5,
 		"Profiling.MaxConcurrentProcesses":10,
@@ -173,10 +197,10 @@ exercise_helper_config_fragments() (
 	local KUBELET_CERT="/tmp/client cert" KUBELET_KEY="/tmp/client key" cpu_stat_disabled
 	for cpu_stat_disabled in false true; do
 		write_config_bamai_cpu_stat > "${config}"
-		selected=$(read_toml_json "${config}" | jq -c '.BlackList | sort')
-		expected=${all}
+		selected=$(read_toml_json "${config}" | jq -c '.EnabledModules | sort')
+		expected='["tracing_status"]'
 		if [[ ${cpu_stat_disabled} == false ]]; then
-			expected=$(jq -cn --argjson all "${all}" '$all - ["cpu_stat"]')
+			expected='["cpu_stat","tracing_status"]'
 		fi
 		assert_eq "${selected}" "${expected}" "cpu_stat disabled=${cpu_stat_disabled}"
 		assert_toml_values "${config}" '{
@@ -603,6 +627,7 @@ grep -Fq 'cannot pull CPU workload image' "${HUATUO_BAMAI_TEST_TMPDIR}/cpu-image
 
 exercise_native_pid_prerequisite
 exercise_helper_log_levels
+exercise_module_selection_logs
 exercise_helper_toml_values
 exercise_helper_http_defaults
 exercise_helper_config_fragments
