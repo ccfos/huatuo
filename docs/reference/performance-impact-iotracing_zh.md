@@ -4,8 +4,6 @@ type: docs
 author: Tonghao Zhang @hao022
 date: 2026-12-13
 weight: 7
-aliases:
-  - iotracing-performance-impact/
 ---
 
 报告时间　2026-12-13 06:59:11 EST
