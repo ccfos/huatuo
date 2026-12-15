@@ -77,7 +77,7 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 	}
 	index := map[string]int{}
 	copyFilter := *filter
-	err = s.visitSelectedProfileDocuments(ctx, &copyFilter, func(document *profilingstore.Document) error {
+	err = s.visitSelectedProfileDocuments(ctx, &copyFilter, maxProfileQueryRecords, func(document *profilingstore.Document) error {
 		profile := document.ProfileData.Profile
 		if document.ProfileData.Metrics != nil {
 			for _, count := range document.ProfileData.Metrics.DroppedSamples {

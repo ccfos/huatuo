@@ -164,7 +164,7 @@ func matchSampleLabels(profile *googlev1.Profile, sample *googlev1.Sample, match
 	return true, nil
 }
 
-func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context, filter *profilingstore.Filter, visit func(*profilingstore.Document) error) error {
+func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context, filter *profilingstore.Filter, maxRecords int, visit func(*profilingstore.Document) error) error {
 	var metadata []string
 	var err error
 	if filter.ProfileType != "" {
@@ -179,12 +179,12 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 		return fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
 
-	filter.Limit = maxProfileQueryRecords + 1
+	filter.Limit = maxRecords + 1
 	records, samples, labelCount := 0, 0, 0
 	var latest *profilingstore.Document
 	err = s.profileStorage.Search(ctx, filter, func(batch []*profilingstore.Document) error {
-		if len(batch) > maxProfileQueryRecords-records {
-			return fmt.Errorf("%w: matching profiles exceed %d records; narrow the time range or filters", ErrInvalidQuery, maxProfileQueryRecords)
+		if len(batch) > maxRecords-records {
+			return fmt.Errorf("%w: matching profiles exceed %d records; narrow the time range or filters", ErrInvalidQuery, maxRecords)
 		}
 
 		records += len(batch)
@@ -432,7 +432,7 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 		documentNames[definitions[i].Name] = true
 	}
 	documentNames["id"] = true
-	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
+	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, maxProfileQueryRecords, func(document *profilingstore.Document) error {
 		profileType := document.ProfileData.ProfileType
 		for _, matcher := range selector.SampleMatchers {
 			if !profiling.SupportsStoredSampleLabel(profileType, matcher.Name) {
