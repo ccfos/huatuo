@@ -15,7 +15,6 @@
 package collector
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -57,12 +56,9 @@ func newCpuCollector() (*tracing.EventTracingAttr, error) {
 		return nil, err
 	}
 
-	numCores, err := cpuutil.ReadListCount(cpuutil.SystemCPUOnlinePath)
+	numCores, err := cpuutil.OnlineCPU()
 	if err != nil {
 		return nil, fmt.Errorf("read online cpu: %w", err)
-	}
-	if numCores == 0 {
-		return nil, errors.New("no online cpu")
 	}
 
 	return &tracing.EventTracingAttr{

@@ -395,7 +395,7 @@ func parseCPUIDs(s string) ([]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
-	if err := cpuutil.ValidateOnline(ids, cpuutil.SystemCPUOnlinePath); err != nil {
+	if err := cpuutil.ValidateOnline(ids, cpuutil.OnlineCPUPath); err != nil {
 		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
 	return ids, nil

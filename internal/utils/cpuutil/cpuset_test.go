@@ -25,7 +25,7 @@ import (
 	"testing"
 )
 
-func TestReadListCount(t *testing.T) {
+func TestCPUCountFromFile(t *testing.T) {
 	tests := []struct {
 		name         string
 		content      string
@@ -60,22 +60,22 @@ func TestReadListCount(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got, err := ReadListCount(path)
+			got, err := CPUCountFromFile(path)
 			if tt.wantErr {
 				if err == nil {
-					t.Fatal("ReadListCount() error = nil, want error")
+					t.Fatal("CPUCountFromFile() error = nil, want error")
 				}
 				var parseErr *strconv.NumError
 				if tt.wantParseErr && !errors.As(err, &parseErr) {
-					t.Errorf("ReadListCount() error = %v, want *strconv.NumError", err)
+					t.Errorf("CPUCountFromFile() error = %v, want *strconv.NumError", err)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("ReadListCount() error = %v", err)
+				t.Fatalf("CPUCountFromFile() error = %v", err)
 			}
 			if got != tt.want {
-				t.Errorf("ReadListCount() = %d, want %d", got, tt.want)
+				t.Errorf("CPUCountFromFile() = %d, want %d", got, tt.want)
 			}
 		})
 	}
@@ -339,7 +339,7 @@ func BenchmarkCPUList(b *testing.B) {
 			}
 			b.Run("Count", func(b *testing.B) {
 				for b.Loop() {
-					if _, err := ReadListCount(path); err != nil {
+					if _, err := CPUCountFromFile(path); err != nil {
 						b.Fatal(err)
 					}
 				}

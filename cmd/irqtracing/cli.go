@@ -165,7 +165,7 @@ func parseCPUListID(list string) (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("--cpu-list: %w", err)
 	}
-	if err := cpuutil.ValidateOnline(ids, cpuutil.SystemCPUOnlinePath); err != nil {
+	if err := cpuutil.ValidateOnline(ids, cpuutil.OnlineCPUPath); err != nil {
 		return 0, fmt.Errorf("--cpu-list: %w", err)
 	}
 	if len(ids) == 0 {

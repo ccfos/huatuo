@@ -372,7 +372,7 @@ func newValidationCLIContext(t *testing.T, args ...string) *cli.Context {
 }
 
 func TestParseCPUIDs(t *testing.T) {
-	data, err := os.ReadFile(cpuutil.SystemCPUOnlinePath)
+	data, err := os.ReadFile(cpuutil.OnlineCPUPath)
 	require.NoError(t, err)
 	online, err := cpuutil.ParseList(string(data))
 	require.NoError(t, err)

@@ -137,12 +137,9 @@ func newCPUIdleTracing(
 	if err != nil {
 		return nil, fmt.Errorf("build container filter: %w", err)
 	}
-	hostCPUCount, err := cpuutil.ReadListCount(cpuutil.SystemCPUOnlinePath)
+	hostCPUCount, err := cpuutil.OnlineCPU()
 	if err != nil {
 		return nil, fmt.Errorf("read online CPUs: %w", err)
-	}
-	if hostCPUCount == 0 {
-		return nil, fmt.Errorf("host online cpu count must be positive")
 	}
 
 	return &cpuIdleTracing{

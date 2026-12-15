@@ -16,16 +16,38 @@ package cpuutil
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 )
 
-// SystemCPUOnlinePath is the Linux sysfs path for online CPUs.
-const SystemCPUOnlinePath = "/sys/devices/system/cpu/online"
+// OnlineCPUPath is the Linux sysfs list of online CPU IDs.
+const OnlineCPUPath = "/sys/devices/system/cpu/online"
 
-// ReadListCount returns the number of CPUs described by a Linux CPU list file.
+// OnlineCPU returns the number of logical CPUs currently online.
+func OnlineCPU() (uint64, error) {
+	return readHostCPUCount(OnlineCPUPath)
+}
+
+// PossibleCPU returns how many logical CPUs the kernel may bring online.
+func PossibleCPU() (uint64, error) {
+	return readHostCPUCount("/sys/devices/system/cpu/possible")
+}
+
+func readHostCPUCount(path string) (uint64, error) {
+	count, err := CPUCountFromFile(path)
+	if err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		return 0, fmt.Errorf("empty CPU list in %s", path)
+	}
+	return count, nil
+}
+
+// CPUCountFromFile returns the number of CPUs described by a Linux CPU list file.
 // Overlapping entries retain their individual counts.
-func ReadListCount(path string) (uint64, error) {
+func CPUCountFromFile(path string) (uint64, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err

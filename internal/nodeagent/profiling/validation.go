@@ -81,7 +81,7 @@ func validateEnvironment(request *StartRequest, config *Config) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
 	}
-	if err := cpuutil.ValidateOnline(cpuIDs, cpuutil.SystemCPUOnlinePath); err != nil {
+	if err := cpuutil.ValidateOnline(cpuIDs, cpuutil.OnlineCPUPath); err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
 	}
 
