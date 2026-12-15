@@ -66,7 +66,8 @@ func (c *runqlatCollector) Start(ctx context.Context) (retErr error) {
 		return fmt.Errorf("count possible CPUs for runqlat: %w", err)
 	}
 
-	object, err := bpf.LoadWithOptions(bpf.ThisBpfOBJ(), bpf.LoadOptions{
+	object, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromFile(bpf.ThisBpfOBJ()),
 		Maps: map[string]bpf.MapOptions{
 			// A running thread can retain its slot until the next switch-out.
 			"latency": {ExtraMaxEntries: possibleCPUs},

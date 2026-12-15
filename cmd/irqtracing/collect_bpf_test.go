@@ -45,11 +45,10 @@ const irqTracingBPFObjectPath = "../../bpf/irqtracing.o"
 func loadTestBPF(t *testing.T, consts map[string]any) (bpf.BPF, error) {
 	t.Helper()
 
-	raw, err := os.ReadFile(irqTracingBPFObjectPath)
-	if err != nil {
-		return nil, err
-	}
-	return bpf.LoadFromBytes("irqtracing_test.o", raw, consts)
+	return bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath("irqtracing_test.o", irqTracingBPFObjectPath),
+		Constants:    consts,
+	})
 }
 
 // requireBPFPermission skips the test when the process lacks BPF

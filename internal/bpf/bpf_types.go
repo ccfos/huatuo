@@ -36,8 +36,10 @@ type Option struct {
 // LoadOptions configures an object before its maps and programs are created.
 // Map and constant names refer to symbols in the BPF object.
 type LoadOptions struct {
-	Constants map[string]any
-	Maps      map[string]MapOptions
+	// ObjectSource is required and supplies the loaded object's name.
+	ObjectSource ObjectSource
+	Constants    map[string]any
+	Maps         map[string]MapOptions
 }
 
 // MapOptions adjusts the definition of one map at load time.

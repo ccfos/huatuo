@@ -74,15 +74,13 @@ func mainAction(ctx *cli.Context) error {
 	}
 	defer bpf.Shutdown()
 
-	bpfBytes, err := os.ReadFile(bpfPath)
-	if err != nil {
-		return fmt.Errorf("read bpf object: %w", err)
-	}
-
-	b, err := bpf.LoadFromBytes(bpfPath, bpfBytes, map[string]any{
-		"perf_filter_css_addr":  cgroupCSSRef.CSSAddr,
-		"perf_filter_cgroup_id": cgroupCSSRef.CgroupID,
-		"pid":                   optPid,
+	b, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath(bpfPath, bpfPath),
+		Constants: map[string]any{
+			"perf_filter_css_addr":  cgroupCSSRef.CSSAddr,
+			"perf_filter_cgroup_id": cgroupCSSRef.CgroupID,
+			"pid":                   optPid,
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("failed to load bpf: %w", err)

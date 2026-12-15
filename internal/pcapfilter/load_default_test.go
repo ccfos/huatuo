@@ -110,8 +110,12 @@ func TestApply(t *testing.T) {
 	dumpPrograms(t, specs, "Program")
 
 	excludeProgramSections(specs, []string{devlinkTrapReportSection})
-	if _, err := bpf.LoadFromCollectionSpec("dropwatch-spec.o", specs, nil); err != nil {
+	obj, err := bpf.LoadWithOptions(bpf.LoadOptions{ObjectSource: bpf.FromSpec("dropwatch-spec.o", specs)})
+	if err != nil {
 		t.Fatalf("load bpf: %v", err)
+	}
+	if err := obj.Close(); err != nil {
+		t.Fatalf("close bpf: %v", err)
 	}
 }
 

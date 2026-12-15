@@ -39,12 +39,10 @@ import (
 // and signal handler are scoped to this call so the BPF object is always
 // detached and closed before returning.
 func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[string]any) (*types.IOTracingSnapshot, error) {
-	bpfBytes, err := os.ReadFile(bpfPath)
-	if err != nil {
-		return nil, fmt.Errorf("read bpf object: %w", err)
-	}
-
-	b, err := bpf.LoadFromBytes(filepath.Base(bpfPath), bpfBytes, filters)
+	b, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath(filepath.Base(bpfPath), bpfPath),
+		Constants:    filters,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("load bpf: %w", err)
 	}

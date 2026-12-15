@@ -17,14 +17,10 @@
 package bpf
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -81,53 +77,30 @@ type defaultBPF struct {
 // _ is a type assertion
 var _ BPF = (*defaultBPF)(nil)
 
-// LoadFromBytes loads the BPF object from bytes.
-func LoadFromBytes(bpfName string, bpfBytes []byte, consts map[string]any) (BPF, error) {
-	if err := validateName(bpfName); err != nil {
-		return nil, err
-	}
-	return loadFromReader(bpfName, bytes.NewReader(bpfBytes), LoadOptions{Constants: consts})
-}
-
-// LoadFromCollectionSpec loads the BPF object from a prepared collection spec.
-// This allows callers to modify the spec (e.g., inject pcap filters) before loading.
-func LoadFromCollectionSpec(bpfName string, spec *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
-	if spec == nil {
-		return nil, errors.New("nil collection spec")
-	}
-	if err := validateName(bpfName); err != nil {
-		return nil, err
-	}
-	return loadFromCollectionSpec(bpfName, spec, LoadOptions{Constants: consts})
-}
-
 // LoadBPF loads the BPF object from the default directory and returns it.
 func LoadBPF(bpfName string, consts map[string]any) (BPF, error) {
-	return LoadWithOptions(bpfName, LoadOptions{Constants: consts})
+	return LoadWithOptions(LoadOptions{
+		ObjectSource: FromFile(bpfName),
+		Constants:    consts,
+	})
 }
 
-// LoadWithOptions loads an object from the default directory with the supplied options.
-func LoadWithOptions(bpfName string, opts LoadOptions) (BPF, error) {
-	if err := validateName(bpfName); err != nil {
+// LoadWithOptions resolves the object source and applies options before loading.
+func LoadWithOptions(opts LoadOptions) (BPF, error) {
+	source := opts.ObjectSource
+	if source.sourceType == bpfSourceTypeUnset {
+		return nil, errors.New("missing BPF object source")
+	}
+	if err := validateName(source.name); err != nil {
 		return nil, err
 	}
-	f, err := os.Open(filepath.Join(DefaultObjDir, bpfName))
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 
-	return loadFromReader(bpfName, f, opts)
-}
-
-// loadFromReader loads the BPF object from reader.
-func loadFromReader(bpfName string, rd io.ReaderAt, opts LoadOptions) (BPF, error) {
-	specs, err := ebpf.LoadCollectionSpecFromReader(rd)
+	spec, err := source.collectionSpec(DefaultObjDir)
 	if err != nil {
-		return nil, fmt.Errorf("parse BPF object %q: %w", bpfName, err)
+		return nil, fmt.Errorf("read BPF object %q: %w", source.name, err)
 	}
 
-	return loadFromCollectionSpec(bpfName, specs, opts)
+	return loadFromCollectionSpec(source.name, spec, opts)
 }
 
 func loadFromCollectionSpec(bpfName string, specs *ebpf.CollectionSpec, opts LoadOptions) (BPF, error) {
