@@ -79,7 +79,7 @@ func mainAction(ctx *cli.Context) error {
 		return fmt.Errorf("read bpf object: %w", err)
 	}
 
-	b, err := bpf.LoadBPFFromBytes(bpfPath, bpfBytes, map[string]any{
+	b, err := bpf.LoadFromBytes(bpfPath, bpfBytes, map[string]any{
 		"perf_filter_css_addr":  cgroupCSSRef.CSSAddr,
 		"perf_filter_cgroup_id": cgroupCSSRef.CgroupID,
 		"pid":                   optPid,

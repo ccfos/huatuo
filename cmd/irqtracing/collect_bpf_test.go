@@ -49,7 +49,7 @@ func loadTestBPF(t *testing.T, consts map[string]any) (bpf.BPF, error) {
 	if err != nil {
 		return nil, err
 	}
-	return bpf.LoadBPFFromBytes("irqtracing_test.o", raw, consts)
+	return bpf.LoadFromBytes("irqtracing_test.o", raw, consts)
 }
 
 // requireBPFPermission skips the test when the process lacks BPF

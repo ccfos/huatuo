@@ -45,7 +45,7 @@ struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__type(key, u32);
 	__type(value, u64);
-	// FIXME: is 10000 enough or too large?
+	/* The loader adds a running-task slot per possible CPU. */
 	__uint(max_entries, 10000);
 } latency SEC(".maps");
 
@@ -69,6 +69,16 @@ struct {
 	// all global counts are integrated in one g_stat_t struct
 	__uint(max_entries, 1);
 } cpu_host_metric SEC(".maps");
+
+static __always_inline void record_runnable(u32 pid, u64 timestamp)
+{
+	u64 *slot = bpf_map_lookup_elem(&latency, &pid);
+
+	if (slot)
+		*slot = timestamp;
+	else
+		bpf_map_update_elem(&latency, &pid, &timestamp, COMPAT_BPF_ANY);
+}
 
 // record enqueue timestamp
 static int trace_enqueue(u32 pid)
@@ -136,11 +146,16 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	prev_pid = BPF_CORE_READ(prev, pid);
 	if (state == TASK_RUNNING) {
 		if (prev_pid != 0) {
-			bpf_map_update_elem(&latency, &prev_pid, &now,
-					    COMPAT_BPF_ANY);
+			record_runnable(prev_pid, now);
 		}
 		is_voluntary = 0;
 	} else {
+		/* Only a running task needs an empty reusable slot. */
+		if (prev_pid) {
+			tsp = bpf_map_lookup_elem(&latency, &prev_pid);
+			if (tsp && !*tsp)
+				bpf_map_delete_elem(&latency, &prev_pid);
+		}
 		is_voluntary = 1;
 	}
 
@@ -187,7 +202,8 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	}
 
 	delta = now - *tsp;
-	bpf_map_delete_elem(&latency, &next_pid);
+	/* Keep the slot for the next runnable switch-out on any CPU. */
+	*tsp = 0;
 
 #ifdef TG_ADDR_KEY
 	key = (u64)BPF_CORE_READ(next, sched_task_group);

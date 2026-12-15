@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/metric"
 )
 
@@ -60,7 +61,17 @@ func newRunqlatCollector() (*tracing.EventTracingAttr, error) {
 }
 
 func (c *runqlatCollector) Start(ctx context.Context) (retErr error) {
-	object, err := bpf.LoadBPF(bpf.ThisBpfOBJ(), nil)
+	possibleCPUs, err := cpuutil.PossibleCPU()
+	if err != nil {
+		return fmt.Errorf("count possible CPUs for runqlat: %w", err)
+	}
+
+	object, err := bpf.LoadWithOptions(bpf.ThisBpfOBJ(), bpf.LoadOptions{
+		Maps: map[string]bpf.MapOptions{
+			// A running thread can retain its slot until the next switch-out.
+			"latency": {ExtraMaxEntries: possibleCPUs},
+		},
+	})
 	if err != nil {
 		return err
 	}

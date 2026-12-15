@@ -88,7 +88,7 @@ func (c *collector) Start(ctx context.Context) error {
 		return err
 	}
 
-	object, err := bpf.LoadBPFFromBytes(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), data,
+	object, err := bpf.LoadFromBytes(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), data,
 		irqTracingBPFConstants(c.cpuID, c.maxEventsPerSecondPerCPU))
 	if err != nil {
 		return fmt.Errorf("load IRQ BPF: %w", err)

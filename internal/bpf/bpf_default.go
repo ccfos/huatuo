@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -80,28 +81,33 @@ type defaultBPF struct {
 // _ is a type assertion
 var _ BPF = (*defaultBPF)(nil)
 
-// LoadBPFFromBytes loads the BPF object from bytes.
-func LoadBPFFromBytes(bpfName string, bpfBytes []byte, consts map[string]any) (BPF, error) {
+// LoadFromBytes loads the BPF object from bytes.
+func LoadFromBytes(bpfName string, bpfBytes []byte, consts map[string]any) (BPF, error) {
 	if err := validateName(bpfName); err != nil {
 		return nil, err
 	}
-	return loadBPFFromReader(bpfName, bytes.NewReader(bpfBytes), consts)
+	return loadFromReader(bpfName, bytes.NewReader(bpfBytes), LoadOptions{Constants: consts})
 }
 
-// LoadBPFFromCollectionSpec loads the BPF object from a prepared collection spec.
+// LoadFromCollectionSpec loads the BPF object from a prepared collection spec.
 // This allows callers to modify the spec (e.g., inject pcap filters) before loading.
-func LoadBPFFromCollectionSpec(bpfName string, spec *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
+func LoadFromCollectionSpec(bpfName string, spec *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
 	if spec == nil {
 		return nil, errors.New("nil collection spec")
 	}
 	if err := validateName(bpfName); err != nil {
 		return nil, err
 	}
-	return loadBPFFromCollectionSpec(bpfName, spec, consts)
+	return loadFromCollectionSpec(bpfName, spec, LoadOptions{Constants: consts})
 }
 
 // LoadBPF loads the BPF object from the default directory and returns it.
 func LoadBPF(bpfName string, consts map[string]any) (BPF, error) {
+	return LoadWithOptions(bpfName, LoadOptions{Constants: consts})
+}
+
+// LoadWithOptions loads an object from the default directory with the supplied options.
+func LoadWithOptions(bpfName string, opts LoadOptions) (BPF, error) {
 	if err := validateName(bpfName); err != nil {
 		return nil, err
 	}
@@ -111,21 +117,33 @@ func LoadBPF(bpfName string, consts map[string]any) (BPF, error) {
 	}
 	defer f.Close()
 
-	return loadBPFFromReader(bpfName, f, consts)
+	return loadFromReader(bpfName, f, opts)
 }
 
-// loadBPFFromReader loads the BPF object from reader.
-func loadBPFFromReader(bpfName string, rd io.ReaderAt, consts map[string]any) (BPF, error) {
+// loadFromReader loads the BPF object from reader.
+func loadFromReader(bpfName string, rd io.ReaderAt, opts LoadOptions) (BPF, error) {
 	specs, err := ebpf.LoadCollectionSpecFromReader(rd)
 	if err != nil {
 		return nil, fmt.Errorf("parse BPF object %q: %w", bpfName, err)
 	}
 
-	return loadBPFFromCollectionSpec(bpfName, specs, consts)
+	return loadFromCollectionSpec(bpfName, specs, opts)
 }
 
-func loadBPFFromCollectionSpec(bpfName string, specs *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
-	for name, value := range consts {
+func loadFromCollectionSpec(bpfName string, specs *ebpf.CollectionSpec, opts LoadOptions) (BPF, error) {
+	for name, mapOpts := range opts.Maps {
+		m := specs.Maps[name]
+		if m == nil {
+			return nil, fmt.Errorf("resize map %q in %q: %w", name, bpfName, ErrMapNotFound)
+		}
+		extra := mapOpts.ExtraMaxEntries
+		if extra > uint64(math.MaxUint32-m.MaxEntries) {
+			return nil, fmt.Errorf("resize map %q in %q: %d plus %d entries exceeds uint32", name, bpfName, m.MaxEntries, extra)
+		}
+		m.MaxEntries += uint32(extra)
+	}
+
+	for name, value := range opts.Constants {
 		variable, ok := specs.Variables[name]
 		if !ok {
 			return nil, fmt.Errorf("rewrite constant %q: %w", name, ErrVariableNotFound)

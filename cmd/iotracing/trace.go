@@ -44,7 +44,7 @@ func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[str
 		return nil, fmt.Errorf("read bpf object: %w", err)
 	}
 
-	b, err := bpf.LoadBPFFromBytes(filepath.Base(bpfPath), bpfBytes, filters)
+	b, err := bpf.LoadFromBytes(filepath.Base(bpfPath), bpfBytes, filters)
 	if err != nil {
 		return nil, fmt.Errorf("load bpf: %w", err)
 	}
