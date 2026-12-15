@@ -171,6 +171,28 @@ func BuildCssContainersID(containers map[string]*Container, subsys string) map[u
 	return cssToContainerMap
 }
 
+// ContainerIDByCSSRef finds a candidate by address and verifies the full cgroup
+// identity before returning its ID. A zero or stale reference has no match.
+func ContainerIDByCSSRef(
+	ref CgroupCSSRef,
+	candidates map[uint64]string,
+	subsys string,
+) (string, error) {
+	id := candidates[ref.CSSAddr]
+	if id == "" || ref.CSSAddr == 0 || ref.CgroupID == 0 {
+		return "", nil
+	}
+
+	live, err := ContainerCSSBySubsys(id, subsys)
+	if err != nil {
+		return "", err
+	}
+	if live != ref {
+		return "", nil
+	}
+	return id, nil
+}
+
 // BuildCssContainers builds a css-address map from the provided containers to container pointers.
 func BuildCssContainers(containers map[string]*Container, subsys string) map[uint64]*Container {
 	cssToContainerMap := make(map[uint64]*Container, len(containers))
