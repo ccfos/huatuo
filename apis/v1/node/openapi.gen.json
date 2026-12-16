@@ -225,6 +225,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "result": {
+            "description": "Raw JSON output produced by a completed tracing command.",
+            "x-go-type": "json.RawMessage",
+            "x-go-type-skip-optional-pointer": true
+          },
           "started_at": {
             "format": "date-time",
             "nullable": true,
@@ -445,27 +450,24 @@
       "TracingOperationSpec": {
         "additionalProperties": false,
         "properties": {
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "command": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$",
+            "type": "string"
           }
         },
         "required": [
-          "type"
+          "command",
+          "args"
         ],
         "type": "object"
-      },
-      "TracingType": {
-        "enum": [
-          "networking_drop",
-          "io_tracing",
-          "tcp_retransmit"
-        ],
-        "type": "string",
-        "x-enum-varnames": [
-          "TracingTypeNetworkingDrop",
-          "TracingTypeIO",
-          "TracingTypeTCPRetransmit"
-        ]
       },
       "UpdateConfigRequest": {
         "additionalProperties": false,

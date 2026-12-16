@@ -15,6 +15,7 @@
 package tracing
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,15 +25,73 @@ import (
 
 func TestSpecValidate(t *testing.T) {
 	t.Parallel()
-	for _, typ := range []Type{TypeNetworkingDrop, TypeIO, TypeTCPRetransmit} {
-		require.NoError(t, (Spec{Type: typ}).Validate())
+	validSpecs := []Spec{
+		{Command: "dropwatch", Args: []string{}},
+		{Command: "tcp_shark-1.2", Args: []string{"--duration", "10"}},
+		{Command: strings.Repeat("a", maxCommandLength), Args: []string{""}},
 	}
-	for _, typ := range []Type{TypeUnknown, "dropwatch"} {
-		require.EqualError(
-			t,
-			(Spec{Type: typ}).Validate(),
-			`unsupported tracing type "`+string(typ)+`"`,
-		)
+	for _, spec := range validSpecs {
+		require.NoError(t, spec.Validate())
+	}
+
+	invalidSpecs := []struct {
+		name    string
+		spec    Spec
+		wantErr string
+	}{
+		{
+			name:    "empty command",
+			spec:    Spec{Command: "", Args: []string{}},
+			wantErr: "tracing command is required",
+		},
+		{
+			name:    "command exceeds 255 bytes",
+			spec:    Spec{Command: strings.Repeat("a", maxCommandLength+1), Args: []string{}},
+			wantErr: "exceeds 255 bytes",
+		},
+		{
+			name:    "leading dot",
+			spec:    Spec{Command: ".hidden", Args: []string{}},
+			wantErr: "invalid tracing command",
+		},
+		{
+			name:    "leading dash",
+			spec:    Spec{Command: "-flag", Args: []string{}},
+			wantErr: "invalid tracing command",
+		},
+		{
+			name:    "path separator",
+			spec:    Spec{Command: "../escape", Args: []string{}},
+			wantErr: "invalid tracing command",
+		},
+		{
+			name:    "subpath",
+			spec:    Spec{Command: "dir/cmd", Args: []string{}},
+			wantErr: "invalid tracing command",
+		},
+		{
+			name:    "whitespace",
+			spec:    Spec{Command: "cmd arg", Args: []string{}},
+			wantErr: "invalid tracing command",
+		},
+		{
+			name:    "nil args",
+			spec:    Spec{Command: "dropwatch", Args: nil},
+			wantErr: "tracing args must not be nil",
+		},
+		{
+			name:    "arg contains nul byte",
+			spec:    Spec{Command: "dropwatch", Args: []string{"ok", "bad\x00arg"}},
+			wantErr: "contains a NUL byte",
+		},
+	}
+	for _, tc := range invalidSpecs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.spec.Validate()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+		})
 	}
 }
 

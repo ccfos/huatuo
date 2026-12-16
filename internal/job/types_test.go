@@ -15,10 +15,13 @@
 package job
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 func TestCloneJobDoesNotAliasNestedState(t *testing.T) {
@@ -38,5 +41,34 @@ func TestCloneJobDoesNotAliasNestedState(t *testing.T) {
 	}
 	if source.Terminal.Message != "failed" {
 		t.Fatalf("source terminal message = %q", source.Terminal.Message)
+	}
+
+	tracingSource := &Job{
+		ID:       "tracing-job-1",
+		Kind:     KindTracing,
+		UserID:   "user-1",
+		Hostname: "node-1",
+		Duration: time.Minute,
+		Scope:    observation.ScopeTypeHost,
+		Spec: Spec{Tracing: &tracingdomain.Spec{
+			Command: "dropwatch",
+			Args:    []string{"--limit", "10"},
+		}},
+		Status:        StatusTerminal,
+		Terminal:      &TerminalResult{Outcome: OutcomeCompleted},
+		TracingResult: json.RawMessage(`{"ok":true}`),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+		EndedAt:       now,
+		revision:      1,
+	}
+	tracingCloned := cloneJob(tracingSource)
+	tracingCloned.Spec.Tracing.Args[0] = "--mutated"
+	tracingCloned.TracingResult[0] = 'X'
+	if tracingSource.Spec.Tracing.Args[0] != "--limit" {
+		t.Fatalf("source tracing args = %v", tracingSource.Spec.Tracing.Args)
+	}
+	if string(tracingSource.TracingResult) != `{"ok":true}` {
+		t.Fatalf("source tracing result = %q", tracingSource.TracingResult)
 	}
 }

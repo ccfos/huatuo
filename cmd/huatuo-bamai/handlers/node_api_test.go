@@ -16,6 +16,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -77,7 +78,16 @@ func newTestNodeServices(
 	if err != nil {
 		t.Fatalf("profiling.NewService() error = %v", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	tracingCmdPath := filepath.Join(directory, "dropwatch")
+	if err := os.WriteFile(tracingCmdPath, []byte("#!/bin/sh\necho '{\"ok\":true}'\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile() tracing cmd error = %v", err)
+	}
+	if err := os.Chmod(tracingCmdPath, 0o700); err != nil {
+		t.Fatalf("Chmod() tracing cmd error = %v", err)
+	}
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		BinDir: directory,
+	})
 	if err != nil {
 		t.Fatalf("tracing.NewService() error = %v", err)
 	}
@@ -205,23 +215,45 @@ func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 	}
 }
 
-func TestStartOperationTracingReportsNotImplemented(t *testing.T) {
+func TestStartOperationTracingExecutesAndRejectsMissingCommand(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
-	body := &nodeapi.StartOperationJSONRequestBody{
-		RequestID:       "job-1",
+
+	missing := &nodeapi.StartOperationJSONRequestBody{
+		RequestID:       "job-missing",
 		DurationSeconds: 60,
 		Scope:           apiv1.ObservationScopeHost,
 		Kind:            nodeapi.OperationKindTracing,
 	}
-	if err := body.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
-		Type: nodeapi.TracingTypeNetworkingDrop,
+	if err := missing.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
+		Command: "missing-cmd",
+		Args:    []string{},
 	}); err != nil {
 		t.Fatalf("set tracing spec: %v", err)
 	}
-	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{Body: body})
+	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{Body: missing})
 	var apiErr *response.APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeServiceNotImplemented {
-		t.Fatalf("StartOperation() error = %v", err)
+	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeExecutionEnvironmentUnsupported {
+		t.Fatalf("StartOperation(missing) error = %v, want execution_environment_unsupported", err)
+	}
+
+	valid := &nodeapi.StartOperationJSONRequestBody{
+		RequestID:       "job-tracing",
+		DurationSeconds: 60,
+		Scope:           apiv1.ObservationScopeHost,
+		Kind:            nodeapi.OperationKindTracing,
+	}
+	if err := valid.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
+		Command: "dropwatch",
+		Args:    []string{},
+	}); err != nil {
+		t.Fatalf("set tracing spec: %v", err)
+	}
+	got, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{Body: valid})
+	if err != nil {
+		t.Fatalf("StartOperation(valid) error = %v", err)
+	}
+	if _, ok := got.(nodeapi.StartOperation202JSONResponse); !ok {
+		t.Fatalf("StartOperation(valid) response type = %T, want HTTP 202", got)
 	}
 }
 
@@ -256,6 +288,30 @@ func TestOperationResponseMapsFailureReason(t *testing.T) {
 		payload.Data.Terminal.Reason == nil ||
 		*payload.Data.Terminal.Reason != string(operation.FailureReasonFinalizationTimeout) {
 		t.Fatalf("operationResponse() = %+v", payload.Data)
+	}
+
+	tracingCompleted := operationResponse(&operation.Operation{
+		RequestID: "job-tracing",
+		Kind:      operation.KindTracing,
+		Status:    operation.StatusTerminal,
+		Terminal:  &operation.TerminalResult{Outcome: operation.OutcomeCompleted},
+		Result:    json.RawMessage(`{"ok":true}`),
+		CreatedAt: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC),
+	})
+	if string(tracingCompleted.Data.Result) != `{"ok":true}` {
+		t.Fatalf("tracingCompleted.Data.Result = %q, want %q", tracingCompleted.Data.Result, `{"ok":true}`)
+	}
+
+	tracingFailed := operationResponse(&operation.Operation{
+		RequestID: "job-tracing-failed",
+		Kind:      operation.KindTracing,
+		Status:    operation.StatusTerminal,
+		Terminal:  &operation.TerminalResult{Outcome: operation.OutcomeFailed, Reason: operation.FailureReasonExecutionFailed},
+		Result:    json.RawMessage(`{"ignored":true}`),
+		CreatedAt: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC),
+	})
+	if len(tracingFailed.Data.Result) != 0 {
+		t.Fatalf("tracingFailed.Data.Result = %q, want empty", tracingFailed.Data.Result)
 	}
 }
 

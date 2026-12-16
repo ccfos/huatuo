@@ -16,6 +16,7 @@ package job
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,8 @@ import (
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/client"
+	"github.com/ccfos/huatuo/pkg/observation"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 func TestRuntimeStartOperationReturnsContextCancellation(t *testing.T) {
@@ -133,5 +136,55 @@ func TestRuntimeExecutionTimeoutStopsThenFailsJob(t *testing.T) {
 	}
 	if stopCalls.Load() != 1 {
 		t.Fatalf("StopOperation() calls = %d, want 1", stopCalls.Load())
+	}
+}
+
+func TestRuntimeReconcilePersistsTracingResultWithTerminalState(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	runningTracing := &Job{
+		ID:       "tracing-1",
+		Kind:     KindTracing,
+		UserID:   "user-1",
+		Hostname: "node-1",
+		Duration: 30 * time.Second,
+		Scope:    observation.ScopeTypeHost,
+		Spec: Spec{Tracing: &tracingdomain.Spec{
+			Command: "dropwatch",
+			Args:    []string{},
+		}},
+		Status:            StatusRunning,
+		CreatedAt:         now.Add(-time.Minute),
+		UpdatedAt:         now.Add(-time.Minute),
+		StartedAt:         now.Add(-10 * time.Second),
+		PendingDeadline:   now.Add(-30 * time.Second),
+		ExecutionDeadline: now.Add(time.Minute),
+		revision:          2,
+	}
+	store := newMemoryStore(runningTracing)
+	var savedWithResult atomic.Bool
+	store.saveHook = func(saved *Job, _ int64) error {
+		if saved.Status == StatusTerminal && string(saved.TracingResult) == `{"ok":true}` {
+			savedWithResult.Store(true)
+		}
+		return nil
+	}
+	manager := testManager(store, &stubNodeClient{})
+	setManagerNow(manager, func() time.Time { return now })
+	runtime := testRuntime(manager, runningTracing)
+
+	op := terminalOperation(runningTracing.ID, nodeapi.OperationOutcomeCompleted)
+	op.Kind = nodeapi.OperationKindTracing
+	op.Result = json.RawMessage(`{"ok":true}`)
+
+	terminal, err := runtime.reconcileOperation(t.Context(), op)
+	if err != nil || !terminal {
+		t.Fatalf("reconcileOperation() = (%t, %v)", terminal, err)
+	}
+	if !savedWithResult.Load() {
+		t.Fatal("TracingResult was not persisted atomically with terminal state")
+	}
+	got := runtime.snapshot()
+	if string(got.TracingResult) != `{"ok":true}` {
+		t.Fatalf("snapshot TracingResult = %q, want %q", got.TracingResult, `{"ok":true}`)
 	}
 }

@@ -15,6 +15,7 @@
 package job
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -22,7 +23,6 @@ import (
 
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 const maxJobPageSize = 1000
@@ -173,6 +173,15 @@ func (j *Job) validateState() error {
 		(j.StopReason == "" || j.StopDeadline.IsZero()) {
 		return errors.New("stopping job requires a persisted stop intent and deadline")
 	}
+	if len(j.TracingResult) > 0 {
+		if j.Kind != KindTracing || j.Status != StatusTerminal ||
+			j.Terminal == nil || j.Terminal.Outcome != OutcomeCompleted {
+			return errors.New("tracing result is allowed only for completed tracing jobs")
+		}
+		if !json.Valid(j.TracingResult) {
+			return errors.New("tracing result must be valid JSON")
+		}
+	}
 	return nil
 }
 
@@ -195,7 +204,7 @@ func (s Spec) validate(kind Kind, scope observation.Scope) error {
 		if err := s.Tracing.Validate(); err != nil {
 			return fmt.Errorf("validate tracing job spec: %w", err)
 		}
-		if !tracingdomain.SupportsScope(s.Tracing.Type, scope) {
+		if scope != observation.ScopeTypeHost {
 			return fmt.Errorf("tracing job does not support scope %q", scope)
 		}
 	default:

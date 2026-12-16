@@ -78,9 +78,6 @@ type ServerInterface interface {
 	// (POST /v1/tracing)
 	CreateTracingJob(c *gin.Context)
 
-	// (GET /v1/tracing/capabilities)
-	GetTracingCapabilities(c *gin.Context)
-
 	// (GET /v1/tracing/{request_id})
 	GetTracingJob(c *gin.Context, requestID RequestID)
 
@@ -431,21 +428,6 @@ func (siw *ServerInterfaceWrapper) CreateTracingJob(c *gin.Context) {
 	siw.Handler.CreateTracingJob(c)
 }
 
-// GetTracingCapabilities operation middleware
-func (siw *ServerInterfaceWrapper) GetTracingCapabilities(c *gin.Context) {
-
-	c.Set(string(BearerAuthScopes), []string{})
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		middleware(c)
-		if c.IsAborted() {
-			return
-		}
-	}
-
-	siw.Handler.GetTracingCapabilities(c)
-}
-
 // GetTracingJob operation middleware
 func (siw *ServerInterfaceWrapper) GetTracingJob(c *gin.Context) {
 
@@ -542,7 +524,6 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/profiling/:request_id/stop", wrapper.StopProfilingJob)
 	router.GET(options.BaseURL+"/v1/tracing", wrapper.ListTracingJobs)
 	router.POST(options.BaseURL+"/v1/tracing", wrapper.CreateTracingJob)
-	router.GET(options.BaseURL+"/v1/tracing/capabilities", wrapper.GetTracingCapabilities)
 	router.GET(options.BaseURL+"/v1/tracing/:request_id", wrapper.GetTracingJob)
 	router.POST(options.BaseURL+"/v1/tracing/:request_id/stop", wrapper.StopTracingJob)
 }
@@ -1985,70 +1966,6 @@ func (response CreateTracingJob503JSONResponse) VisitCreateTracingJobResponse(w 
 	return err
 }
 
-type GetTracingCapabilitiesRequestObject struct {
-}
-
-type GetTracingCapabilitiesResponseObject interface {
-	VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error
-}
-
-type GetTracingCapabilities200JSONResponse TracingCapabilitiesResponse
-
-func (response GetTracingCapabilities200JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetTracingCapabilities401JSONResponse struct{ UnauthenticatedJSONResponse }
-
-func (response GetTracingCapabilities401JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("WWW-Authenticate", fmt.Sprint(response.Headers.WWWAuthenticate))
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetTracingCapabilities403JSONResponse struct{ PermissionDeniedJSONResponse }
-
-func (response GetTracingCapabilities403JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetTracingCapabilities500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response GetTracingCapabilities500JSONResponse) VisitGetTracingCapabilitiesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetTracingJobRequestObject struct {
 	RequestID RequestID `json:"request_id"`
 }
@@ -2268,9 +2185,6 @@ type StrictServerInterface interface {
 
 	// (POST /v1/tracing)
 	CreateTracingJob(ctx context.Context, request CreateTracingJobRequestObject) (CreateTracingJobResponseObject, error)
-
-	// (GET /v1/tracing/capabilities)
-	GetTracingCapabilities(ctx context.Context, request GetTracingCapabilitiesRequestObject) (GetTracingCapabilitiesResponseObject, error)
 
 	// (GET /v1/tracing/{request_id})
 	GetTracingJob(ctx context.Context, request GetTracingJobRequestObject) (GetTracingJobResponseObject, error)
@@ -2724,30 +2638,6 @@ func (sh *strictHandler) CreateTracingJob(ctx *gin.Context) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateTracingJobResponseObject); ok {
 		if err := validResponse.VisitCreateTracingJobResponse(ctx.Writer); err != nil {
-			sh.options.ResponseErrorHandlerFunc(ctx, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// GetTracingCapabilities operation middleware
-func (sh *strictHandler) GetTracingCapabilities(ctx *gin.Context) {
-	var request GetTracingCapabilitiesRequestObject
-
-	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
-		return sh.ssi.GetTracingCapabilities(ctx, request.(GetTracingCapabilitiesRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetTracingCapabilities")
-	}
-
-	response, err := handler(ctx, request)
-
-	if err != nil {
-		sh.options.HandlerErrorFunc(ctx, err)
-	} else if validResponse, ok := response.(GetTracingCapabilitiesResponseObject); ok {
-		if err := validResponse.VisitGetTracingCapabilitiesResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

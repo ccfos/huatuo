@@ -19,8 +19,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -29,9 +32,14 @@ import (
 var (
 	// ErrInvalidRequest indicates that tracing parameters are inconsistent.
 	ErrInvalidRequest = errors.New("node tracing: invalid request")
-	// ErrNotImplemented indicates that no tracing executor is available.
-	ErrNotImplemented = errors.New("node tracing: service not implemented")
+	// ErrEnvironmentUnsupported indicates that the requested tracing command cannot run on this node.
+	ErrEnvironmentUnsupported = errors.New("node tracing: environment unsupported")
 )
+
+// Config contains Node-local tracing execution settings.
+type Config struct {
+	BinDir string
+}
 
 // StartRequest contains one on-demand tracing request.
 type StartRequest struct {
@@ -42,21 +50,29 @@ type StartRequest struct {
 	Spec        tracingdomain.Spec
 }
 
-// Service validates tracing requests without exposing internal tools.
+// Service validates tracing requests and delegates execution lifecycle to Manager.
 type Service struct {
-	manager *operation.Manager
+	manager        *operation.Manager
+	config         Config
+	maxStdoutBytes int
 }
 
 // NewService constructs the tracing protocol service.
-func NewService(manager *operation.Manager) (*Service, error) {
+func NewService(manager *operation.Manager, config *Config) (*Service, error) {
 	if manager == nil {
 		return nil, errors.New("create node tracing service: operation manager is required")
 	}
-	return &Service{manager: manager}, nil
+	if config == nil || config.BinDir == "" {
+		return nil, errors.New("create node tracing service: tracing binary directory is required")
+	}
+	return &Service{
+		manager:        manager,
+		config:         *config,
+		maxStdoutBytes: maxStdoutBytes,
+	}, nil
 }
 
-// Start validates the protocol but creates no placeholder operation while the
-// executor is unavailable.
+// Start validates the request and executable before registering a tracing operation.
 func (s *Service) Start(
 	_ context.Context,
 	request *StartRequest,
@@ -72,7 +88,30 @@ func (s *Service) Start(
 	} else if !errors.Is(err, operation.ErrNotFound) {
 		return nil, false, err
 	}
-	return nil, false, ErrNotImplemented
+
+	targetPath := filepath.Join(s.config.BinDir, request.Spec.Command)
+	if err := validateExecutable(targetPath); err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
+	}
+
+	stdout := newLimitedOutputBuffer(s.maxStdoutBytes)
+	process, err := executil.New(executil.Spec{
+		Path: targetPath,
+		Args: request.Spec.Args,
+	}, executil.WithStdout(stdout))
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: build tracing command process: %w", ErrInvalidRequest, err)
+	}
+
+	snapshot, created, err := s.manager.Start(operation.StartRequest{
+		RequestID: request.RequestID,
+		Kind:      operation.KindTracing,
+		Executor:  newExecutor(process, stdout),
+	})
+	if err != nil || !created {
+		_ = process.Close()
+	}
+	return snapshot, created, err
 }
 
 func validateRequest(request *StartRequest) error {
@@ -85,13 +124,29 @@ func validateRequest(request *StartRequest) error {
 	if err := request.Spec.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	if !tracingdomain.SupportsScope(request.Spec.Type, request.Scope) {
+	if request.Scope != observation.ScopeTypeHost {
 		return fmt.Errorf(
-			"%w: scope %q is not supported for type %q",
+			"%w: scope %q is not supported for tracing",
 			ErrInvalidRequest,
 			request.Scope,
-			request.Spec.Type,
 		)
+	}
+	return nil
+}
+
+func validateExecutable(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("tracing command %q is unavailable: %w", path, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("tracing command %q must not be a symlink", path)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("tracing command %q is not a regular file", path)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("tracing command %q has no execute permission", path)
 	}
 	return nil
 }
