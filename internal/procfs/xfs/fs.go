@@ -17,6 +17,7 @@ package xfs
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -122,4 +123,47 @@ func Path(p ...string) string {
 	fs := DefaultPath()
 
 	return filepath.Join(append([]string{fs}, p...)...)
+}
+
+const (
+	sbMagic     = 0x58465342
+	xfsLabelMax = 12
+)
+
+// Only the magic number, block size and log block count are named;
+// unused superblock fields remain padding.
+type superBlock struct {
+	Magicnum  uint32
+	Blocksize uint32
+	_         [16]byte
+	_         [7]uint64
+	_         [4]uint32
+	Logblocks uint32
+	_         [6]uint16
+	_         [xfsLabelMax]byte
+	_         [12]uint8
+	_         [8]uint64
+	_         [12]uint32
+	_         [16]byte
+}
+
+// LogSize returns the XFS log size in bytes from the superblock of the
+// device at path.
+func LogSize(path string) (float64, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return -1, err
+	}
+	defer file.Close()
+
+	var sb superBlock
+	if err := binary.Read(file, binary.BigEndian, &sb); err != nil {
+		return -1, fmt.Errorf("read superblock: %w", err)
+	}
+	if sb.Magicnum != sbMagic {
+		return -1, fmt.Errorf("invalid XFS superblock magic: 0x%x", sb.Magicnum)
+	}
+
+	// Widen before multiplying: the uint32 product wraps for logs >= 4 GiB.
+	return float64(sb.Logblocks) * float64(sb.Blocksize), nil
 }
