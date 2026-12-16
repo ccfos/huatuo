@@ -21,8 +21,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
@@ -33,23 +35,20 @@ import (
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/cpu_runqlat_tracing.c -o $BPF_DIR/cpu_runqlat_tracing.o
 
-type latencyBpfData struct {
-	NumVoluntarySwitch   uint64
-	NumInVoluntarySwitch uint64
-	NumLatencyZone0      uint64
-	NumLatencyZone1      uint64
-	NumLatencyZone2      uint64
-	NumLatencyZone3      uint64
-}
+const (
+	runqlatGroupsMap = "runqlat_groups"
+	runqlatHostMap   = "runqlat_host"
+	runnableAtNSMap  = "runnable_at_ns"
+)
 
 type runqlatCollector struct {
-	bpf         bpf.Reference
-	runqlatHost latencyBpfData
+	bpf          bpf.Reference
+	hostCounters abi.RunqueueLatCounters
 }
 
 func init() {
 	tracing.RegisterEventTracing("runqlat", newRunqlatCollector)
-	_ = pod.RegisterContainerLifeResources("runqlat", reflect.TypeOf(&latencyBpfData{}))
+	_ = pod.RegisterContainerLifeResources("runqlat", reflect.TypeOf(&abi.RunqueueLatCounters{}))
 }
 
 func newRunqlatCollector() (*tracing.EventTracingAttr, error) {
@@ -70,7 +69,7 @@ func (c *runqlatCollector) Start(ctx context.Context) (retErr error) {
 		ObjectSource: bpf.FromFile(bpf.ThisBpfOBJ()),
 		Maps: map[string]bpf.MapOptions{
 			// A running thread can retain its slot until the next switch-out.
-			"latency": {ExtraMaxEntries: possibleCPUs},
+			runnableAtNSMap: {ExtraMaxEntries: possibleCPUs},
 		},
 	})
 	if err != nil {
@@ -100,37 +99,38 @@ func (c *runqlatCollector) Start(ctx context.Context) (retErr error) {
 	return nil
 }
 
-func aggregatePerCPUValue(raw []byte, dst *latencyBpfData) error {
-	chunkSize := binary.Size(latencyBpfData{})
-	if chunkSize <= 0 || len(raw)%chunkSize != 0 {
+func sumRunqlatCounters(raw []byte, dst *abi.RunqueueLatCounters) error {
+	const chunkSize = abi.RunqueueLatCountersSize
+
+	if len(raw)%chunkSize != 0 {
 		return fmt.Errorf("unexpected data length %d (chunkSize %d)", len(raw), chunkSize)
 	}
 
-	*dst = latencyBpfData{}
+	*dst = abi.RunqueueLatCounters{}
 	reader := bytes.NewReader(nil)
 	for off := 0; off < len(raw); off += chunkSize {
-		var cpu latencyBpfData
+		var cpu abi.RunqueueLatCounters
 		reader.Reset(raw[off : off+chunkSize])
 		if err := binary.Read(reader, binary.LittleEndian, &cpu); err != nil {
 			return err
 		}
-		dst.NumVoluntarySwitch += cpu.NumVoluntarySwitch
-		dst.NumInVoluntarySwitch += cpu.NumInVoluntarySwitch
-		dst.NumLatencyZone0 += cpu.NumLatencyZone0
-		dst.NumLatencyZone1 += cpu.NumLatencyZone1
-		dst.NumLatencyZone2 += cpu.NumLatencyZone2
-		dst.NumLatencyZone3 += cpu.NumLatencyZone3
+		dst.VoluntarySwitches += cpu.VoluntarySwitches
+		dst.InvoluntarySwitches += cpu.InvoluntarySwitches
+		for zone, count := range cpu.WaitBuckets {
+			dst.WaitBuckets[zone] += count
+		}
 	}
+
 	return nil
 }
 
-func (c *runqlatCollector) updateContainerDataCache(
+func (c *runqlatCollector) updateContainerCounters(
 	object bpf.BPF,
-	cssContainers map[uint64]*pod.Container,
+	containersByCSS map[uint64]*pod.Container,
 ) error {
-	items, err := object.DumpMapByName("cpu_tg_metric")
+	items, err := object.DumpMapByName(runqlatGroupsMap)
 	if err != nil {
-		return fmt.Errorf("dump bpf map, %w", err)
+		return fmt.Errorf("dump %s: %w", runqlatGroupsMap, err)
 	}
 
 	var css uint64
@@ -139,42 +139,47 @@ func (c *runqlatCollector) updateContainerDataCache(
 		buf := bytes.NewReader(v.Key)
 
 		if err := binary.Read(buf, binary.LittleEndian, &css); err != nil {
-			return fmt.Errorf("read cpu_tg_metric key: %w", err)
+			return fmt.Errorf("read %s key: %w", runqlatGroupsMap, err)
 		}
 
-		container, ok := cssContainers[css]
+		container, ok := containersByCSS[css]
 		if !ok {
 			continue
 		}
 
-		cache, ok := container.LifeResources("runqlat").(*latencyBpfData)
+		cache, ok := container.LifeResources("runqlat").(*abi.RunqueueLatCounters)
 		if !ok || cache == nil {
 			continue
 		}
-		if err := aggregatePerCPUValue(v.Value, cache); err != nil {
-			return fmt.Errorf("aggregate cpu_tg_metric value: %w", err)
+		if err := sumRunqlatCounters(v.Value, cache); err != nil {
+			return fmt.Errorf("aggregate %s value: %w", runqlatGroupsMap, err)
 		}
 	}
 
 	return nil
 }
 
-func (c *runqlatCollector) fetchHostRunqlat(object bpf.BPF) []*metric.Data {
-	item, err := object.ReadMap(object.MapIDByName("cpu_host_metric"), []byte{0, 0, 0, 0})
+func (c *runqlatCollector) collectHostLatencyMetrics(object bpf.BPF) []*metric.Data {
+	item, err := object.ReadMap(object.MapIDByName(runqlatHostMap), []byte{0, 0, 0, 0})
 	if err != nil || len(item) == 0 {
 		return nil
 	}
 
-	if err = aggregatePerCPUValue(item, &c.runqlatHost); err != nil {
+	if err = sumRunqlatCounters(item, &c.hostCounters); err != nil {
 		return nil
 	}
 
-	return []*metric.Data{
-		metric.NewCounterData("latency", float64(c.runqlatHost.NumLatencyZone0), "cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "0"}),
-		metric.NewCounterData("latency", float64(c.runqlatHost.NumLatencyZone1), "cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "1"}),
-		metric.NewCounterData("latency", float64(c.runqlatHost.NumLatencyZone2), "cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "2"}),
-		metric.NewCounterData("latency", float64(c.runqlatHost.NumLatencyZone3), "cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "3"}),
+	data := make([]*metric.Data, 0, len(c.hostCounters.WaitBuckets))
+	for zone, count := range c.hostCounters.WaitBuckets {
+		data = append(data, metric.NewCounterData(
+			"latency",
+			float64(count),
+			"cumulative host runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.",
+			map[string]string{"zone": strconv.Itoa(zone)},
+		))
 	}
+
+	return data
 }
 
 func (c *runqlatCollector) Update() ([]*metric.Data, error) {
@@ -189,33 +194,37 @@ func (c *runqlatCollector) Update() ([]*metric.Data, error) {
 		return nil, err
 	}
 
-	cssContainer := pod.BuildCssContainers(containers, subsystem.SubsystemCPU)
+	containersByCSS := pod.BuildCssContainers(containers, subsystem.SubsystemCPU)
 
 	// update all containers cache data
-	if err := c.updateContainerDataCache(lease.BPF, cssContainer); err != nil {
+	if err := c.updateContainerCounters(lease.BPF, containersByCSS); err != nil {
 		log.Warnf("runqlat: update container cache: %v", err)
 	}
 
 	data := []*metric.Data{}
 	for _, container := range containers {
 		// Skip containers with no CPU cgroup address: they are absent from
-		// cssContainer and therefore never updated by updateContainerDataCache.
+		// containersByCSS and therefore never updated by updateContainerCounters.
 		// Reporting their zero/stale cache would produce misleading metrics.
 		if _, ok := container.CgroupCss[subsystem.SubsystemCPU]; !ok {
 			continue
 		}
 
-		cache, ok := container.LifeResources("runqlat").(*latencyBpfData)
+		cache, ok := container.LifeResources("runqlat").(*abi.RunqueueLatCounters)
 		if !ok || cache == nil {
 			continue
 		}
 
-		data = append(data,
-			metric.NewContainerCounterData(container, "latency", float64(cache.NumLatencyZone0), "cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "0"}),
-			metric.NewContainerCounterData(container, "latency", float64(cache.NumLatencyZone1), "cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "1"}),
-			metric.NewContainerCounterData(container, "latency", float64(cache.NumLatencyZone2), "cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "2"}),
-			metric.NewContainerCounterData(container, "latency", float64(cache.NumLatencyZone3), "cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.", map[string]string{"zone": "3"}))
+		for zone, count := range cache.WaitBuckets {
+			data = append(data, metric.NewContainerCounterData(
+				container,
+				"latency",
+				float64(count),
+				"cumulative container runnable-to-running delay observations by zone; zones 0/1/2/3 denote [0,10)/[10,20)/[20,50)/[50,+Inf) milliseconds.",
+				map[string]string{"zone": strconv.Itoa(zone)},
+			))
+		}
 	}
 
-	return append(data, c.fetchHostRunqlat(lease.BPF)...), nil
+	return append(data, c.collectHostLatencyMetrics(lease.BPF)...), nil
 }

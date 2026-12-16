@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/stats"
 )
@@ -186,35 +187,29 @@ func BenchmarkCPUUtilCollectorUpdateDataCache(b *testing.B) {
 	}
 }
 
-func TestRunqlatAggregatePerCPUValue(t *testing.T) {
+func TestSumRunqlatCounters(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		values []uint64
-		want   latencyBpfData
+		want   abi.RunqueueLatCounters
 	}{
 		{name: "empty"},
 		{
 			name:   "one CPU",
 			values: []uint64{1, 2, 3, 4, 5, 6},
-			want: latencyBpfData{
-				NumVoluntarySwitch:   1,
-				NumInVoluntarySwitch: 2,
-				NumLatencyZone0:      3,
-				NumLatencyZone1:      4,
-				NumLatencyZone2:      5,
-				NumLatencyZone3:      6,
+			want: abi.RunqueueLatCounters{
+				VoluntarySwitches:   1,
+				InvoluntarySwitches: 2,
+				WaitBuckets:         [abi.RunqueueLatWaitBucketCount]uint64{3, 4, 5, 6},
 			},
 		},
 		{
 			name:   "two CPUs",
 			values: []uint64{1, 2, 3, 4, 5, 6, 10, 20, 30, 40, 50, 60},
-			want: latencyBpfData{
-				NumVoluntarySwitch:   11,
-				NumInVoluntarySwitch: 22,
-				NumLatencyZone0:      33,
-				NumLatencyZone1:      44,
-				NumLatencyZone2:      55,
-				NumLatencyZone3:      66,
+			want: abi.RunqueueLatCounters{
+				VoluntarySwitches:   11,
+				InvoluntarySwitches: 22,
+				WaitBuckets:         [abi.RunqueueLatWaitBucketCount]uint64{33, 44, 55, 66},
 			},
 		},
 	} {
@@ -224,27 +219,24 @@ func TestRunqlatAggregatePerCPUValue(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got := latencyBpfData{
-				NumVoluntarySwitch:   99,
-				NumInVoluntarySwitch: 99,
-				NumLatencyZone0:      99,
-				NumLatencyZone1:      99,
-				NumLatencyZone2:      99,
-				NumLatencyZone3:      99,
+			got := abi.RunqueueLatCounters{
+				VoluntarySwitches:   99,
+				InvoluntarySwitches: 99,
+				WaitBuckets:         [abi.RunqueueLatWaitBucketCount]uint64{99, 99, 99, 99},
 			}
-			if err := aggregatePerCPUValue(raw.Bytes(), &got); err != nil {
+			if err := sumRunqlatCounters(raw.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
 
 			if got != test.want {
-				t.Errorf("aggregatePerCPUValue() = %+v, want %+v", got, test.want)
+				t.Errorf("sumRunqlatCounters() = %+v, want %+v", got, test.want)
 			}
 		})
 	}
 	t.Run("partial record", func(t *testing.T) {
-		var got latencyBpfData
-		if err := aggregatePerCPUValue(make([]byte, binary.Size(got)-1), &got); err == nil {
-			t.Error("aggregatePerCPUValue() accepted a partial record")
+		var got abi.RunqueueLatCounters
+		if err := sumRunqlatCounters(make([]byte, binary.Size(got)-1), &got); err == nil {
+			t.Error("sumRunqlatCounters() accepted a partial record")
 		}
 	})
 }
