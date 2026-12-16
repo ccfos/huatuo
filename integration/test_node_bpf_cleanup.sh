@@ -153,7 +153,7 @@ if kernel_version_le 5 7; then
 else
 	bpf_cleanup_check_links=true
 fi
-integration_huatuo_bamai_start
+integration_huatuo_bamai_start write_config_bamai_memory_oom_kill
 assert_bpf_loaded
 assert_huatuo_bamai_shutdown_with_signal TERM
 assert_bpf_reclaimed
