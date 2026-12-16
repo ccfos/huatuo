@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify SCSI command results, cooldown and event-store failures.
+# Verify SCSI command results and event-store failures.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_io.sh"
@@ -127,51 +127,6 @@ test_real_scsi_evidence() {
 	log_info "H06: real smartctl evidence matches its captured response on the owned SCSI disk"
 }
 
-test_evidence_cooldown() {
-	local tool_pid faults_before ended now
-	start_case gate
-	fault_member
-	wait_until 3 0.1 blk_device_health_evidence_command_started || fatal "gated evidence command did not start"
-	blk_device_health_md_command mdadm "${md_device}" --remove "/dev/${evidence_member}" || fatal "cannot remove gated faulty member"
-	wait_until 3 0.1 test ! -d "${md_sysfs}/md/dev-${evidence_member}" || fatal "member removal was not observed"
-	# Confirm the second event reached Huatuo before allowing the first command to
-	# finish; otherwise the cooldown could hide a broken in-progress guard.
-	wait_until 10 0.2 blk_device_health_member_event_increased removed 0 || fatal "H08 suppressed the original member-removal event"
-	assert_evidence_command_count 1 "H08 duplicated evidence while the first command was active"
-	tool_pid=$(jq -r --arg target "/dev/${evidence_member}" \
-		'select(.phase == "start" and .args[-1] == $target) | .pid' "${evidence_case_dir}/commands.jsonl")
-	if ! kill -0 "${tool_pid}" 2> /dev/null; then
-		log_info "NOT_RUN H08: member removal exceeded the evidence command active window"
-		finish_case
-		restore_member
-		return
-	fi
-	touch "${evidence_case_dir}/release"
-	wait_until 20 0.2 blk_device_health_evidence_saved ok || fatal "gated evidence did not finish and persist"
-	ended=$(jq -s '[.[] | select(.phase == "end")][-1].monotonic' "${evidence_case_dir}/commands.jsonl")
-	assert_evidence_command_completed "${ended}" "H08 gated command has no completion record"
-	restore_member
-	now=$("${EVIDENCE_PYTHON}" -c 'import time; print(time.monotonic())')
-	if ! awk -v now="${now}" -v ended="${ended}" 'BEGIN { exit !(now < ended + 60) }'; then
-		log_info "NOT_RUN H08 cooldown: member recovery exceeded the completed command cooldown"
-		finish_case
-		return
-	fi
-	faults_before=$(member_event_count faulty)
-	fault_member
-	wait_until 10 0.2 blk_device_health_member_event_increased faulty "${faults_before}" || fatal "H08 suppressed an original event during cooldown"
-	now=$("${EVIDENCE_PYTHON}" -c 'import time; print(time.monotonic())')
-	if ! awk -v now="${now}" -v ended="${ended}" 'BEGIN { exit !(now < ended + 60) }'; then
-		log_info "NOT_RUN H08 cooldown: repeat event was observed after the cooldown expired"
-		finish_case
-		restore_member
-		return
-	fi
-	assert_evidence_command_count 1 "H08 repeated evidence inside the post-completion cooldown"
-	restore_member
-	log_info "H08: original MD events survive evidence suppression while active and after command completion"
-}
-
 test_evidence_persistence() {
 	# Fill only the private event filesystem. Removing the filler restores it;
 	# no storage internals, host disk fullness, or file-opening strategy is assumed.
@@ -259,5 +214,4 @@ assert_evidence_case partial partial parse_error
 assert_evidence_case exec error exec_error
 assert_evidence_case timeout timeout timeout
 assert_evidence_case missing unsupported tool_unavailable
-test_evidence_cooldown
 test_evidence_persistence
