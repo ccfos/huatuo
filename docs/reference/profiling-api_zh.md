@@ -331,19 +331,21 @@ Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿�
 升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
-请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、
+请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload`、`irqtracing` 或 `iotracing`）、
 Unix 毫秒 `from` 和 `to`。可重复传入 `var-region` 和 `var-hostname` 限定范围。
 响应的 `rows` 最多包含 500 条记录，每行提供事件文档 `_id` 和相对 Grafana 基础路径的 `view_url`。
 链接时间由事件的 `started_timestamp` 和 `uploaded_timestamp` 计算。
 响应跳过未发布或时间无效的事件，返回其余可用链接。存储查询失败时返回 `502`。
 
 Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyroscope 兼容接口。
-请求与成功响应使用二进制 `application/proto`，需管理员权限；`id` 仅作过滤，不执行任务所有者授权。
+这些接口需管理员权限，`id` 仅作过滤，不执行任务所有者授权。除 `SelectMergeProfile` 外，请求与成功响应使用二进制 `application/proto`。
 
 错误响应使用 JSON。参数错误或分页结果窗口超限返回 `400/invalid_request`；
 `SelectMergeStacktraces` 没有匹配的 Profile 时返回 `404/result_not_found`。
 后端查询超时、分片失败、访问被拒绝、不支持该查询或读取处理失败，返回
 `503/service_unavailable`，不返回后端原始诊断。持续失败时检查服务日志和存储配置。
+
+`SelectMergeProfile` 使用相同的标签选择器，返回保留所有采样值的 pprof。必须指定已发布的任务 ID（`tracer_id` 或 `id`），查询范围内只允许匹配一个采集窗口。请求和成功响应使用 ProtoJSON（`application/json`），64 位整数用十进制字符串表示。编码后的响应超过 64 MiB 时返回 `413 result_too_large`，可按样本标签缩小查询范围。
 
 `SelectMergeStacktraces` 的标签选择器必须指定 `scope="host"` 或 `scope="container"`。
 `region` 是 Agent 配置的区域，`hostname` 仅表示采集节点，不隐含宿主机范围。
@@ -356,6 +358,8 @@ Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyro
 重复同一个等值条件会被接受，而 `{hostname="host-a",hostname="host-b"}` 这类互相矛盾的
 同名条件会返回 `400`，错误信息同时给出两个值，因为一次查询无法同时选中两台主机。
 文档标签使用 `=` 以外运算符的条件（包括 `hostname!="*"`）同样会被拒绝。
+
+文件 IO 使用 `scope="host"`，按 `sample_container_id`、`container_namespace`、`container_hostname`、`container_type` 和 `container_qos` 筛选样本。
 
 样本标签 `pid`、`comm`、`cpu` 及扩展标签支持 `=`、`=~`，多个条件取 AND。
 例如 `{scope="host",id="job-1",pid="1234",cpu="0"}` 按宿主机 PID 和 CPU 0 过滤。

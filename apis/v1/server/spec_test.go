@@ -171,6 +171,13 @@ func (*unimplementedStrictServer) SelectMergeStacktraces(
 	return nil, errNotImplemented
 }
 
+func (*unimplementedStrictServer) SelectMergeProfile(
+	context.Context,
+	SelectMergeProfileRequestObject,
+) (SelectMergeProfileResponseObject, error) {
+	panic("unexpected SelectMergeProfile call")
+}
+
 func (*unimplementedStrictServer) GetProfileTypes(
 	context.Context,
 	GetProfileTypesRequestObject,

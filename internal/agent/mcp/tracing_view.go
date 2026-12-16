@@ -28,7 +28,7 @@ func addAutotracingView(baseURL string, document *TracingDocument) error {
 	switch document.TracerName {
 	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
 		cpuTrace = true
-	case types.TracerNameDLoad, types.TracerNameIRQTracing:
+	case types.TracerNameDLoad, types.TracerNameIRQTracing, types.TracerNameIOTracing:
 	default:
 		return nil
 	}

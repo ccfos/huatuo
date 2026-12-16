@@ -1039,20 +1039,23 @@ func TestSchedBlameRejectsReusedCSSAddress(t *testing.T) {
 	}
 }
 
-func TestSchedBlameReportRejectsReusedCSSAddress(t *testing.T) {
+func TestSchedBlameReportUsesCSSLabelWhenUnresolved(t *testing.T) {
 	const containerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	previous := schedBlameContainerCSSRef
-	schedBlameContainerCSSRef = func(string, string) (pod.CgroupCSSRef, error) {
-		return pod.CgroupCSSRef{CSSAddr: 0x100, CgroupID: 2}, nil
+	previous := schedBlameContainerIDByCSSRef
+	schedBlameContainerIDByCSSRef = func(pod.CgroupCSSRef, map[uint64]string, string) (string, error) {
+		return "", nil
 	}
-	t.Cleanup(func() { schedBlameContainerCSSRef = previous })
+	t.Cleanup(func() { schedBlameContainerIDByCSSRef = previous })
 	candidates := map[uint64]string{0x100: containerID}
 	containers := map[string]*pod.Container{containerID: {Hostname: "new-owner"}}
 	id, name := schedBlameResolveCSSAddr(
-		pod.CgroupCSSRef{CSSAddr: 0x100, CgroupID: 1}, candidates, containers,
+		pod.CgroupCSSRef{CSSAddr: 0x100, CgroupID: 1},
+		candidates,
+		containers,
 	)
-	if id == schedBlameShortID(containerID) || name == "new-owner" {
-		t.Fatalf("stale CSS reference attributed to replacement: %q, %q", id, name)
+	const want = "css-0000000000000100-0000000000000001"
+	if id != want || name != want {
+		t.Fatalf("unknown CSS resolved to %q, %q; want %q", id, name, want)
 	}
 }
 
@@ -2108,14 +2111,11 @@ func TestSchedBlamePipeline(t *testing.T) {
 		competitorContainerID = "fedcba9876543210"
 		competitorName        = "competitor-workload"
 	)
-	previous := schedBlameContainerCSSRef
-	schedBlameContainerCSSRef = func(containerID, _ string) (pod.CgroupCSSRef, error) {
-		if containerID != competitorContainerID {
-			return pod.CgroupCSSRef{}, nil
-		}
-		return pod.CgroupCSSRef{CSSAddr: competitorCSSAddr, CgroupID: 1}, nil
+	previous := schedBlameContainerIDByCSSRef
+	schedBlameContainerIDByCSSRef = func(ref pod.CgroupCSSRef, css map[uint64]string, _ string) (string, error) {
+		return css[ref.CSSAddr], nil
 	}
-	t.Cleanup(func() { schedBlameContainerCSSRef = previous })
+	t.Cleanup(func() { schedBlameContainerIDByCSSRef = previous })
 
 	rawReader := newSchedBlamePipelineRawReader()
 	reader := newSchedBlamePerfReader(context.Background(), rawReader, 16)

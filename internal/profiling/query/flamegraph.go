@@ -17,6 +17,9 @@ package query
 import (
 	"slices"
 
+	"github.com/ccfos/huatuo/pkg/profiling"
+	"github.com/ccfos/huatuo/pkg/types"
+
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	phlaremodel "github.com/grafana/pyroscope/pkg/model"
@@ -56,6 +59,10 @@ func buildFlameGraph(
 		value := sample.Value[sampleTypeIndex]
 
 		stack := make([]string, 0, len(sample.LocationId)+2)
+		// A missing user stack does not invalidate the measured IO bytes.
+		if grouping.profileType == profiling.ProfileTypeFilesystemIO && len(sample.LocationId) == 0 && value > 0 {
+			stack = append(stack, types.IOProfileUnknownUserStack)
+		}
 		for _, locId := range sample.LocationId {
 			loc, exists := locationMap[locId]
 			if !exists || len(loc.Line) == 0 {

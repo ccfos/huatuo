@@ -51,6 +51,39 @@ func NewProfileQueryService(profileStorage *profilingstore.Store) (*ProfileQuery
 	return &ProfileQueryService{profileStorage: profileStorage}, nil
 }
 
+type profileQueryRequest interface {
+	GetProfileTypeID() string
+	GetLabelSelector() string
+	GetStart() int64
+	GetEnd() int64
+}
+
+func parseProfileQuery(req profileQueryRequest) (*Selector, []string, error) {
+	start, end := req.GetStart(), req.GetEnd()
+	if end < start {
+		return nil, nil, fmt.Errorf("%w: end time precedes start time", ErrInvalidQuery)
+	}
+	profileType := req.GetProfileTypeID()
+	metadata, err := window.Metadata(profileType)
+	if err != nil {
+		return nil, nil, errors.Join(ErrInvalidQuery, err)
+	}
+	selector, err := ParseSelector(req.GetLabelSelector(), profileType)
+	if err != nil {
+		return nil, nil, err
+	}
+	filter := &selector.DocumentFilter
+	if filter.Scope == observation.ScopeTypeUnknown {
+		return nil, nil, fmt.Errorf("%w: scope must be host or container", ErrInvalidQuery)
+	}
+	if err := validateProfileHostScope(filter); err != nil {
+		return nil, nil, err
+	}
+	filter.StartTime = time.UnixMilli(start)
+	filter.EndTime = time.UnixMilli(end)
+	return selector, metadata, nil
+}
+
 // SelectMergeStacktraces selects merge stacktraces by request.
 //
 //	request: querierv1.SelectMergeStacktracesRequest
@@ -61,34 +94,13 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
 
-	if req.End < req.Start {
-		return nil, fmt.Errorf("%w: end time precedes start time", ErrInvalidQuery)
-	}
-
 	log.Debugf("SelectMergeStacktracesRequest: %+v", req)
-
-	profileTypes, err := window.Metadata(req.ProfileTypeID)
-	if err != nil {
-		return nil, errors.Join(ErrInvalidQuery, err)
-	}
-
-	selector, err := ParseSelector(req.LabelSelector, req.ProfileTypeID)
+	selector, profileTypes, err := parseProfileQuery(req)
 	if err != nil {
 		return nil, err
 	}
 
 	filter := &selector.DocumentFilter
-	filter.StartTime = time.UnixMilli(req.Start)
-	filter.EndTime = time.UnixMilli(req.End)
-
-	if filter.Scope == observation.ScopeTypeUnknown {
-		return nil, fmt.Errorf("%w: scope must be host or container", ErrInvalidQuery)
-	}
-
-	if err := validateProfileHostScope(filter); err != nil {
-		return nil, err
-	}
-
 	if filter.Scope == observation.ScopeTypeContainer && filter.ContainerID == "" && filter.ID == "" {
 		return nil, fmt.Errorf("%w: container scope requires a container id or task id", ErrInvalidQuery)
 	}
@@ -106,28 +118,10 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
-	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document) error {
+	err = s.visitSelectedProfileDocuments(ctx, filter, maxProfileQueryRecords, func(document *profilingstore.Document) error {
 		profile := document.ProfileData.Profile
-		if len(selector.SampleMatchers) > 0 {
-			// The merger does not distinguish numeric label values. Filter before
-			// merging, using this query's exclusively owned decoded samples.
-			selected := profile.Sample[:0]
-			for _, sample := range profile.Sample {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-
-				matched, err := matchSampleLabels(profile, sample, selector.SampleMatchers)
-				if err != nil {
-					return err
-				}
-
-				if matched {
-					selected = append(selected, sample)
-				}
-			}
-
-			profile.Sample = selected
+		if err := filterProfileSamples(ctx, profile, selector.SampleMatchers); err != nil {
+			return err
 		}
 		sampleCount += len(profile.Sample)
 		if latestOnly {
@@ -182,6 +176,64 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 
 	graph := buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
+}
+
+// SelectMergeProfile returns one published pprof window with all its sample values.
+func (s *ProfileQueryService) SelectMergeProfile(ctx context.Context, req *querierv1.SelectMergeProfileRequest) (_ *googlev1.Profile, returnedErr error) {
+	defer func() { returnedErr = normalizeQueryError(ctx, returnedErr) }()
+	if req == nil || req.Start <= 0 {
+		return nil, fmt.Errorf("%w: a valid profile query time range is required", ErrInvalidQuery)
+	}
+	if req.GetMaxNodes() != 0 || req.GetStackTraceSelector() != nil {
+		return nil, fmt.Errorf("%w: pprof query supports time and label selection", ErrInvalidQuery)
+	}
+	selector, _, err := parseProfileQuery(req)
+	if err != nil {
+		return nil, err
+	}
+
+	filter := &selector.DocumentFilter
+	if filter.ID == "" {
+		return nil, fmt.Errorf("%w: pprof query requires a single task id", ErrInvalidQuery)
+	}
+	committed, err := s.profileStorage.IsCommitted(ctx, filter.ID)
+	if err != nil {
+		return nil, fmt.Errorf("check profile publication: %w", err)
+	}
+	if !committed {
+		return nil, ErrProfilesAbsent
+	}
+
+	var profile *googlev1.Profile
+	err = s.visitSelectedProfileDocuments(ctx, filter, 1, func(document *profilingstore.Document) error {
+		profile = document.ProfileData.Profile
+		return filterProfileSamples(ctx, profile, selector.SampleMatchers)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return profile, nil
+}
+
+func filterProfileSamples(ctx context.Context, profile *googlev1.Profile, matchers []*labels.Matcher) error {
+	if len(matchers) == 0 {
+		return nil
+	}
+	selected := profile.Sample[:0]
+	for _, sample := range profile.Sample {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		matched, err := matchSampleLabels(profile, sample, matchers)
+		if err != nil {
+			return err
+		}
+		if matched {
+			selected = append(selected, sample)
+		}
+	}
+	profile.Sample = selected
+	return nil
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {

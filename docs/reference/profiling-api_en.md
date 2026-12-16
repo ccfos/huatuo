@@ -313,7 +313,7 @@ profiles with `stack_scope` still support filtering by collection scope.
 
 Grafana uses the `huatuo-apiserver` data source to request links for published Autotracing profiles
 from `GET /v1/profiling/flamegraph/autotracing-views`. The request requires administrator access,
-`tracer_name` (`cpuidle`, `cpusys`, `dload`, or `irqtracing`), and `from` and `to` in Unix milliseconds.
+`tracer_name` (`cpuidle`, `cpusys`, `dload`, `irqtracing`, or `iotracing`), and `from` and `to` in Unix milliseconds.
 Optional repeated `var-region` and `var-hostname` parameters narrow the selection.
 The response contains up to 500 `rows` with event document `_id` and a Grafana-relative `view_url`.
 Links use the event's `started_timestamp` and `uploaded_timestamp`. The response skips individual
@@ -321,13 +321,15 @@ events with unpublished profiles or unusable timestamps and returns links for th
 Storage query failures return `502`.
 
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
-Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
+All endpoints require administrator access. The `id` condition filters data without enforcing task ownership. Requests and successful responses use binary `application/proto` except for `SelectMergeProfile`.
 
 Error responses use JSON. Invalid parameters or an exceeded pagination result window return
 `400/invalid_request`; `SelectMergeStacktraces` returns `404/result_not_found` when no profiles match.
 Backend timeouts, shard failures, denied access, unsupported queries, and retrieval or processing
 failures return `503/service_unavailable` without raw backend diagnostics. For persistent failures,
 check the server logs and storage configuration.
+
+`SelectMergeProfile` uses the same label selectors and returns pprof with every sample value. The selector must identify a published task by `tracer_id` or `id` and match exactly one window. Requests and successful responses use ProtoJSON (`application/json`), which preserves 64-bit integers as decimal strings. If the encoded response exceeds 64 MiB, the server returns `413 result_too_large`. Filter by sample labels to reduce the response size.
 
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.
@@ -342,6 +344,8 @@ Repeating a label with the same value is accepted, while contradictory duplicate
 `{hostname="host-a",hostname="host-b"}` are rejected with `400` and the error reports both
 values, because one query cannot select two hosts. A document matcher that uses any operator other
 than `=` is rejected as well, including `hostname!="*"`.
+
+For file IO, use `scope="host"`. Filter individual samples by `sample_container_id`, `container_namespace`, `container_hostname`, `container_type`, or `container_qos`.
 
 Sample labels `pid`, `comm`, `cpu`, and extension labels support `=` and `=~`, combined with AND.
 For example, `{scope="host",id="job-1",pid="1234",cpu="0"}` filters by host PID and CPU 0.

@@ -60,6 +60,9 @@ type ServerInterface interface {
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/ProfileTypes)
 	GetProfileTypes(c *gin.Context)
 
+	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile)
+	SelectMergeProfile(c *gin.Context)
+
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces)
 	SelectMergeStacktraces(c *gin.Context)
 
@@ -262,6 +265,21 @@ func (siw *ServerInterfaceWrapper) GetProfileTypes(c *gin.Context) {
 	}
 
 	siw.Handler.GetProfileTypes(c)
+}
+
+// SelectMergeProfile operation middleware
+func (siw *ServerInterfaceWrapper) SelectMergeProfile(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SelectMergeProfile(c)
 }
 
 // SelectMergeStacktraces operation middleware
@@ -536,6 +554,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames", wrapper.GetProfileLabelNames)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/LabelValues", wrapper.GetProfileLabelValues)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/ProfileTypes", wrapper.GetProfileTypes)
+	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile", wrapper.SelectMergeProfile)
 	router.POST(options.BaseURL+"/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces", wrapper.SelectMergeStacktraces)
 	router.GET(options.BaseURL+"/v1/profiling/:request_id", wrapper.GetProfilingJob)
 	router.GET(options.BaseURL+"/v1/profiling/:request_id/raw", wrapper.GetRawProfiles)
@@ -1321,6 +1340,143 @@ func (response GetProfileTypes500JSONResponse) VisitGetProfileTypesResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfileRequestObject struct {
+	Body *SelectMergeProfileJSONRequestBody
+}
+
+type SelectMergeProfileResponseObject interface {
+	VisitSelectMergeProfileResponse(w http.ResponseWriter) error
+}
+
+type SelectMergeProfile200JSONResponse ProtobufJSONPayload
+
+func (response SelectMergeProfile200JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SelectMergeProfile400JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile401JSONResponse struct{ UnauthenticatedJSONResponse }
+
+func (response SelectMergeProfile401JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", fmt.Sprint(response.Headers.WWWAuthenticate))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile403JSONResponse struct{ PermissionDeniedJSONResponse }
+
+func (response SelectMergeProfile403JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SelectMergeProfile404JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile413JSONResponse struct{ RequestTooLargeJSONResponse }
+
+func (response SelectMergeProfile413JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile415JSONResponse struct {
+	UnsupportedMediaTypeJSONResponse
+}
+
+func (response SelectMergeProfile415JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SelectMergeProfile500JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectMergeProfile503JSONResponse struct{ ServiceUnavailableJSONResponse }
+
+func (response SelectMergeProfile503JSONResponse) VisitSelectMergeProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2251,6 +2407,9 @@ type StrictServerInterface interface {
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/ProfileTypes)
 	GetProfileTypes(ctx context.Context, request GetProfileTypesRequestObject) (GetProfileTypesResponseObject, error)
 
+	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeProfile)
+	SelectMergeProfile(ctx context.Context, request SelectMergeProfileRequestObject) (SelectMergeProfileResponseObject, error)
+
 	// (POST /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces)
 	SelectMergeStacktraces(ctx context.Context, request SelectMergeStacktracesRequestObject) (SelectMergeStacktracesResponseObject, error)
 
@@ -2562,6 +2721,37 @@ func (sh *strictHandler) GetProfileTypes(ctx *gin.Context) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(GetProfileTypesResponseObject); ok {
 		if err := validResponse.VisitGetProfileTypesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SelectMergeProfile operation middleware
+func (sh *strictHandler) SelectMergeProfile(ctx *gin.Context) {
+	var request SelectMergeProfileRequestObject
+
+	var body SelectMergeProfileJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SelectMergeProfile(ctx, request.(SelectMergeProfileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SelectMergeProfile")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SelectMergeProfileResponseObject); ok {
+		if err := validResponse.VisitSelectMergeProfileResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

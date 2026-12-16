@@ -115,6 +115,8 @@ declare -A runner_shared_storage_tests=(
 	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=1
 	["integration/test_apiserver_job_recovery.sh"]=1
 	["integration/test_apiserver_profile_filters.sh"]=1
+	["integration/test_autotracing_iotracing_profile.sh"]=1
+	["integration/test_autotracing_iotracing_profile_container.sh"]=1
 	["integration/test_autotracing_irqtracing.sh"]=1
 	["integration/test_basic_storage_elasticsearch_values.sh"]=1
 )
@@ -269,6 +271,14 @@ runner_finalize_execution() {
 	if [[ -n ${runner_cancelled[slot]:-} ]] && [[ $status == 0 || $status == 77 || $status == 130 || $status == 137 || $status == 143 ]] \
 		&& { [[ $result_valid == true ]] || { [[ ! -e $workspace/execution.log ]] && [[ $worker_exit_code == 130 || $worker_exit_code == 137 || $worker_exit_code == 143 ]]; }; }; then
 		result=skipped reason="execution interrupted: ${runner_cancelled[slot]}"
+	fi
+	# This runs in the runner even if the case group was forcibly killed.
+	if [[ ${runner_scripts[slot]} == test_autotracing_iotracing_profile_container.sh ]] && ! (
+		source "${ROOT_DIR}/integration/lib_iotracing_profile_container.sh"
+		cleanup_test_docker_containers "$workspace"
+	); then
+		cleanup_status=1
+		cleanup_reason="${cleanup_reason:+${cleanup_reason}; }failed to remove test Docker containers; see docker-cleanup.log"
 	fi
 	find "$workspace" -type f -name timings.log -exec cat {} + || true
 	if ((cleanup_status)); then
