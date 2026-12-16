@@ -123,7 +123,7 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	u64 *tsp, delta;
 	bool is_voluntary;
 	long state;
-	struct stat_t *entry;
+	struct stat_t *entry = NULL;
 	struct g_stat_t *g_entry;
 
 	// TP_PROTO(bool preempt, struct task_struct *prev, struct task_struct
@@ -134,16 +134,18 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	u64 now = bpf_ktime_get_ns();
 #ifdef TG_ADDR_KEY
 	// get task_group addr: task_struct->sched_task_group
-	u64 key = (u64)BPF_CORE_READ(prev, sched_task_group);
+	u64 prev_key = (u64)BPF_CORE_READ(prev, sched_task_group);
 #else
 	// get pid ns id: task_struct->nsproxy->pid_ns_for_children->ns.inum
-	u32 key = BPF_CORE_READ(prev, nsproxy, pid_ns_for_children, ns.inum);
+	u32 prev_key = BPF_CORE_READ(prev, nsproxy, pid_ns_for_children,
+				     ns.inum);
 #endif
 
 	state = task_state(prev);
 
 	// ivcsw: treat like an enqueue event and store timestamp
-	prev_pid = BPF_CORE_READ(prev, pid);
+	/* sched_switch runs in the outgoing task before the context switch. */
+	prev_pid = (u32)bpf_get_current_pid_tgid();
 	if (state == TASK_RUNNING) {
 		if (prev_pid != 0) {
 			record_runnable(prev_pid, now);
@@ -164,16 +166,16 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	if (!g_entry)
 		return 0;
 
-	// When use pid namespace id as key, sometimes we would encounter
+	// When use pid namespace id as prev_key, sometimes we would encounter
 	// null id because task->nsproxy is freed, usually means that this
 	// task is almost dead (zombie), so ignore it.
-	if (key && prev_pid) {
-		entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
+	if (prev_key && prev_pid) {
+		entry = bpf_map_lookup_elem(&cpu_tg_metric, &prev_key);
 		if (!entry) {
 			struct stat_t new_stat = {};
-			bpf_map_update_elem(&cpu_tg_metric, &key, &new_stat,
-					    COMPAT_BPF_NOEXIST);
-			entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
+			bpf_map_update_elem(&cpu_tg_metric, &prev_key,
+					    &new_stat, COMPAT_BPF_NOEXIST);
+			entry = bpf_map_lookup_elem(&cpu_tg_metric, &prev_key);
 			if (!entry)
 				return 0;
 		}
@@ -206,18 +208,21 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 	*tsp = 0;
 
 #ifdef TG_ADDR_KEY
-	key = (u64)BPF_CORE_READ(next, sched_task_group);
+	u64 next_key = (u64)BPF_CORE_READ(next, sched_task_group);
 #else
-	key = BPF_CORE_READ(next, nsproxy, pid_ns_for_children, ns.inum);
+	u32 next_key = BPF_CORE_READ(next, nsproxy, pid_ns_for_children,
+				     ns.inum);
 #endif
 
-	if (key) {
-		entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
+	if (next_key) {
+		/* A same-group switch can reuse the per-CPU counters. */
+		if (!entry || next_key != prev_key)
+			entry = bpf_map_lookup_elem(&cpu_tg_metric, &next_key);
 		if (!entry) {
 			struct stat_t new_stat = {};
-			bpf_map_update_elem(&cpu_tg_metric, &key, &new_stat,
-					    COMPAT_BPF_NOEXIST);
-			entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
+			bpf_map_update_elem(&cpu_tg_metric, &next_key,
+					    &new_stat, COMPAT_BPF_NOEXIST);
+			entry = bpf_map_lookup_elem(&cpu_tg_metric, &next_key);
 			if (!entry)
 				return 0;
 		}
