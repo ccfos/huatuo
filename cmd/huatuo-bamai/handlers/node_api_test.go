@@ -78,11 +78,7 @@ func newTestNodeServices(
 	if err != nil {
 		t.Fatalf("profiling.NewService() error = %v", err)
 	}
-	tracingDir := filepath.Join(directory, "tracing")
-	if err := os.MkdirAll(tracingDir, 0o700); err != nil {
-		t.Fatalf("MkdirAll() tracing dir error = %v", err)
-	}
-	tracingCmdPath := filepath.Join(tracingDir, "dropwatch")
+	tracingCmdPath := filepath.Join(directory, "dropwatch")
 	if err := os.WriteFile(tracingCmdPath, []byte("#!/bin/sh\necho '{\"ok\":true}'\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile() tracing cmd error = %v", err)
 	}
@@ -90,7 +86,7 @@ func newTestNodeServices(
 		t.Fatalf("Chmod() tracing cmd error = %v", err)
 	}
 	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
-		BinDir: tracingDir,
+		BinDir: directory,
 	})
 	if err != nil {
 		t.Fatalf("tracing.NewService() error = %v", err)

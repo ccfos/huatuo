@@ -8,7 +8,7 @@ weight: 6
 
 This reference covers on-demand tracing job requests, responses, and states.
 
-huatuo-apiserver creates, supervises, and stops on-demand tracing jobs through `/v1/tracing`. Each HTTP creation request executes `<ToolBinDir>/tracing/<command>` directly on the target node without a shell, captures stdout as a single JSON value (up to 64 MiB), and persists the result with the terminal job record in huatuo-apiserver.
+huatuo-apiserver creates, supervises, and stops on-demand tracing jobs through `/v1/tracing`. The tool must write a single JSON value (up to 64 MiB) to stdout. When the job completes, huatuo-apiserver stores the result with the job record.
 
 ## Request Conventions
 
@@ -23,16 +23,18 @@ Non-admin users need permissions for `/v1/tracing` and `/v1/tracing/**`. Success
 
 ## Create a Job
 
+On-demand tracing runs only tools in the same directory as the `huatuo-bamai` executable. It runs them directly without a shell and never searches `PATH` or subdirectories. The `--tools-bin-dir` flag does not change this directory for on-demand tracing.
+
 JSON parameters for `POST /v1/tracing`:
 
 | Parameter | Required | Description |
 | --- | --- | --- |
 | `hostname` | Yes | Hostname of the target node |
-| `command` | Yes | Executable name under `<ToolBinDir>/tracing/`, matching `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$` (max 255 bytes; regular executable file, symlinks rejected) |
+| `command` | Yes | Name of a regular executable in the tool directory matching `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$` (max 255 bytes). Paths and symbolic links are rejected. |
 | `args` | Yes | Command argument array (may be empty `[]`; entries must not contain NUL bytes) |
 | `duration_seconds` | Yes | Positive execution timeout in seconds enforced by huatuo-apiserver; not passed to the command |
 
-Execution scope is fixed to `host`. Commands that accept a duration parameter must receive it explicitly through `args`.
+Execution scope is fixed to `host`. This example uses the default RPM installation path to run the bundled `perf` tool for 5 seconds with a 30-second job timeout. For other installations, set `--bpf-path` to the location of `perf.o` on the target node.
 
 ```bash
 curl -sS -i \
@@ -41,8 +43,8 @@ curl -sS -i \
   -H "Content-Type: application/json" \
   -d '{
     "hostname": "node-01",
-    "command": "dropwatch",
-    "args": [],
+    "command": "perf",
+    "args": ["--bpf-path", "/opt/huatuo-bamai/bpf/perf.o", "--duration", "5"],
     "duration_seconds": 30
   }' \
   "${API_BASE}/v1/tracing"
@@ -57,8 +59,8 @@ Success returns `201 Created`, a `Location` header pointing to `/v1/tracing/<req
     "hostname": "node-01",
     "duration_seconds": 30,
     "scope": "host",
-    "command": "dropwatch",
-    "args": [],
+    "command": "perf",
+    "args": ["--bpf-path", "/opt/huatuo-bamai/bpf/perf.o", "--duration", "5"],
     "status": "pending",
     "created_at": "2026-08-24T10:00:00Z",
     "updated_at": "2026-08-24T10:00:00Z"
@@ -98,7 +100,7 @@ Fields in `data`:
 | `hostname` | Target node hostname |
 | `duration_seconds` | Execution timeout in seconds |
 | `scope` | Fixed to `host` |
-| `command` | Executed command name under `<ToolBinDir>/tracing/` |
+| `command` | Name of the command executed in the tool directory |
 | `args` | Argument array passed to the command |
 | `status` | `pending`, `running`, `stopping`, or `terminal` |
 | `terminal` | Terminal details `{outcome, reason, message}`; omitted before termination |

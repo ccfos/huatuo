@@ -8,7 +8,7 @@ weight: 6
 
 本文列出按需追踪（On-Demand Tracing）任务的请求、响应和状态约定。
 
-huatuo-apiserver 通过 `/v1/tracing` 创建、监督和停止 Tracing Job。每次创建请求会在目标节点上直接执行 `<ToolBinDir>/tracing/<command>`（不经过 shell），捕获 stdout 中的单个 JSON 值（上限 64 MiB），并在进入终态时与 Job 记录一起持久化在 huatuo-apiserver 中。
+huatuo-apiserver 通过 `/v1/tracing` 创建、监督和停止 Tracing Job。工具需向 stdout 输出单个 JSON 值（上限 64 MiB）。任务完成后，huatuo-apiserver 将结果与 Job 记录一起持久化。
 
 ## 请求约定
 
@@ -23,16 +23,18 @@ API_TOKEN="REPLACE_WITH_RANDOM_HEX"
 
 ## 创建任务
 
+按需追踪只执行与 `huatuo-bamai` 可执行文件位于同一目录的工具，不经过 shell，也不搜索 `PATH` 或子目录。`--tools-bin-dir` 不改变按需追踪的工具目录。
+
 `POST /v1/tracing` 的 JSON 参数如下：
 
 | 参数 | 是否必需 | 说明 |
 | --- | --- | --- |
 | `hostname` | 是 | 目标节点主机名 |
-| `command` | 是 | `<ToolBinDir>/tracing/` 下的可执行文件名，需匹配 `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`（最长 255 字节；必须为普通可执行文件，拒绝符号链接） |
+| `command` | 是 | 工具目录下的普通可执行文件名，需匹配 `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`（最长 255 字节）。不接受路径或符号链接 |
 | `args` | 是 | 传递给命令的参数数组（可为空数组 `[]`；元素不得包含 NUL 字节） |
 | `duration_seconds` | 是 | 正整数执行超时时间（秒），仅由 huatuo-apiserver 作为作业超时使用，不会传给命令 |
 
-执行范围固定为 `host`。需要时长的命令请通过 `args` 自行传入参数。
+执行范围固定为 `host`。以下示例使用 RPM 默认安装路径，调用随包提供的 `perf` 采样 5 秒，任务超时为 30 秒。其他部署方式请将 `--bpf-path` 的值改为目标节点上 `perf.o` 的实际路径。
 
 ```bash
 curl -sS -i \
@@ -41,8 +43,8 @@ curl -sS -i \
   -H "Content-Type: application/json" \
   -d '{
     "hostname": "node-01",
-    "command": "dropwatch",
-    "args": [],
+    "command": "perf",
+    "args": ["--bpf-path", "/opt/huatuo-bamai/bpf/perf.o", "--duration", "5"],
     "duration_seconds": 30
   }' \
   "${API_BASE}/v1/tracing"
@@ -57,8 +59,8 @@ curl -sS -i \
     "hostname": "node-01",
     "duration_seconds": 30,
     "scope": "host",
-    "command": "dropwatch",
-    "args": [],
+    "command": "perf",
+    "args": ["--bpf-path", "/opt/huatuo-bamai/bpf/perf.o", "--duration", "5"],
     "status": "pending",
     "created_at": "2026-08-24T10:00:00Z",
     "updated_at": "2026-08-24T10:00:00Z"
@@ -98,7 +100,7 @@ curl -sS \
 | `hostname` | 目标节点主机名 |
 | `duration_seconds` | 执行超时时间（秒） |
 | `scope` | 固定为 `host` |
-| `command` | `<ToolBinDir>/tracing/` 下执行的命令名 |
+| `command` | 工具目录下执行的命令名 |
 | `args` | 传递给命令的参数数组 |
 | `status` | `pending`、`running`、`stopping` 或 `terminal` |
 | `terminal` | 终态详情 `{outcome, reason, message}`；终态前省略 |
