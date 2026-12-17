@@ -73,6 +73,10 @@ func TestIOTracingSnapshotJSON(t *testing.T) {
 					ContainerHostname: "container-2",
 					ScheduleLatencyUS: 90,
 					Stack:             []string{"io_schedule", "worker_thread"},
+					StackLocations: [][]ProfileFrame{
+						{{Name: "schedule", File: "kernel/sched/core.c", Line: 100}},
+						nil,
+					},
 				}},
 			},
 			wantJSON: `{
@@ -109,7 +113,8 @@ func TestIOTracingSnapshotJSON(t *testing.T) {
 					"comm": "kworker",
 					"container_hostname": "container-2",
 					"schedule_latency_us": 90,
-					"stack": ["io_schedule", "worker_thread"]
+					"stack": ["io_schedule", "worker_thread"],
+					"stack_locations": [[{"name":"schedule","file":"kernel/sched/core.c","line":100}], null]
 				}]
 			}`,
 		},

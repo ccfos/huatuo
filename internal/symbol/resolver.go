@@ -1,0 +1,131 @@
+// Copyright 2026 The HuaTuo Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package symbol
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+)
+
+// LineMode fixes the source information requested for every PC in a task.
+type LineMode int
+
+const (
+	UserLinesOnly   LineMode = 0
+	LinesOnly       LineMode = 1
+	LinesWithInline LineMode = 2
+)
+
+// Validate checks modes supplied by a command or configuration file.
+func (m LineMode) Validate() error {
+	switch m {
+	case UserLinesOnly, LinesOnly, LinesWithInline:
+		return nil
+	default:
+		return fmt.Errorf("expected 0, 1 or 2, got %d", m)
+	}
+}
+
+// KernelLinesEnabled reports whether the main kernel requires a vmlinux lookup.
+func (m LineMode) KernelLinesEnabled() bool {
+	return m == LinesOnly || m == LinesWithInline
+}
+
+// ResolvedFrame corresponds to one physical PC. Symbol, when present, is a
+// read-only original function. Offset is valid only when Symbol is present.
+type ResolvedFrame struct {
+	Symbol    *symbol
+	Offset    uint64
+	SymbolErr error
+	LineInfo  addr2line.Result
+	LineErr   error
+}
+
+// SymbolResolver resolves a stack in one address space and owns its file readers.
+type SymbolResolver interface {
+	Symbolize(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, error)
+	Close() error
+}
+
+// Resolver belongs to a single task. Its caller serializes queries and Close.
+type Resolver struct {
+	kernel SymbolResolver
+	user   SymbolResolver
+	closed bool
+}
+
+var (
+	ErrLinesDisabled             = errors.New("source lines disabled")
+	ErrSampleIdentityUnavailable = errors.New("sampled loading instance unavailable")
+	ErrResolverClosed            = errors.New("symbol resolver closed")
+)
+
+// New enables user source lines in every mode. Cached process mappings last
+// until Close, so PID reuse or a remapped address can lead to stale results.
+func New(mode LineMode) *Resolver {
+	session := &lineSession{mode: mode}
+	return &Resolver{
+		kernel: &kernelSymbolizer{session: session},
+		user: &UsymResolver{
+			session:         session,
+			elfSymbolLimits: DefaultELFSymbolLimits(),
+		},
+	}
+}
+
+// Symbolize uses PID zero for kernel stacks and a process PID for user stacks.
+// It preserves physical frame order and duplicates up to the first zero PC.
+func (r *Resolver) Symbolize(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, error) {
+	if r.closed {
+		return nil, ErrResolverClosed
+	}
+	backend := r.user
+	if pid == 0 {
+		backend = r.kernel
+	}
+	if backend == nil {
+		return nil, errors.New("symbol: uninitialized resolver")
+	}
+	return backend.Symbolize(pid, runtimePCs)
+}
+
+func stackPrefix(pcs []uint64) ([]uint64, error) {
+	if len(pcs) > KsymStackMaxDepth {
+		return nil, fmt.Errorf("symbol: stack depth %d exceeds %d", len(pcs), KsymStackMaxDepth)
+	}
+	if end := slices.Index(pcs, uint64(0)); end >= 0 {
+		return pcs[:end], nil
+	}
+	return pcs, nil
+}
+
+// Close rejects further queries immediately. A subsequent Close retries owners
+// that could not release their resources on the previous call.
+func (r *Resolver) Close() error {
+	r.closed = true
+	closeBackend := func(name string, backend SymbolResolver) error {
+		if backend == nil {
+			return nil
+		}
+		if err := backend.Close(); err != nil {
+			return fmt.Errorf("symbol: close %s resolver: %w", name, err)
+		}
+		return nil
+	}
+	return errors.Join(closeBackend("kernel", r.kernel), closeBackend("user", r.user))
+}

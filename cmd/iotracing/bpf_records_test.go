@@ -30,6 +30,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -194,6 +195,8 @@ func (r *reportTestReader) ReadInto(data any) error {
 	event.TID = 2
 	event.CPU = 3
 	event.DurationNS = 2500
+	event.StackSize = 8
+	event.Stack[0], event.Stack[1] = 1, 2
 	copy(event.Comm[:], "init")
 	return nil
 }
@@ -248,6 +251,12 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			object := &reportTestBPF{t: t, rows: []bpf.MapItem{{Value: row.Bytes()}}}
+			resolver := symbol.New(symbol.UserLinesOnly)
+			t.Cleanup(func() {
+				if err := resolver.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			const sampled = 250 * time.Millisecond
 			started := time.Now().Add(-sampled)
 			report, traceErr := collectReport(
@@ -256,7 +265,7 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 					hasRead: test.beforeRead, hasSampleLoss: test.hasSampleLoss, readErr: test.readErr,
 				},
 				ioConfig{durationSecond: 10, maxProcess: 1, maxFilesPerProcess: 1, maxStack: 2},
-				started,
+				started, resolver,
 			)
 			elapsed := time.Since(started)
 			var output bytes.Buffer
@@ -284,6 +293,9 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 			}
 			if test.wantStalls != 0 {
 				stall := got.StallStacks[0]
+				if len(stall.Stack) != 1 || stall.Stack[0] == "" || len(stall.StackLocations) != 0 {
+					t.Fatalf("one sampled PC with lines disabled: stack=%v locations=%v", stall.Stack, stall.StackLocations)
+				}
 				if stall.PID != 1 || stall.Comm != "init" || stall.ScheduleLatencyUS != 2 ||
 					stall.TID != 2 || stall.CPU != 3 {
 					t.Fatalf("reported stall = %+v", stall)

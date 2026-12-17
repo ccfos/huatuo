@@ -28,7 +28,26 @@ import (
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
+
+func TestIgnoreDropwatchUsesPhysicalStack(t *testing.T) {
+	original := configSnapshot()
+	t.Cleanup(func() { Set(original) })
+	Set(&Config{IssuesList: [][]string{{"driver", "bnxt_tx_int"}}})
+
+	event := &types.DropWatchTracing{
+		Stack:          "kfree_skb/+12 [kernel]",
+		StackLocations: [][]types.ProfileFrame{{{Name: "bnxt_tx_int", File: "bnxt.c", Line: 42}}},
+	}
+	if ignoreDropwatch(event) {
+		t.Fatal("dropwatch filter matched an inline source name")
+	}
+	event.Stack = "bnxt_tx_int/+16 [bnxt_en]"
+	if !ignoreDropwatch(event) {
+		t.Fatal("dropwatch filter missed the physical stack")
+	}
+}
 
 func TestDropWatchStartTreatsCancellationAsExpectedStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

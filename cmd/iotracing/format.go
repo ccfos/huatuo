@@ -20,7 +20,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -30,10 +32,28 @@ type writer interface {
 	Write(snapshot *types.IOTracingSnapshot) error
 }
 
-type textWriter struct{ w io.Writer }
+type textWriter struct {
+	w           io.Writer
+	sourceLines bool
+}
 
 func (s *textWriter) Write(snapshot *types.IOTracingSnapshot) error {
 	printIOTracingSnapshot(s.w, snapshot)
+	if !s.sourceLines {
+		return nil
+	}
+	for i := range snapshot.StallStacks {
+		stall := &snapshot.StallStacks[i]
+		if _, err := fmt.Fprintf(s.w, "PID %d TID %d I/O stall (%d us)\n", stall.PID, stall.TID, stall.ScheduleLatencyUS); err != nil {
+			return err
+		}
+		if err := symbol.FormatStackLines(s.w, strings.Join(stall.Stack, "\n")); err != nil {
+			return err
+		}
+		if err := symbol.FormatStackLocations(s.w, stall.StackLocations); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -60,19 +80,11 @@ func (s *socketWriter) Write(snapshot *types.IOTracingSnapshot) error {
 	return s.client.Send(s.outputCtx, snapshot, toolstream.SendOptions{})
 }
 
-// newWriter returns the appropriate writer based on flags. client may be nil.
-func newWriter(ctx context.Context, outputFmt string, client *toolstream.Client) writer {
-	switch {
-	case client != nil:
-		return &socketWriter{
-			client:    client,
-			outputCtx: ctx,
-		}
-	case outputFmt == "json":
+func newStdoutWriter(outputFmt string, sourceLines bool) writer {
+	if outputFmt == "json" {
 		return &jsonWriter{w: os.Stdout}
-	default:
-		return &textWriter{w: os.Stdout}
 	}
+	return &textWriter{w: os.Stdout, sourceLines: sourceLines}
 }
 
 // printIOTracingSnapshot renders the snapshot as two tables: a per-process

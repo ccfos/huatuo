@@ -137,6 +137,7 @@ dropwatch [flags]
 | `--filter <expr>`             | （无） | tcpdump 风格过滤表达式                                       |
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |
+| `--enable-line <n>` | `0` | 主内核栈。`0` 只查符号，`1` 补充文件和行号，`2` 再展开可用的内联帧。工具按运行内核的 GNU Build ID 查找本地 `vmlinux`。 |
 | `--duration <n>`              | 0      | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）                 |
 | `--output <json\|text>`       | `text` | 输出格式；设置 `--output-storage` 时会被忽略                 |
 | `--output-storage <path>`     | （无） | 通过 Unix socket 将事件发送给 huatuo-bamai                   |
@@ -240,6 +241,7 @@ sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -
 | `packet_len_bytes`       | uint32   | 内核 `skb->len` 快照；表示 SKB 逻辑长度，可能与线上帧长度不同 |
 | `layers`                 | object   | 分层协议解析结果，缺失的层会省略              |
 | `stack`                  | string   | 内核调用栈（换行分隔）                        |
+| `stack_locations` | 二维数组 | 可选源码帧，按物理栈索引对应，内联链从内向外排列。栈过滤使用原有的 `stack` 字段。 |
 
 硬件事件的 `stack` 表示驱动调用 devlink trap 上报接口时的内核调用栈，不代表 ASIC 内部的实际丢弃位置。定位硬件原因时应以 `drop_reason_group`、`drop_reason`、设备信息和驱动文档为主。
 

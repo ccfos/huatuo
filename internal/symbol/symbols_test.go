@@ -28,10 +28,116 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+	"github.com/ccfos/huatuo/pkg/types"
 )
+
+func newTestResolver(t *testing.T, mode LineMode) *Resolver {
+	t.Helper()
+	r := New(mode)
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return r
+}
+
+func TestLineMode(t *testing.T) {
+	for _, mode := range []LineMode{-1, 0, 1, 2, 3} {
+		if err := mode.Validate(); (err == nil) != (mode >= 0 && mode <= 2) {
+			t.Errorf("mode %d validation: %v", mode, err)
+		}
+		if mode.KernelLinesEnabled() != (mode == 1 || mode == 2) {
+			t.Errorf("mode %d kernel lines: %t", mode, mode.KernelLinesEnabled())
+		}
+	}
+}
+
+func TestEventStackSkipsMissingPositions(t *testing.T) {
+	pcs := []uint64{1, 2, 3}
+	frames := make([]ResolvedFrame, len(pcs))
+	frames[0].Symbol = &symbol{Name: "no_lines"}
+	frames[1].Symbol = &symbol{Name: "outer"}
+	frames[1].LineInfo.Frames = []types.ProfileFrame{
+		{Name: "leaf"},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 10,
+		},
+	}
+
+	names, locations := EventStack(pcs, frames)
+	if !slices.Equal(names, []string{"no_lines", "outer", "0x3"}) ||
+		len(locations) != 3 || locations[0] != nil || locations[2] != nil ||
+		!slices.Equal(locations[1], frames[1].LineInfo.Frames[1:]) {
+		t.Fatalf("event names = %v, positions = %+v", names, locations)
+	}
+
+	var output bytes.Buffer
+	if err := FormatStackLocations(&output, locations); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "\t  #1 \"outer\" \"main.c\":10\n"; got != want {
+		t.Errorf("printed positions = %q, want %q", got, want)
+	}
+}
+
+func TestRootFirstProfileFramesReservesPhysicalPCs(t *testing.T) {
+	pcs := []uint64{1, 2, 3, 0, 4}
+	frames := make([]ResolvedFrame, 3)
+	frames[0].Symbol = &symbol{Name: "outer"}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{
+		{
+			Name: "leaf",
+			File: "main.c",
+			Line: 4,
+		},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 9,
+		},
+	}
+	frames[1].Symbol = &symbol{Name: strings.Repeat("x", 1<<20)}
+
+	want := []types.ProfileFrame{
+		{Name: "0x3"},
+		{Name: "0x2"},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 4,
+		},
+	}
+	if got := RootFirstProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+		t.Errorf("limited frames = %+v, want %+v", got, want)
+	}
+
+	want = []types.ProfileFrame{
+		{Name: "0x3"},
+		{Name: "0x2"},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 9,
+		},
+		{
+			Name: "leaf",
+			File: "main.c",
+			Line: 4,
+		},
+	}
+	if got := RootFirstProfileFrames(pcs, frames, 4, 1<<20); !slices.Equal(got, want) {
+		t.Errorf("expanded frames = %+v, want %+v", got, want)
+	}
+}
 
 func writeKallsymsFixture(t *testing.T, lines []string) string {
 	t.Helper()
@@ -107,30 +213,52 @@ func TestSymbolsSort(t *testing.T) {
 	}
 }
 
-func TestSymbolsResolve(t *testing.T) {
-	table := symbols{
-		{Addr: 0x1000, Size: 0, Name: "kernel_sched_tick"},
-		{Addr: 0x2000, Size: 0x100, Name: "user_func_malloc"},
-		{Addr: math.MaxUint64 - 0x100, Size: 0x200, Name: "overflowing_func"},
-	}
-	tests := []struct {
-		name     string
-		key      uint64
-		wantName string
+func TestSymbolCovers(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		addr, size, pc uint64
+		want           bool
 	}{
-		{name: "zero-size-symbol-does-not-cover-higher-offset", key: 0x1800, wantName: ""},
-		{name: "zero-size-symbol-matches-its-address", key: 0x1000, wantName: "kernel_sched_tick"},
-		{name: "user-style-in-range-resolves", key: 0x20ff, wantName: "user_func_malloc"},
-		{name: "user-style-end-exclusive", key: 0x2100, wantName: ""},
-		{name: "overflowing-symbol-end-does-not-wrap", key: math.MaxUint64, wantName: ""},
-		{name: "below-first-symbol", key: 0x0500, wantName: ""},
-	}
-
-	for _, tt := range tests {
+		{
+			name: "zero-sized symbol matches only its address",
+			addr: 0x1000,
+			pc:   0x1000,
+			want: true,
+		},
+		{
+			name: "zero-sized symbol excludes higher addresses",
+			addr: 0x1000,
+			pc:   0x1800,
+		},
+		{
+			name: "last instruction",
+			addr: 0x2000,
+			size: 0x100,
+			pc:   0x20ff,
+			want: true,
+		},
+		{
+			name: "exclusive end",
+			addr: 0x2000,
+			size: 0x100,
+			pc:   0x2100,
+		},
+		{
+			name: "overflowing end",
+			addr: math.MaxUint64 - 0x100,
+			size: 0x200,
+			pc:   math.MaxUint64,
+		},
+		{
+			name: "below start",
+			addr: 0x1000,
+			size: 0x100,
+			pc:   0x500,
+		},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := table.resolve(tt.key)
-			if got != tt.wantName {
-				t.Errorf("resolve(0x%x): got %q, want %q", tt.key, got, tt.wantName)
+			if got := symbolCovers(tt.addr, tt.size, tt.pc); got != tt.want {
+				t.Errorf("symbolCovers(%#x, %#x, %#x) = %t, want %t", tt.addr, tt.size, tt.pc, got, tt.want)
 			}
 		})
 	}
@@ -165,75 +293,30 @@ func TestSectionsSort(t *testing.T) {
 	}
 }
 
-func TestSectionsFindBaseAddr(t *testing.T) {
-	// Simulate a PIE library with 5 segments: r--p(offset=0), r-xp(offset=0x1000), ...
-	piePath := "/usr/lib/libhuatuo-pie.so"
-	libcPath := "/usr/lib/libc.so"
-	sectionSet := newSectionSet(
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8937000, EndAddr: 0x6553f8938000, Offset: 0x0000},
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8938000, EndAddr: 0x6553f8939000, Offset: 0x1000},
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8939000, EndAddr: 0x6553f893a000, Offset: 0x2000},
-		procfs.ProcMap{Pathname: libcPath, StartAddr: 0x7f0000100000, EndAddr: 0x7f0000200000, Offset: 0x0000},
-		procfs.ProcMap{Pathname: libcPath, StartAddr: 0x7f0000200000, EndAddr: 0x7f0000300000, Offset: 0x100000},
-	)
-	sectionSet.sort()
-
-	tests := []struct {
-		name     string
-		pathname string
-		wantAddr uint64
-		wantOK   bool
-	}{
-		{
-			name:     "pie-library-base-from-first-segment",
-			pathname: piePath,
-			// base = StartAddr(0x6553f8937000) - Offset(0) = 0x6553f8937000
-			wantAddr: 0x6553f8937000,
-			wantOK:   true,
-		},
-		{
-			name:     "libc-base-from-first-segment",
-			pathname: libcPath,
-			wantAddr: 0x7f0000100000,
-			wantOK:   true,
-		},
-		{
-			name:     "unknown-library-not-found",
-			pathname: "/usr/lib/libnotfound.so",
-			wantAddr: 0,
-			wantOK:   false,
-		},
+func TestELFLinkPC(t *testing.T) {
+	// The executable mapping starts one page into the load segment.
+	mapping := &procfs.ProcMap{
+		StartAddr: 0x8000,
+		EndAddr:   0x9000,
+		Offset:    0x3000,
+	}
+	load := elf.ProgHeader{
+		Off:    0x2000,
+		Vaddr:  0x402000,
+		Filesz: 0x1100,
+	}
+	image := elfCache{loads: []elf.ProgHeader{load}}
+	if pc, err := image.linkPC(mapping, 0x8007); err != nil || pc != 0x403007 {
+		t.Fatalf("link PC = %#x, %v, want 0x403007", pc, err)
+	}
+	if pc, err := image.linkPC(mapping, 0x8100); err == nil {
+		t.Errorf("PC past the file-backed range resolved to %#x", pc)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotAddr, gotOK := sectionSet.findBaseAddr(tt.pathname)
-			if gotOK != tt.wantOK {
-				t.Fatalf("findBaseAddr(%q): ok=%v, want %v", tt.pathname, gotOK, tt.wantOK)
-			}
-			if gotAddr != tt.wantAddr {
-				t.Errorf("findBaseAddr(%q): got 0x%x, want 0x%x", tt.pathname, gotAddr, tt.wantAddr)
-			}
-		})
-	}
-}
-
-func TestSectionsFindBaseAddrNonZeroOffset(t *testing.T) {
-	// Edge case: first segment has non-zero offset (unusual but defensive).
-	// base = StartAddr - Offset
-	sectionSet := newSectionSet(
-		procfs.ProcMap{Pathname: "/usr/lib/liboffset.so", StartAddr: 0x8000, EndAddr: 0x9000, Offset: 0x2000},
-		procfs.ProcMap{Pathname: "/usr/lib/liboffset.so", StartAddr: 0x9000, EndAddr: 0xa000, Offset: 0x3000},
-	)
-	sectionSet.sort()
-
-	gotAddr, gotOK := sectionSet.findBaseAddr("/usr/lib/liboffset.so")
-	if !gotOK {
-		t.Fatalf("findBaseAddr: got ok=false, want true")
-	}
-	// base = 0x8000 - 0x2000 = 0x6000
-	if gotAddr != 0x6000 {
-		t.Errorf("findBaseAddr: got 0x%x, want 0x6000", gotAddr)
+	load.Vaddr += 0x1000
+	image.loads = append(image.loads, load)
+	if pc, err := image.linkPC(mapping, 0x8007); err == nil {
+		t.Errorf("ambiguous load segments resolved to %#x", pc)
 	}
 }
 
@@ -470,6 +553,13 @@ func TestScanKallsymsNotFound(t *testing.T) {
 	}
 }
 
+func matchedName(match *symbol) string {
+	if match == nil {
+		return ""
+	}
+	return match.Name
+}
+
 func TestELFSymbolNameBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -511,7 +601,7 @@ func TestELFSymbolNameBudget(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, pc := range pcs {
-					names = append(names, got.resolve(pc))
+					names = append(names, matchedName(got[pc]))
 				}
 			}
 			if !slices.Equal(names, tc.want) {
@@ -560,8 +650,8 @@ func TestELFSymbolSources(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, pc := range tc.pcs {
-				if got.resolve(pc) != tc.want[i] {
-					t.Fatalf("PC %#x: got %q, want %q", pc, got.resolve(pc), tc.want[i])
+				if matchedName(got[pc]) != tc.want[i] {
+					t.Fatalf("PC %#x: got %q, want %q", pc, matchedName(got[pc]), tc.want[i])
 				}
 			}
 		})
@@ -592,7 +682,7 @@ func TestELFNameFailureLeavesBudgetForFallback(t *testing.T) {
 	limits.MaxSymbolAndCacheCount = 2
 	state := newELFSymbolParseState(limits)
 	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, state)
-	if err == nil || got.resolve(0x1001) != "dynamic" {
+	if err == nil || matchedName(got[0x1001]) != "dynamic" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	if len(state.indexes) != 1 || state.symbolCount != 1 || state.metadataBytes != 2*elf.Sym64Size {
@@ -613,7 +703,7 @@ func TestELFSymbolCountLimit(t *testing.T) {
 func TestELFSymbol32(t *testing.T) {
 	f := openELFFixture(t, readELFFixture(t, "symbols32.elf"))
 	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, newELFSymbolParseState(DefaultELFSymbolLimits()))
-	if err != nil || got.resolve(0x1001) != "target" {
+	if err != nil || matchedName(got[0x1001]) != "target" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
@@ -642,7 +732,7 @@ func TestELFCompressedBudget(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.resolve(0x1001) != "target" {
+			if err != nil || matchedName(got[0x1001]) != "target" {
 				t.Fatalf("got %v, %v", got, err)
 			}
 			if state.metadataBytes != limits.MaxMetadataBytes {
@@ -663,36 +753,199 @@ func TestELFLegacyCompressedStringOffset(t *testing.T) {
 		t.Fatal("fixture must place name beyond compressed data")
 	}
 	got, err := newELFSymbolParseState(DefaultELFSymbolLimits()).parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
-	if err != nil || got.resolve(0x1001) != "target" {
+	if err != nil || matchedName(got[0x1001]) != "target" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
 func TestELFPCResultCacheIsBoundedAcrossBatches(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "symbols.elf")
-	if err := os.WriteFile(path, readELFFixture(t, "symbols64.elf"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	image := openELFFixture(t, readELFFixture(t, "symbols64.elf"))
 	limits := DefaultELFSymbolLimits()
 	limits.MaxSymbolAndCacheCount = 2
-	resolver := NewUsymResolver(WithELFSymbolLimits(limits))
-	cache := &elfSymbolCache{}
+	resolver := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
+	resolver.elfSymbolLimits = limits
+	cache := &elfCache{
+		image:          image,
+		state:          newELFSymbolParseState(limits),
+		symbolsByELFPC: make(map[uint64]*symbol),
+	}
+	const miss = 0x10000
+	group := []mappedFrame{{index: 0}, {index: 1}}
 	for _, pc := range []uint64{0x1001, 0x1002, 0x1003} {
-		const miss = 0x10000
-		got, err := resolver.resolveELFPCs(path, cache, []uint64{pc, miss})
-		// A miss probes dynsym, which cannot fit alongside the cached symtab.
-		if !errors.Is(err, errELFSymbolLimit) || got[pc] != "target" || got[miss] != "" {
-			t.Fatalf("PC %#x: got %v, %v", pc, got, err)
+		frames := []ResolvedFrame{{LineErr: ErrLinesDisabled}, {LineErr: ErrLinesDisabled}}
+		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", "", group, []uint64{pc, miss}, frames)
+		hit := frames[0]
+		want := symbol{Addr: 0x1000, Size: 16, Name: "target"}
+		if hit.SymbolErr != nil || hit.Symbol == nil || *hit.Symbol != want || hit.Offset != pc-want.Addr {
+			t.Fatalf("PC %#x: got %+v, want %+v and offset %#x", pc, hit, want, pc-want.Addr)
 		}
-		if len(cache.namesByELFPC) > 2 {
+		// A miss probes dynsym, which cannot fit alongside the cached symtab.
+		if frames[1].Symbol != nil || !errors.Is(frames[1].SymbolErr, errELFSymbolLimit) {
+			t.Fatalf("PC %#x: got %+v, want symbol limit", miss, frames[1])
+		}
+		if len(cache.symbolsByELFPC) > 2 {
 			t.Fatal("PC cache exceeds cap")
 		}
-		if _, ok := cache.namesByELFPC[miss]; ok {
+		if _, ok := cache.symbolsByELFPC[miss]; ok {
 			t.Fatal("cache retained a miss")
 		}
 	}
-	if len(cache.namesByELFPC) != 2 {
+	if len(cache.symbolsByELFPC) != 2 {
 		t.Fatal("cache did not fill to limit")
+	}
+}
+
+type testLineReader struct {
+	result          addr2line.Result
+	err, closeErr   error
+	queries, closes int
+}
+
+func (r *testLineReader) Resolve(uint64) (addr2line.Result, error) {
+	r.queries++
+	return r.result, r.err
+}
+
+func (r *testLineReader) Close() error {
+	r.closes++
+	return r.closeErr
+}
+
+func TestLineCacheFailureOwnership(t *testing.T) {
+	var session lineSession
+	negative := session.open("missing", func() (LineResolver, error) { return nil, os.ErrNotExist })
+	if _, err := negative.resolve(1); !errors.Is(err, os.ErrNotExist) || negative.retryOpen() || session.targets != 0 {
+		t.Fatalf("missing file: err=%v retry=%t targets=%d", err, negative.retryOpen(), session.targets)
+	}
+
+	openErr := fmt.Errorf("open debug ELF: %w", syscall.EMFILE)
+	temporary := session.open("busy", func() (LineResolver, error) { return nil, openErr })
+	if _, err := temporary.resolve(1); !errors.Is(err, syscall.EMFILE) || !temporary.retryOpen() || session.targets != 0 {
+		t.Fatalf("temporary failure: err=%v retry=%t targets=%d", err, temporary.retryOpen(), session.targets)
+	}
+
+	// A partial open still owns its reader until release succeeds.
+	closeErr := errors.New("release failed")
+	reader := &testLineReader{closeErr: closeErr}
+	partial := session.open("partial", func() (LineResolver, error) { return reader, openErr })
+	if _, err := partial.resolve(1); !errors.Is(err, openErr) || partial.retryOpen() || reader.queries != 0 {
+		t.Fatalf("partial open: err=%v retry=%t queries=%d", err, partial.retryOpen(), reader.queries)
+	}
+	if err := partial.close(); !errors.Is(err, closeErr) || session.targets != 1 {
+		t.Fatalf("first close: err=%v targets=%d", err, session.targets)
+	}
+	var others []*cachedLineResolver
+	for i := 1; i < maxLineTargets; i++ {
+		others = append(others, session.open("live", func() (LineResolver, error) { return &testLineReader{}, nil }))
+	}
+	rejected := session.open("over limit", func() (LineResolver, error) {
+		t.Fatal("opened a reader with no available slot")
+		return nil, nil
+	})
+	if _, err := rejected.resolve(1); err == nil || !rejected.retryOpen() {
+		t.Fatalf("reader limit: err=%v retry=%t", err, rejected.retryOpen())
+	}
+	reader.closeErr = nil
+	if err := partial.close(); err != nil || session.targets != maxLineTargets-1 {
+		t.Fatalf("close retry: err=%v targets=%d", err, session.targets)
+	}
+	if err := partial.close(); err != nil || reader.closes != 2 {
+		t.Fatalf("repeated close: err=%v backend closes=%d", err, reader.closes)
+	}
+	for _, other := range others {
+		if err := other.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if session.targets != 0 {
+		t.Fatalf("%d targets still charged after release", session.targets)
+	}
+}
+
+func TestLineCacheRetainsOnlyReliableResults(t *testing.T) {
+	session := lineSession{mode: LinesWithInline}
+	reader := &testLineReader{result: addr2line.Result{
+		Frames: []types.ProfileFrame{{File: "main.go", Line: 12}}, Fallback: addr2line.ErrNoInlineInfo,
+	}}
+	e := session.open("image", func() (LineResolver, error) { return reader, nil })
+	defer e.close()
+	first, err := e.resolve(1)
+	if err != nil || len(first.Frames) != 1 {
+		t.Fatalf("first lookup: %+v, %v", first, err)
+	}
+	first.Frames[0].File = "caller edit"
+	again, err := e.resolve(1)
+	if err != nil || len(again.Frames) != 1 || again.Frames[0].File != "main.go" || !errors.Is(again.Fallback, addr2line.ErrNoInlineInfo) || reader.queries != 1 {
+		t.Fatalf("cached ordinary location: %+v, %v, backend queries=%d", again, err, reader.queries)
+	}
+
+	reader.result = addr2line.Result{}
+	reader.err = addr2line.ErrSourceLineNotFound
+	for range 2 {
+		if _, err := e.resolve(2); !errors.Is(err, addr2line.ErrSourceLineNotFound) {
+			t.Fatalf("ordinary miss: %v", err)
+		}
+	}
+	if reader.queries != 2 {
+		t.Fatalf("ordinary miss reached backend %d times", reader.queries-1)
+	}
+	fault := errors.New("incomplete inline table")
+	reader.result = addr2line.Result{Frames: []types.ProfileFrame{{Line: 30}}, Fallback: fault}
+	reader.err = nil
+	partial, err := e.resolve(3)
+	if err != nil || len(partial.Frames) != 1 || !errors.Is(partial.Fallback, fault) {
+		t.Fatalf("degraded result: %+v, %v", partial, err)
+	}
+	reader.result = addr2line.Result{Frames: []types.ProfileFrame{{Line: 31}}, FullChain: true}
+	recovered, err := e.resolve(3)
+	if err != nil || len(recovered.Frames) != 1 || !recovered.FullChain || recovered.Frames[0].Line != 31 {
+		t.Fatalf("retry after inline fault: %+v, %v", recovered, err)
+	}
+
+	reader.err = fmt.Errorf("lazy mapping release: %w", addr2line.ErrClosed)
+	for _, pc := range []uint64{4, 1, 2, 3} {
+		if _, err := e.resolve(pc); !errors.Is(err, addr2line.ErrClosed) {
+			t.Fatalf("PC %#x reused a result after terminal backend failure: %v", pc, err)
+		}
+	}
+	if reader.queries != 5 || session.resultBytes != 0 {
+		t.Fatalf("terminal failure: queries=%d cached bytes=%d", reader.queries, session.resultBytes)
+	}
+}
+
+func TestLineCacheResultByteBudgets(t *testing.T) {
+	var session lineSession
+	// Two of these results exceed a file's byte limit. Four fit in the
+	// task's session. A fifth such file can resolve, but cannot retain its result.
+	large := addr2line.Result{Frames: []types.ProfileFrame{{File: strings.Repeat("x", maxFileResultBytes-1024)}}, FullChain: true}
+	var entries []*cachedLineResolver
+	for range maxTaskResultBytes/maxFileResultBytes + 1 {
+		e := session.open("image", func() (LineResolver, error) { return &testLineReader{result: large}, nil })
+		entries = append(entries, e)
+		for _, pc := range []uint64{1, 2, 1} {
+			r, err := e.resolve(pc)
+			if err != nil || !r.FullChain || len(r.Frames) != 1 {
+				t.Fatalf("PC %d: %+v, %v", pc, r.FullChain, err)
+			}
+		}
+		if e.cachedResultBytes > maxFileResultBytes || session.resultBytes > maxTaskResultBytes {
+			t.Fatalf("cache exceeds budget: file=%d task=%d", e.cachedResultBytes, session.resultBytes)
+		}
+		if len(entries) <= maxTaskResultBytes/maxFileResultBytes {
+			if e.results.Len() != 1 || !e.results.Contains(uint64(1)) {
+				t.Fatalf("file %d did not evict its oldest PC", len(entries))
+			}
+		} else if e.results.Len() != 0 {
+			t.Fatal("retained a result after the shared budget was exhausted")
+		}
+	}
+	for _, e := range entries {
+		if err := e.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if session.resultBytes != 0 || session.targets != 0 {
+		t.Fatalf("close left %d bytes and %d targets charged", session.resultBytes, session.targets)
 	}
 }
 
@@ -989,14 +1242,15 @@ func TestELFIndexChunkBoundaries(t *testing.T) {
 						t.Fatalf("count %d: wrong index or alias order", count)
 					}
 					if count > 1 {
+						// The first two candidates alias the same address. Give them
+						// distinct names in the fixture's real string table.
+						got[0].nameOffset = 1
+						got[1].nameOffset = 8
 						pc := want[0].value
-						selected := selectELFSymbolCandidates(got, []uint64{pc})
-						last := 0
-						for last+1 < len(want) && want[last+1].value == pc {
-							last++
-						}
-						if len(selected) != 1 || selected[0] != want[last] {
-							t.Fatal("last equal-address alias was not preserved")
+						stringsSection := f.Sections[f.SectionByType(elf.SHT_SYMTAB).Link]
+						selected, _, _, err := materializeELFSymbolCandidates(stringsSection, got, []uint64{pc}, newELFSymbolParseState(DefaultELFSymbolLimits()))
+						if err != nil || len(selected) != 1 || matchedName(selected[pc]) != "otherx" || selected[pc].Addr != pc || selected[pc].Size != 8 {
+							t.Fatalf("count %d: last equal-address alias: got %v, %v", count, selected, err)
 						}
 					}
 				}
@@ -1083,7 +1337,7 @@ func TestELFIndexReadFailureAndLimits(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.resolve(0x1001) != "target" {
+			if err != nil || matchedName(got[0x1001]) != "target" {
 				t.Fatalf("resolution: %v %v", got, err)
 			}
 			if probe.maxRead > 24*1024 {
@@ -1114,7 +1368,7 @@ func TestELFIndexCompressedSymbols(t *testing.T) {
 			limits.MaxSymbolAndCacheCount = 2050
 			state := newELFSymbolParseState(limits)
 			got, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
-			if err != nil || got.resolve(0x1001) != "target" || state.metadataBytes != uint64(len(data)) {
+			if err != nil || matchedName(got[0x1001]) != "target" || state.metadataBytes != uint64(len(data)) {
 				t.Fatalf("compressed table: %v %v", got, err)
 			}
 			limits.MaxMetadataBytes--

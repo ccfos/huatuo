@@ -172,6 +172,8 @@ Reads `/proc/diskstats` every 5 seconds. A trigger condition must hold for two c
 
 When running `iotracing` directly, `--enable-pprof` (disabled by default) serves profiles at `http://127.0.0.1:6000/debug/pprof/`; if the address is already in use, the command fails to start. These profiles describe only the `iotracing` process's Go runtime, not `huatuo-bamai` or the application processes performing disk I/O. Automatic tracing does not enable this option.
 
+For kernel stacks, `--enable-line 0` (the default) keeps symbol names. Use `--enable-line 1` for main-kernel source locations or `--enable-line 2` to include available inline frames. Set `AutoTracing.IOTracing.EnableLine` to the same value for automatic collection. If a location is unavailable, the original stack entry remains.
+
 Example with some common fields omitted:
 
 ```json
@@ -242,6 +244,7 @@ Example with some common fields omitted:
 | `total_files` / `total_file_count` | A subset of file details and the untruncated total file count for the window; `*_bps` in file details uses bytes/s, and `*_us` uses microseconds |
 | `io_schedule_timeout_stacks` | I/O scheduling wait events with PID, TID, CPU, process name, and container hostname |
 | `schedule_latency_us` / `stack` | I/O scheduling wait duration (microseconds) and kernel stack frames |
+| `stack_locations` | Optional source locations for each kernel stack entry. `stack_locations[i]` corresponds to `stack[i]`, innermost frame first. A missing location is `null`. The field is omitted if no entry has a location. |
 
 ### Host Anonymous Memory
 

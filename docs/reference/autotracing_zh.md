@@ -172,6 +172,8 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 直接运行 `iotracing` 时，可通过 `--enable-pprof`（默认关闭）在 `http://127.0.0.1:6000/debug/pprof/` 提供 profile；若地址已被占用，命令启动失败。这些 profile 仅反映 `iotracing` 进程自身的 Go runtime，不包含 `huatuo-bamai` 或执行磁盘 I/O 的业务进程。自动追踪不会开启此选项。
 
+内核栈默认使用 `--enable-line 0`，保留符号名。使用 `--enable-line 1` 查询主内核的源码文件和行号，使用 `--enable-line 2` 同时展开可用的内联帧。自动采集时将 `AutoTracing.IOTracing.EnableLine` 设置为对应数值。查不到源码位置时保留原始栈帧。
+
 示例（省略部分公共字段）：
 
 ```json
@@ -242,6 +244,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `total_files` / `total_file_count` | 采集窗口内访问的文件明细子集及未截断的文件总数；文件明细中的 `*_bps` 为字节/秒，`*_us` 为微秒 |
 | `io_schedule_timeout_stacks` | I/O 调度等待事件，包含 PID、TID、CPU、进程名和容器主机名 |
 | `schedule_latency_us` / `stack` | I/O 调度等待时长（微秒）与内核栈帧列表 |
+| `stack_locations` | 可选的源码位置。`stack_locations[i]` 对应 `stack[i]`，最内层帧在前。单个位置缺失时该项为 `null`，整栈均无源码位置时省略此字段。 |
 
 ### 宿主机匿名内存
 

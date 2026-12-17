@@ -139,7 +139,7 @@ func LevelsToTree(levels []*Level, names []string) *ProfileTree {
 }
 
 // TreeToNestedSetDataFrame walks the tree depth first and adds items into the dataframe. This is a nested set format
-func TreeToNestedSetDataFrame(tree *ProfileTree, unit string) (*data.Frame, *EnumField) {
+func TreeToNestedSetDataFrame(tree *ProfileTree, unit string) *data.Frame {
 	frame := data.NewFrame("response")
 	frame.Meta = &data.FrameMeta{PreferredVisualization: "flamegraph"}
 
@@ -152,7 +152,8 @@ func TreeToNestedSetDataFrame(tree *ProfileTree, unit string) (*data.Frame, *Enu
 	selfField.Config = &data.FieldConfig{Unit: unit}
 	frame.Fields = data.Fields{levelField, valueField, selfField}
 
-	labelField := NewEnumField("label", nil)
+	// Source locations and inline frames can exceed the 16-bit enum range.
+	labelField := data.NewField("label", nil, []string{})
 
 	// Tree can be nil if profile was empty, we can still send empty frame in that case
 	if tree != nil {
@@ -163,57 +164,8 @@ func TreeToNestedSetDataFrame(tree *ProfileTree, unit string) (*data.Frame, *Enu
 			labelField.Append(tree.Name)
 		})
 	}
-	frame.Fields = append(frame.Fields, labelField.GetField())
-	return frame, labelField
-}
-
-// EnumField label struct
-type EnumField struct {
-	field     *data.Field
-	valuesMap map[string]data.EnumItemIndex
-	counter   data.EnumItemIndex
-}
-
-// NewEnumField add a new label field
-func NewEnumField(name string, labels data.Labels) *EnumField {
-	return &EnumField{
-		field:     data.NewField(name, labels, []data.EnumItemIndex{}),
-		valuesMap: make(map[string]data.EnumItemIndex),
-	}
-}
-
-// GetValuesMap get label.valuesMap
-func (e *EnumField) GetValuesMap() map[string]data.EnumItemIndex {
-	return e.valuesMap
-}
-
-// Append data
-func (e *EnumField) Append(value string) {
-	if valueIndex, ok := e.valuesMap[value]; ok {
-		e.field.Append(valueIndex)
-	} else {
-		e.valuesMap[value] = e.counter
-		e.field.Append(e.counter)
-		e.counter++
-	}
-}
-
-// GetField get fields
-func (e *EnumField) GetField() *data.Field {
-	s := make([]string, len(e.valuesMap))
-	for k, v := range e.valuesMap {
-		s[v] = k
-	}
-
-	e.field.SetConfig(&data.FieldConfig{
-		TypeConfig: &data.FieldTypeConfig{
-			Enum: &data.EnumFieldConfig{
-				Text: s,
-			},
-		},
-	})
-
-	return e.field
+	frame.Fields = append(frame.Fields, labelField)
+	return frame
 }
 
 func walkTree(tree *ProfileTree, fn func(tree *ProfileTree)) {

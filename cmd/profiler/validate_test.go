@@ -147,6 +147,21 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			typ:      "cpu",
 			args:     []string{"--cpu-list", "1"},
 		},
+		{
+			name: "Java source lines", language: "java", typ: "cpu",
+			args:      []string{"--enable-line", "1"},
+			wantError: "--enable-line requires native profiling",
+		},
+		{
+			name: "Python inline frames", language: "python", typ: "cpu",
+			args:      []string{"--enable-line", "2"},
+			wantError: "--enable-line requires native profiling",
+		},
+		{
+			name: "invalid native line mode", language: "c", typ: "cpu",
+			args:      []string{"--enable-line", "-1"},
+			wantError: "--enable-line: expected 0, 1 or 2, got -1",
+		},
 		{name: "native hardware PMU", language: "go", typ: "cpu", args: []string{"--require-hardware-pmu"}},
 		{name: "native off-CPU", language: "go", typ: "cpu", args: []string{"--cpu-mode", "offcpu"}},
 		{

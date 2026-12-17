@@ -91,3 +91,12 @@ type BPF interface {
 	// DumpMapByName dump all the context of the map.
 	DumpMapByName(mapName string) ([]MapItem, error)
 }
+
+// SampledStack limits a fixed BPF stack array to the bytes returned by bpf_get_stack.
+// Negative results are kernel error codes.
+func SampledStack(pcs []uint64, byteCount int64) []uint64 {
+	if byteCount <= 0 {
+		return nil
+	}
+	return pcs[:min(int64(len(pcs)), byteCount/8)]
+}

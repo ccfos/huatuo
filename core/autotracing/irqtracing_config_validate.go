@@ -21,7 +21,10 @@ import (
 
 const maxIRQTracingEventsPerSecond = uint64(math.MaxUint32) * 2
 
-func validateIRQTracingConfig(config IRQTracingConfig) error {
+func validateIRQTracingConfig(config *IRQTracingConfig) error {
+	if err := config.EnableLine.Validate(); err != nil {
+		return fmt.Errorf("AutoTracing.IRQTracing.EnableLine: %w", err)
+	}
 	if err := validateTimerSeconds(config.Interval); err != nil {
 		return fmt.Errorf("sampling interval: %w", err)
 	}

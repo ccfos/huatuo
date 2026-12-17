@@ -34,6 +34,10 @@ The optional `--cpu-list` traces all CPUs when omitted or empty. Currently only 
 
 The optional `--max-events-per-second-per-cpu N` limits the total source and victim stack samples collected per tracked CPU per second. Omitting it or setting it to `0` disables the limit. When enabled, `N` must be between 2 and 8589934590. The per-CPU budget is split as evenly as possible between `softirq_raise` and `softirq_entry`; for odd budgets, raise gets the extra sample. In all-CPU mode, the system-wide budget grows with the number of tracked CPUs.
 
+Use `--enable-line` to select source information. The default (`0`) looks up files and lines in user space and resolves only symbols in the kernel. Mode `1` adds main-kernel files and lines. Mode `2` also expands available DWARF inline frames. For Go programs, the tool uses `pclntab` and returns at most one source location per address. Main-kernel line lookup requires a local `vmlinux` matching the running kernel’s GNU Build ID.
+
+The tool caches the process mappings for each PID on first lookup and does not refresh them until the collection ends. PID reuse, a new executable, or a change in shared library mappings can cause missing or stale user-space symbols and lines. Start a new collection to read the updated mappings.
+
 ## Output
 
 Explicitly specify both `--output-path` and `--output-format`. Supported formats are `collapsed` (the default shown in help), `flamegraph`, `svg`, `json`, and `remote-store`. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:

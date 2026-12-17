@@ -72,7 +72,9 @@ func (p *cpuNativeProfiler) Stop() error {
 	var readerErr error
 	if p.ringCtx != nil {
 		readerErr = p.ringCtx.Close()
-		p.ringCtx = nil
+		if readerErr == nil {
+			p.ringCtx = nil
+		}
 	}
 
 	err := closeBPF(p.bpf)
@@ -144,13 +146,14 @@ func (p *cpuNativeProfiler) Start(ctx context.Context) error {
 
 	var ringCtx *ringBufferContext
 	if offCPU {
-		ringCtx, err = newSingleRingBufferContext(b, ctx, 4096*257)
+		ringCtx, err = newSingleRingBufferContext(b, ctx, 4096*257, cfg)
 	} else {
 		ringCtx, err = newRingBufferContext(
 			b,
 			ctx,
 			4096*257,
 			cfg.Mode,
+			cfg,
 		)
 	}
 

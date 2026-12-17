@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -38,7 +39,7 @@ import (
 // seconds, then dumps and aggregates io_source_map. The duration timeout
 // and signal handler are scoped to this call so the BPF object is always
 // detached and closed before returning.
-func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[string]any) (*types.IOTracingSnapshot, error) {
+func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[string]any, resolver *symbol.Resolver) (*types.IOTracingSnapshot, error) {
 	bpfBytes, err := os.ReadFile(bpfPath)
 	if err != nil {
 		return nil, fmt.Errorf("read bpf object: %w", err)
@@ -77,12 +78,12 @@ func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[str
 	// Loading can outlast a short workload; signal only after the reader and probes are ready.
 	fmt.Fprintln(os.Stderr, "iotracing: capture ready")
 
-	return collectReport(b, reader, cfg, started)
+	return collectReport(b, reader, cfg, started, resolver)
 }
 
 // Detach before dumping so partial output includes a stable final IO snapshot.
-func collectReport(b bpf.BPF, reader bpf.PerfEventReader, cfg ioConfig, started time.Time) (*types.IOTracingSnapshot, error) {
-	stalls, collectErr := collectStalls(reader, cfg.maxStack)
+func collectReport(b bpf.BPF, reader bpf.PerfEventReader, cfg ioConfig, started time.Time, resolver *symbol.Resolver) (*types.IOTracingSnapshot, error) {
+	stalls, collectErr := collectStalls(reader, cfg.maxStack, resolver)
 
 	if err := b.Detach(); err != nil {
 		return nil, fmt.Errorf("detach bpf: %w", err)
@@ -102,24 +103,13 @@ func collectReport(b bpf.BPF, reader bpf.PerfEventReader, cfg ioConfig, started 
 	return snapshot, collectErr
 }
 
-// collectStalls drains the iodelay perf reader until ctx cancellation
-// and returns the most recent maxStack samples in chronological order.
-// A ring buffer is used so that long traces don't lose the events that
-// are usually most relevant for diagnosis — the ones closest to the end
-// of the window.
-func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOScheduleEvent, error) {
-	var (
-		event   bpfScheduleDelay
-		ring    []types.IOScheduleEvent
-		readErr error
-		head    uint64
-		count   uint64
-	)
-
-	if maxStack > 0 {
-		ring = make([]types.IOScheduleEvent, maxStack)
-	}
-
+// Keep the most recent stalls in chronological order, including on read errors.
+// A zero limit still drains the reader until cancellation.
+func collectStalls(reader bpf.PerfEventReader, maxStack uint64, resolver *symbol.Resolver) ([]types.IOScheduleEvent, error) {
+	var event bpfScheduleDelay
+	var readErr error
+	ring := make([]types.IOScheduleEvent, 0, maxStack)
+	head := 0
 	for {
 		if err := reader.ReadInto(&event); err != nil {
 			if errors.Is(err, bpf.ErrPerfEventSamplesLost) {
@@ -138,8 +128,18 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOSched
 			continue
 		}
 
+		pcs := bpf.SampledStack(event.Stack[:], int64(event.StackSize))
+		resolved, err := resolver.Symbolize(0, pcs)
+		if err != nil {
+			readErr = fmt.Errorf("symbolize I/O stall: %w", err)
+			break
+		}
+		stack, locations := symbol.EventStack(pcs, resolved)
 		hostname, _ := process.Hostname(int(event.TGID))
 
+		if len(ring) < cap(ring) {
+			ring = ring[:len(ring)+1]
+		}
 		ring[head] = types.IOScheduleEvent{
 			Comm:              bytesutil.ToStr(event.Comm[:]),
 			ContainerHostname: hostname,
@@ -147,26 +147,18 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOSched
 			TID:               event.TID,
 			CPU:               event.CPU,
 			ScheduleLatencyUS: event.DurationNS / 1000,
-			Stack:             symbol.KsymStackStrs(event.Stack[:], symbol.KsymStackMinDepth),
+			Stack:             stack,
+			StackLocations:    locations,
 		}
 
-		head = (head + 1) % maxStack
-		if count < maxStack {
-			count++
-		}
+		head = (head + 1) % cap(ring)
 	}
 
-	if count < maxStack {
-		return ring[:count], readErr
+	if len(ring) < cap(ring) || head == 0 {
+		return ring, readErr
 	}
-
-	// Buffer wrapped: head points to the oldest entry. Stitch
-	// [head:] + [:head] so output stays oldest-to-newest.
-	out := make([]types.IOScheduleEvent, 0, maxStack)
-	out = append(out, ring[head:]...)
-	out = append(out, ring[:head]...)
-
-	return out, readErr
+	// Once the ring wraps, head points at the oldest stall.
+	return slices.Concat(ring[head:], ring[:head]), readErr
 }
 
 // dumpAndAggregate reads io_source_map after detach and reduces it into

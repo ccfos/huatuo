@@ -21,20 +21,17 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strconv"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	ingestv1 "github.com/grafana/pyroscope/api/gen/proto/go/ingester/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	phlaremodel "github.com/grafana/pyroscope/pkg/model"
 )
-
-// FlameData is flamegraph data
-var FlameData []flamegraph.FrameData
 
 const perfStackDepth = 20
 
@@ -48,106 +45,100 @@ type eventdata struct {
 }
 
 func convertLevels(levels []*querierv1.Level) []*flamegraph.Level {
-	var result []*flamegraph.Level
-	for _, l := range levels {
-		newLevel := &flamegraph.Level{
-			Values: l.Values,
-		}
-		result = append(result, newLevel)
+	result := make([]*flamegraph.Level, len(levels))
+	for i, level := range levels {
+		result[i] = &flamegraph.Level{Values: level.Values}
 	}
 	return result
 }
 
-func findOrAdd(strA string, b []string) (int, []string) {
-	var index int
-	found := false
-	for idxB, strB := range b {
-		if strA == strB {
-			index = idxB
-			found = true
-			break
+// appendPerfStack follows the BPF stack's innermost-first order. A sampled user
+// stack without a PID can still contribute its PCs to the flame graph.
+func appendPerfStack(resolver *symbol.Resolver, pcs []uint64, pid uint32, kernel bool, addFrame func(string)) error {
+	if len(pcs) == 0 {
+		return nil
+	}
+	var resolved []symbol.ResolvedFrame
+	if kernel || pid != 0 {
+		var err error
+		resolved, err = resolver.Symbolize(pid, pcs)
+		if err != nil {
+			return err
 		}
 	}
-	if !found {
-		b = append(b, strA)
-		index = len(b) - 1
+	frames := make([]types.ProfileFrame, 0, 1)
+	for i, pc := range pcs {
+		if pc == 0 {
+			break
+		}
+		var frame *symbol.ResolvedFrame
+		if i < len(resolved) {
+			frame = &resolved[i]
+		}
+		frames = frame.AppendProfileFrames(frames[:0], pc)
+		for _, f := range frames {
+			name := f.Name
+			if f.File != "" && f.Line > 0 {
+				name = fmt.Sprintf("%s %q:%d", name, f.File, f.Line)
+			}
+			if kernel {
+				name += "_[k]"
+			}
+			addFrame(name)
+		}
 	}
-
-	return index, b
+	return nil
 }
 
-func buildFlameData(b bpf.BPF) ([]flamegraph.FrameData, error) {
+func buildFlameData(b bpf.BPF, resolver *symbol.Resolver) ([]flamegraph.FrameData, error) {
 	items, err := b.DumpMapByName("counts")
 	if err != nil || items == nil {
 		return nil, err
 	}
 
-	var keyValuePairs []struct {
-		Key   *eventdata
-		Value uint64
-	}
-
-	u := symbol.NewUsymResolver()
-	for _, v := range items {
-		ed := eventdata{}
-		var count uint64
-		buf := bytes.NewReader(v.Key)
-		err := binary.Read(buf, binary.LittleEndian, &ed)
-		if err != nil {
+	// Sort references so each swap leaves both fixed-size PC arrays in place.
+	keys := make([]eventdata, len(items))
+	samples := make([]struct {
+		key   *eventdata
+		count uint64
+	}, len(items))
+	for i, item := range items {
+		samples[i].key = &keys[i]
+		if err := binary.Read(bytes.NewReader(item.Key), binary.LittleEndian, &keys[i]); err != nil {
 			return nil, err
 		}
-		buf = bytes.NewReader(v.Value)
-		err = binary.Read(buf, binary.LittleEndian, &count)
-		if err != nil {
+		if err := binary.Read(bytes.NewReader(item.Value), binary.LittleEndian, &samples[i].count); err != nil {
 			return nil, err
 		}
-
-		keyValuePairs = append(keyValuePairs, struct {
-			Key   *eventdata
-			Value uint64
-		}{
-			Key:   &ed,
-			Value: count,
-		})
 	}
-	sort.Slice(keyValuePairs, func(i, j int) bool {
-		return keyValuePairs[i].Value < keyValuePairs[j].Value
-	})
+	sort.Slice(samples, func(i, j int) bool { return samples[i].count < samples[j].count })
 
-	var stacktraces []*ingestv1.StacktraceSample
+	stacktraces := make([]*ingestv1.StacktraceSample, 0, len(samples))
 	var functionNames []string
-
-	for k := range keyValuePairs {
-		sample := &ingestv1.StacktraceSample{}
-		var index int
-		kv := keyValuePairs[k]
-		sample.Value = int64(kv.Value)
-
-		if kv.Key.KstackSize > 0 {
-			frames := symbol.KsymStackStrs(kv.Key.Kstack[:], perfStackDepth)
-			for _, frame := range frames {
-				if frame != "" {
-					index, functionNames = findOrAdd(frame+"_[k]", functionNames)
-					sample.FunctionIds = append(sample.FunctionIds, int32(index))
-				}
+	functionIDs := make(map[string]int32)
+	for _, sample := range samples {
+		key := sample.key
+		kernel := bpf.SampledStack(key.Kstack[:], key.KstackSize)
+		user := bpf.SampledStack(key.Ustack[:], key.UstackSize)
+		ids := make([]int32, 0, len(kernel)+len(user)+1)
+		addFrame := func(name string) {
+			id, ok := functionIDs[name]
+			if !ok {
+				id = int32(len(functionNames))
+				functionIDs[name] = id
+				functionNames = append(functionNames, name)
 			}
+			ids = append(ids, id)
 		}
 
-		if kv.Key.UstackSize > 0 {
-			frames := u.UsymStackStrs(kv.Key.Pid, kv.Key.Ustack[:], int(kv.Key.UstackSize))
-			for _, frame := range frames {
-				if frame != "" {
-					index, functionNames = findOrAdd(frame, functionNames)
-					sample.FunctionIds = append(sample.FunctionIds, int32(index))
-				}
-			}
+		if err := appendPerfStack(resolver, kernel, 0, true, addFrame); err != nil {
+			return nil, fmt.Errorf("symbolize kernel stack: %w", err)
 		}
-
-		sttitle := bytesutil.ToStr(kv.Key.Name[:])
-		index, functionNames = findOrAdd(sttitle, functionNames)
-		sample.FunctionIds = append(sample.FunctionIds, int32(index))
-
-		stacktraces = append(stacktraces, sample)
+		if err := appendPerfStack(resolver, user, key.Pid, false, addFrame); err != nil {
+			return nil, fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
+		}
+		addFrame(bytesutil.ToStr(key.Name[:]))
+		stacktraces = append(stacktraces, &ingestv1.StacktraceSample{Value: int64(sample.count), FunctionIds: ids})
 	}
 
 	// Convert data formats
@@ -166,61 +157,24 @@ func buildFlameData(b bpf.BPF) ([]flamegraph.FrameData, error) {
 	flame := phlaremodel.NewFlameGraph(m.Tree(), -1)
 	convertedLevels := convertLevels(flame.Levels)
 	tree := flamegraph.LevelsToTree(convertedLevels, flame.Names)
-	frame, label := flamegraph.TreeToNestedSetDataFrame(tree, "")
-
-	level := *frame.Fields[0]
-	value := *frame.Fields[1]
-	self := *frame.Fields[2]
-	labelf := *frame.Fields[3]
-
-	var (
-		levelarr []int64
-		valuearr []int64
-		selfarr  []int64
-		labelarr []string
-	)
-
-	for i := 0; i < level.Len(); i++ {
-		levelarr = append(levelarr, level.At(i).(int64))
-	}
-
-	for i := 0; i < value.Len(); i++ {
-		valuearr = append(valuearr, value.At(i).(int64))
-	}
-
-	for i := 0; i < self.Len(); i++ {
-		selfarr = append(selfarr, self.At(i).(int64))
-	}
-
-	labelVmp := label.GetValuesMap()
-	keys := make([]string, len(labelVmp))
-	for k, v := range labelVmp {
-		keys[v] = k
-	}
-
-	for i := 0; i < labelf.Len(); i++ {
-		formattedNum := fmt.Sprintf("%d", labelf.At(i))
-		number, _ := strconv.ParseInt(formattedNum, 10, 64)
-		labelarr = append(labelarr, keys[number])
-	}
-
-	dataSize := len(levelarr)
-
-	if len(valuearr) != dataSize || len(selfarr) != dataSize || len(labelarr) != dataSize {
+	frame := flamegraph.TreeToNestedSetDataFrame(tree, "")
+	level, value, self, label := frame.Fields[0], frame.Fields[1], frame.Fields[2], frame.Fields[3]
+	size := level.Len()
+	if value.Len() != size || self.Len() != size || label.Len() != size {
 		return nil, fmt.Errorf("data length is not equal")
 	}
 
-	FlameData = make([]flamegraph.FrameData, dataSize)
-	for i := 0; i < dataSize; i++ {
-		FlameData[i] = flamegraph.FrameData{
-			Level: levelarr[i],
-			Value: valuearr[i],
-			Self:  selfarr[i],
-			Label: labelarr[i],
+	result := make([]flamegraph.FrameData, size)
+	for i := range result {
+		result[i] = flamegraph.FrameData{
+			Level: level.At(i).(int64),
+			Value: value.At(i).(int64),
+			Self:  self.At(i).(int64),
+			Label: label.At(i).(string),
 		}
 	}
 
-	return FlameData, nil
+	return result, nil
 }
 
 func writeFlameDataJSON(w io.Writer, data []flamegraph.FrameData) error {

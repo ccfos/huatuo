@@ -15,6 +15,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -101,9 +103,13 @@ func mainAction(ctx *cli.Context) error {
 		return fmt.Errorf("received signal %s", sig)
 	}
 
-	flameData, err := buildFlameData(b)
-	if err != nil {
-		return fmt.Errorf("parsedata err %w", err)
+	resolver := symbol.New(symbol.LineMode(ctx.Int("enable-line")))
+	flameData, buildErr := buildFlameData(b, resolver)
+	if buildErr != nil {
+		buildErr = fmt.Errorf("build flame data: %w", buildErr)
+	}
+	if err := errors.Join(buildErr, resolver.Close()); err != nil {
+		return err
 	}
 	if ctx.Bool("tui") {
 		return flamegraphtui.Run(flameData)
@@ -120,6 +126,10 @@ func main() {
 	app.Name = perfToolName
 	app.Usage = "eBPF on-CPU sampling profiler for Linux, scoped by PID or container"
 	app.Flags = []cli.Flag{
+		&cli.IntFlag{
+			Name:  "enable-line",
+			Usage: "source lines (0 = user only, 1 = user and main kernel, 2 = also expand DWARF inline frames)",
+		},
 		&cli.StringFlag{
 			Name:  "bpf-path",
 			Value: "bpf/perf.o",
@@ -147,6 +157,9 @@ func main() {
 	}
 
 	app.Before = func(ctx *cli.Context) error {
+		if err := symbol.LineMode(ctx.Int("enable-line")).Validate(); err != nil {
+			return fmt.Errorf("--enable-line: %w", err)
+		}
 		log.SetOutput(io.Discard)
 		return nil
 	}

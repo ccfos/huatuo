@@ -18,15 +18,17 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 	symbol := `');alert(1);//<script>alert(2)</script>`
 	var proc processor
-	proc.Process(Stack{
-		Names:   []string{"root", symbol},
-		Samples: 1,
-	})
+	proc.Process([]frameKey{
+		{ProfileFrame: types.ProfileFrame{Name: "root"}},
+		{ProfileFrame: types.ProfileFrame{Name: symbol}},
+	}, 1)
 
 	var output bytes.Buffer
 	if err := proc.render(&output, DefaultStyle); err != nil {
@@ -42,5 +44,40 @@ func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 	if !strings.Contains(content, `data-title="`) ||
 		!strings.Contains(content, "&lt;script&gt;alert(2)&lt;/script&gt;") {
 		t.Fatalf("SVG does not preserve the escaped symbol as data: %s", content)
+	}
+}
+
+func TestSourceFrameWeights(t *testing.T) {
+	var tree processor
+	for _, tc := range []struct {
+		name, file   string
+		line, weight int64
+	}{
+		{"foo", "a b.c", 8, 2},
+		{"foo a", "b.c", 8, 3},
+		{"foo", "", 0, 5},
+		{"foo", "a b.c", 9, 7},
+		{"foo", "a b.c", 8, 11},
+	} {
+		tree.Process([]frameKey{{ProfileFrame: types.ProfileFrame{Name: tc.name, File: tc.file, Line: tc.line}}}, tc.weight)
+	}
+	for _, name := range []string{"schedule/+1 [kernel]", "schedule/+2 [kernel]"} {
+		tree.Process([]frameKey{{ProfileFrame: types.ProfileFrame{Name: name, File: "core.c", Line: 100}, kernel: true}}, 2)
+	}
+
+	var out bytes.Buffer
+	if err := tree.render(&out, DefaultStyle); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{
+		"foo &#34;a b.c&#34;:8 (13 samples, ",
+		"foo a b.c:8 (3 samples, ",
+		"foo (5 samples, ",
+		"foo &#34;a b.c&#34;:9 (7 samples, ",
+		"schedule core.c:100_[k] (4 samples, ",
+	} {
+		if strings.Count(out.String(), "<title>"+title) != 1 {
+			t.Errorf("expected one SVG frame starting with %q", title)
+		}
 	}
 }

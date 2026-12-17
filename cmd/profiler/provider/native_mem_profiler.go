@@ -85,7 +85,9 @@ func (p *memNativeProfiler) Stop() error {
 	var readerErr error
 	if p.ringCtx != nil {
 		readerErr = p.ringCtx.Close()
-		p.ringCtx = nil
+		if readerErr == nil {
+			p.ringCtx = nil
+		}
 	}
 
 	err := closeBPF(p.bpf)
@@ -149,6 +151,7 @@ func (p *memNativeProfiler) Start(ctx context.Context) error {
 		ctx,
 		4096*257,
 		p.internalMode,
+		cfg,
 	)
 	if err != nil {
 		readerErr := fmt.Errorf("create native memory event readers: %w", err)

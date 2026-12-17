@@ -19,11 +19,13 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"unicode/utf8"
 )
 
 type frame struct {
 	Children      []frame
-	childIndex    map[string]int
+	childIndex    map[frameKey]int
+	key           frameKey
 	Name          string
 	SampleCount   int64
 	Depth         int     // 0 = outermost frame
@@ -267,7 +269,11 @@ func (r *renderer) fitText(text string, width float32) string {
 		return html.EscapeString(text)
 	}
 
-	return html.EscapeString(text[:avail-2]) + ".."
+	end := avail - 2
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return html.EscapeString(text[:end]) + ".."
 }
 
 func (proc *processor) render(out io.Writer, style Style) error {

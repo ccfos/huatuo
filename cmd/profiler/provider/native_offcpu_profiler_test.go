@@ -31,7 +31,6 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
@@ -589,7 +588,7 @@ func TestOffCPUBatchStackCache(t *testing.T) {
 			r := &ringBufferContext{
 				bpf:         obj,
 				stackMapAID: 1,
-				usym:        symbol.NewUsymResolver(),
+				symbols:     newTestStackResolver(t),
 			}
 			pid := uint32(os.Getpid())
 			otherPID := pid

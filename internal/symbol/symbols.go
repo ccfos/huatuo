@@ -21,15 +21,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ianlancetaylor/demangle"
+	promprocfs "github.com/prometheus/procfs"
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/process"
@@ -90,10 +94,9 @@ type (
 )
 
 var (
-	// mounts caches the discovered XFS mount points used to disambiguate
-	// inode-only cache keys in multi-mount container environments.
-	mounts = []string{}
-	// mountsInited reports whether mounts has already been populated.
+	// Tasks share one immutable mount list. A failed discovery can be retried.
+	mountsMu     sync.Mutex
+	mounts       []string
 	mountsInited bool
 )
 
@@ -111,19 +114,6 @@ func failFrame(reason, path string) string {
 	return "unknown " + reason + path
 }
 
-// resolve returns the symbol name covering key, or empty string.
-// Symbols with Size==0 only match their own address.
-func (syms symbols) resolve(key uint64) string {
-	sym := syms.floorSym(key)
-	if sym == nil || sym.Name == "" {
-		return ""
-	}
-	if symbolCovers(sym.Addr, sym.Size, key) {
-		return sym.Name
-	}
-	return ""
-}
-
 func symbolCovers(addr, size, key uint64) bool {
 	if key < addr {
 		return false
@@ -136,18 +126,6 @@ func symbolCovers(addr, size, key uint64) bool {
 
 func (secs sections) sort() {
 	sort.Slice(secs, func(i, j int) bool { return secs[i].StartAddr < secs[j].StartAddr })
-}
-
-// findBaseAddr returns the load base address for the named library.
-// It locates the first mapping (lowest StartAddr) and subtracts its file
-// offset so that ELF virtual addresses can be compared directly.
-func (secs sections) findBaseAddr(pathname string) (uint64, bool) {
-	for _, s := range secs {
-		if s.Pathname == pathname {
-			return uint64(s.StartAddr) - uint64(s.Offset), true
-		}
-	}
-	return 0, false
 }
 
 // find returns the section containing addr from a start-sorted slice, or nil.
@@ -266,20 +244,13 @@ type elfSymbolTable struct {
 
 const maxELFSymbolNameBufferSize = 4096
 
-// Go does not permit composite constants. Keep the source order in one place.
-var elfSymbolTables = [...]elfSymbolTable{
-	{name: "symtab", typ: elf.SHT_SYMTAB},
-	{name: "dynsym", typ: elf.SHT_DYNSYM},
-}
-
 type elfSymbolParseState struct {
-	limits           ELFSymbolLimits
-	metadataBytes    uint64
-	symbolCount      uint64
-	nameBytes        uint64
-	metadataSections map[elfSectionKey]struct{}
-	indexes          map[elfSectionKey][]elfSymbolCandidate
-	names            map[elfSectionKey]map[uint32]string
+	limits        ELFSymbolLimits
+	metadataBytes uint64
+	symbolCount   uint64
+	nameBytes     uint64
+	indexes       map[elfSectionKey][]elfSymbolCandidate
+	names         map[elfSectionKey]map[uint32]string
 }
 
 type elfSectionKey struct {
@@ -294,53 +265,79 @@ type elfSymbolCandidate struct {
 	size       uint64
 }
 
+// A batch keeps its aggregate diagnostic for parsing callers. A frame needs
+// only errors from sources and names that could have supplied its own PC.
+type elfBatchError struct {
+	error
+	byPC map[uint64]error
+}
+
+func (e *elfBatchError) Unwrap() error { return e.error }
+
+func elfErrorForPC(err error, pc uint64) error {
+	if err == nil {
+		return nil
+	}
+	var batch *elfBatchError
+	if errors.As(err, &batch) {
+		return batch.byPC[pc]
+	}
+	return err
+}
+
 // elfSymbolsForPCsWithState materializes requested names within the cache lifetime budget.
-func elfSymbolsForPCsWithState(f *elf.File, pcs []uint64, state *elfSymbolParseState) (symbols, error) {
+func elfSymbolsForPCsWithState(f *elf.File, pcs []uint64, state *elfSymbolParseState) (map[uint64]*symbol, error) {
 	if len(pcs) == 0 {
 		return nil, nil
 	}
-	syms := symbols{}
 	var parseErrors []error
-	remainingPCs := pcs
-	for _, source := range elfSymbolTables {
-		if len(remainingPCs) == 0 {
-			break
+	var byPC map[uint64]error
+	lookup := func(source elfSymbolTable, query []uint64) map[uint64]*symbol {
+		found, err := state.parseSource(f, source, query...)
+		if err == nil || errors.Is(err, elf.ErrNoSymbols) {
+			return found
 		}
-		sourceSymbols, err := state.parseSource(f, source, remainingPCs...)
-		if err != nil {
-			if !errors.Is(err, elf.ErrNoSymbols) {
-				parseErrors = append(parseErrors, fmt.Errorf("%s: %w", source.name, err))
+		parseErrors = append(parseErrors, fmt.Errorf("%s: %w", source.name, err))
+		if byPC == nil {
+			byPC = make(map[uint64]error)
+		}
+		for _, pc := range query {
+			if cause := elfErrorForPC(err, pc); cause != nil {
+				byPC[pc] = errors.Join(byPC[pc], fmt.Errorf("%s: %w", source.name, cause))
 			}
-			continue
 		}
-		sourceSymbols.sort()
-		next := make([]uint64, 0, len(remainingPCs))
-		for _, pc := range remainingPCs {
-			name := sourceSymbols.resolve(pc)
-			if name == "" {
-				next = append(next, pc)
-				continue
-			}
-			// Keep the source decision for this PC, not a range that a
-			// later source could shadow when results are combined.
-			syms = append(syms, &symbol{Addr: pc, Name: name})
-		}
-		remainingPCs = next
+		return found
 	}
-	syms.sort()
-	return syms, errors.Join(parseErrors...)
+
+	matches := lookup(elfSymbolTable{name: "symtab", typ: elf.SHT_SYMTAB}, pcs)
+	dynamic := elfSymbolTable{name: "dynsym", typ: elf.SHT_DYNSYM}
+	if len(matches) == 0 {
+		matches = lookup(dynamic, pcs)
+	} else if len(matches) < len(pcs) {
+		// Only a partial match needs a private slice of unresolved PCs.
+		missing := slices.DeleteFunc(slices.Clone(pcs), func(pc uint64) bool { return matches[pc] != nil })
+		if len(missing) > 0 {
+			maps.Copy(matches, lookup(dynamic, missing))
+		}
+	}
+	if matches == nil {
+		matches = make(map[uint64]*symbol)
+	}
+	if len(parseErrors) > 0 {
+		return matches, &elfBatchError{error: errors.Join(parseErrors...), byPC: byPC}
+	}
+	return matches, nil
 }
 
 func newELFSymbolParseState(limits ELFSymbolLimits) *elfSymbolParseState {
 	return &elfSymbolParseState{
-		limits:           limits,
-		metadataSections: make(map[elfSectionKey]struct{}),
-		indexes:          make(map[elfSectionKey][]elfSymbolCandidate),
-		names:            make(map[elfSectionKey]map[uint32]string),
+		limits:  limits,
+		indexes: make(map[elfSectionKey][]elfSymbolCandidate),
+		names:   make(map[elfSectionKey]map[uint32]string),
 	}
 }
 
-func (state *elfSymbolParseState) parseSource(f *elf.File, source elfSymbolTable, pcs ...uint64) (symbols, error) {
+func (state *elfSymbolParseState) parseSource(f *elf.File, source elfSymbolTable, pcs ...uint64) (map[uint64]*symbol, error) {
 	section, stringsSection, err := elfSymbolTableSections(f, source)
 	if err != nil {
 		return nil, err
@@ -349,15 +346,15 @@ func (state *elfSymbolParseState) parseSource(f *elf.File, source elfSymbolTable
 	// Open updates legacy .zdebug sizes before budget checks and cache keys.
 	stringsSection.Open()
 	section.Open()
-	symbolSize, metadataBytes, symbolCount, err := state.checkSymbolLimits(f, section)
-	if err != nil {
-		return nil, err
-	}
 	sectionID := sectionKey(section)
-	stringsID := sectionKey(stringsSection)
-
 	index, indexed := state.indexes[sectionID]
+	var symbolCount uint64
 	if !indexed {
+		var symbolSize uint64
+		symbolSize, symbolCount, err = state.checkSymbolLimits(f, section)
+		if err != nil {
+			return nil, err
+		}
 		// Do not use File.Symbols or File.DynamicSymbols here. debug/elf
 		// expands every symbol name before callers can filter by type, so
 		// repeated offsets can multiply a bounded string table into unbounded
@@ -366,34 +363,30 @@ func (state *elfSymbolParseState) parseSource(f *elf.File, source elfSymbolTable
 		if err != nil {
 			return nil, err
 		}
+		// Decompression shares the metadata budget with the pending index.
+		state.metadataBytes += section.Size
 	}
 
-	candidates := selectELFSymbolCandidates(index, pcs)
-	// Reserve pending metadata so decompression shares the same total budget.
-	state.metadataBytes += metadataBytes
-	result, nameBytes, pendingNamesByOffset, err := materializeELFSymbolCandidates(stringsSection, candidates, state)
-	if err != nil {
-		state.metadataBytes -= metadataBytes
+	result, nameBytes, pendingNamesByOffset, err := materializeELFSymbolCandidates(stringsSection, index, pcs, state)
+	if err != nil && len(result) == 0 {
+		// Roll back only the pending index. Decompression work is already spent.
+		if !indexed {
+			state.metadataBytes -= section.Size
+		}
 		return nil, err
 	}
-	// Publish the index only after names and resource accounting succeed. A
-	// failed materialization must not leave uncharged metadata in the cache.
 	if !indexed {
 		state.indexes[sectionID] = index
+		state.symbolCount += symbolCount
 	}
-	cachedNames := state.names[stringsID]
-
-	state.symbolCount += symbolCount
 	state.nameBytes += nameBytes
-	state.metadataSections[sectionID] = struct{}{}
-	if cachedNames == nil {
-		cachedNames = make(map[uint32]string, len(pendingNamesByOffset))
-		state.names[stringsID] = cachedNames
+	stringsID := sectionKey(stringsSection)
+	if cached := state.names[stringsID]; cached != nil {
+		maps.Copy(cached, pendingNamesByOffset)
+	} else {
+		state.names[stringsID] = pendingNamesByOffset
 	}
-	for offset, name := range pendingNamesByOffset {
-		cachedNames[offset] = name
-	}
-	return result, nil
+	return result, err
 }
 
 func elfSymbolTableSections(f *elf.File, source elfSymbolTable) (*elf.Section, *elf.Section, error) {
@@ -411,45 +404,31 @@ func elfSymbolTableSections(f *elf.File, source elfSymbolTable) (*elf.Section, *
 	return section, stringsSection, nil
 }
 
-func (state *elfSymbolParseState) checkSymbolLimits(f *elf.File, section *elf.Section) (uint64, uint64, uint64, error) {
-	var symbolSize uint64
+func (state *elfSymbolParseState) checkSymbolLimits(f *elf.File, section *elf.Section) (symbolSize, symbolCount uint64, err error) {
 	switch f.Class {
 	case elf.ELFCLASS32:
 		symbolSize = elf.Sym32Size
 	case elf.ELFCLASS64:
 		symbolSize = elf.Sym64Size
 	default:
-		return 0, 0, 0, fmt.Errorf("unsupported ELF class %s", f.Class)
+		return 0, 0, fmt.Errorf("unsupported ELF class %s", f.Class)
 	}
 
 	if section.Size == 0 || section.Size%symbolSize != 0 {
-		return 0, 0, 0, fmt.Errorf("symbol section size %d is not a non-zero multiple of %d", section.Size, symbolSize)
+		return 0, 0, fmt.Errorf("symbol section size %d is not a non-zero multiple of %d", section.Size, symbolSize)
 	}
 	// The first symbol is the required all-zero entry and is not returned.
-	symbolCount := section.Size/symbolSize - 1
-	symbolsAlreadyCounted := false
-	sectionID := sectionKey(section)
-	if _, loaded := state.metadataSections[sectionID]; loaded {
-		symbolsAlreadyCounted = true
+	symbolCount = section.Size/symbolSize - 1
+	limit := state.limits.MaxSymbolAndCacheCount
+	remainingSymbols := limit - min(state.symbolCount, limit)
+	if state.symbolCount > limit || symbolCount > remainingSymbols {
+		return 0, 0, fmt.Errorf("%w: %d symbols exceed the remaining limit of %d", errELFSymbolLimit, symbolCount, remainingSymbols)
 	}
-	if !symbolsAlreadyCounted && (state.symbolCount > state.limits.MaxSymbolAndCacheCount || symbolCount > state.limits.MaxSymbolAndCacheCount-state.symbolCount) {
-		remainingSymbols := state.limits.MaxSymbolAndCacheCount - min(state.symbolCount, state.limits.MaxSymbolAndCacheCount)
-		return 0, 0, 0, fmt.Errorf("%w: %d symbols exceed the remaining limit of %d", errELFSymbolLimit, symbolCount, remainingSymbols)
+	remainingMetadata := state.limits.MaxMetadataBytes - state.metadataBytes
+	if section.Size > remainingMetadata {
+		return 0, 0, fmt.Errorf("%w: metadata exceeds the remaining %d-byte limit", errELFSymbolLimit, remainingMetadata)
 	}
-
-	var metadataBytes uint64
-	if !symbolsAlreadyCounted {
-		remainingMetadata := state.limits.MaxMetadataBytes - state.metadataBytes
-		if section.Size > remainingMetadata {
-			return 0, 0, 0, fmt.Errorf("%w: metadata exceeds the remaining %d-byte limit", errELFSymbolLimit, remainingMetadata)
-		}
-		metadataBytes = section.Size
-	}
-
-	if symbolsAlreadyCounted {
-		symbolCount = 0
-	}
-	return symbolSize, metadataBytes, symbolCount, nil
+	return symbolSize, symbolCount, nil
 }
 
 // The caller validates the section against the parsing budget before allocating.
@@ -458,6 +437,10 @@ func buildELFSymbolIndex(f *elf.File, section *elf.Section, symbolSize uint64) (
 	// A symbol record is at most 24 bytes; the buffer fits whole ELF32 and
 	// ELF64 records without keeping the original table beside the index.
 	var buffer [24 * 1024]byte
+	infoOffset := 4
+	if f.Class == elf.ELFCLASS32 {
+		infoOffset = 12
+	}
 	var index []elfSymbolCandidate
 	for offset := uint64(0); offset < section.Size; {
 		data := buffer[:min(section.Size-offset, uint64(len(buffer)))]
@@ -471,13 +454,7 @@ func buildELFSymbolIndex(f *elf.File, section *elf.Section, symbolSize uint64) (
 		}
 		for position := start; position < uint64(len(data)); position += symbolSize {
 			entry := data[position : position+symbolSize]
-			var info byte
-			if f.Class == elf.ELFCLASS32 {
-				info = entry[12]
-			} else {
-				info = entry[4]
-			}
-			if elf.ST_TYPE(info) != elf.STT_FUNC {
+			if elf.ST_TYPE(entry[infoOffset]) != elf.STT_FUNC {
 				continue
 			}
 			if len(index) == cap(index) {
@@ -508,63 +485,87 @@ func buildELFSymbolIndex(f *elf.File, section *elf.Section, symbolSize uint64) (
 	return index, nil
 }
 
-func selectELFSymbolCandidates(index []elfSymbolCandidate, pcs []uint64) []elfSymbolCandidate {
-	selected := make([]elfSymbolCandidate, 0, len(pcs))
-	for _, pc := range pcs {
-		symIndex := searchFloorIndex(len(index), func(i int) bool { return index[i].value > pc })
-		if symIndex >= 0 && symbolCovers(index[symIndex].value, index[symIndex].size, pc) {
-			selected = append(selected, index[symIndex])
-		}
-	}
-	return selected
-}
-
-func materializeELFSymbolCandidates(stringsSection *elf.Section, candidates []elfSymbolCandidate, state *elfSymbolParseState) (symbols, uint64, map[uint32]string, error) {
+func materializeELFSymbolCandidates(stringsSection *elf.Section, index []elfSymbolCandidate, pcs []uint64, state *elfSymbolParseState) (map[uint64]*symbol, uint64, map[uint32]string, error) {
 	cachedNames := state.names[sectionKey(stringsSection)]
 	pendingNamesByOffset := make(map[uint32]string)
 	var nameBytes uint64
-	result := make(symbols, 0, len(candidates))
-	for _, matched := range candidates {
+	var nameErrors []error
+	var byPC map[uint64]error
+	result := make(map[uint64]*symbol, len(pcs))
+	for _, pc := range pcs {
+		i := searchFloorIndex(len(index), func(i int) bool { return index[i].value > pc })
+		if i < 0 || !symbolCovers(index[i].value, index[i].size, pc) {
+			continue
+		}
+		matched := index[i]
 		name, ok := cachedNames[matched.nameOffset]
 		if !ok {
 			name, ok = pendingNamesByOffset[matched.nameOffset]
 		}
 		if !ok {
+			var charge uint64
 			var err error
-			name, err = state.resolveCandidateName(stringsSection, matched.nameOffset, nameBytes)
+			name, charge, err = state.resolveCandidateName(stringsSection, matched.nameOffset, nameBytes)
 			if err != nil {
-				return nil, 0, nil, err
+				if errors.Is(err, errELFTotalNameBudget) {
+					return nil, 0, nil, err
+				}
+				if byPC == nil {
+					byPC = make(map[uint64]error)
+				}
+				byPC[pc] = err
+				nameErrors = append(nameErrors, fmt.Errorf("name for PC %#x: %w", pc, err))
+				continue
 			}
+			// Cache display names at the source offset. Different PCs within the
+			// same function share its decoded name within the file's byte budget.
 			pendingNamesByOffset[matched.nameOffset] = name
-			nameBytes += uint64(len(name))
+			nameBytes += charge
 		}
-		result = append(result, &symbol{Addr: matched.value, Size: matched.size, Name: name})
+		if name != "" {
+			result[pc] = &symbol{Addr: matched.value, Size: matched.size, Name: name}
+		}
+	}
+	if len(nameErrors) > 0 {
+		return result, nameBytes, pendingNamesByOffset, &elfBatchError{error: errors.Join(nameErrors...), byPC: byPC}
 	}
 	return result, nameBytes, pendingNamesByOffset, nil
 }
 
+var errELFTotalNameBudget = errors.New("batch exceeds remaining ELF name bytes")
+
 func (state *elfSymbolParseState) resolveCandidateName(
 	stringsSection *elf.Section, nameOffset uint32, nameBytes uint64,
-) (string, error) {
+) (string, uint64, error) {
 	reader := stringsSection.Open()
 	if uint64(nameOffset) >= stringsSection.Size {
-		return "", fmt.Errorf("symbol name offset %d exceeds string table size %d", nameOffset, stringsSection.Size)
+		return "", 0, fmt.Errorf("symbol name offset %d exceeds string table size %d", nameOffset, stringsSection.Size)
 	}
 	remainingNameBytes := state.limits.MaxNameBytes - state.nameBytes - nameBytes
 	if isCompressedELFSection(stringsSection) {
 		remainingWork := state.limits.MaxMetadataBytes - state.metadataBytes
 		if stringsSection.Size > remainingWork {
-			return "", fmt.Errorf("%w: expanded string table exceeds the remaining %d-byte metadata budget", errELFSymbolLimit, remainingWork)
+			return "", 0, fmt.Errorf("%w: expanded string table exceeds the remaining %d-byte metadata budget", errELFSymbolLimit, remainingWork)
 		}
 		// Charge before seeking: decoder read-ahead consumes work even when
 		// the name read fails, so this charge is not rolled back.
 		state.metadataBytes += stringsSection.Size
 	}
-	maxNameLength := state.limits.MaxNameLength
-	if maxNameLength == 0 || maxNameLength > remainingNameBytes {
-		maxNameLength = remainingNameBytes
+	limit := state.limits.MaxNameLength
+	batchLimited := limit == 0 || remainingNameBytes < limit
+	if batchLimited {
+		limit = remainingNameBytes
 	}
-	return readELFSymbolName(reader, stringsSection.Size, nameOffset, maxNameLength)
+	raw, err := readELFSymbolName(reader, stringsSection.Size, nameOffset, limit)
+	if err != nil {
+		// Exhausting the shared budget rejects the source, not just this PC.
+		if batchLimited && errors.Is(err, errELFSymbolLimit) {
+			err = fmt.Errorf("%w: %w", errELFTotalNameBudget, err)
+		}
+		return "", 0, err
+	}
+	name := demangleSymbolName(raw, limit)
+	return name, uint64(max(len(raw), len(name))), nil
 }
 
 func isCompressedELFSection(section *elf.Section) bool {
@@ -596,30 +597,24 @@ func sectionKey(section *elf.Section) elfSectionKey {
 }
 
 // demangleSymbolName returns name unchanged when it is not a mangled C++/Rust symbol.
-func demangleSymbolName(name string) string {
-	return demangle.Filter(name, demangle.NoRust)
-}
-
-// backedPaths is the set of pseudo-paths in /proc/<pid>/maps with no ELF symbols.
-var backedPaths = map[string]struct{}{
-	"anon_inode:[perf_event]": {},
-	"[stack]":                 {},
-	"[vvar]":                  {},
-	"[vdso]":                  {},
-	"[vsyscall]":              {},
-	"[heap]":                  {},
-	"//anon":                  {},
-	"/dev/zero":               {},
-	"/anon_hugepage":          {},
-	"/SYSV":                   {},
+func demangleSymbolName(name string, limit uint64) string {
+	// Ask for one byte beyond the allowed result so a truncated demangling
+	// can never look like the complete name. Retain the original in that case.
+	power := min(30, max(1, bits.Len64(limit)))
+	display := demangle.Filter(name, demangle.NoRust, demangle.MaxLength(power))
+	if uint64(len(display)) > limit || len(display) >= 1<<power {
+		return name
+	}
+	return display
 }
 
 func isLibPath(path string) bool {
-	if path == "" || !strings.HasPrefix(path, "/") {
+	// Only absolute paths can refer to an ELF. Exclude pseudo-files as well.
+	switch path {
+	case "//anon", "/dev/zero", "/anon_hugepage", "/SYSV":
 		return false
 	}
-	_, blocked := backedPaths[path]
-	return !blocked
+	return strings.HasPrefix(path, "/")
 }
 
 // parseMaps reads /proc/<pid>/maps and returns raw proc maps.
@@ -642,28 +637,37 @@ func xfsMountPoints() ([]string, error) {
 		return nil, err
 	}
 
-	xfsMounts := make([]string, 0, len(mountInfo))
-	seen := make(map[string]struct{}, len(mountInfo))
+	if inContainer, _ := process.IsInContainer(os.Getpid()); inContainer {
+		if host, err := fs.GetProcMounts(1); err == nil {
+			if points := uniqueXfsMounts(host); len(points) > 0 {
+				log.Infof("symbol: discovered %d host xfs mount(s): %v", len(points), points)
+				return points, nil
+			}
+		}
+	}
+	return uniqueXfsMounts(mountInfo), nil
+}
+
+// Preserve mount order because matchXfsMount returns the first matching prefix.
+func uniqueXfsMounts(mountInfo []*promprocfs.MountInfo) []string {
+	points := make([]string, 0, len(mountInfo))
+	seen := make(map[string]bool, len(mountInfo))
 	for _, mount := range mountInfo {
 		if mount == nil || mount.FSType != "xfs" {
 			continue
 		}
-
-		mountPoint := filepath.Clean(mount.MountPoint)
-		if mountPoint == "" {
-			continue
+		point := filepath.Clean(mount.MountPoint)
+		if !seen[point] {
+			points = append(points, point)
+			seen[point] = true
 		}
-		if _, ok := seen[mountPoint]; ok {
-			continue
-		}
-
-		seen[mountPoint] = struct{}{}
-		xfsMounts = append(xfsMounts, mountPoint)
 	}
-	return xfsMounts, nil
+	return points
 }
 
 func initXfsMounts() error {
+	mountsMu.Lock()
+	defer mountsMu.Unlock()
 	if mountsInited {
 		return nil
 	}
@@ -673,57 +677,10 @@ func initXfsMounts() error {
 		return err
 	}
 
-	if selfInContainer, _ := process.IsInContainer(os.Getpid()); selfInContainer {
-		hostMounts, err := xfsMountPointsFromHost()
-		if err == nil && len(hostMounts) > 0 {
-			xfsMounts = hostMounts
-			log.Infof("symbol: discovered %d host xfs mount(s): %v", len(xfsMounts), xfsMounts)
-		}
-	}
-
 	mounts = xfsMounts
 	mountsInited = true
 	log.Infof("symbol: discovered %d xfs mount(s): %v", len(mounts), mounts)
 	return nil
-}
-
-func xfsMountPointsFromHost() ([]string, error) {
-	fs, err := procfs.NewDefaultFS()
-	if err != nil {
-		return nil, err
-	}
-
-	mountInfo, err := fs.GetProcMounts(1)
-	if err != nil {
-		return nil, err
-	}
-
-	xfsMounts := make([]string, 0, len(mountInfo))
-	seen := make(map[string]struct{}, len(mountInfo))
-	for _, mount := range mountInfo {
-		if mount == nil || mount.FSType != "xfs" {
-			continue
-		}
-
-		mountPoint := filepath.Clean(mount.MountPoint)
-		if mountPoint == "" {
-			continue
-		}
-		if _, ok := seen[mountPoint]; ok {
-			continue
-		}
-
-		seen[mountPoint] = struct{}{}
-		xfsMounts = append(xfsMounts, mountPoint)
-	}
-	return xfsMounts, nil
-}
-
-func countXfsMounts() (int, error) {
-	if err := initXfsMounts(); err != nil {
-		return 0, err
-	}
-	return len(mounts), nil
 }
 
 func matchXfsMount(path string, xfsMounts []string) string {
@@ -753,16 +710,10 @@ func lowerDirFromMountInfo(pid uint32) (string, error) {
 			continue
 		}
 
-		lowerDir, ok := mount.SuperOptions["lowerdir"]
-		if !ok || lowerDir == "" {
-			continue
+		if lowerDir := mount.SuperOptions["lowerdir"]; lowerDir != "" {
+			last := strings.LastIndexByte(lowerDir, ':') + 1
+			return filepath.Clean(lowerDir[last:]), nil
 		}
-
-		dirs := strings.Split(lowerDir, ":")
-		if len(dirs) == 0 {
-			continue
-		}
-		return filepath.Clean(dirs[len(dirs)-1]), nil
 	}
 
 	return "", fmt.Errorf("lowerdir not found for pid %d", pid)

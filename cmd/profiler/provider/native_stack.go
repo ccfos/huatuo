@@ -16,11 +16,10 @@ package provider
 
 import (
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -30,7 +29,7 @@ import (
 // retry missing stacks in their live map.
 type nativeStackResolver struct {
 	bpf                bpf.BPF
-	usym               *symbol.UsymResolver
+	symbols            *symbol.Resolver
 	stackMapID         uint32
 	fallbackStackMapID uint32
 }
@@ -41,68 +40,34 @@ func validateStackID(stackID int32) bool {
 	return stackID >= 0
 }
 
-// Only missing IDs can belong to the other retained-memory stack map.
-func (r *nativeStackResolver) resolveKernelFrames(
-	kernelStackID int32,
-) ([]types.ProfileFrame, error) {
-	stack, err := r.resolveKernelStack(r.stackMapID, kernelStackID)
-	if errors.Is(err, bpfmap.ErrStackNotFound) && r.fallbackStackMapID != 0 {
-		return r.resolveKernelStack(r.fallbackStackMapID, kernelStackID)
-	}
-
-	return stack, err
+func (r *nativeStackResolver) resolveKernelFrames(stackID int32) ([]types.ProfileFrame, error) {
+	return r.resolveFrames(stackID, 0, true)
 }
 
-func (r *nativeStackResolver) resolveUserFrames(
-	userStackID int32,
-	pid uint32,
-) ([]types.ProfileFrame, error) {
-	stack, err := r.resolveUserStack(r.stackMapID, userStackID, pid)
-	if errors.Is(err, bpfmap.ErrStackNotFound) && r.fallbackStackMapID != 0 {
-		return r.resolveUserStack(r.fallbackStackMapID, userStackID, pid)
-	}
-
-	return stack, err
+func (r *nativeStackResolver) resolveUserFrames(stackID int32, pid uint32) ([]types.ProfileFrame, error) {
+	return r.resolveFrames(stackID, pid, false)
 }
 
-func (r *nativeStackResolver) resolveKernelStack(stackMapID uint32, stackID int32) ([]types.ProfileFrame, error) {
+func (r *nativeStackResolver) resolveFrames(stackID int32, pid uint32, kernel bool) ([]types.ProfileFrame, error) {
 	if !validateStackID(stackID) {
 		return nil, nil
 	}
 
-	trace, err := bpfmap.ReadStackTrace(r.bpf, stackMapID, uint32(stackID))
+	trace, err := bpfmap.ReadStackTrace(r.bpf, r.stackMapID, uint32(stackID))
+	// Only missing IDs can belong to the other retained-memory stack map.
+	if r.fallbackStackMapID != 0 && errors.Is(err, bpfmap.ErrStackNotFound) {
+		trace, err = bpfmap.ReadStackTrace(r.bpf, r.fallbackStackMapID, uint32(stackID))
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	return symbolizedFrames(trace[:], symbol.KsymStackStrsReversed(trace[:], len(trace))), nil
-}
-
-func (r *nativeStackResolver) resolveUserStack(stackMapID uint32, stackID int32, pid uint32) ([]types.ProfileFrame, error) {
-	if !validateStackID(stackID) {
-		return nil, nil
-	}
-
-	trace, err := bpfmap.ReadStackTrace(r.bpf, stackMapID, uint32(stackID))
-	if err != nil {
-		return nil, err
-	}
-
-	return symbolizedFrames(trace[:], r.usym.UsymStackStrsReversed(pid, trace[:], len(trace))), nil
-}
-
-// The symbol resolver emits one root-first name per nonzero address. Its
-// documented failure strings must retain the address instead of merging all
-// unresolved instructions into a single stack identity.
-func symbolizedFrames(addresses []uint64, names []string) []types.ProfileFrame {
-	frames := make([]types.ProfileFrame, len(names))
-	for i, name := range names {
-		if name == "" || name == "unknown" || strings.HasPrefix(name, "unknown ") || strings.HasPrefix(name, "[unknown]/") {
-			name = fmt.Sprintf("0x%x", addresses[len(names)-1-i])
+	var resolved []symbol.ResolvedFrame
+	if kernel || pid != 0 {
+		resolved, err = r.symbols.Symbolize(pid, trace[:])
+		if err != nil {
+			return nil, err
 		}
-
-		frames[i] = types.ProfileFrame{Name: name}
 	}
-
-	return frames
+	return symbol.RootFirstProfileFrames(trace[:], resolved, pipeline.MaxSampleFrames, pipeline.MaxBatchTextBytes), nil
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -36,10 +37,9 @@ const (
 
 // The CLI validates collection settings before constructing a collector.
 type collector struct {
-	bpfPath                  string
-	cpuID                    int32
-	maxEventsPerSecondPerCPU uint64
-	bpfObj                   bpf.BPF
+	cfg     irqTracingConfig
+	symbols *symbol.Resolver
+	bpfObj  bpf.BPF
 }
 
 // newIRQProfiler binds one IRQ collection to the common runner.
@@ -54,13 +54,13 @@ func newIRQProfiler(c *collector) *profile.ProfilerMeta {
 }
 
 func (c *collector) Start(_ context.Context) error {
-	data, err := os.ReadFile(c.bpfPath)
+	data, err := os.ReadFile(c.cfg.bpfPath)
 	if err != nil {
 		return fmt.Errorf("read IRQ BPF object: %w", err)
 	}
 
 	object, err := bpf.LoadBPFFromBytes(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), data,
-		irqTracingBPFConstants(c.cpuID, c.maxEventsPerSecondPerCPU))
+		irqTracingBPFConstants(c.cfg.cpuID, c.cfg.maxEventsPerSecondPerCPU))
 	if err != nil {
 		return fmt.Errorf("load IRQ BPF: %w", err)
 	}
@@ -78,6 +78,7 @@ func (c *collector) Start(_ context.Context) error {
 		return errors.Join(fmt.Errorf("attach IRQ probes: %w", err), object.Close())
 	}
 
+	c.symbols = symbol.New(c.cfg.lineMode)
 	c.bpfObj = object
 
 	return nil
@@ -109,7 +110,7 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 		return err
 	}
 
-	if err := enqueueIRQStacks(c.bpfObj, deliver); err != nil {
+	if err := enqueueIRQStacks(c.bpfObj, c.symbols, deliver); err != nil {
 		return fmt.Errorf("decode IRQ stacks: %w", err)
 	}
 
@@ -123,6 +124,13 @@ func (c *collector) Stop() error {
 		c.bpfObj = nil
 	}
 
+	if c.symbols != nil {
+		closeErr := c.symbols.Close()
+		if closeErr == nil {
+			c.symbols = nil
+		}
+		err = errors.Join(err, closeErr)
+	}
 	return err
 }
 

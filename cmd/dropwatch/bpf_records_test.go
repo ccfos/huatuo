@@ -42,7 +42,7 @@ func TestDropwatchPacketEventParse(t *testing.T) {
 		wantTrapGroupName              = "l2_drops"
 		wantEthProto            uint16 = 0x0800
 		wantRawLen              uint16 = 120
-		wantStackSize           uint64 = 2
+		wantStackSize           uint64 = 2 * 8
 		wantFirstStack          uint64 = 0xffff_8880_dead_beef
 		wantLastStack           uint64 = 0xffff_8880_cafe_babe
 	)

@@ -26,6 +26,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/memsnapshot"
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 const (
@@ -64,10 +65,11 @@ type MemBurstConfig struct {
 
 // IRQTracingConfig holds irq spike tracing configuration.
 type IRQTracingConfig struct {
-	Interval              int64  `default:"2"`
-	RunTracingToolTimeout int64  `default:"3"`
-	IntervalTracing       int64  `default:"300"`
-	MaxEventsPerSecond    uint64 `default:"1000"`
+	EnableLine            symbol.LineMode `default:"0"`
+	Interval              int64           `default:"2"`
+	RunTracingToolTimeout int64           `default:"3"`
+	IntervalTracing       int64           `default:"300"`
+	MaxEventsPerSecond    uint64          `default:"1000"`
 	// Spike rule: fires when >= MinCPUs cpus simultaneously rise by
 	// >= DeltaUsageThreshold percentage points and >=
 	// RelativeIncreaseThreshold% relative to the previous sample.
@@ -198,13 +200,14 @@ type Config struct {
 	}
 
 	IOTracing struct {
-		RbpsThreshold         uint64 `default:"2000"`
-		WbpsThreshold         uint64 `default:"1500"`
-		UtilThreshold         uint64 `default:"90"`
-		AwaitThreshold        uint64 `default:"100"`
-		RunTracingToolTimeout uint64 `default:"10"`
-		MaxProcDump           int    `default:"10"`
-		MaxFilesPerProcDump   int    `default:"5"`
+		EnableLine            symbol.LineMode `default:"0"`
+		RbpsThreshold         uint64          `default:"2000"`
+		WbpsThreshold         uint64          `default:"1500"`
+		UtilThreshold         uint64          `default:"90"`
+		AwaitThreshold        uint64          `default:"100"`
+		RunTracingToolTimeout uint64          `default:"10"`
+		MaxProcDump           int             `default:"10"`
+		MaxFilesPerProcDump   int             `default:"5"`
 	}
 
 	IRQTracing IRQTracingConfig
@@ -275,7 +278,10 @@ func (c *Config) Validate() error {
 	if err := validateMemoryThresholdSnapshotConfig(c); err != nil {
 		return fmt.Errorf("validating memory threshold snapshot: %w", err)
 	}
-	if err := validateIRQTracingConfig(c.IRQTracing); err != nil {
+	if err := c.IOTracing.EnableLine.Validate(); err != nil {
+		return fmt.Errorf("AutoTracing.IOTracing.EnableLine: %w", err)
+	}
+	if err := validateIRQTracingConfig(&c.IRQTracing); err != nil {
 		return fmt.Errorf("irq tracing: %w", err)
 	}
 	return nil

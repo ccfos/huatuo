@@ -17,10 +17,12 @@ package provider
 import (
 	"time"
 
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 type Config struct {
+	LineMode             symbol.LineMode
 	PIDs                 []int
 	Freq                 int
 	Duration             time.Duration

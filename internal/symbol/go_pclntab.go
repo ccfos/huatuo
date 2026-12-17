@@ -20,6 +20,7 @@ import (
 	"debug/elf"
 	"debug/gosym"
 	"encoding/binary"
+	"errors"
 	"fmt"
 )
 
@@ -31,6 +32,10 @@ const (
 // ReadGoTable reads and validates Go function metadata without taking ownership of file.
 // Returned tables contain link-time PCs; callers own relocation and return-PC handling.
 func ReadGoTable(ctx context.Context, file *elf.File) (*gosym.Table, error) {
+	return readGoTable(ctx, file, false)
+}
+
+func readGoTable(ctx context.Context, file *elf.File, requireTextAnchor bool) (*gosym.Table, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -38,10 +43,14 @@ func ReadGoTable(ctx context.Context, file *elf.File) (*gosym.Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validatePCLN(ctx, pcln, file.ByteOrder); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	textStart, err := goTextStart(file, pcln)
+	headerTextStart, err := validatePCLN(ctx, pcln, file.ByteOrder)
+	if err != nil {
+		return nil, err
+	}
+	textStart, err := goTextStart(ctx, file, headerTextStart, requireTextAnchor)
 	if err != nil {
 		return nil, err
 	}
@@ -87,15 +96,16 @@ func goSymbolBudget(rawBytes, functions, files uint64) (uint64, error) {
 
 // File-byte limits alone do not bound gosym's count-driven allocations or
 // overlapping names. Validate the supported layout before invoking the parser.
-func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) error {
-	if _, err := pclnTextStart(data, order); err != nil {
-		return err
+func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) (uint64, error) {
+	textStart, err := pclnTextStart(data, order)
+	if err != nil {
+		return 0, err
 	}
 	ptrSize := int(data[7])
 	headerSize := 8 + 8*ptrSize
 	if len(data) < headerSize || data[4] != 0 || data[5] != 0 ||
 		(data[6] != 1 && data[6] != 2 && data[6] != 4) {
-		return fmt.Errorf("invalid Go pclntab header")
+		return 0, fmt.Errorf("invalid Go pclntab header")
 	}
 	word := func(index int) uint64 {
 		offset := 8 + index*ptrSize
@@ -106,35 +116,29 @@ func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) erro
 	}
 	nfunc, nfile := word(0), word(1)
 	if nfunc == 0 || nfunc > maxGoSymbolEntries || nfile > maxGoSymbolEntries {
-		return fmt.Errorf("Go pclntab function/file count exceeds safety limit")
+		return 0, fmt.Errorf("Go pclntab function/file count exceeds safety limit")
 	}
 	budget, err := goSymbolBudget(uint64(len(data)), nfunc, nfile)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	previous := uint64(headerSize)
-	for index := 3; index <= 7; index++ {
-		offset := word(index)
-		if offset < previous || offset > uint64(len(data)) {
-			return fmt.Errorf("Go pclntab table offset is out of bounds")
-		}
-		previous = offset
+	funcNames, cuTable, fileTable, pcTable, funcTable := word(3), word(4), word(5), word(6), word(7)
+	if funcNames < uint64(headerSize) || funcNames > cuTable || cuTable > fileTable ||
+		fileTable > pcTable || pcTable > funcTable || funcTable > uint64(len(data)) {
+		return 0, fmt.Errorf("Go pclntab table offset is out of bounds")
 	}
-	functions := data[word(7):]
+	functions := data[funcTable:]
 	if len(functions) < 16 || nfunc*8+4 > uint64(len(functions)) {
-		return fmt.Errorf("Go pclntab function table is truncated")
+		return 0, fmt.Errorf("Go pclntab function table is truncated")
 	}
-	names := data[word(3):word(4)]
+	names := data[funcNames:cuTable]
 	remaining := maxGoSymbolNames
 	checkName := func(table []byte, offset uint64) (int, error) {
 		if offset >= uint64(len(table)) {
 			return 0, fmt.Errorf("Go pclntab name offset is out of bounds")
 		}
 		tail := table[offset:]
-		if len(tail) > maxGoSymbolName+1 {
-			tail = tail[:maxGoSymbolName+1]
-		}
-		size := bytes.IndexByte(tail, 0)
+		size := bytes.IndexByte(tail[:min(len(tail), maxGoSymbolName+1)], 0)
 		if size < 0 || size+1 > remaining {
 			return 0, fmt.Errorf("Go pclntab names exceed safety limit")
 		}
@@ -148,43 +152,72 @@ func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) erro
 		budget -= charge
 		return size + 1, nil
 	}
-	for index := uint64(0); index < nfunc; index++ {
+	for index := range nfunc {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 		offset := uint64(order.Uint32(functions[index*8+4:]))
 		if offset < nfunc*8+4 || offset > uint64(len(functions))-16 {
-			return fmt.Errorf("Go pclntab function record is out of bounds")
+			return 0, fmt.Errorf("Go pclntab function record is out of bounds")
 		}
 		if _, err := checkName(names, uint64(order.Uint32(functions[offset+4:]))); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	files := data[word(5):word(6)]
+	files := data[fileTable:pcTable]
 	position := uint64(0)
-	for index := uint64(0); index < nfile; index++ {
+	for range nfile {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
 		size, err := checkName(files, position)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		position += uint64(size)
 	}
-	return nil
+	return textStart, nil
 }
 
-// goTextStart returns the link-time start of the Go text section, which the
-// pclntab functab offsets are relative to. Go 1.26 removed the textStart field
-// from the pcHeader (it requires a relocation and is now a placeholder), so the
-// ELF .text section address is used instead; it equals the pcHeader value for
-// every supported release.
-func goTextStart(file *elf.File, pcln []byte) (uint64, error) {
-	if section := file.Section(".text"); section != nil {
-		return section.Addr, nil
+// External linking can put C startup code before runtime.text. The Go function
+// offsets are relative to runtime.text, even when it lies inside ELF .text.
+func goTextStart(ctx context.Context, file *elf.File, start uint64, requireAnchor bool) (uint64, error) {
+	if start == 0 {
+		// Go 1.26 leaves the old pcHeader address field empty. Its symbol
+		// table, if present, still carries the link-time runtime.text.
+		syms, err := ReadELFSymbols(ctx, file, elf.SHT_SYMTAB, maxGoELFMetadataBytes, maxGoELFSymbols,
+			func(name string) bool { return name == "runtime.text" })
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, ctxErr
+		}
+		for _, sym := range syms {
+			if sym.Section == elf.SHN_UNDEF {
+				continue
+			}
+			if start != 0 && start != sym.Value {
+				return 0, fmt.Errorf("conflicting runtime.text addresses %#x and %#x", start, sym.Value)
+			}
+			start = sym.Value
+		}
+		if start == 0 {
+			// Preserve the existing ReadGoTable fallback for symbol-only
+			// consumers. Source attribution requires a verified anchor.
+			section := file.Section(".text")
+			if !requireAnchor && section != nil && section.Flags&elf.SHF_EXECINSTR != 0 && section.Size > 0 {
+				start = section.Addr
+			} else if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+				return 0, fmt.Errorf("read Go text anchor: %w", err)
+			} else {
+				return 0, errors.New("Go text anchor missing from pclntab and ELF symbols")
+			}
+		}
 	}
-	return pclnTextStart(pcln, file.ByteOrder)
+	for _, p := range file.Progs {
+		if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && start >= p.Vaddr && start-p.Vaddr < p.Filesz {
+			return start, nil
+		}
+	}
+	return 0, fmt.Errorf("Go text anchor %#x is outside executable load segments", start)
 }
 
 func pclnTextStart(pcln []byte, byteOrder binary.ByteOrder) (uint64, error) {
@@ -222,14 +255,7 @@ func readPCLN(ctx context.Context, file *elf.File) ([]byte, error) {
 		if section.Size > maxGoSymbolBytes-goSymbolFixedBytes {
 			return nil, fmt.Errorf("Go pclntab exceeds total memory budget")
 		}
-		data, err := section.Data()
-		if err != nil {
-			return nil, err
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return data, nil
+		return section.Data()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -263,12 +289,5 @@ func readPCLN(ctx context.Context, file *elf.File) ([]byte, error) {
 	if end-start > maxGoSymbolBytes-goSymbolFixedBytes {
 		return nil, fmt.Errorf("Go pclntab exceeds total memory budget")
 	}
-	data, err := ReadELFVirtualRange(file, start, end-start, maxGoELFMetadataBytes)
-	if err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return ReadELFVirtualRange(file, start, end-start, maxGoELFMetadataBytes)
 }

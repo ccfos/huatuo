@@ -25,6 +25,7 @@ import (
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
@@ -87,6 +88,7 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 	}
 	cfg := &commandConfig{
 		Provider: provider.Config{
+			LineMode:             symbol.LineMode(cliCtx.Int("enable-line")),
 			PIDs:                 pids,
 			Freq:                 cliCtx.Int("freq"),
 			Duration:             duration,

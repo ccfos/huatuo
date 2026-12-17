@@ -138,6 +138,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				StallStacks: []types.IOScheduleEvent{{
 					PID: 42, TID: 43, CPU: 2, Comm: "writer", ScheduleLatencyUS: 2500,
 					ContainerHostname: "container", Stack: []string{"io_schedule"},
+					StackLocations: [][]types.ProfileFrame{{{Name: "schedule", File: "kernel/sched/core.c", Line: 100}}},
 				}},
 			}
 			if test.exitErr != nil {
@@ -392,17 +393,22 @@ func TestNewIOTracer(t *testing.T) {
 
 func TestNewIOTracerBindsConfig(t *testing.T) {
 	config := validIOTracingConfig()
+	config.IOTracing.EnableLine = 2
 
 	tracer, err := newIOTracer(config)
 	if err != nil {
 		t.Fatalf("newIOTracer() error = %v", err)
 	}
 
+	config.IOTracing.EnableLine = 0
 	config.IOTracing.RbpsThreshold = 999
 	config.IOTracing.RunTracingToolTimeout = 999
 	config.IOTracing.MaxProcDump = 999
 	config.IOTracing.MaxFilesPerProcDump = 999
 
+	if tracer.lineMode != 2 {
+		t.Errorf("line mode = %d, want 2", tracer.lineMode)
+	}
 	if tracer.thresholds.RBPSThreshold != 1 {
 		t.Errorf("read bps threshold = %d, want 1", tracer.thresholds.RBPSThreshold)
 	}

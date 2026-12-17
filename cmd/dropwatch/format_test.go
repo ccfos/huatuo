@@ -34,6 +34,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/packet"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -53,6 +54,17 @@ func (shortWriter) Write(p []byte) (int, error) {
 	return len(p) - 1, nil
 }
 
+func newKernelResolver(t testing.TB) *symbol.Resolver {
+	t.Helper()
+	r := symbol.New(symbol.UserLinesOnly)
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r
+}
+
 func TestTextWriterFormatsAllEventFields(t *testing.T) {
 	var output bytes.Buffer
 	w := &textWriter{w: &output}
@@ -68,6 +80,10 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		NetdevName:        "eth0",
 		PacketSkbAddr:     "0xffff888012345678",
 		PacketLenBytes:    1500,
+		Stack:             "kfree_skb/+12 [kernel]",
+		StackLocations: [][]types.ProfileFrame{{
+			{Name: "inline_drop", File: "net/core/skbuff.c", Line: 42},
+		}},
 		Layers: &packet.Packet{
 			Label: "IPv4/TCP",
 			IPv4: &packet.IPv4{
@@ -94,7 +110,9 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		"IPv4/TCP 10.0.0.1:12345 > 10.0.0.2:443 [ACK|PSH] seq=123 ack=456 win=4096 sk=ESTABLISHED " +
 		"reason=SKB_DROP_REASON_TCP_CSUM drop_source=software drop_location=0xffffffff81000000 " +
 		"len=1500 dev=eth0 pid=1420[worker thread] " +
-		"addr=0xffff888012345678 source=tools\n"
+		"addr=0xffff888012345678 source=tools\n" +
+		"\t#0   kfree_skb/+12 [kernel]\n" +
+		"\t  #0 \"inline_drop\" \"net/core/skbuff.c\":42\n"
 	if got := output.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
@@ -104,12 +122,17 @@ func TestFormatHardwareEvent(t *testing.T) {
 	ev := abi.DropwatchPacketEvent{}
 	ev.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
 	ev.Meta.SKBAddr = 0xffff888012345678
+	ev.StackSize = 8
+	ev.Stack[0], ev.Stack[1] = 1, 2
 	copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(ev.Meta.TrapGroupName[:], "l2_drops")
 
-	got, err := formatEvent(&ev, nil, "tools")
+	got, err := formatEvent(&ev, nil, "tools", newKernelResolver(t))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.Stack == "" || strings.Contains(got.Stack, "\n") || len(got.StackLocations) != 0 {
+		t.Fatalf("one sampled PC with lines disabled: stack=%q locations=%v", got.Stack, got.StackLocations)
 	}
 	if got.DropSource != dropwatch.SourceHardware {
 		t.Errorf("DropSource = %q, want %q", got.DropSource, dropwatch.SourceHardware)
@@ -144,7 +167,7 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			record.Meta.KernelObservedNS = kernelObservedNS
 			record.Meta.DropSource = uint32(source)
 			var output bytes.Buffer
-			event, err := formatEvent(&record, nil, "tools")
+			event, err := formatEvent(&record, nil, "tools", newKernelResolver(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -160,6 +183,9 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			}
 			if got["observed_timestamp"] != event.ObservedTimestamp.FormatUTC() {
 				t.Fatalf("observed_timestamp = %v, want %s", got["observed_timestamp"], event.ObservedTimestamp.FormatUTC())
+			}
+			if _, exists := got["stack_locations"]; exists {
+				t.Error("stack_locations should be omitted when source lines are disabled")
 			}
 			if _, exists := got["kernel_observed_ns"]; exists {
 				t.Error("internal clock kernel_observed_ns leaked into JSON")
@@ -247,7 +273,7 @@ func BenchmarkJSONWriter(b *testing.B) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
 	copy(record.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(record.Meta.TrapGroupName[:], "l2_drops")
-	event, err := formatEvent(&record, nil, "tools")
+	event, err := formatEvent(&record, nil, "tools", newKernelResolver(b))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -271,7 +297,7 @@ func TestKernelObservationUsesEventTime(t *testing.T) {
 	}
 	record := abi.DropwatchPacketEvent{}
 	record.Meta.KernelObservedNS = monotonicNS - uint64(time.Second)
-	event, err := formatEvent(&record, nil, "tools")
+	event, err := formatEvent(&record, nil, "tools", newKernelResolver(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +317,7 @@ func TestFormatSoftwareReason(t *testing.T) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceSoftware)
 	record.Meta.DropReason = 5
 	names := dropwatch.ReasonNames{5: "SKB_DROP_REASON_TCP_CSUM"}
-	got, err := formatEvent(&record, names, "tools")
+	got, err := formatEvent(&record, names, "tools", newKernelResolver(t))
 	if err != nil {
 		t.Fatal(err)
 	}

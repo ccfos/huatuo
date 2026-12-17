@@ -37,6 +37,8 @@ type IOScheduleEvent struct {
 	ContainerHostname string   `json:"container_hostname"`
 	ScheduleLatencyUS uint64   `json:"schedule_latency_us"`
 	Stack             []string `json:"stack"`
+	// StackLocations holds an innermost-first source chain at each physical stack index.
+	StackLocations [][]ProfileFrame `json:"stack_locations,omitempty"`
 }
 
 // ProcessFileIOStats aggregates one process's IO over the trace window.

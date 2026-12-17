@@ -51,6 +51,8 @@ type DropWatchTracing struct {
 	PacketLenBytes          uint32              `json:"packet_len_bytes"`
 	Layers                  *packet.Packet      `json:"layers,omitempty"`
 	Stack                   string              `json:"stack"`
+	// StackLocations holds an innermost-first source chain at each physical stack index.
+	StackLocations [][]ProfileFrame `json:"stack_locations,omitempty"`
 }
 
 // DropwatchStatus reports cumulative diagnostic counters for one dropwatch instance.

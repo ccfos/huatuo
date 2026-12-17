@@ -34,6 +34,10 @@ sudo ./_output/bin/irqtracing \
 
 `--max-events-per-second-per-cpu N` 可选，用于限制每个被跟踪 CPU 每秒采集的 source 和 victim 栈样本总数。省略该参数或设置为 `0` 时不限速；启用时 `N` 必须在 2 到 8589934590 之间。每 CPU 额度在 `softirq_raise` 和 `softirq_entry` 之间尽量均分；奇数额度多出的一个样本分给 raise。全 CPU 模式下，系统总额度随被跟踪 CPU 数量增长。
 
+`--enable-line` 的默认值 `0` 查询用户态文件和行号，内核只查符号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。Go 程序通过 `pclntab` 查询，每个地址最多返回一个源码位置。查询主内核行号需要与运行内核 GNU Build ID 匹配的本地 `vmlinux`。
+
+工具按 PID 缓存首次解析时的进程映射，在本次采集任务结束前不刷新。任务期间若 PID 被复用、进程执行新程序或动态库映射变化，用户态符号和行号可能缺失或指向旧代码。重新采集会读取新映射。
+
 ## 输出
 
 必须显式同时指定 `--output-path` 和 `--output-format`。支持 `collapsed`（帮助中显示的默认值）、`flamegraph`、`svg`、`json`、`remote-store`。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`

@@ -15,622 +15,799 @@
 package symbol
 
 import (
+	"bufio"
+	"bytes"
 	"debug/elf"
-	"io"
+	"encoding/binary"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 
-	"github.com/ccfos/huatuo/internal/procfs"
+	"golang.org/x/sys/unix"
+
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
-func copyCurrentExecutable(t *testing.T, destinationPath string) {
+const (
+	testUserPID    = 1001
+	testLibrary    = "/usr/lib/libhuatuo.so"
+	testCodeStart  = 0x70001000
+	testCodeOffset = 0x2000
+	testCodeVaddr  = 0x1000
+	testPageSize   = 0x1000
+)
+
+// The checked-in symbol table has target at 0x1000 and otherx at 0x1010.
+// Give it loadable segments whose file and link addresses differ. This catches
+// relocation based solely on a mapping's start or the first mapped segment.
+func writeMappedTestELF(t *testing.T, path string, typ elf.Type) {
 	t.Helper()
-	sourcePath, err := os.Executable()
-	if err != nil {
-		t.Fatalf("os.Executable: %v", err)
+	data := readELFFixture(t, "symbols64.elf")
+	var hdr elf.Header64
+	if _, err := binary.Decode(data, binary.LittleEndian, &hdr); err != nil {
+		t.Fatal(err)
 	}
-
-	sourceFile, err := os.Open(sourcePath)
-	if err != nil {
-		t.Fatalf("Open(%q): %v", sourcePath, err)
+	loads := []elf.Prog64{
+		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R), Filesz: testPageSize, Memsz: testPageSize, Align: testPageSize},
+		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: testCodeOffset, Vaddr: testCodeVaddr, Filesz: 0x100, Memsz: testPageSize, Align: testPageSize},
 	}
-	defer sourceFile.Close()
-
-	destinationFile, err := os.Create(destinationPath)
-	if err != nil {
-		t.Fatalf("Create(%q): %v", destinationPath, err)
+	hdr.Type = uint16(typ)
+	hdr.Phoff = uint64(len(data))
+	hdr.Phnum = uint16(len(loads))
+	hdr.Phentsize = uint16(binary.Size(elf.Prog64{}))
+	image := make([]byte, testCodeOffset+0x100)
+	copy(image, data)
+	if _, err := binary.Encode(image, binary.LittleEndian, hdr); err != nil {
+		t.Fatal(err)
 	}
-	defer destinationFile.Close()
-
-	if _, err = io.Copy(destinationFile, sourceFile); err != nil {
-		t.Fatalf("Copy(%q -> %q): %v", sourcePath, destinationPath, err)
+	if _, err := binary.Encode(image[hdr.Phoff:], binary.LittleEndian, loads); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdirAll(t, filepath.Dir(path))
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func firstFunctionSymbol(t *testing.T, elfPath string) (string, uint64) {
-	t.Helper()
-	elfFile, err := elf.Open(elfPath)
-	if err != nil {
-		t.Fatalf("elf.Open(%q): %v", elfPath, err)
-	}
-	defer elfFile.Close()
-
-	for _, fetch := range []func() ([]elf.Symbol, error){elfFile.DynamicSymbols, elfFile.Symbols} {
-		elfSymbols, fetchErr := fetch()
-		if fetchErr != nil {
-			continue
-		}
-		for _, entry := range elfSymbols {
-			if elf.ST_TYPE(entry.Info) == elf.STT_FUNC && entry.Name != "" {
-				return entry.Name, entry.Value
-			}
-		}
-	}
-	t.Fatalf("no STT_FUNC symbol in %q", elfPath)
-	return "", 0
+type mappedTestProcess struct {
+	dir, root, exe string
 }
 
-func setupMainElfResolverFixture(t *testing.T) (*UsymResolver, uint32, string, uint64) {
+func setupMappedProcess(t *testing.T) mappedTestProcess {
 	t.Helper()
+	tmp := setupTempProcRoot(t)
 	setTestXfsMounts(t, []string{"/"})
-	tmpRoot := setupTempProcRoot(t)
-	processID := uint32(1001)
-	procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-	rootTarget := filepath.Join(tmpRoot, "container-root")
-
-	mustMkdirAll(t, procDir)
-	mustMkdirAll(t, filepath.Join(rootTarget, "usr", "bin"))
-	mustSymlink(t, rootTarget, filepath.Join(procDir, "root"))
-
-	executablePath := filepath.Join(rootTarget, "usr", "bin", "huatuo-dev")
-	copyCurrentExecutable(t, executablePath)
-	mustSymlink(t, "/usr/bin/huatuo-dev", filepath.Join(procDir, "exe"))
-
-	functionName, functionAddr := firstFunctionSymbol(t, executablePath)
-	return NewUsymResolver(), processID, functionName, functionAddr
+	p := mappedTestProcess{
+		dir:  filepath.Join(tmp, "proc", strconv.Itoa(testUserPID)),
+		root: filepath.Join(tmp, "rootfs"),
+		exe:  filepath.Join(tmp, "app"),
+	}
+	setupHostProcessProcFS(t, tmp, testUserPID)
+	mustMkdirAll(t, p.root)
+	writeMappedTestELF(t, p.exe, elf.ET_EXEC)
+	mustSymlink(t, p.exe, filepath.Join(p.dir, "exe"))
+	mustSymlink(t, p.root, filepath.Join(p.dir, "root"))
+	return p
 }
 
-func setupLibraryResolverFixture(t *testing.T) (*UsymResolver, uint32, string, uint64) {
+func testMapLine(t *testing.T, backing, pathname string, start, offset uint64, perms string) string {
 	t.Helper()
-	setTestXfsMounts(t, []string{"/"})
-	tmpRoot := setupTempProcRoot(t)
-	processID := uint32(1001)
-	procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-	rootTarget := filepath.Join(tmpRoot, "container-root")
-
-	mustMkdirAll(t, procDir)
-	mustMkdirAll(t, filepath.Join(rootTarget, "usr", "bin"))
-	mustMkdirAll(t, filepath.Join(rootTarget, "usr", "lib"))
-	mustSymlink(t, rootTarget, filepath.Join(procDir, "root"))
-
-	executablePath := filepath.Join(rootTarget, "usr", "bin", "huatuo-dev")
-	copyCurrentExecutable(t, executablePath)
-	mustSymlink(t, "/usr/bin/huatuo-dev", filepath.Join(procDir, "exe"))
-
-	libraryPath := filepath.Join(rootTarget, "usr", "lib", "libhuatuo.so")
-	copyCurrentExecutable(t, libraryPath)
-	functionName, functionAddr := firstFunctionSymbol(t, libraryPath)
-
-	mapStart := uint64(0x70000000)
-	mapsContent := "70000000-71000000 r-xp 00000000 fd:01 1001 /usr/lib/libhuatuo.so\n"
-	mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
-
-	return NewUsymResolver(), processID, functionName, mapStart + functionAddr
+	var st syscall.Stat_t
+	if err := syscall.Stat(backing, &st); err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x-%x %s %08x %x:%x %d %s\n", start, start+testPageSize, perms, offset, unix.Major(st.Dev), unix.Minor(st.Dev), st.Ino, pathname)
 }
 
-func TestNewUsymResolver(t *testing.T) {
-	resolver := NewUsymResolver()
-	if resolver == nil {
-		t.Fatalf("NewUsymResolver(): got nil resolver")
-	}
-	if resolver.exeCache == nil || resolver.libCaches == nil || resolver.procmaps == nil || resolver.names == nil {
-		t.Errorf("NewUsymResolver(): caches not initialized")
-	}
-	if resolver.elfSymbolLimits != DefaultELFSymbolLimits() {
-		t.Errorf("NewUsymResolver(): got limits %+v, want defaults %+v", resolver.elfSymbolLimits, DefaultELFSymbolLimits())
-	}
-
-	customLimits := ELFSymbolLimits{MaxMetadataBytes: 1024, MaxSymbolAndCacheCount: 32, MaxNameBytes: 512}
-	configured := NewUsymResolver(WithELFSymbolLimits(customLimits))
-	if configured.elfSymbolLimits != customLimits {
-		t.Errorf("NewUsymResolver(WithELFSymbolLimits): got %+v, want %+v", configured.elfSymbolLimits, customLimits)
-	}
+func (p mappedTestProcess) mapCode(t *testing.T, backing, pathname string, start uint64) {
+	t.Helper()
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, backing, pathname, start, testCodeOffset, "r-xp"))
 }
 
 func TestUsymResolverDisplayName(t *testing.T) {
-	resolver := NewUsymResolver()
-	name := "_ZN5doris6Thread16supervise_threadEPv"
-
-	if got, want := resolver.displayName(name), "doris::Thread::supervise_thread(void*)"; got != want {
-		t.Errorf("displayName(%q): got %q, want %q", name, got, want)
+	if got := demangleSymbolName("_ZN5doris6Thread16supervise_threadEPv", 1024); got != "doris::Thread::supervise_thread(void*)" {
+		t.Fatalf("display name: %q", got)
 	}
-
-	// Poison the entry: only a cache read can return the sentinel.
-	resolver.names[name] = "cached-sentinel"
-	if got, want := resolver.displayName(name), "cached-sentinel"; got != want {
-		t.Errorf("displayName(%q) cached: got %q, want %q", name, got, want)
+	data := readELFFixture(t, "symbols64.elf")
+	file := openELFFixture(t, data)
+	names := file.Sections[file.SectionByType(elf.SHT_SYMTAB).Link]
+	offset := names.Offset + 1
+	copy(data[offset:], "_Z1fv\x00")
+	state := newELFSymbolParseState(DefaultELFSymbolLimits())
+	first, err := elfSymbolsForPCsWithState(file, []uint64{0x1001}, state)
+	if err != nil || first[0x1001] == nil || first[0x1001].Name != "f()" {
+		t.Fatalf("first display name: %v, %v", first, err)
 	}
-}
-
-func TestUsymResolverExePath(t *testing.T) {
-	tests := []struct {
-		name     string
-		build    func(t *testing.T) (*UsymResolver, uint32, string)
-		wantErr  bool
-		wantPath string
-	}{
-		{
-			name: "pid-not-found",
-			build: func(t *testing.T) (*UsymResolver, uint32, string) {
-				setupTempProcRoot(t)
-				return NewUsymResolver(), uint32(1001), ""
-			},
-			wantErr: true,
-		},
-		{
-			name: "resolve-executable-under-root",
-			build: func(t *testing.T) (*UsymResolver, uint32, string) {
-				tmpRoot := setupTempProcRoot(t)
-				processID := uint32(1001)
-				procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-				procDirRoot := filepath.Join(procDir, "root")
-				mustMkdirAll(t, procDir)
-				mustSymlink(t, "/usr/bin/huatuo-dev", filepath.Join(procDir, "exe"))
-				return NewUsymResolver(), processID, filepath.Join(procDirRoot, "/usr/bin/huatuo-dev")
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resolver, processID, expectedPath := tt.build(t)
-			gotPath, err := resolver.exePath(processID)
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("exePath(%d): got nil error, want non-nil", processID)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("exePath(%d): %v", processID, err)
-			}
-			if gotPath != expectedPath {
-				t.Errorf("exePath(%d): got %q, want %q", processID, gotPath, expectedPath)
-			}
-		})
+	// A second PC in the same function uses the decoded name at its original
+	// string table offset, even if subsequent reads would return other bytes.
+	copy(data[offset:], "other\x00")
+	second, err := elfSymbolsForPCsWithState(file, []uint64{0x1002}, state)
+	if err != nil || second[0x1002] == nil || second[0x1002].Name != "f()" {
+		t.Fatalf("cached display name: %v, %v", second, err)
 	}
 }
 
-func TestUsymResolverLoadElfCaches(t *testing.T) {
+func TestUsymResolverRetriesMissingMaps(t *testing.T) {
+	p := setupMappedProcess(t)
+	r := newTestResolver(t, UserLinesOnly)
+	pcs := []uint64{testCodeVaddr + 1}
+
+	// A non-PIE executable has fixed link addresses even without maps.
+	frames, err := r.Symbolize(testUserPID, pcs)
+	if err != nil || len(frames) != 1 || frames[0].PhysicalName(pcs[0]) != "target" ||
+		frames[0].SymbolErr != nil || !errors.Is(frames[0].LineErr, os.ErrNotExist) {
+		t.Fatalf("executable without maps: %+v, %v", frames, err)
+	}
+
+	p.mapCode(t, p.exe, p.exe, testCodeStart)
+	pcs[0] = testCodeStart + 17
+	frames, err = r.Symbolize(testUserPID, pcs)
+	if err != nil || len(frames) != 1 || frames[0].PhysicalName(pcs[0]) != "otherx" || frames[0].Offset != 1 {
+		t.Fatalf("retried executable mapping: %+v, %v", frames, err)
+	}
+}
+
+func TestUsymResolverLoadELFCaches(t *testing.T) {
 	t.Run("non-xfs-executable-with-other-xfs-mounts", func(t *testing.T) {
-		resolver, processID, functionName, functionAddr := setupMainElfResolverFixture(t)
+		p := setupMappedProcess(t)
 		setTestXfsMounts(t, []string{"/media/xfs-data", "/media/xfs-logs"})
-		mustWriteFile(t, procfs.Path(strconv.Itoa(int(processID)), "cgroup"), "0::/user.slice\n")
-
-		got := resolver.UsymStackStrs(processID, []uint64{functionAddr}, 1)
-		if !slices.Equal(got, []string{functionName}) {
-			t.Errorf("UsymStackStrs(non-XFS executable): got %v, want %q", got, functionName)
+		p.mapCode(t, p.exe, p.exe, testCodeVaddr)
+		r := newTestResolver(t, UserLinesOnly)
+		frames, err := r.Symbolize(testUserPID, []uint64{testCodeVaddr + 1})
+		if err != nil || len(frames) != 1 || matchedName(frames[0].Symbol) != "target" {
+			t.Fatalf("non-XFS executable: %+v, %v", frames, err)
 		}
 	})
-
-	t.Run("repeated-load-shares-cache-entry", func(t *testing.T) {
-		resolver, processID, _, _ := setupMainElfResolverFixture(t)
-
-		firstCache, err := resolver.loadElfCaches(processID)
-		if err != nil {
-			t.Fatalf("loadElfCaches first: %v", err)
+	t.Run("repeated-load-and-shared-backing-across-pids", func(t *testing.T) {
+		p := setupMappedProcess(t)
+		p.mapCode(t, p.exe, p.exe, testCodeVaddr)
+		second := filepath.Join(filepath.Dir(p.dir), "1002")
+		mustMkdirAll(t, second)
+		mustSymlink(t, p.exe, filepath.Join(second, "exe"))
+		// Different process roots and load addresses, one open-file identity.
+		otherRoot := t.TempDir()
+		mustSymlink(t, otherRoot, filepath.Join(second, "root"))
+		mustWriteFile(t, filepath.Join(second, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testCodeOffset, "r-xp"))
+		r := newTestResolver(t, UserLinesOnly)
+		var original *symbol
+		for _, q := range []struct {
+			pid uint32
+			pc  uint64
+		}{{testUserPID, testCodeVaddr + 1}, {testUserPID, testCodeVaddr + 1}, {1002, testCodeStart + 1}} {
+			f, err := r.Symbolize(q.pid, []uint64{q.pc})
+			if err != nil || len(f) != 1 || f[0].Symbol == nil {
+				t.Fatalf("PID %d: %v, %v", q.pid, f, err)
+			}
+			if original == nil {
+				original = f[0].Symbol
+			}
+			if f[0].Symbol != original || original.Name != "target" || f[0].Offset != 1 {
+				t.Fatalf("different original symbol for PID %d: %+v", q.pid, f[0])
+			}
 		}
-		if firstCache == nil {
-			t.Fatalf("loadElfCaches first: got nil cache")
-		}
-
-		secondCache, err := resolver.loadElfCaches(processID)
-		if err != nil {
-			t.Fatalf("loadElfCaches second: %v", err)
-		}
-		if secondCache == nil {
-			t.Fatalf("loadElfCaches second: got nil cache")
-		}
-		if firstCache != secondCache {
-			t.Errorf("loadElfCaches: expected same cache pointer for repeated loads")
-		}
-		if len(resolver.exeCache) != 1 {
-			t.Errorf("loadElfCaches: got %d cached executables, want 1", len(resolver.exeCache))
-		}
-	})
-
-	// Two pids whose overlay exe paths (/proc/<pid>/root/...) ultimately
-	// resolve to the same backing file on the same xfs mount. The cacheKey
-	// must be identical so the ELF is parsed only once and shared across pids.
-	t.Run("shared-backing-file-across-containers-loaded-once", func(t *testing.T) {
-		tmpRoot := setupTempProcRoot(t)
-		setTestXfsMounts(t, []string{"/"})
-
-		backingBin := filepath.Join(tmpRoot, "backing", "huatuo-dev")
-		mustMkdirAll(t, filepath.Dir(backingBin))
-		copyCurrentExecutable(t, backingBin)
-
-		pidFirst := uint32(1001)
-		pidSecond := uint32(1002)
-		for _, processID := range []uint32{pidFirst, pidSecond} {
-			procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-			rootTarget := filepath.Join(tmpRoot, "overlay-root-"+strconv.Itoa(int(processID)))
-			mustMkdirAll(t, procDir)
-			mustMkdirAll(t, filepath.Join(rootTarget, "usr", "bin"))
-			// The overlay exe path is a symlink to the same backing file, so
-			// syscall.Stat returns an identical (dev, inode) for both pids.
-			mustSymlink(t, backingBin, filepath.Join(rootTarget, "usr", "bin", "huatuo-dev"))
-			mustSymlink(t, rootTarget, filepath.Join(procDir, "root"))
-			mustSymlink(t, "/usr/bin/huatuo-dev", filepath.Join(procDir, "exe"))
-		}
-
-		resolver := NewUsymResolver()
-		cacheFirst, err := resolver.loadElfCaches(pidFirst)
-		if err != nil {
-			t.Fatalf("loadElfCaches(pidFirst): %v", err)
-		}
-		cacheSecond, err := resolver.loadElfCaches(pidSecond)
-		if err != nil {
-			t.Fatalf("loadElfCaches(pidSecond): %v", err)
-		}
-		if cacheFirst != cacheSecond {
-			t.Errorf("loadElfCaches: expected same cache pointer across pids sharing backing file")
-		}
-		if len(resolver.exeCache) != 1 {
-			t.Errorf("loadElfCaches: got %d cache entries, want 1 (shared backing file on same xfs)", len(resolver.exeCache))
-		}
-		if len(resolver.processes) != 2 {
-			t.Errorf("loadElfCaches: cached %d per-pid paths, want 2", len(resolver.processes))
+		user := r.user.(*UsymResolver)
+		if len(user.files) != 1 || len(user.processes) != 2 {
+			t.Fatalf("files=%d processes=%d", len(user.files), len(user.processes))
 		}
 	})
 }
 
 func TestUsymResolverLoadProcMaps(t *testing.T) {
-	setTestXfsMounts(t, []string{"/"})
-	tmpRoot := setupTempProcRoot(t)
-	processID := uint32(1001)
-	procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-	mustMkdirAll(t, procDir)
-	mapsContent := "70000000-71000000 r-xp 00000000 fd:01 1001 /usr/lib/libhuatuo.so\n" +
-		"72000000-72100000 r--p 00000000 fd:01 1002 [heap]\n"
-	mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
-
-	resolver := NewUsymResolver()
-	if err := resolver.loadProcMaps(processID); err != nil {
-		t.Fatalf("loadProcMaps first: %v", err)
+	p := setupMappedProcess(t)
+	if _, err := parseMaps(testUserPID); err == nil {
+		t.Fatal("missing maps returned nil error")
 	}
-	if err := resolver.loadProcMaps(processID); err != nil {
-		t.Fatalf("loadProcMaps second: %v", err)
-	}
-
-	if len(resolver.procmaps[processID]) != 2 {
-		t.Errorf("loadProcMaps: got %d maps, want 2", len(resolver.procmaps[processID]))
-	}
-}
-
-func TestUsymResolverLoadProcMapsNotFound(t *testing.T) {
-	setTestXfsMounts(t, []string{"/"})
-	setupTempProcRoot(t)
-	resolver := NewUsymResolver()
-	if err := resolver.loadProcMaps(uint32(1001)); err == nil {
-		t.Errorf("loadProcMaps not-found: got nil error, want non-nil")
-	}
-}
-
-func TestUsymResolverLoadLibCache(t *testing.T) {
-	t.Run("repeated-load-shares-cache-entry", func(t *testing.T) {
-		setTestXfsMounts(t, []string{"/"})
-		tmpRoot := setupTempProcRoot(t)
-		libraryDir := filepath.Join(tmpRoot, "libs")
-		mustMkdirAll(t, libraryDir)
-		libraryPath := filepath.Join(libraryDir, "libhuatuo.so")
-		copyCurrentExecutable(t, libraryPath)
-
-		resolver := NewUsymResolver()
-		firstCache, err := resolver.loadLibCache(uint32(1001), libraryPath)
-		if err != nil {
-			t.Fatalf("loadLibCache first: %v", err)
+	const heap = "80000000-80001000 rw-p 00000000 00:00 0 [heap]\n"
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testCodeOffset, "r-xp")+heap)
+	for range 2 {
+		maps, err := parseMaps(testUserPID)
+		if err != nil || len(maps) != 2 {
+			t.Fatalf("maps: %v, %v", maps, err)
 		}
-		secondCache, err := resolver.loadLibCache(uint32(1001), libraryPath)
-		if err != nil {
-			t.Fatalf("loadLibCache second: %v", err)
+		if m := maps.find(testCodeStart); m == nil || m.Pathname != p.exe || m.Offset != testCodeOffset || m.Inode == 0 || !m.Perms.Execute {
+			t.Fatalf("executable mapping: %+v", m)
 		}
-		if firstCache != secondCache {
-			t.Errorf("loadLibCache: expected same cache pointer for repeated loads")
+		if m := maps.find(0x80000000); m == nil || m.Pathname != "[heap]" {
+			t.Fatalf("heap mapping: %+v", m)
 		}
-		if len(resolver.libCaches) != 1 {
-			t.Errorf("loadLibCache: got %d caches, want 1", len(resolver.libCaches))
-		}
-	})
-
-	t.Run("missing-library-returns-error", func(t *testing.T) {
-		setTestXfsMounts(t, []string{"/"})
-		setupTempProcRoot(t)
-		resolver := NewUsymResolver()
-		if _, err := resolver.loadLibCache(uint32(1001), "/proc/1001/root/lib-not-found.so"); err == nil {
-			t.Errorf("loadLibCache not-found: got nil error, want non-nil")
-		}
-	})
-
-	// Host process whose two library paths share the same inode (via hardlink)
-	// but live on different xfs mounts. The mountKey must distinguish them so
-	// both libraries are cached separately instead of colliding.
-	t.Run("same-inode-different-xfs-mounts-both-loaded", func(t *testing.T) {
-		tmpRoot := setupTempProcRoot(t)
-		processID := uint32(1001)
-		setupHostProcessProcFS(t, tmpRoot, processID)
-
-		mountPathData := filepath.Join(tmpRoot, "xfs-data")
-		mountPathLogs := filepath.Join(tmpRoot, "xfs-logs")
-		mustMkdirAll(t, mountPathData)
-		mustMkdirAll(t, mountPathLogs)
-		setTestXfsMounts(t, []string{mountPathData, mountPathLogs})
-
-		libPathData := filepath.Join(mountPathData, "libhuatuo.so")
-		libPathLogs := filepath.Join(mountPathLogs, "libhuatuo.so")
-		copyCurrentExecutable(t, libPathData)
-		// Hardlink: both paths resolve to the same inode on the same real fs,
-		// simulating two xfs mounts that happen to expose the same inode
-		// number for unrelated files.
-		if err := os.Link(libPathData, libPathLogs); err != nil {
-			t.Fatalf("Link(%q -> %q): %v", libPathData, libPathLogs, err)
-		}
-
-		resolver := NewUsymResolver()
-		if _, err := resolver.loadLibCache(processID, libPathData); err != nil {
-			t.Fatalf("loadLibCache(libPathData): %v", err)
-		}
-		if _, err := resolver.loadLibCache(processID, libPathLogs); err != nil {
-			t.Fatalf("loadLibCache(libPathLogs): %v", err)
-		}
-		if len(resolver.libCaches) != 2 {
-			t.Errorf("loadLibCache: got %d caches, want 2 (same inode, different xfs mounts)", len(resolver.libCaches))
-		}
-	})
-}
-
-func TestUsymStackMainElf(t *testing.T) {
-	resolver, processID, functionName, functionAddr := setupMainElfResolverFixture(t)
-
-	stack := []uint64{functionAddr, functionAddr}
-	got := resolver.UsymStackStrs(processID, stack, 1)
-	want := []string{functionName}
-	if !slices.Equal(got, want) {
-		t.Errorf("UsymStackStrs main ELF: got %v, want %v", got, want)
-	}
-
-	byteFrames := resolver.UsymStackBytes(processID, []uint64{functionAddr}, 1)
-	if !slices.Equal(bytesFramesToStrings(byteFrames), []string{functionName}) {
-		t.Errorf("UsymStackBytes main ELF: got %v, want [%s]", bytesFramesToStrings(byteFrames), functionName)
 	}
 }
 
 func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
-	const (
-		pid      = uint32(1001)
-		baseAddr = uint64(0x70000000)
-		module   = "/usr/bin/huatuo-pie"
-	)
-	key := cacheKey{inode: 1}
-	cache := &executableCache{
-		symbols: elfSymbolCache{namesByELFPC: map[uint64]string{0x1001: "pie_func"}},
-		typ:     elf.ET_DYN,
-	}
-	resolver := NewUsymResolver()
-	resolver.processes[pid] = processELF{cacheKey: key, path: module}
-	resolver.exeCache[key] = cache
-	resolver.procmaps[pid] = sections{&procfs.ProcMap{
-		StartAddr: uintptr(baseAddr),
-		EndAddr:   uintptr(baseAddr + 0x2000),
-		Pathname:  module,
-	}}
-
-	got := resolver.resolveAddrs(pid, []uint64{baseAddr + 0x1001, baseAddr + 0x1001})
-	if !slices.Equal(got, []string{"pie_func", "pie_func"}) {
-		t.Fatalf("resolveAddrs(PIE): got %v, want duplicate pie_func frames", got)
-	}
-	if len(cache.symbols.namesByELFPC) != 1 {
-		t.Fatalf("resolveAddrs(PIE): cached %d PCs, want one deduplicated PC", len(cache.symbols.namesByELFPC))
-	}
-}
-
-func TestUsymStackStrsLibraryFallback(t *testing.T) {
-	t.Run("non-pie-single-rxp-segment", func(t *testing.T) {
-		resolver, processID, functionName, stackAddr := setupLibraryResolverFixture(t)
-		got := resolver.UsymStackStrs(processID, []uint64{stackAddr}, 1)
-		want := []string{functionName}
-		if !slices.Equal(got, want) {
-			t.Errorf("UsymStackStrs: got %v, want %v", got, want)
+	// Verify both a PIE executable and a shared library. In each, the
+	// executable file offset differs from the link address by a page.
+	for _, main := range []bool{true, false} {
+		name := "library"
+		if main {
+			name = "executable"
 		}
-	})
-
-	t.Run("pie-library-base-from-first-segment", func(t *testing.T) {
-		// PIE layout: r--p (offset=0) comes before r-xp (offset=0x1000).
-		// The base address must use the first segment, not the r-xp segment.
-		setTestXfsMounts(t, []string{"/"})
-		tmpRoot := setupTempProcRoot(t)
-		processID := uint32(1001)
-		procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-		rootTarget := filepath.Join(tmpRoot, "container-root")
-
-		mustMkdirAll(t, procDir)
-		mustMkdirAll(t, filepath.Join(rootTarget, "usr", "bin"))
-		mustMkdirAll(t, filepath.Join(rootTarget, "usr", "lib"))
-		mustSymlink(t, rootTarget, filepath.Join(procDir, "root"))
-
-		executablePath := filepath.Join(rootTarget, "usr", "bin", "huatuo-dev")
-		copyCurrentExecutable(t, executablePath)
-		mustSymlink(t, "/usr/bin/huatuo-dev", filepath.Join(procDir, "exe"))
-
-		libraryPath := filepath.Join(rootTarget, "usr", "lib", "libhuatuo-pie.so")
-		copyCurrentExecutable(t, libraryPath)
-		functionName, functionAddr := firstFunctionSymbol(t, libraryPath)
-
-		// r--p (offset=0) before r-xp (offset=0x1000): PIE layout
-		// r-xp range must be large enough to cover Go test binary symbol addresses
-		pieBase := uint64(0x70000000)
-		mapsContent := "" +
-			"70000000-70001000 r--p 00000000 fd:01 2001 /usr/lib/libhuatuo-pie.so\n" +
-			"70001000-80000000 r-xp 00001000 fd:01 2001 /usr/lib/libhuatuo-pie.so\n"
-		mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
-
-		// Runtime addr = pieBase + ELF symbol Value (first segment offset=0)
-		stackAddr := pieBase + functionAddr
-		resolver := NewUsymResolver()
-		got := resolver.UsymStackStrs(processID, []uint64{stackAddr}, 1)
-		want := []string{functionName}
-		if !slices.Equal(got, want) {
-			t.Errorf("UsymStackStrs PIE: got %v, want %v", got, want)
-		}
-	})
-}
-
-func TestUsymResolveAddrFailFrames(t *testing.T) {
-	newResolver := func(pid uint32, inode uint64) *UsymResolver {
-		resolver := NewUsymResolver()
-		key := cacheKey{inode: inode}
-		resolver.processes[pid] = processELF{cacheKey: key}
-		resolver.exeCache[key] = &executableCache{
-			sections: sections{
-				&procfs.ProcMap{
-					StartAddr: uintptr(0x1000),
-					EndAddr:   uintptr(0x2000),
-					Pathname:  ".text",
-				},
-			},
-		}
-		return resolver
-	}
-
-	tests := []struct {
-		name    string
-		addr    uint64
-		inode   uint64
-		prepare func(t *testing.T, resolver *UsymResolver, pid uint32)
-		want    string
-	}{
-		{
-			name:  "elf-no-sym",
-			addr:  0x1010,
-			inode: 1,
-			want:  "unknown elf-no-sym",
-		},
-		{
-			name:  "procmap-fail",
-			addr:  0x3000,
-			inode: 2,
-			prepare: func(t *testing.T, _ *UsymResolver, _ uint32) {
-				setupTempProcRoot(t)
-			},
-			want: "unknown procmap-fail",
-		},
-		{
-			name:  "proc-unmapped",
-			addr:  0x90000000,
-			inode: 3,
-			prepare: func(_ *testing.T, resolver *UsymResolver, pid uint32) {
-				resolver.procmaps[pid] = sections{
-					&procfs.ProcMap{
-						StartAddr: uintptr(0x70000000),
-						EndAddr:   uintptr(0x71000000),
-						Pathname:  "/usr/lib/libhuatuo.so",
-					},
-				}
-			},
-			want: "unknown proc-unmapped",
-		},
-		{
-			name:  "non-lib",
-			addr:  0x80000000,
-			inode: 4,
-			prepare: func(_ *testing.T, resolver *UsymResolver, pid uint32) {
-				resolver.procmaps[pid] = sections{
-					&procfs.ProcMap{
-						StartAddr: uintptr(0x80000000),
-						EndAddr:   uintptr(0x81000000),
-						Pathname:  "[heap]",
-					},
-				}
-			},
-			want: "unknown non-lib[heap]",
-		},
-		{
-			name:  "lib-load-fail",
-			addr:  0x70000000,
-			inode: 5,
-			prepare: func(t *testing.T, resolver *UsymResolver, pid uint32) {
-				setTestXfsMounts(t, []string{"/"})
-				setupTempProcRoot(t)
-				resolver.procmaps[pid] = sections{
-					&procfs.ProcMap{
-						StartAddr: uintptr(0x70000000),
-						EndAddr:   uintptr(0x71000000),
-						Pathname:  "/usr/lib/libhuatuo-missing.so",
-					},
-				}
-			},
-			want: "unknown lib-load-fail/usr/lib/libhuatuo-missing.so",
-		},
-		{
-			name:  "lib-no-sym",
-			addr:  0x70000010,
-			inode: 6,
-			prepare: func(t *testing.T, resolver *UsymResolver, pid uint32) {
-				setupTempProcRoot(t)
-
-				libPathname := "/usr/lib/libhuatuo.so"
-				resolver.procmaps[pid] = sections{
-					&procfs.ProcMap{
-						StartAddr: uintptr(0x70000000),
-						EndAddr:   uintptr(0x71000000),
-						Offset:    0,
-						Pathname:  libPathname,
-					},
-				}
-
-				libPath := filepath.Join(procfs.Path(strconv.Itoa(int(pid))+"/root"), libPathname)
-				libKey := cacheKey{inode: 7}
-				resolver.libKeys[libPath] = libKey
-				resolver.libCaches[libKey] = &elfSymbolCache{}
-			},
-			want: "unknown lib-no-sym/usr/lib/libhuatuo.so",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			pid := uint32(1001)
-			resolver := newResolver(pid, tt.inode)
-			if tt.prepare != nil {
-				tt.prepare(t, resolver, pid)
+		t.Run(name, func(t *testing.T) {
+			p := setupMappedProcess(t)
+			backing, pathname := filepath.Join(p.root, testLibrary), testLibrary
+			if main {
+				backing, pathname = p.exe, p.exe
 			}
-
-			got := resolver.resolveAddr(pid, tt.addr)
-			if got != tt.want {
-				t.Errorf("resolveAddr %s: got %q, want %q", tt.name, got, tt.want)
+			writeMappedTestELF(t, backing, elf.ET_DYN)
+			mustWriteFile(t, filepath.Join(p.dir, "maps"),
+				testMapLine(t, backing, pathname, testCodeStart-testPageSize, 0, "r--p")+
+					testMapLine(t, backing, pathname, testCodeStart, testCodeOffset, "r-xp"))
+			r := newTestResolver(t, UserLinesOnly)
+			pcs := []uint64{testCodeStart + 1, testCodeStart + 1, testCodeStart + 2, testCodeStart + 17, 0, testCodeStart + 3}
+			var frames []ResolvedFrame
+			for range 2 {
+				var err error
+				frames, err = r.Symbolize(testUserPID, pcs)
+				if err != nil || len(frames) != 4 {
+					t.Fatalf("symbolize: %v, %v", frames, err)
+				}
+				for i, off := range []uint64{1, 1, 2, 1} {
+					wantName, wantStart := "target", uint64(testCodeVaddr)
+					if i == 3 {
+						wantName = "otherx"
+						wantStart += 16
+					}
+					if frames[i].Symbol == nil || frames[i].Symbol.Name != wantName || frames[i].Symbol.Addr != wantStart || frames[i].Symbol.Size != 16 || frames[i].Offset != off || frames[i].SymbolErr != nil {
+						t.Fatalf("frame %d: %+v", i, frames[i])
+					}
+				}
+				if frames[0].Symbol != frames[1].Symbol {
+					t.Fatal("duplicate PC did not reuse its original symbol")
+				}
+			}
+			files := r.user.(*UsymResolver).files
+			if len(files) != 1 {
+				t.Fatalf("cached %d files, want one", len(files))
+			}
+			for _, entry := range files {
+				if len(entry.symbolsByELFPC) != 3 {
+					t.Fatalf("cached %d unique PCs, want three", len(entry.symbolsByELFPC))
+				}
+			}
+			var names []string
+			for _, frame := range RootFirstProfileFrames(pcs, frames, 4096, 1<<20) {
+				names = append(names, frame.Name)
+			}
+			if !slices.Equal(names, []string{"otherx", "target", "target", "target"}) {
+				t.Fatalf("reversed stack: %v", names)
 			}
 		})
 	}
 }
 
-func TestUsymStackStrsInvalidPid(t *testing.T) {
-	setTestXfsMounts(t, []string{"/"})
-	resolver := NewUsymResolver()
+func TestUsymResolverLoadLibCache(t *testing.T) {
+	p := setupMappedProcess(t)
+	first := filepath.Join(p.root, "xfs-data", "lib.so")
+	second := filepath.Join(p.root, "xfs-logs", "lib.so")
+	writeMappedTestELF(t, first, elf.ET_EXEC)
+	mustMkdirAll(t, filepath.Dir(second))
+	if err := os.Link(first, second); err != nil {
+		t.Fatal(err)
+	}
+	setTestXfsMounts(t, []string{"/xfs-data", "/xfs-logs"})
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, first, "/xfs-data/lib.so", testCodeStart, testCodeOffset, "r-xp")+
+		testMapLine(t, second, "/xfs-logs/lib.so", testCodeStart+testPageSize, testCodeOffset, "r-xp"))
+	r := newTestResolver(t, UserLinesOnly)
+	for range 2 {
+		pcs := []uint64{testCodeStart + 1, testCodeStart + testPageSize + 1}
+		frames, err := r.Symbolize(testUserPID, pcs)
+		if err != nil || len(frames) != 2 || matchedName(frames[0].Symbol) != "target" || matchedName(frames[1].Symbol) != "target" {
+			t.Fatalf("two mapped libraries: %+v, %v", frames, err)
+		}
 
-	// Invalid pid: elf-load-fail reason is encoded in the frame string.
-	const wantFrame = "unknown elf-load-fail"
+		if count := len(r.user.(*UsymResolver).files); count != 2 {
+			t.Fatalf("same inode on distinct XFS mount keys has %d cache entries", count)
+		}
+	}
+}
 
-	got := resolver.UsymStackStrs(uint32(99999998), []uint64{0x400100}, 1)
-	if len(got) != 1 || got[0] != wantFrame {
-		t.Errorf("UsymStackStrs invalid pid: got %v, want [%s]", got, wantFrame)
+func TestUsymResolveAddrFailFrames(t *testing.T) {
+	const missingLib = "/usr/lib/libhuatuo-missing.so"
+	for _, tc := range []struct {
+		label, path string
+		pc          uint64
+	}{
+		{
+			label: "elf-no-sym",
+			pc:    testCodeVaddr + 0x40,
+		},
+		{
+			label: "procmap-fail",
+			pc:    0x90000000,
+		},
+		{
+			label: "proc-unmapped",
+			pc:    0x90000000,
+		},
+		{
+			label: "non-lib",
+			path:  "[heap]",
+			pc:    0x80000000,
+		},
+		{
+			label: "lib-load-fail",
+			path:  missingLib,
+			pc:    testCodeStart,
+		},
+		{
+			label: "lib-no-sym",
+			path:  testLibrary,
+			pc:    testCodeStart + 0x40,
+		},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			p := setupMappedProcess(t)
+			switch tc.label {
+			case "elf-no-sym", "proc-unmapped":
+				p.mapCode(t, p.exe, p.exe, testCodeVaddr)
+			case "procmap-fail": // Leave the executable present and maps absent.
+			case "non-lib":
+				mustWriteFile(t, filepath.Join(p.dir, "maps"), "80000000-80001000 rw-p 0 00:00 0 [heap]\n")
+			case "lib-load-fail":
+				p.mapCode(t, p.exe, missingLib, testCodeStart)
+			case "lib-no-sym":
+				backing := filepath.Join(p.root, testLibrary)
+				writeMappedTestELF(t, backing, elf.ET_DYN)
+				p.mapCode(t, backing, testLibrary, testCodeStart)
+			}
+			r := newTestResolver(t, UserLinesOnly)
+			f, err := r.Symbolize(testUserPID, []uint64{tc.pc})
+			if err != nil || len(f) != 1 || f[0].Symbol != nil || f[0].LineErr == nil {
+				t.Fatalf("structured failure: %v, %v", f, err)
+			}
+
+			var failure *userSymbolError
+			if !errors.As(f[0].SymbolErr, &failure) || failure.reason != tc.label || failure.path != tc.path {
+				t.Errorf("failure = %v, want reason %q, path %q", f[0].SymbolErr, tc.label, tc.path)
+			}
+			if got, want := f[0].PhysicalName(tc.pc), fmt.Sprintf("%#x", tc.pc); got != want {
+				t.Errorf("fallback = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestUsymResolverCachesMappingsForOneTask(t *testing.T) {
+	for _, change := range []string{"exit", "exec", "replaced-library", "remapped"} {
+		t.Run(change, func(t *testing.T) {
+			p := setupMappedProcess(t)
+			lib := filepath.Join(p.root, testLibrary)
+			writeMappedTestELF(t, lib, elf.ET_DYN)
+			p.mapCode(t, lib, testLibrary, testCodeStart)
+			r := newTestResolver(t, UserLinesOnly)
+			pcs := []uint64{testCodeStart + 2}
+			live, err := r.Symbolize(testUserPID, pcs)
+			if err != nil || len(live) != 1 || live[0].Symbol == nil || live[0].Symbol.Name != "target" || live[0].Offset != 2 {
+				t.Fatalf("live: %v, %v", live, err)
+			}
+			switch change {
+			case "exit":
+				if err := os.RemoveAll(p.dir); err != nil {
+					t.Fatal(err)
+				}
+			case "exec":
+				// Replace the proc exe link and remove the previous library from maps.
+				if err := os.Remove(filepath.Join(p.dir, "exe")); err != nil {
+					t.Fatal(err)
+				}
+				next := p.exe + ".next"
+				writeMappedTestELF(t, next, elf.ET_EXEC)
+				mustSymlink(t, next, filepath.Join(p.dir, "exe"))
+				p.mapCode(t, next, next, testCodeVaddr)
+			case "replaced-library":
+				// The same pathname now opens a different inode from the mapped one.
+				writeMappedTestELF(t, lib+".next", elf.ET_DYN)
+				if err := os.Rename(lib+".next", lib); err != nil {
+					t.Fatal(err)
+				}
+			case "remapped":
+				p.mapCode(t, lib, testLibrary, testCodeStart+testPageSize)
+			}
+			// A second PC exercises the retained file as well as the PC cache.
+			pcs = append(pcs, testCodeStart+17)
+			after, err := r.Symbolize(testUserPID, pcs)
+			if err != nil || len(after) != 2 || after[0].Symbol != live[0].Symbol || after[0].Offset != 2 ||
+				matchedName(after[1].Symbol) != "otherx" || after[1].Offset != 1 {
+				t.Fatalf("cached snapshot: %+v, %v", after, err)
+			}
+			for i := range after {
+				if after[i].SymbolErr != nil || after[i].LineErr == nil || len(after[i].LineInfo.Frames) != 0 {
+					t.Errorf("cached frame %d: %+v", i, after[i])
+				}
+			}
+
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			next := newTestResolver(t, UserLinesOnly)
+			fresh, err := next.Symbolize(testUserPID, pcs)
+			if err != nil || len(fresh) != len(pcs) {
+				t.Fatalf("new task: %+v, %v", fresh, err)
+			}
+			for i := range fresh {
+				if fresh[i].Symbol != nil || fresh[i].SymbolErr == nil || len(fresh[i].LineInfo.Frames) != 0 || fresh[i].LineErr == nil {
+					t.Errorf("new task reused old frame %d: %+v", i, fresh[i])
+				}
+			}
+		})
+	}
+}
+
+func TestUsymResolverUnknownPID(t *testing.T) {
+	setupTempProcRoot(t)
+	r := newTestResolver(t, UserLinesOnly)
+	frames, err := r.Symbolize(99999998, []uint64{0x400100})
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("missing PID: %+v, %v", frames, err)
 	}
 
-	byteFrames := resolver.UsymStackBytes(uint32(99999998), []uint64{0x400100}, 1)
-	if len(byteFrames) != 1 || string(byteFrames[0]) != wantFrame {
-		t.Errorf("UsymStackBytes invalid pid: got %v, want [%s]", byteFrames, wantFrame)
+	f := &frames[0]
+	if f.PhysicalName(0x400100) != "0x400100" || !errors.Is(f.SymbolErr, os.ErrNotExist) || !errors.Is(f.LineErr, ErrSampleIdentityUnavailable) {
+		t.Errorf("missing PID: %+v", f)
 	}
+}
+
+// Use real process mappings and independent source positions from the Go
+// runtime and GNU addr2line. Only the mixed Go/C fixture needs cgo.
+func TestSymbolizeMappedExecutables(t *testing.T) {
+	work := t.TempDir()
+	src, err := filepath.Abs("../../integration/testdata/symbolize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"cc", "nm", "addr2line"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("source comparison requires %s: %v", tool, err)
+		}
+	}
+	compile := func(name string, flags ...string) {
+		t.Helper()
+		flags = append(flags, filepath.Join(src, "test_native.c"), "-ldl", "-o", filepath.Join(work, name))
+		if out, err := exec.CommandContext(t.Context(), "cc", flags...).CombinedOutput(); err != nil {
+			t.Fatalf("compile %s: %v: %s", name, err, out)
+		}
+	}
+	compile("native-exec", "-gdwarf-4", "-O0", "-fno-pie", "-no-pie")
+	compile("native-pie", "-gdwarf-4", "-O0", "-fPIE", "-pie")
+	compile("libfixture.so", "-gdwarf-4", "-O0", "-DFIXTURE_LIB", "-shared", "-fPIC", "-Wl,-Ttext-segment=0x200000")
+	compile("libinline.so", "-gdwarf-4", "-O2", "-DFIXTURE_INLINE", "-shared", "-fPIC")
+	compile("libnolines.so", "-g0", "-O0", "-DFIXTURE_LIB", "-shared", "-fPIC")
+
+	for _, fixture := range []struct {
+		name string
+		typ  elf.Type
+	}{
+		{name: "native-exec", typ: elf.ET_EXEC},
+		{name: "native-pie", typ: elf.ET_DYN},
+		{name: "libfixture.so", typ: elf.ET_DYN},
+	} {
+		image, err := elf.Open(filepath.Join(work, fixture.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := image.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if image.Type != fixture.typ {
+			t.Fatalf("%s type = %v, want %v", fixture.name, image.Type, fixture.typ)
+		}
+		if fixture.name == "libfixture.so" && !slices.ContainsFunc(image.Progs, func(p *elf.Prog) bool {
+			return p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && p.Off != 0 && p.Off != p.Vaddr
+		}) {
+			t.Fatal("shared library requires a nonzero executable file offset distinct from its virtual address")
+		}
+	}
+
+	for _, name := range []string{"native-exec", "native-pie", "go-normal", "go-stripped"} {
+		t.Run(name, func(t *testing.T) {
+			if strings.HasPrefix(name, "go-") {
+				args := []string{"build", "-mod=vendor", "-o", filepath.Join(work, name)}
+				if name == "go-stripped" {
+					args = append(args, "-ldflags=-s -w")
+				}
+				build := exec.CommandContext(t.Context(), "go", append(args, filepath.Join(src, "test_go_target.go"))...)
+				build.Env = append(os.Environ(), "CGO_ENABLED=1")
+				if out, err := build.CombinedOutput(); err != nil {
+					t.Fatalf("build %s: %v: %s", name, err, out)
+				}
+			}
+			if err := runSourceTarget(work, name); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+type expectedSourceFrame struct {
+	pc, offset uint64
+	name       string // physical ELF symbol, empty for an unknown or stripped PC
+	location   string // innermost source position, empty when unavailable
+	goFunction string
+	inlineRows []string
+}
+
+func linkAddress(path, function string) (uint64, error) {
+	out, err := exec.Command("nm", "-n", path).Output()
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range strings.Split(string(out), "\n") {
+		f := strings.Fields(row)
+		if len(f) == 3 && f[2] == function {
+			return strconv.ParseUint(f[0], 16, 64)
+		}
+	}
+	return 0, fmt.Errorf("GNU nm found no %s in %s", function, path)
+}
+
+func nativeReference(path, function string, entry, offset uint64) (expectedSourceFrame, error) {
+	start, err := linkAddress(path, function)
+	if err != nil {
+		return expectedSourceFrame{}, err
+	}
+	pc := fmt.Sprintf("%#x", start+offset)
+	out, err := exec.Command("addr2line", "-e", path, pc).Output()
+	if err != nil {
+		return expectedSourceFrame{}, err
+	}
+	location := strings.TrimSpace(string(out))
+	if location == "??:0" || location == "??:?" {
+		return expectedSourceFrame{}, fmt.Errorf("GNU addr2line found no location for %s in %s", pc, path)
+	}
+	return expectedSourceFrame{pc: entry + offset, offset: offset, name: function, location: location}, nil
+}
+
+func inlineReference(path string, runtimePC uint64) (expectedSourceFrame, error) {
+	pc, err := linkAddress(path, "inline_fixture_pc")
+	if err != nil {
+		return expectedSourceFrame{}, err
+	}
+	start, err := linkAddress(path, "inline_outer")
+	if err != nil {
+		return expectedSourceFrame{}, err
+	}
+	out, err := exec.Command("addr2line", "-f", "-i", "-e", path, fmt.Sprintf("%#x", pc)).Output()
+	if err != nil {
+		return expectedSourceFrame{}, err
+	}
+	rows := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(rows) != 6 || rows[0] != "inline_leaf" || rows[2] != "inline_middle" || rows[4] != "inline_outer" || pc < start {
+		return expectedSourceFrame{}, fmt.Errorf("expected three nested inline frames from GNU addr2line, got %q", out)
+	}
+	for i := 1; i < len(rows); i += 2 {
+		rows[i] = filepath.Clean(rows[i])
+	}
+	return expectedSourceFrame{pc: runtimePC, offset: pc - start, name: "inline_outer", location: rows[1], inlineRows: rows}, nil
+}
+
+func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (err error) {
+	r := New(mode)
+	defer func() { err = errors.Join(err, r.Close()) }()
+
+	pcs := make([]uint64, 0, len(want)+2)
+	for i := range want {
+		pcs = append(pcs, want[i].pc)
+	}
+	pcs = append(pcs, 0, 0x1234)
+	for query := 0; query < 2; query++ {
+		frames, err := r.Symbolize(pid, pcs)
+		if err != nil {
+			return fmt.Errorf("resolve source batch: %w", err)
+		}
+		if len(frames) != len(want) {
+			return fmt.Errorf("expected %d frames, got %d", len(want), len(frames))
+		}
+		for i := range want {
+			w, frame := &want[i], &frames[i]
+			if w.name == "" {
+				if frame.Symbol != nil || frame.SymbolErr == nil {
+					return fmt.Errorf("frame %d unexpectedly resolved a physical symbol", i)
+				}
+			} else if frame.SymbolErr != nil {
+				return fmt.Errorf("frame %d at PC %#x resolving %q: %w", i, w.pc, w.name, frame.SymbolErr)
+			} else if frame.Symbol == nil || frame.Symbol.Name != w.name || frame.Offset != w.offset {
+				return fmt.Errorf("frame %d at PC %#x got symbol %v offset %d, want %q offset %d", i, w.pc, frame.Symbol, frame.Offset, w.name, w.offset)
+			}
+			// Native DWARF requires x86-64. Go pclntab remains independent.
+			if w.location == "" || (runtime.GOARCH != "amd64" && w.goFunction == "") {
+				if frame.LineErr == nil || len(frame.LineInfo.Frames) != 0 {
+					return fmt.Errorf("frame %d unexpectedly resolved a source location", i)
+				}
+				name := w.name
+				if name == "" {
+					name = fmt.Sprintf("%#x", w.pc)
+				}
+				output := frame.AppendProfileFrames(nil, w.pc)
+				if len(output) != 1 || output[0].Name != name || output[0].File != "" || output[0].Line != 0 {
+					return fmt.Errorf("frame %d fallback = %+v, want only %q", i, output, name)
+				}
+				continue
+			}
+			if frame.LineErr != nil {
+				return fmt.Errorf("frame %d at PC %#x resolving source location: %w", i, w.pc, frame.LineErr)
+			}
+			if len(frame.LineInfo.Frames) == 0 {
+				return fmt.Errorf("frame %d at PC %#x missing source location", i, w.pc)
+			}
+			switch {
+			case w.goFunction != "":
+				if len(frame.LineInfo.Frames) != 1 || frame.LineInfo.FullChain || !errors.Is(frame.LineInfo.Fallback, addr2line.ErrNoInlineInfo) {
+					return fmt.Errorf("frame %d expected one Go source position, got %+v", i, frame.LineInfo)
+				}
+			case mode != LinesWithInline:
+				if len(frame.LineInfo.Frames) != 1 || frame.LineInfo.FullChain || frame.LineInfo.Fallback != nil {
+					return fmt.Errorf("frame %d expected one native source position, got %+v", i, frame.LineInfo)
+				}
+			case w.inlineRows != nil:
+				var rows []string
+				for _, logical := range frame.LineInfo.Frames {
+					rows = append(rows, logical.Name, fmt.Sprintf("%s:%d", filepath.Clean(logical.File), logical.Line))
+				}
+				if !frame.LineInfo.FullChain || frame.LineInfo.Fallback != nil || !slices.Equal(rows, w.inlineRows) {
+					return fmt.Errorf("frame %d got inline chain %q, want %q", i, rows, w.inlineRows)
+				}
+			}
+			line := frame.LineInfo.Frames[0]
+			got := fmt.Sprintf("%s:%d", filepath.Clean(line.File), line.Line)
+			if got != filepath.Clean(w.location) || (w.goFunction != "" && line.Name != w.goFunction) {
+				return fmt.Errorf("frame %d got %q %q, want %q %q", i, line.Name, got, w.goFunction, w.location)
+			}
+		}
+	}
+	for _, empty := range [][]uint64{nil, {0, 123}} {
+		frames, err := r.Symbolize(pid, empty)
+		if err != nil {
+			return fmt.Errorf("resolve empty stack: %w", err)
+		}
+		if len(frames) != 0 {
+			return fmt.Errorf("empty stack returned %d frames", len(frames))
+		}
+	}
+	if _, err := r.Symbolize(pid, make([]uint64, KsymStackMaxDepth+1)); err == nil {
+		return errors.New("accepted oversized stack")
+	}
+	if err := r.Close(); err != nil {
+		return err
+	}
+	if _, err := r.Symbolize(pid, pcs); err == nil {
+		return errors.New("closed resolver accepted a stack")
+	} else if !errors.Is(err, ErrResolverClosed) {
+		return fmt.Errorf("unexpected error from closed resolver: %w", err)
+	}
+	return nil
+}
+
+// The child owns all mappings until stdin closes. Addresses come from its
+// function pointers; GNU tools independently obtain link-time source lines.
+func runSourceTarget(work, binary string) (err error) {
+	isGo := strings.HasPrefix(binary, "go-")
+	lib := filepath.Join(work, "libfixture.so")
+	args := []string{lib}
+	if !isGo {
+		args = append(args, filepath.Join(work, "libnolines.so"), filepath.Join(work, "libinline.so"))
+	}
+	target := filepath.Join(work, binary)
+	child := exec.Command(target, args...)
+	child.Stderr = os.Stderr
+	input, err := child.StdinPipe()
+	if err != nil {
+		return err
+	}
+	output, err := child.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := child.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, input.Close(), child.Wait())
+	}()
+	pid := uint32(child.Process.Pid)
+	line, err := bufio.NewReader(output).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("read fixture address report: %w", err)
+	}
+
+	var entryPC, dsoPC uint64
+	var want []expectedSourceFrame
+	if isGo {
+		var name, file string
+		var first, second int
+		_, err = fmt.Fscan(strings.NewReader(line), &entryPC, &name, &file, &first, &second, &dsoPC)
+		if err != nil {
+			return err
+		}
+		if name != "main.anchor" || filepath.Base(file) != "test_go_target.go" || first <= 0 || second <= 0 {
+			return fmt.Errorf("invalid Go reference %q", line)
+		}
+		physical := name
+		if binary == "go-stripped" {
+			physical = ""
+		}
+		for offset, n := range []int{first, second} {
+			want = append(want, expectedSourceFrame{pc: entryPC + uint64(offset), offset: uint64(offset), name: physical, location: fmt.Sprintf("%s:%d", file, n), goFunction: name})
+		}
+	} else {
+		var badPC, inlinePC uint64
+		if _, err := fmt.Fscan(strings.NewReader(line), &entryPC, &dsoPC, &badPC, &inlinePC); err != nil {
+			return err
+		}
+		for _, offset := range []uint64{0, 1} {
+			frame, err := nativeReference(target, "native_anchor", entryPC, offset)
+			if err != nil {
+				return err
+			}
+			want = append(want, frame)
+		}
+		inlined, err := inlineReference(args[2], inlinePC)
+		if err != nil {
+			return err
+		}
+		want = append(want, expectedSourceFrame{pc: badPC, name: "fixture_lib"}, inlined)
+	}
+	shared, err := nativeReference(lib, "fixture_lib", dsoPC, 1)
+	if err != nil {
+		return err
+	}
+	if err := verifySourceMapping(pid, lib, dsoPC); err != nil {
+		return err
+	}
+	want = append(want, shared, expectedSourceFrame{pc: 1}, want[0], shared)
+	for _, mode := range []LineMode{UserLinesOnly, LinesOnly, LinesWithInline} {
+		if err := verifySourceBatch(pid, mode, want); err != nil {
+			return fmt.Errorf("line mode %d: %w", mode, err)
+		}
+	}
+
+	// All mmap-backed readers for these files belong to the now-closed resolver.
+	mappings, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		return err
+	}
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return err
+	}
+	for _, path := range append([]string{target}, args...) {
+		if bytes.Contains(mappings, []byte(path+"\n")) {
+			return fmt.Errorf("retained mapping of %s", path)
+		}
+		for _, fd := range fds {
+			target, err := os.Readlink("/proc/self/fd/" + fd.Name())
+			if err == nil && target == path {
+				return fmt.Errorf("retained descriptor for %s", path)
+			}
+		}
+	}
+	return nil
+}
+
+func verifySourceMapping(pid uint32, lib string, pc uint64) error {
+	maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
+	if err != nil {
+		return err
+	}
+	for _, row := range strings.Split(string(maps), "\n") {
+		if !strings.HasSuffix(row, " "+lib) {
+			continue
+		}
+		var lo, hi, offset uint64
+		var perms string
+		if _, err := fmt.Sscanf(row, "%x-%x %s %x", &lo, &hi, &perms, &offset); err != nil {
+			return err
+		}
+		if lo <= pc && pc < hi && strings.Contains(perms, "x") && offset != 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("no executable nonzero-offset mapping for %#x in %s", pc, lib)
 }

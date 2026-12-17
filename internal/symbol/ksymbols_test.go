@@ -17,6 +17,7 @@ package symbol
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -390,5 +391,97 @@ func TestDumpKernelBackTraceKsymNotFound(t *testing.T) {
 	want := "unknown ksym-not-found"
 	if got[0] != want {
 		t.Errorf("dumpKernelBackTrace ksym-not-found: got %q, want %q", got[0], want)
+	}
+}
+
+func TestKernelResolverStack(t *testing.T) {
+	resetKernelSymbolFixture(t, []string{
+		"1000 T first",
+		"2000 T second",
+	})
+	r := newTestResolver(t, UserLinesOnly)
+
+	pcs := []uint64{0x2003, 0x1007, 0x2003, 0xf, 0, 0x1000}
+	frames, err := r.Symbolize(0, pcs)
+	if err != nil || len(frames) != 4 {
+		t.Fatalf("Symbolize = %+v, %v; want four frames", frames, err)
+	}
+	for i, want := range []string{"second/+3 [kernel]", "first/+7 [kernel]", "second/+3 [kernel]", "0xf"} {
+		frame := &frames[i]
+		if got := frame.PhysicalName(pcs[i]); got != want {
+			t.Errorf("frame %d = %q, want %q", i, got, want)
+		}
+		if !errors.Is(frame.LineErr, ErrLinesDisabled) || len(frame.LineInfo.Frames) != 0 {
+			t.Errorf("frame %d source = %+v, %v", i, frame.LineInfo, frame.LineErr)
+		}
+	}
+	for i := range frames[:3] {
+		if frames[i].SymbolErr != nil {
+			t.Errorf("frame %d symbol error = %v", i, frames[i].SymbolErr)
+		}
+	}
+	if frames[3].Symbol != nil || !errors.Is(frames[3].SymbolErr, errKernelSymbolNotFound) {
+		t.Errorf("unknown PC returned %+v", frames[3])
+	}
+
+	if got, err := r.Symbolize(0, []uint64{0, 0x1000}); err != nil || len(got) != 0 {
+		t.Errorf("zero first PC = %+v, %v", got, err)
+	}
+	if got, err := r.Symbolize(5, pcs); err != nil || len(got) != 4 || got[0].Symbol != nil || !errors.Is(got[0].LineErr, ErrSampleIdentityUnavailable) {
+		t.Errorf("user stack unexpectedly used kernel symbols: %+v, %v", got, err)
+	}
+	if got, err := r.Symbolize(0, make([]uint64, KsymStackMaxDepth+1)); err == nil || got != nil {
+		t.Errorf("oversized stack with leading zero = %+v, %v", got, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Symbolize(0, pcs); !errors.Is(err, ErrResolverClosed) || got != nil {
+		t.Errorf("closed resolver = %+v, %v", got, err)
+	}
+}
+
+func TestKernelResolverMissingKallsyms(t *testing.T) {
+	resetKernelSymbolFixture(t, nil)
+	if err := os.Remove(procfs.Path("kallsyms")); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestResolver(t, UserLinesOnly)
+	frames, err := r.Symbolize(0, []uint64{0x1000})
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("Symbolize = %+v, %v; want one frame", frames, err)
+	}
+	if frames[0].Symbol != nil || !errors.Is(frames[0].SymbolErr, os.ErrNotExist) ||
+		!errors.Is(frames[0].LineErr, ErrLinesDisabled) {
+		t.Errorf("missing kallsyms frame = %+v", frames[0])
+	}
+}
+
+func TestKernelResolverModuleFallback(t *testing.T) {
+	resetKernelSymbolFixture(t, []string{"1000 t live_function [loaded_now]"})
+	pcs := []uint64{0x1000, 0x1010, 0x1020}
+	for _, mode := range []LineMode{UserLinesOnly, LinesOnly, LinesWithInline} {
+		t.Run(fmt.Sprintf("mode-%d", mode), func(t *testing.T) {
+			r := newTestResolver(t, mode)
+			frames, err := r.Symbolize(0, pcs)
+			if err != nil || len(frames) != len(pcs) {
+				t.Fatalf("Symbolize = %+v, %v, want three frames", frames, err)
+			}
+
+			wantErr := ErrSampleIdentityUnavailable
+			if mode == UserLinesOnly {
+				wantErr = ErrLinesDisabled
+			}
+			for i, offset := range []uint64{0, 16, 32} {
+				f := &frames[i]
+				want := fmt.Sprintf("live_function/+%d [loaded_now]", offset)
+				if f.PhysicalName(pcs[i]) != want || f.SymbolErr != nil || f.Offset != offset {
+					t.Errorf("module PC %#x: %+v, want %q", pcs[i], f, want)
+				}
+				if len(f.LineInfo.Frames) != 0 || !errors.Is(f.LineErr, wantErr) {
+					t.Errorf("module PC %#x: %+v, want no lines and %v", pcs[i], f, wantErr)
+				}
+			}
+		})
 	}
 }

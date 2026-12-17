@@ -85,11 +85,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	}()
 
 	duration := time.Duration(cfg.duration) * time.Second
-	task := newIRQProfiler(&collector{
-		bpfPath:                  cfg.bpfPath,
-		cpuID:                    cfg.cpuID,
-		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
-	})
+	task := newIRQProfiler(&collector{cfg: cfg})
 	return profile.Run(ctx, profile.RunConfig{
 		ID:                cliCtx.String(cliFlagTaskID),
 		Duration:          duration,

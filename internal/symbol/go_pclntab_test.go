@@ -1,0 +1,256 @@
+// Copyright 2026 The HuaTuo Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package symbol
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"debug/gosym"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+	"github.com/ccfos/huatuo/pkg/types"
+)
+
+func TestGoFunctionWithoutSourcePosition(t *testing.T) {
+	const pc = 0x1234
+	table := &gosym.Table{Funcs: []gosym.Func{{
+		Entry:     pc,
+		End:       pc + 8,
+		Sym:       &gosym.Sym{Name: "main.anchor"},
+		Obj:       &gosym.Obj{},
+		LineTable: &gosym.LineTable{},
+	}}}
+	var session lineSession
+	lines := session.open("stripped", func() (LineResolver, error) {
+		return addr2line.NewGoLineResolver(table), nil
+	})
+	defer lines.close()
+
+	// A repeated lookup must not turn a name-only result into a cached miss.
+	for range 2 {
+		var f ResolvedFrame
+		f.LineInfo, f.LineErr = lines.resolve(pc)
+		if !errors.Is(f.LineErr, addr2line.ErrSourceLineNotFound) {
+			t.Fatalf("missing source position: %+v", f)
+		}
+
+		output := f.AppendProfileFrames(nil, pc)
+		if len(output) != 1 || output[0] != (types.ProfileFrame{Name: "main.anchor"}) {
+			t.Errorf("profile frames = %+v, want the Go function name only", output)
+		}
+		names, locations := EventStack([]uint64{pc}, []ResolvedFrame{f})
+		if len(names) != 1 || names[0] != "main.anchor" || locations != nil {
+			t.Errorf("event stack = %v, locations = %+v", names, locations)
+		}
+	}
+}
+
+func TestReadGoTable(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(source, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"exe", "pie", "stripped"} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(dir, mode)
+			args := []string{"build", "-o", path}
+			if mode == "pie" {
+				args = append(args, "-buildmode=pie")
+			}
+			if mode == "stripped" {
+				args = append(args, "-ldflags=-s -w")
+			}
+			args = append(args, source)
+			if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
+				t.Fatalf("build: %v: %s", err, out)
+			}
+			file, err := elf.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			table, err := ReadGoTable(t.Context(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := table.LookupFunc("main.main")
+			if fn == nil || table.PCToFunc(fn.Entry) != fn {
+				t.Fatal("missing main.main at link-time PC")
+			}
+			if _, err := file.Section(".text").Data(); err != nil {
+				t.Fatalf("caller file closed: %v", err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, err := ReadGoTable(ctx, file); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel: %v", err)
+			}
+			if mode == "pie" {
+				return
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			section := file.Section(".gopclntab")
+			if mode == "stripped" {
+				// With the header slot cleared and no ELF symbols, only the legacy
+				// caller can use .text as its best-effort link-time anchor.
+				data := bytes.Clone(raw)
+				pcln := data[section.Offset:]
+				setPCLNTextStart(t, file, pcln, 0)
+				noAnchor := openELFFixture(t, data)
+				if _, err := openGoLineResolver(noAnchor); err == nil {
+					t.Fatal("strict Go source lookup accepted an unanchored stripped ELF")
+				}
+				legacy, err := ReadGoTable(t.Context(), noAnchor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mainFunc := legacy.LookupFunc("main.main")
+				anchor, err := pclnTextStart(raw[section.Offset:], file.ByteOrder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if anchor == 0 {
+					anchor = file.Section(".text").Addr
+				}
+				if mainFunc == nil || mainFunc.Entry != fn.Entry-anchor+file.Section(".text").Addr {
+					t.Fatalf("legacy main.main entry with a missing anchor: %v", mainFunc)
+				}
+				return
+			}
+			checkGoRuntimeTextAnchor(t, file, raw, section.Offset, source)
+			for _, test := range []struct {
+				name  string
+				patch func([]byte)
+			}{
+				{"magic", func(p []byte) { p[0] = 0 }},
+				{"count", func(p []byte) { file.ByteOrder.PutUint64(p[8:], maxGoSymbolEntries+1) }},
+				{"offset", func(p []byte) { file.ByteOrder.PutUint64(p[32:], uint64(len(raw))) }},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					data := bytes.Clone(raw)
+					test.patch(data[section.Offset:])
+					corrupt, err := elf.NewFile(bytes.NewReader(data))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer corrupt.Close()
+					if _, err := ReadGoTable(t.Context(), corrupt); err == nil {
+						t.Fatal("accepted corrupt pclntab")
+					}
+				})
+			}
+			section.Size = maxGoSymbolBytes
+			if _, err := ReadGoTable(t.Context(), file); err == nil {
+				t.Fatal("accepted oversized pclntab")
+			}
+		})
+	}
+}
+
+func setPCLNTextStart(t *testing.T, file *elf.File, data []byte, addr uint64) {
+	t.Helper()
+	switch data[7] {
+	case 4:
+		file.ByteOrder.PutUint32(data[16:], uint32(addr))
+	case 8:
+		file.ByteOrder.PutUint64(data[24:], addr)
+	default:
+		t.Fatalf("unexpected pclntab pointer size %d", data[7])
+	}
+}
+
+func checkGoRuntimeTextAnchor(t *testing.T, file *elf.File, raw []byte, pclnOffset uint64, source string) {
+	t.Helper()
+	syms, err := file.Symbols()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var textPC, mainPC uint64
+	for _, sym := range syms {
+		switch sym.Name {
+		case "runtime.text":
+			textPC = sym.Value
+		case "main.main":
+			mainPC = sym.Value
+		}
+	}
+	if textPC == 0 || mainPC == 0 {
+		t.Fatal("fixture lacks independent runtime.text or main.main ELF symbol")
+	}
+	for _, tc := range []struct {
+		name        string
+		headerPC    uint64
+		hideSymbols bool
+		wantError   bool
+	}{
+		{name: "header", headerPC: textPC, hideSymbols: true},
+		{name: "runtime-symbol"},
+		{name: "invalid-header", headerPC: 1, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := bytes.Clone(raw)
+			setPCLNTextStart(t, file, data[pclnOffset:], tc.headerPC)
+			image := openELFFixture(t, data)
+			// External linking can place a C prefix before Go functions.
+			image.Section(".text").Addr = textPC - 0x100
+			if tc.hideSymbols {
+				image.SectionByType(elf.SHT_SYMTAB).Type = elf.SHT_NULL
+			}
+			r, err := openGoLineResolver(image)
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("accepted Go text anchor outside executable PT_LOAD")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			line, err := r.Resolve(mainPC)
+			if err != nil || line.FullChain || !errors.Is(line.Fallback, addr2line.ErrNoInlineInfo) || len(line.Frames) != 1 {
+				t.Fatalf("main.main PC %#x: %+v, %v", mainPC, line, err)
+			}
+			if f := line.Frames[0]; f.Name != "main.main" || f.File != source || f.Line != 2 {
+				t.Fatalf("main.main PC %#x: got %+v, want %s:2", mainPC, f, source)
+			}
+			legacy, err := ReadGoTable(t.Context(), image)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := legacy.LookupFunc("main.main"); f == nil || f.Entry != mainPC {
+				t.Fatalf("legacy link-time main.main entry %v, want %#x", f, mainPC)
+			}
+		})
+	}
+}
+
+func TestGoSymbolBudget(t *testing.T) {
+	for _, counts := range [][3]uint64{{maxGoSymbolBytes, 0, 0}, {0, ^uint64(0), 0}, {0, 0, ^uint64(0)}} {
+		if _, err := goSymbolBudget(counts[0], counts[1], counts[2]); err == nil {
+			t.Fatalf("accepted budget: %v", counts)
+		}
+	}
+}

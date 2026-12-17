@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/pod"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -302,6 +303,13 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 		return fmt.Errorf("--cpu-list: %w", err)
 	}
 
+	lineMode := symbol.LineMode(ctx.Int("enable-line"))
+	if err := lineMode.Validate(); err != nil {
+		return fmt.Errorf("--enable-line: %w", err)
+	}
+	if lineMode != symbol.UserLinesOnly && !native {
+		return fmt.Errorf("--enable-line requires native profiling")
+	}
 	if ctx.Bool("log-bpf-debug") && !native {
 		return fmt.Errorf("--log-bpf-debug is supported only by native profilers")
 	}

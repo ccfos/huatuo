@@ -15,6 +15,7 @@
 package flamegraph
 
 import (
+	"strconv"
 	"testing"
 )
 
@@ -124,12 +125,9 @@ func TestTreeToNestedSetDataFrame(t *testing.T) {
 		},
 	}
 
-	frame, labelField := TreeToNestedSetDataFrame(tree, "bytes")
+	frame := TreeToNestedSetDataFrame(tree, "bytes")
 	if frame == nil {
 		t.Fatal("TreeToNestedSetDataFrame() returned nil frame")
-	}
-	if labelField == nil {
-		t.Fatal("TreeToNestedSetDataFrame() returned nil labelField")
 	}
 
 	// frame should have 4 fields: level, value, self, label
@@ -146,7 +144,7 @@ func TestTreeToNestedSetDataFrame(t *testing.T) {
 }
 
 func TestTreeToNestedSetDataFrameNilTree(t *testing.T) {
-	frame, _ := TreeToNestedSetDataFrame(nil, "bytes")
+	frame := TreeToNestedSetDataFrame(nil, "bytes")
 	if frame == nil {
 		t.Fatal("TreeToNestedSetDataFrame(nil) = nil, want non-nil frame")
 	}
@@ -155,23 +153,21 @@ func TestTreeToNestedSetDataFrameNilTree(t *testing.T) {
 	}
 }
 
-func TestEnumField(t *testing.T) {
-	ef := NewEnumField("test", nil)
-	if ef == nil {
-		t.Fatal("NewEnumField() = nil")
+func TestSourceLabelsBeyondEnumRange(t *testing.T) {
+	const count = 1 << 16
+	tree := &ProfileTree{Name: "root"}
+	for i := range count {
+		tree.Nodes = append(tree.Nodes, &ProfileTree{Name: "foo file.c:" + strconv.Itoa(i+1)})
 	}
+	tree.Nodes = append(tree.Nodes, tree.Nodes[0])
 
-	ef.Append("alpha")
-	ef.Append("beta")
-	ef.Append("alpha") // duplicate, should reuse index
-
-	m := ef.GetValuesMap()
-	if len(m) != 2 {
-		t.Errorf("len(valuesMap) = %d, want 2", len(m))
+	labels := TreeToNestedSetDataFrame(tree, "").Fields[3]
+	if labels.Len() != count+2 {
+		t.Fatalf("got %d rows, want %d", labels.Len(), count+2)
 	}
-
-	f := ef.GetField()
-	if f.Len() != 3 {
-		t.Errorf("field.Len() = %d, want 3", f.Len())
+	for i, want := range map[int]string{0: "root", 1: "foo file.c:1", count: "foo file.c:65536", count + 1: "foo file.c:1"} {
+		if got := labels.At(i); got != want {
+			t.Errorf("label[%d] = %q, want %q", i, got, want)
+		}
 	}
 }

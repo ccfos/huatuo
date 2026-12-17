@@ -307,6 +307,16 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 
 自动追踪根据资源使用情况和配置阈值触发性能采集。
 
+IOTracing、IRQTracing 和 Dropwatch 各自使用整数配置 `EnableLine`。默认值 `0` 对内核栈只查符号，对用户态栈查询文件和行号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。IOTracing 和 Dropwatch 只采集内核栈。IRQTracing 的诊断信息始终写入 agent 日志，另两项仅在 `1` 和 `2` 时写入。
+
+CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。Go 程序通过 `pclntab` 查询，每个地址最多返回一个源码位置。
+
+工具按 PID 缓存首次解析时的进程映射，在本次采集任务结束前不刷新。任务期间若 PID 被复用、进程执行新程序或动态库映射变化，用户态符号和行号可能缺失或指向旧代码。重新采集会读取新映射。
+
+使用过开发版 `SourceLines` 的配置需要删除旧字段。原来的 `true` 对应 `EnableLine = 2`。原来的 `false` 可改为 `EnableLine = 0`，但此时 IRQTracing 仍会查询用户态行号。
+
+查询主内核源码时，工具从 `/sys/kernel/notes` 读取运行内核的 GNU Build ID。工具依次检查 `/usr/lib/debug/.build-id/xx/rest.debug`（`xx` 为 ID 的前两位十六进制数字，`rest` 为剩余部分）、`/usr/lib/debug/boot/vmlinux-<release>` 和 `/usr/lib/debug/lib/modules/<release>/vmlinux`，使用首个 Build ID 匹配的文件。找不到匹配文件时，栈中保留可用的内核符号或原始地址。
+
 `AutoTracing.CPUIdle.Tool` 和 `AutoTracing.CPUSys.Tool` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
 
 - `perf`：沿用事件中的 `flamedata`，展示无需 huatuo-apiserver。
@@ -593,6 +603,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 # Default: 5
 #
 [AutoTracing.IOTracing]
+    # EnableLine = 0
     # WbpsThreshold = 1500
     # RbpsThreshold = 2000
     # UtilThreshold = 90
@@ -611,6 +622,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 | `RunTracingToolTimeout` | IO 追踪工具执行超时，单位秒，默认 `10`。 |
 | `MaxProcDump` | IO 追踪结果中最多显示的进程数，默认 `10`。 |
 | `MaxFilesPerProcDump` | 每个进程最多显示的文件数，默认 `5`。 |
+| `EnableLine` | 主内核栈默认只查符号（`0`）。`1` 补充文件和行号，`2` 再展开可用的内联帧。 |
 
 #### 7.5 宿主机匿名内存突增
 
@@ -741,6 +753,7 @@ LocalFile 不足以保存该结果。
 # UsageThreshold for SustainedIntervals consecutive samples.
 #
 [AutoTracing.IRQTracing]
+    # EnableLine = 0
     # Interval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
@@ -760,6 +773,7 @@ LocalFile 不足以保存该结果。
 | `MaxEventsPerSecond` | 被跟踪 CPU 上每秒采集的 source 与 victim 栈样本总上限，默认 `1000`，范围 `2–8589934590`。额度尽量均分给 `softirq_raise` 和 `softirq_entry`，默认各 `500` 条/秒。 |
 | `MinCPUs`、`DeltaUsageThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
 | `SustainedIntervals` 和 `UsageThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
+| `EnableLine` | 默认值 `0` 查询用户态文件和行号，内核只查符号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。 |
 
 #### 7.8 SchedBlame CPU 竞争归因
 
@@ -943,6 +957,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 # CIDR prefix length notation (e.g. /24) is not supported for subnet masks;
 # use dotted-decimal notation instead (e.g. mask 255.255.255.0)
 [EventTracing.Dropwatch]
+    # EnableLine = 0
     Filter = "tcp"
 ```
 
@@ -951,6 +966,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 | `Filter` | 独立 `dropwatch` 追踪器使用的 tcpdump 风格过滤表达式，默认 `"tcp"`。TCP 重传关联使用 `TCPRetransmit.Filter`。 |
 | `MaxEventsPerSecond` | BPF 每秒最多输出的 dropwatch 事件数，默认 `100`，设为 `0` 表示不限速。 |
 | `ExcludeContainers` | 预留的容器排除列表，默认 `[]`，当前配置后不生效。按调用栈抑制丢包事件应使用 `EventTracing.IssuesList`。 |
+| `EnableLine` | 主内核栈默认只查符号（`0`）。`1` 补充文件和行号，`2` 再展开可用的内联帧。 |
 
 #### 8.6 TCP 重传
 

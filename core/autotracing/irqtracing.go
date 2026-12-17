@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sirupsen/logrus"
+
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/log"
@@ -54,11 +56,9 @@ func newIRQTracing() (*tracing.EventTracingAttr, error) {
 }
 
 type irqTracing struct {
-	interval           time.Duration
-	minTraceInterval   time.Duration
-	traceDuration      time.Duration
-	maxEventsPerSecond uint64
-	threshold          irqTracingThreshold
+	interval         time.Duration
+	minTraceInterval time.Duration
+	threshold        irqTracingThreshold
 
 	prevRaw     []cpuIrqRaw
 	prevUtil    []cpuIrqUtil
@@ -301,15 +301,13 @@ func (c *irqTracing) shouldTrace(sampledAt time.Time) bool {
 		sampledAt.Sub(c.lastTraceAt) >= c.minTraceInterval
 }
 
-func (c *irqTracing) applyConfig(config IRQTracingConfig) error {
+func (c *irqTracing) applyConfig(config *IRQTracingConfig) error {
 	if err := validateIRQTracingConfig(config); err != nil {
 		return fmt.Errorf("validate irq tracing config: %w", err)
 	}
 
 	c.interval = time.Duration(config.Interval) * time.Second
 	c.minTraceInterval = time.Duration(config.IntervalTracing) * time.Second
-	c.traceDuration = time.Duration(config.RunTracingToolTimeout) * time.Second
-	c.maxEventsPerSecond = config.MaxEventsPerSecond
 	c.threshold = irqTracingThreshold{
 		minCPUs:            config.MinCPUs,
 		delta:              config.DeltaUsageThreshold,
@@ -322,7 +320,8 @@ func (c *irqTracing) applyConfig(config IRQTracingConfig) error {
 }
 
 func (c *irqTracing) Start(ctx context.Context) error {
-	if err := c.applyConfig(configSnapshot().IRQTracing); err != nil {
+	config := configSnapshot().IRQTracing
+	if err := c.applyConfig(&config); err != nil {
 		return err
 	}
 	fs, err := procfs.NewDefaultFS()
@@ -380,7 +379,7 @@ func (c *irqTracing) Start(ctx context.Context) error {
 				WithField("hit_cpus", hits).
 				Info("irqtracing triggered")
 
-			if err := runIRQTracingCLI(ctx, cpuID, int64(c.traceDuration/time.Second), c.maxEventsPerSecond); err != nil {
+			if err := runIRQTracingCLI(ctx, cpuID, &config); err != nil {
 				log.Warnf("irqtracing trace cpu %d: %v", cpuID, err)
 			}
 		}
@@ -391,22 +390,22 @@ func (c *irqTracing) Start(ctx context.Context) error {
 func runIRQTracingCLI(
 	parent context.Context,
 	cpuID int,
-	runTracingToolTimeout int64,
-	maxEventsPerSecond uint64,
+	config *IRQTracingConfig,
 ) error {
 	taskID, err := randomid.New()
 	if err != nil {
 		return fmt.Errorf("allocate irqtracing task id: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(parent, time.Duration(runTracingToolTimeout+30)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(config.RunTracingToolTimeout+30)*time.Second)
 	defer cancel()
 
 	args := []string{
 		"--bpf-path", filepath.Join(internalconfig.CoreBpfDir, "irqtracing.o"),
 		"--cpu-list", strconv.Itoa(cpuID),
-		"--duration", strconv.FormatInt(runTracingToolTimeout, 10),
-		"--max-events-per-second-per-cpu", strconv.FormatUint(maxEventsPerSecond, 10),
+		"--duration", strconv.FormatInt(config.RunTracingToolTimeout, 10),
+		"--max-events-per-second-per-cpu", strconv.FormatUint(config.MaxEventsPerSecond, 10),
+		"--enable-line", strconv.Itoa(int(config.EnableLine)),
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
 		"--task-id", taskID,
@@ -421,11 +420,14 @@ func runIRQTracingCLI(
 }
 
 func runIRQTracingProcess(ctx context.Context, args []string) error {
+	diagnostics := log.WithField("tool", irqTracingToolName).WriterLevel(logrus.WarnLevel)
+	defer diagnostics.Close()
+
 	result, err := executil.Run(ctx, executil.Spec{
 		Path:           filepath.Join(internalconfig.CoreBinDir, irqTracingToolName),
 		Args:           args,
 		MaxStderrBytes: 4 << 10,
-	})
+	}, executil.WithStderrMirror(diagnostics))
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("irqtracing timed out: %w", err)
