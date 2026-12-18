@@ -444,3 +444,24 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestRawProfilePaginationDefaultsOnlyForMissingValues(t *testing.T) {
+	limit, offset := NormalizeRawProfilePage(nil, nil)
+	if limit != defaultRawProfilePageSize || offset != 0 {
+		t.Fatalf("defaults = (%d, %d)", limit, offset)
+	}
+	for _, pair := range [][2]int{{0, 1}, {-1, 0}, {1, -1}, {maxRawProfilePageSize + 1, 0}, {maxRawProfilePageSize, 2}} {
+		limit, offset := NormalizeRawProfilePage(&pair[0], &pair[1])
+		if limit != pair[0] || offset != pair[1] {
+			t.Fatalf("explicit %v changed to (%d, %d)", pair, limit, offset)
+		}
+		if limit > 0 && limit <= maxRawProfilePageSize && offset >= 0 {
+			continue
+		}
+		// Invalid requests must fail before job lookup or storage access.
+		_, err := new(Service).RawProfiles(t.Context(), auth.Principal{}, "job", limit, offset)
+		if !errors.Is(err, job.ErrInvalidQuery) {
+			t.Fatalf("RawProfiles(%d, %d) error = %v", limit, offset, err)
+		}
+	}
+}
