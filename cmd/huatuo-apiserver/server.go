@@ -60,7 +60,7 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 }
 
 func drainHTTP(ctx context.Context, srv interface {
-	Shutdown(context.Context) error
+	Shutdown(ctx context.Context) error
 	Close() error
 }, timeout time.Duration) error {
 	drainCtx, cancel := context.WithTimeout(ctx, timeout)
