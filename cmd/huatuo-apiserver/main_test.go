@@ -17,6 +17,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -175,5 +177,78 @@ func newTestStep(name string, calls *[]string) daemonStep {
 				return nil
 			}, nil
 		},
+	}
+}
+
+func TestDaemonHTTPDrain(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		name := "graceful"
+		if slow {
+			name = "timeout"
+		}
+		t.Run(name, func(t *testing.T) {
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				select {
+				case <-release:
+					w.WriteHeader(http.StatusNoContent)
+				case <-r.Context().Done():
+				}
+			}))
+			defer srv.Close()
+			defer srv.CloseClientConnections()
+			done := make(chan error, 1)
+			go func() {
+				resp, err := srv.Client().Get(srv.URL)
+				if err == nil {
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusNoContent {
+						err = errors.New("unexpected HTTP status")
+					}
+				}
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("request failed to enter handler: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("handler did not start")
+			}
+			var cleaned bool
+			daemon := &Daemon{steps: []daemonStep{
+				{name: "pidfile", setup: func(context.Context, *Daemon) (func(context.Context) error, error) {
+					return func(ctx context.Context) error {
+						cleaned = ctx.Err() == nil
+						return nil
+					}, nil
+				}},
+				{name: "http", setup: func(context.Context, *Daemon) (func(context.Context) error, error) {
+					return func(ctx context.Context) error {
+						if slow {
+							return drainHTTP(ctx, srv.Config, 50*time.Millisecond)
+						}
+						srv.Config.RegisterOnShutdown(func() { close(release) })
+						return drainHTTP(ctx, srv.Config, 3*time.Second)
+					}, nil
+				}},
+			}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			err := daemon.Run(ctx)
+			if !cleaned || (slow && !errors.Is(err, context.DeadlineExceeded)) || (!slow && err != nil) {
+				t.Fatalf("cleaned = %v, shutdown error = %v", cleaned, err)
+			}
+			select {
+			case err := <-done:
+				if (err != nil) != slow {
+					t.Fatalf("request error = %v, slow = %v", err, slow)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("client still waiting after shutdown")
+			}
+		})
 	}
 }

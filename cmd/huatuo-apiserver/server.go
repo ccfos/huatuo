@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -52,7 +53,23 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 
 	d.apiServer = runningServer
 
-	return runningServer.Shutdown, nil
+	// Leave time for jobs, storage and the PID file in the shared shutdown budget.
+	return func(ctx context.Context) error {
+		return drainHTTP(ctx, runningServer, 5*time.Second)
+	}, nil
+}
+
+func drainHTTP(ctx context.Context, srv interface {
+	Shutdown(context.Context) error
+	Close() error
+}, timeout time.Duration) error {
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if err := srv.Shutdown(drainCtx); err != nil {
+		return errors.Join(fmt.Errorf("drain HTTP requests: %w", err), srv.Close())
+	}
+	return nil
 }
 
 func authUsers(users []config.UserConfig) []httpserver.UserConfig {
