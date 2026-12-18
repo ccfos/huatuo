@@ -66,9 +66,20 @@ profiler --tui-open p.gob
 | `--offcpu-phase` | `all` | 原生 off-CPU | 累计 `all`、`blocked` 或 `runqueue` 时间 |
 | `--offcpu-min-duration-us` | `1000` | 原生 off-CPU | 丢弃持续时间小于该微秒数的阶段 |
 | `--offcpu-stats` | `false` | 原生 off-CPU | 收集 BPF 诊断统计；错误和清理路径会产生额外开销 |
+| `--enable-line <n>` | `0` | 原生 | 默认值 `0` 查询用户态文件和行号，内核只查符号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。 |
 | `--thread-group` | `false` | 原生 | 同时采集目标 PID 所在线程组中的其他线程 |
 | `--physical-memory-probability` | `100` | 原生物理内存 | 物理内存事件采样概率，范围为 1～100 |
 | `--log-bpf-debug` | `false` | 原生 | 输出 BPF 调试事件，常规采集不建议启用 |
+
+原生 ELF 和主内核的源码查询支持 x86-64 小端 ELF 中带 `.debug_aranges` 的 DWARF 2～4。用户态 ELF 未内嵌 DWARF 时，采集器会在本机的 `/usr/lib/debug/.build-id/` 目录下查找 GNU Build ID 相同的独立调试文件。例如，Build ID 为 `12345678` 时，查询路径是 `/usr/lib/debug/.build-id/12/345678.debug`。
+
+主内核需要与运行内核 GNU Build ID 匹配的本地 `vmlinux`。内核模块只查符号。Go 程序通过 `pclntab` 查询，每个地址最多返回一个源码位置。缺少行号时保留可用的函数名或十六进制地址。源码查询告警写入标准错误，独立于 `--log-file`。
+
+原生采样栈的第一帧使用采样地址，调用者帧使用返回地址前一个字节定位调用位置。解析失败时仍显示原始地址。Go 1.26 剥离符号后可通过 `.go.module` 确认代码起点。部分较早版本的外链 PIE 在剥离符号后丢失了可定位的 `pclntab` 节，此时无法查询 Go 源码行。
+
+每次采集最多缓存 256 个 PID、共 32,768 条映射和 14 个用户态 ELF，超出容量的部分按当前栈临时查询。已缓存的映射和文件在任务结束前不刷新。PID 复用、进程执行新程序或动态库映射变化可能导致用户态符号和行号缺失或指向旧代码。重新采集会读取新映射。
+
+`svg` 和 `flamegraph` 在函数名后显示文件和行号。`speedscope`、`json` 和 `remote-store` 保留源码字段。`collapsed` 和 `chrometrace` 只显示帧名。内联展开接近每侧 4,096 帧或样本文本预算时，工具逐地址改用单个源码位置、函数名或原始地址，保留采样顺序和权重。
 
 硬件 PMU 事件或采样不受支持时，命令退出码为 `1`，标准错误以 `Error: hardware_pmu_unavailable:` 标识该错误；权限及其他启动错误不使用此标识。
 

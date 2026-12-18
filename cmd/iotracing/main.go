@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -50,6 +51,7 @@ var (
 // ioConfig is the validated, typed view of CLI flags consumed by the
 // trace pipeline.
 type ioConfig struct {
+	lineMode           symbol.LineMode
 	durationSecond     uint64
 	scheduleThreshold  uint64 // ms
 	maxFilesPerProcess uint64
@@ -129,12 +131,14 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters)
+	resolver := symbol.New(cfg.lineMode)
+	defer func() { returnErr = errors.Join(returnErr, resolver.Close()) }()
+	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters, resolver)
 	if client != nil {
 		return writeToolstreamReport(c.Context, client, result, err)
 	}
 
-	return writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	return writeReport(newStdoutWriter(c.String(cliFlagOutput), cfg.lineMode.KernelLinesEnabled()), result, err)
 }
 
 func writeToolstreamReport(
@@ -145,7 +149,7 @@ func writeToolstreamReport(
 ) error {
 	outputCtx := context.WithoutCancel(ctx)
 
-	writeErr := writeReport(newWriter(outputCtx, "", client), result, traceErr)
+	writeErr := writeReport(&socketWriter{client: client, outputCtx: outputCtx}, result, traceErr)
 	endErr := client.Send(outputCtx, nil, toolstream.SendOptions{End: true})
 	if endErr != nil && errors.Is(writeErr, endErr) {
 		endErr = nil

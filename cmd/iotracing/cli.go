@@ -21,10 +21,13 @@ import (
 	"strings"
 
 	"github.com/urfave/cli/v2"
+
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 // Flag names. Centralized so that registration and lookup cannot drift.
 const (
+	cliFlagEnableLine     = "enable-line"
 	cliFlagBpfPath        = "bpf-path"
 	cliFlagDevice         = "device"
 	cliFlagOutput         = "output"
@@ -50,6 +53,10 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		&cli.IntFlag{
+			Name:  cliFlagEnableLine,
+			Usage: "main kernel stacks (0 = symbols only, 1 = source lines, 2 = source lines and inline frames)",
+		},
 		&cli.StringFlag{
 			Name:     cliFlagBpfPath,
 			Required: true,
@@ -104,9 +111,10 @@ func appFlags() []cli.Flag {
 	}
 }
 
-// validateFlags rejects invalid --output values and the --output / --output-storage
-// conflict before the BPF stack is touched.
 func validateFlags(c *cli.Context) error {
+	if err := symbol.LineMode(c.Int(cliFlagEnableLine)).Validate(); err != nil {
+		return fmt.Errorf("--enable-line: %w", err)
+	}
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
 		return fmt.Errorf("--output: invalid value %q, want json or text", v)
 	}
@@ -123,6 +131,7 @@ func validateFlags(c *cli.Context) error {
 // it out of ioConfig avoids accidental mutation by the data layer.
 func loadConfig(c *cli.Context) (ioConfig, map[string]any, error) {
 	cfg := ioConfig{
+		lineMode:           symbol.LineMode(c.Int(cliFlagEnableLine)),
 		maxStack:           c.Uint64(cliFlagMaxStack),
 		maxProcess:         c.Uint64(cliFlagMaxProcess),
 		maxFilesPerProcess: c.Uint64(cliFlagMaxFilesPerPid),

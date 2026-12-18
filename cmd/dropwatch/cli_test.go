@@ -106,7 +106,7 @@ func TestStreamDropwatchEventsCancellation(t *testing.T) {
 				}
 				return tt.readErr
 			}
-			err := streamDropwatchEvents(ctx, readInto, nil, nil, "tools")
+			err := streamDropwatchEvents(ctx, readInto, nil, nil, "tools", newKernelResolver(t))
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("stream = %v, want %v", err, tt.wantErr)
 			}

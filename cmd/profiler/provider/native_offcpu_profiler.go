@@ -216,7 +216,7 @@ func (r *ringBufferContext) readOffCPUBatch(enqueue func(*pipeline.SampleBatch) 
 func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipeline.SampleBatch) error) error {
 	stacks := nativeStackResolver{
 		bpf:        r.bpf,
-		usym:       r.usym,
+		symbols:    r.symbols,
 		stackMapID: r.stackMapAID,
 	}
 	// Reuse immutable frames within this batch; later batches resolve anew.

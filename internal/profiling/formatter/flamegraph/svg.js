@@ -1,15 +1,14 @@
-var details, svg;
+var svg;
 function init(evt) { 
-	details = document.getElementById("details").firstChild; 
 	searchbtn = document.getElementById("search");
 	matchedtxt = document.getElementById("matched");
 	svg = document.getElementsByTagName("svg")[0];
 	searching = 0;
 }
 
-// mouse-over for info
-function s(info) { details.nodeValue = "Function: " + info; }
-function c() { details.nodeValue = ' '; }
+// A frame can receive pointer events before the SVG load event.
+function s(info) { document.getElementById("details").textContent = "Function: " + info; }
+function c() { document.getElementById("details").textContent = " "; }
 
 // ctrl-F for search
 window.addEventListener("keydown",function (e) {
@@ -42,23 +41,17 @@ function orig_load(e, attr) {
 	e.removeAttribute("_orig_"+attr);
 }
 
-function g_to_text(e) {
-	var text = find_child(e, "title").firstChild.nodeValue;
-	return (text)
-}
-
 function g_to_func(e) {
-	var func = g_to_text(e);
-	if (func != null)
-		func = func.replace(/ .*/, "");
-	return (func);
+	// Only strip the trailing sample summary. Names and paths may contain parentheses.
+	var title = e.getAttribute("data-title");
+	return title.slice(0, title.lastIndexOf(" ("));
 }
 
 function update_text(e) {
 	var r = find_child(e, "rect");
 	var t = find_child(e, "text");
 	var w = parseFloat(r.attributes["width"].value) -3;
-	var txt = find_child(e, "title").textContent.replace(/\([^(]*\)/,"");
+	var txt = g_to_func(e);
 	t.attributes["x"].value = parseFloat(r.attributes["x"].value) +3;
 	
 	// Smaller than this size won't fit anything

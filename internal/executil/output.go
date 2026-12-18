@@ -21,12 +21,18 @@ import (
 )
 
 type outputBuffer struct {
+	mirror   io.Writer
 	mu       sync.Mutex
 	buf      bytes.Buffer
 	maxBytes int
 }
 
 func (b *outputBuffer) Write(data []byte) (int, error) {
+	// A diagnostic sink is advisory: its failure must not stop draining the
+	// child pipe or discard the bounded tail used in command errors.
+	if b.mirror != nil {
+		_, _ = b.mirror.Write(data)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -64,6 +70,15 @@ func WithStdout(writer io.Writer) Option {
 func WithStderr(writer io.Writer) Option {
 	return func(process *Process) {
 		process.stderr = writer
+	}
+}
+
+// WithStderrMirror copies stderr to writer while retaining the configured
+// tail. The caller owns the writer until Wait returns. It must return promptly.
+// Mirror errors do not affect the child. The last stderr option takes effect.
+func WithStderrMirror(writer io.Writer) Option {
+	return func(process *Process) {
+		process.stderr = &outputBuffer{mirror: writer}
 	}
 }
 

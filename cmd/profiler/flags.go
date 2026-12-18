@@ -77,6 +77,10 @@ var appFlags = []cli.Flag{
 		Usage:   "The number of samples to collect per second",
 		Value:   99,
 	},
+	&cli.IntFlag{
+		Name:  "enable-line",
+		Usage: "Native source lines (0 = user only, 1 = user and main kernel, 2 = also expand DWARF inline frames)",
+	},
 	&cli.BoolFlag{
 		Name:  "with-hardware-pmu",
 		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",

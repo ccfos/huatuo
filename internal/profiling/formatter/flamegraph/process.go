@@ -17,14 +17,15 @@ package flamegraph
 import (
 	"sort"
 	"strings"
+
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// Stack represents a single stack trace with an aggregate sample weight.
-type Stack struct {
-	// Names holds function names from outermost (index 0) to innermost.
-	Names []string
-	// Samples holds the aggregate weight in the profile's selected unit.
-	Samples int64
+// A display name alone cannot distinguish a function containing spaces
+// from a shorter function followed by a file name.
+type frameKey struct {
+	types.ProfileFrame
+	kernel bool
 }
 
 var foldedReplacer = strings.NewReplacer(
@@ -38,53 +39,60 @@ var foldedReplacer = strings.NewReplacer(
 
 type processor struct {
 	frames   []frame
-	index    map[string]int
+	index    map[frameKey]int
 	maxDepth int
 }
 
-func (p *processor) Process(stack Stack) {
+func (p *processor) Process(stack []frameKey, samples int64) {
 	frames := &p.frames
 	index := &p.index
 
 	depth := 0
-	for _, name := range stack.Names {
+	for _, key := range stack {
 		// Preserve folded output normalization without encoding and splitting stacks.
-		name = strings.TrimSpace(foldedReplacer.Replace(name))
-		if name == "" {
+		key.Name = strings.TrimSpace(foldedReplacer.Replace(key.Name))
+		if key.Name == "" && key.File == "" {
 			continue
+		}
+
+		if key.File == "" || key.Line <= 0 {
+			key.File, key.Line = "", 0
+		} else if key.kernel {
+			key.Name = kernelFunction(key.Name)
 		}
 
 		// Small fan-outs avoid a map allocation; wide trees use indexed lookup.
 		if *index == nil && len(*frames) > 8 {
-			*index = make(map[string]int, len(*frames))
+			*index = make(map[frameKey]int, len(*frames))
 			for i := range *frames {
-				(*index)[(*frames)[i].Name] = i
+				(*index)[(*frames)[i].key] = i
 			}
 		}
 
 		var fr *frame
 		if *index != nil {
-			if i, ok := (*index)[name]; ok {
+			if i, ok := (*index)[key]; ok {
 				fr = &(*frames)[i]
 			}
 		} else {
-			fr = findFrame(*frames, name)
+			fr = findFrame(*frames, key)
 		}
 
 		if fr == nil {
 			f := frame{
-				Name:  name,
+				key:   key,
+				Name:  key.displayName(),
 				Depth: depth,
 			}
 			*frames = append(*frames, f)
 			if *index != nil {
-				(*index)[name] = len(*frames) - 1
+				(*index)[key] = len(*frames) - 1
 			}
 
 			fr = &(*frames)[len(*frames)-1]
 		}
 
-		fr.SampleCount += stack.Samples
+		fr.SampleCount += samples
 		frames = &fr.Children
 		index = &fr.childIndex
 		depth++
@@ -143,9 +151,9 @@ func (p *processor) calcPcts(frames []frame, total int64, leftPct float32) {
 	}
 }
 
-func findFrame(frames []frame, name string) *frame {
+func findFrame(frames []frame, key frameKey) *frame {
 	for i := range frames {
-		if frames[i].Name == name {
+		if frames[i].key == key {
 			return &frames[i]
 		}
 	}

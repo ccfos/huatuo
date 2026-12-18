@@ -17,16 +17,19 @@ package autotracing
 import (
 	"fmt"
 	"math"
+
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 const maxIRQTracingEventsPerSecond = uint64(math.MaxUint32) * 2
 
 // IRQTracingConfig configures IRQ utilization sampling and profiling.
 type IRQTracingConfig struct {
-	SampleInterval        int64  `default:"2"`
-	RunTracingToolTimeout int64  `default:"3"`
-	IntervalTracing       int64  `default:"300"`
-	MaxEventsPerSecond    uint64 `default:"1000"`
+	EnableLine            symbol.LineMode `default:"0"`
+	SampleInterval        int64           `default:"2"`
+	RunTracingToolTimeout int64           `default:"3"`
+	IntervalTracing       int64           `default:"300"`
+	MaxEventsPerSecond    uint64          `default:"1000"`
 	// A spike requires at least CPUsThreshold CPUs to meet both increase thresholds
 	// in one sample. PercentDeltaThreshold is measured in percentage points.
 	// RelativeIncreaseThreshold is a percentage of the previous utilization.
@@ -39,7 +42,10 @@ type IRQTracingConfig struct {
 	PercentThreshold int64 `default:"80"`
 }
 
-func (c IRQTracingConfig) validate() error {
+func (c *IRQTracingConfig) validate() error {
+	if err := c.EnableLine.Validate(); err != nil {
+		return fmt.Errorf("AutoTracing.IRQTracing.EnableLine: %w", err)
+	}
 	if err := validateTimerSeconds(c.SampleInterval); err != nil {
 		return fmt.Errorf("SampleInterval: %w", err)
 	}

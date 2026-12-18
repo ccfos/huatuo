@@ -15,6 +15,7 @@
 package flamegraph
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -170,5 +171,24 @@ func TestTreeToFrameData(t *testing.T) {
 	}
 	if diff := cmp.Diff([]FrameData{}, TreeToFrameData(nil)); diff != "" {
 		t.Errorf("empty TreeToFrameData mismatch (-want +got): %s", diff)
+	}
+}
+
+func TestSourceLabelsBeyondEnumRange(t *testing.T) {
+	const count = 1 << 16
+	tree := &ProfileTree{Name: "root"}
+	for i := range count {
+		tree.Nodes = append(tree.Nodes, &ProfileTree{Name: "foo file.c:" + strconv.Itoa(i+1)})
+	}
+	tree.Nodes = append(tree.Nodes, tree.Nodes[0])
+
+	labels := TreeToFrameData(tree)
+	if len(labels) != count+2 {
+		t.Fatalf("got %d rows, want %d", len(labels), count+2)
+	}
+	for i, want := range map[int]string{0: "root", 1: "foo file.c:1", count: "foo file.c:65536", count + 1: "foo file.c:1"} {
+		if got := labels[i].Label; got != want {
+			t.Errorf("label[%d] = %q, want %q", i, got, want)
+		}
 	}
 }

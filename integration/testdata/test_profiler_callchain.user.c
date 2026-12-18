@@ -28,13 +28,26 @@
 // and the profiler would sample only main / kernel frames.
 static volatile unsigned long sink;
 
-static KEEP_FRAME void f3(unsigned long iters) {
+// Only the source-line test needs a logical frame inside the sampled f3.
+#ifdef PROFILE_INLINE
+static __attribute__((always_inline)) inline void hot_loop(unsigned long iters)
+#else
+static KEEP_FRAME void f3(unsigned long iters)
+#endif
+{
 	unsigned long acc = 0;
 	for (unsigned long i = 0; i < iters; i++) {
 		acc += i * 2654435761UL;
 	}
 	sink += acc;
 }
+
+#ifdef PROFILE_INLINE
+static KEEP_FRAME void f3(unsigned long iters)
+{
+	hot_loop(iters);
+}
+#endif
 
 static KEEP_FRAME void f2(unsigned long iters) {
 	f3(iters);

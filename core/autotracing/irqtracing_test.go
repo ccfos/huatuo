@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -54,6 +56,7 @@ func TestIRQTracingConfigValidate(t *testing.T) {
 		wantErr string
 	}{
 		{name: "valid"},
+		{name: "invalid line mode", mutate: func(c *IRQTracingConfig) { c.EnableLine = 3 }, wantErr: "EnableLine"},
 		{name: "maximum rate limit", mutate: func(c *IRQTracingConfig) { c.MaxEventsPerSecond = maxIRQTracingEventsPerSecond }},
 		{name: "zero sampling interval", mutate: func(c *IRQTracingConfig) { c.SampleInterval = 0 }, wantErr: "SampleInterval"},
 		{name: "sampling interval overflow", mutate: func(c *IRQTracingConfig) { c.SampleInterval = maxTimerDurationSeconds + 1 }, wantErr: "SampleInterval"},
@@ -112,26 +115,36 @@ func TestRunIRQTracingPassesArguments(t *testing.T) {
 	path := writeIRQTracingTestCommand(t, `printf '%s\n' "$@" > "$0.args"
 exit 2`)
 
-	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
-		t.Fatalf("runIRQTracing() error = %v, want exit code 2", err)
+	for _, mode := range []symbol.LineMode{symbol.UserLinesOnly, symbol.LinesOnly, symbol.LinesWithInline} {
+		value := strconv.Itoa(int(mode))
+		t.Run("mode "+value, func(t *testing.T) {
+			cfg := validIRQTracingConfig()
+			cfg.RunTracingToolTimeout = 4
+			cfg.MaxEventsPerSecond = 800
+			cfg.EnableLine = mode
+			err := runIRQTracing(t.Context(), "irq-task", 4, &cfg)
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("runIRQTracing() error = %v, want exit code 2", err)
+			}
+			output, err := os.ReadFile(path + ".args")
+			if err != nil {
+				t.Fatalf("read irqtracing arguments: %v", err)
+			}
+			args := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+			want := []string{
+				"--bpf-path", filepath.Join(internalconfig.CoreBpfDir, "irqtracing.o"),
+				"--cpu-list", "4",
+				"--duration", "4",
+				"--max-events-per-second-per-cpu", "800",
+				"--enable-line", value,
+				"--output-format", "remote-store",
+				"--output-path", toolstream.DefaultSockPath,
+				"--task-id", "irq-task",
+			}
+			assert.Equal(t, want, args)
+		})
 	}
-	output, err := os.ReadFile(path + ".args")
-	if err != nil {
-		t.Fatalf("read irqtracing arguments: %v", err)
-	}
-	args := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
-	want := []string{
-		"--bpf-path", filepath.Join(internalconfig.CoreBpfDir, "irqtracing.o"),
-		"--cpu-list", "4",
-		"--duration", "3",
-		"--max-events-per-second-per-cpu", "1000",
-		"--output-format", "remote-store",
-		"--output-path", toolstream.DefaultSockPath,
-		"--task-id", "irq-task",
-	}
-	assert.Equal(t, want, args)
 }
 
 func TestRunIRQTracingKeepsStderrTail(t *testing.T) {
@@ -141,7 +154,8 @@ head -c 70000 /dev/zero | tr '\000' y >&2
 printf 'stderr-tail\n' >&2
 exit 2`)
 
-	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
+	cfg := validIRQTracingConfig()
+	err := runIRQTracing(t.Context(), "irq-task", 4, &cfg)
 	if err == nil {
 		t.Fatal("runIRQTracing() error = nil")
 	}
@@ -209,7 +223,7 @@ func TestIRQTracingEventFields(t *testing.T) {
 			config.RelativeIncreaseThreshold = 0
 			config.SampleThreshold = 3
 			var tracer irqTracing
-			if err := tracer.applyConfig(config); err != nil {
+			if err := tracer.applyConfig(&config); err != nil {
 				t.Fatal(err)
 			}
 			match, ok := observeIRQPercentages(&tracer.detector, &tracer.config, []int64{test.cpu}, test.samples...)
@@ -220,7 +234,8 @@ func TestIRQTracingEventFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			event := readAutotracingEvent(t, events)
-			if err := tracer.applyConfig(validIRQTracingConfig()); err != nil {
+			next := validIRQTracingConfig()
+			if err := tracer.applyConfig(&next); err != nil {
 				t.Fatal(err)
 			}
 			assert.Equal(t, types.TracerNameIRQTracing, event.TracerName)
@@ -531,6 +546,7 @@ func TestIRQTracingStartLoadsCurrentConfig(t *testing.T) {
 	config := &Config{IRQTracing: validIRQTracingConfig()}
 	config.IRQTracing.SampleInterval = 7
 	config.IRQTracing.IntervalTracing = 90
+	config.IRQTracing.EnableLine = symbol.LinesWithInline
 	config.IRQTracing.RunTracingToolTimeout = 4
 	config.IRQTracing.MaxEventsPerSecond = 800
 	config.IRQTracing.CPUsThreshold = 2
@@ -549,7 +565,5 @@ func TestIRQTracingStartLoadsCurrentConfig(t *testing.T) {
 
 	assert.Equal(t, 7*time.Second, tracer.sampleInterval)
 	assert.Equal(t, 90*time.Second, tracer.intervalTracing)
-	assert.Equal(t, 4*time.Second, tracer.traceDuration)
-	assert.Equal(t, uint64(800), tracer.maxEventsPerSecond)
 	assert.Equal(t, config.IRQTracing, tracer.config)
 }

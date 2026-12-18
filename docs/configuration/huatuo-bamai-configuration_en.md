@@ -310,6 +310,16 @@ Java uses `bin/asprof` and `lib/libasyncProfiler.so` under `ToolDir`; Python use
 
 Automatic tracing triggers performance collection based on resource usage and configured thresholds.
 
+Set the integer `EnableLine` separately for IOTracing, IRQTracing, and Dropwatch. The default (`0`) looks up files and lines in user space and resolves only symbols in the kernel. Mode `1` adds main-kernel files and lines. Mode `2` also expands available DWARF inline frames. IOTracing and Dropwatch collect only kernel stacks. The agent logs tool diagnostics for IRQTracing in all modes and for the other two tools in modes `1` and `2`.
+
+CPUIdle and CPUSys use the default mode `0` with both `perf` and `profiler`. For Go programs, the tool uses `pclntab` and returns at most one source location per address.
+
+The tool caches the process mappings for each PID on first lookup and does not refresh them until the collection ends. PID reuse, a new executable, or a change in shared library mappings can cause missing or stale user-space symbols and lines. Start a new collection to read the updated mappings.
+
+If your development configuration contains `SourceLines`, remove that field. Use `EnableLine = 2` for the previous `true` setting. Use `EnableLine = 0` for `false`, keeping in mind that IRQTracing now looks up user-space lines even in this mode.
+
+For main-kernel source lookup, the tool reads the running kernel’s GNU Build ID from `/sys/kernel/notes`. It checks `/usr/lib/debug/.build-id/xx/rest.debug` (the first two hex digits of the ID and the remaining digits), `/usr/lib/debug/boot/vmlinux-<release>`, then `/usr/lib/debug/lib/modules/<release>/vmlinux`. It uses the first image that matches the Build ID and passes checks for the DWARF index, required debug sections, and `.text` range. If no image is usable, the stack retains the available kernel symbols or raw addresses.
+
 `AutoTracing.CPUIdle.ToolName` and `AutoTracing.CPUSys.ToolName` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
 
 - With `perf`, Grafana uses the `huatuo-bamai-infinity-auto-flamegraph` data source to load the event's inline `flamedata` by document ID. Grafana and MCP link to events with `profile_tool=perf` and a nonempty `flamedata` array. The Grafana view works without huatuo-apiserver. Update this data source when the Elasticsearch address or credentials change.
@@ -603,6 +613,7 @@ Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` a
 # Default: 5
 #
 [AutoTracing.IOTracing]
+    # EnableLine = 0
     # WbpsThreshold = 1500
     # RbpsThreshold = 2000
     # UtilThreshold = 90
@@ -621,6 +632,7 @@ Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` a
 | `RunTracingToolTimeout` | I/O tracing tool execution timeout in seconds. Default: `10`. |
 | `MaxProcDump` | Maximum processes shown in I/O tracing results. Default: `10`. |
 | `MaxFilesPerProcDump` | Maximum files shown per process. Default: `5`. |
+| `EnableLine` | Main kernel. The default (`0`) resolves symbols only. Mode `1` adds file names and line numbers. Mode `2` also expands available inline frames. |
 
 #### 7.5 Host anonymous memory spikes
 
@@ -748,6 +760,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
+    # EnableLine = 0
     # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
@@ -767,6 +780,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 | `MaxEventsPerSecond` | Combined limit on source and victim stack samples per second across the traced CPUs. Default: `1000`; range: `2–8589934590`. The quota is divided as evenly as possible between `softirq_raise` and `softirq_entry`, with `500` samples per second each by default. |
 | `CPUsThreshold`, `PercentDeltaThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
 | `SampleThreshold` and `PercentThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
+| `EnableLine` | The default (`0`) looks up files and lines in user space and resolves only symbols in the kernel. Mode `1` adds main-kernel files and lines. Mode `2` also expands available DWARF inline frames. |
 
 #### 7.8 SchedBlame CPU Contention Attribution
 
@@ -957,6 +971,7 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 # CIDR prefix length notation (e.g. /24) is not supported for subnet masks;
 # use dotted-decimal notation instead (e.g. mask 255.255.255.0)
 [EventTracing.Dropwatch]
+    # EnableLine = 0
     Filter = "tcp"
 ```
 
@@ -965,6 +980,7 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 | `Filter` | Tcpdump-style filter expression for the standalone `dropwatch` tracer. Default: `"tcp"`. TCP retransmission correlation uses `TCPRetransmit.Filter`. |
 | `MaxEventsPerSecond` | Maximum dropwatch events emitted by BPF per second. Default: `100`; `0` means unlimited. |
 | `ExcludeContainers` | Reserved container exclusion list. Default: `[]`; currently has no effect. Use `EventTracing.IssuesList` to suppress drop events by call stack. |
+| `EnableLine` | Main kernel. The default (`0`) resolves symbols only. Mode `1` adds file names and line numbers. Mode `2` also expands available inline frames. |
 
 #### 8.6 TCP retransmissions
 

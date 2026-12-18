@@ -1,0 +1,152 @@
+// Copyright 2026 The HuaTuo Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package symbol
+
+import (
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/ccfos/huatuo/pkg/types"
+)
+
+// PhysicalName preserves the kernel offset and module used by stack filters.
+// Unknown physical instructions remain distinguishable by their runtime PC.
+func (f *ResolvedFrame) PhysicalName(pc uint64) string {
+	if f != nil && f.Symbol != nil {
+		if f.Symbol.Module != "" {
+			return fmt.Sprintf("%s/+%d %s", f.Symbol.Name, f.Offset, f.Symbol.Module)
+		}
+		return f.Symbol.Name
+	}
+	// A stripped ELF may have a name only in pclntab or DWARF.
+	if f != nil && len(f.LineInfo.Frames) != 0 {
+		if name := f.LineInfo.Frames[len(f.LineInfo.Frames)-1].Name; name != "" {
+			return name
+		}
+	}
+	return fmt.Sprintf("0x%x", pc)
+}
+
+// AppendProfileFrames expands one physical PC in leaf-first order. The outer
+// frame retains the original symbol, including its kernel offset and module.
+func (f *ResolvedFrame) AppendProfileFrames(dst []types.ProfileFrame, pc uint64) []types.ProfileFrame {
+	if f == nil || len(f.LineInfo.Frames) == 0 {
+		return append(dst, types.ProfileFrame{Name: f.PhysicalName(pc)})
+	}
+	dst = append(dst, f.LineInfo.Frames...)
+	dst[len(dst)-1].Name = f.PhysicalName(pc)
+	return dst
+}
+
+// RootFirstProfileFrames builds one side of a sample. User and kernel stacks
+// are cached independently, so each gets half the text left after reserving
+// space for the fixed native and IRQ labels (comm, PID, CPU and reason or IRQ).
+func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, maxSampleTextBytes int) []types.ProfileFrame {
+	const labelBytes = 256
+	const maxPCBytes = 18 // "0x" plus sixteen hexadecimal digits.
+	if end := slices.Index(pcs, uint64(0)); end >= 0 {
+		pcs = pcs[:end]
+	}
+	textLeft := (maxSampleTextBytes - labelBytes) / 2
+	frames := make([]types.ProfileFrame, 0, len(pcs))
+	for i, pc := range pcs {
+		var frame *ResolvedFrame
+		if i < len(resolved) {
+			frame = &resolved[i]
+		}
+		start := len(frames)
+		frames = frame.AppendProfileFrames(frames, pc)
+		chain := frames[start:]
+		text := 0
+		for _, f := range chain {
+			text += len(f.Name) + len(f.File)
+		}
+
+		// Leave room for at least a raw PC for every remaining instruction.
+		remaining := len(pcs) - i - 1
+		available := textLeft - remaining*maxPCBytes
+		if len(frames)+remaining > maxFrames || text > available {
+			chain[0] = singleProfileFrame(chain, pc, available)
+			clear(chain[1:])
+			frames = frames[:start+1]
+			text = len(chain[0].Name) + len(chain[0].File)
+		}
+		textLeft -= text
+	}
+	slices.Reverse(frames)
+	return frames
+}
+
+// Only the first position describes the sampled instruction. Other locations
+// are call sites and must not be attributed to the physical PC.
+func singleProfileFrame(chain []types.ProfileFrame, pc uint64, available int) types.ProfileFrame {
+	frame := types.ProfileFrame{Name: chain[len(chain)-1].Name}
+	if len(frame.Name) > available {
+		frame.Name = fmt.Sprintf("0x%x", pc)
+	}
+	if leaf := chain[0]; !missingPosition(leaf) && len(frame.Name)+len(leaf.File) <= available {
+		frame.File, frame.Line = leaf.File, leaf.Line
+	}
+	return frame
+}
+
+func missingPosition(frame types.ProfileFrame) bool {
+	return frame.File == "" || frame.Line <= 0
+}
+
+// EventStack retains one physical name per PC for event filters. Source chains
+// use the same indices and are omitted when none of the PCs has a location.
+func EventStack(pcs []uint64, resolved []ResolvedFrame) ([]string, [][]types.ProfileFrame) {
+	names := make([]string, len(resolved))
+	var locations [][]types.ProfileFrame
+	for i := range resolved {
+		frame := &resolved[i]
+		names[i] = frame.PhysicalName(pcs[i])
+		chain := frame.LineInfo.Frames
+		if len(chain) == 0 || len(chain) == 1 && missingPosition(chain[0]) {
+			continue
+		}
+		if len(chain) == 1 && chain[0].Name == "" {
+			chain = slices.Clone(chain)
+			chain[0].Name = names[i]
+		} else if len(chain) > 1 && slices.ContainsFunc(chain, missingPosition) {
+			chain = slices.DeleteFunc(slices.Clone(chain), missingPosition)
+			if len(chain) == 0 {
+				continue
+			}
+		}
+		if locations == nil {
+			locations = make([][]types.ProfileFrame, len(resolved))
+		}
+		locations[i] = chain
+	}
+	return names, locations
+}
+
+// FormatStackLocations prints source chains with their zero-based physical frame index.
+func FormatStackLocations(w io.Writer, locations [][]types.ProfileFrame) error {
+	for i, chain := range locations {
+		for _, frame := range chain {
+			if missingPosition(frame) {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "\t  #%d %q %q:%d\n", i, frame.Name, frame.File, frame.Line); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

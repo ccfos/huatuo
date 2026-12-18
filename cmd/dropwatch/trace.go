@@ -26,10 +26,12 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type dropwatchOptions struct {
+	lineMode           symbol.LineMode
 	bpfPath            string
 	filterExpression   string
 	device             string
@@ -49,6 +51,8 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		return nil
 	}
 
+	resolver := symbol.New(options.lineMode)
+	defer func() { returnErr = errors.Join(returnErr, resolver.Close()) }()
 	names, err := dropwatch.LoadReasonNames()
 	if err != nil {
 		log.WithError(err).Warn("kernel drop-reason names unavailable; using numeric drop reasons")
@@ -114,7 +118,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		return err
 	}
 
-	streamErr := streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names, options.sourceType)
+	streamErr := streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names, options.sourceType, resolver)
 	if err := sinkCleanup(); err != nil && !errors.Is(streamErr, err) {
 		streamErr = errors.Join(streamErr, fmt.Errorf("close event sink: %w", err))
 	}
@@ -127,12 +131,9 @@ func streamDropwatchEvents(
 	sink writer,
 	names dropwatch.ReasonNames,
 	sourceType string,
+	resolver *symbol.Resolver,
 ) error {
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
-
+	for ctx.Err() == nil {
 		var ev abi.DropwatchPacketEvent
 		if err := readInto(&ev); err != nil {
 			if err == types.ErrExitByCancelCtx { //nolint:errorlint // Only the direct stop marker is expected; joined failures must propagate.
@@ -145,7 +146,7 @@ func streamDropwatchEvents(
 			return fmt.Errorf("read event: %w", err)
 		}
 
-		event, err := formatEvent(&ev, names, sourceType)
+		event, err := formatEvent(&ev, names, sourceType, resolver)
 		if err != nil {
 			return err
 		}
@@ -153,4 +154,5 @@ func streamDropwatchEvents(
 			return fmt.Errorf("write event: %w", err)
 		}
 	}
+	return nil
 }
