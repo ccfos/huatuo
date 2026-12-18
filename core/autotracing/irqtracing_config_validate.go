@@ -17,44 +17,65 @@ package autotracing
 import (
 	"fmt"
 	"math"
+
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 const maxIRQTracingEventsPerSecond = uint64(math.MaxUint32) * 2
 
-func validateIRQTracingConfig(config *IRQTracingConfig) error {
-	if err := config.EnableLine.Validate(); err != nil {
+// IRQTracingConfig configures IRQ utilization sampling and profiling.
+type IRQTracingConfig struct {
+	EnableLine            symbol.LineMode `default:"0"`
+	SampleInterval        int64           `default:"2"`
+	RunTracingToolTimeout int64           `default:"3"`
+	IntervalTracing       int64           `default:"300"`
+	MaxEventsPerSecond    uint64          `default:"1000"`
+	// A spike requires at least CPUsThreshold CPUs to meet both increase thresholds
+	// in one sample. PercentDeltaThreshold is measured in percentage points.
+	// RelativeIncreaseThreshold is a percentage of the previous utilization.
+	CPUsThreshold             int   `default:"3"`
+	PercentDeltaThreshold     int64 `default:"20"`
+	RelativeIncreaseThreshold int64 `default:"30"`
+	// Sustained rule: fires when a single cpu's irq+softirq util stays
+	// >= PercentThreshold for SampleThreshold consecutive samples.
+	SampleThreshold  int64 `default:"10"`
+	PercentThreshold int64 `default:"80"`
+}
+
+func (c *IRQTracingConfig) validate() error {
+	if err := c.EnableLine.Validate(); err != nil {
 		return fmt.Errorf("AutoTracing.IRQTracing.EnableLine: %w", err)
 	}
-	if err := validateTimerSeconds(config.Interval); err != nil {
-		return fmt.Errorf("sampling interval: %w", err)
+	if err := validateTimerSeconds(c.SampleInterval); err != nil {
+		return fmt.Errorf("SampleInterval: %w", err)
 	}
-	if err := validateTimerSeconds(config.IntervalTracing); err != nil {
+	if err := validateTimerSeconds(c.IntervalTracing); err != nil {
 		return fmt.Errorf("minimum trace interval: %w", err)
 	}
-	if err := validateProfileDurationSeconds(config.RunTracingToolTimeout); err != nil {
+	if err := validateProfileDurationSeconds(c.RunTracingToolTimeout); err != nil {
 		return err
 	}
-	if config.MaxEventsPerSecond < 2 {
-		return fmt.Errorf("max events per second must be at least 2, got %d", config.MaxEventsPerSecond)
+	if c.MaxEventsPerSecond < 2 {
+		return fmt.Errorf("max events per second must be at least 2, got %d", c.MaxEventsPerSecond)
 	}
-	if config.MaxEventsPerSecond > maxIRQTracingEventsPerSecond {
-		return fmt.Errorf("max events per second must not exceed %d, got %d", maxIRQTracingEventsPerSecond, config.MaxEventsPerSecond)
+	if c.MaxEventsPerSecond > maxIRQTracingEventsPerSecond {
+		return fmt.Errorf("max events per second must not exceed %d, got %d", maxIRQTracingEventsPerSecond, c.MaxEventsPerSecond)
 	}
-	if config.MinCPUs < 1 {
-		return fmt.Errorf("minimum CPUs must be at least 1, got %d", config.MinCPUs)
+	if c.CPUsThreshold < 1 {
+		return fmt.Errorf("CPUsThreshold must be at least 1, got %d", c.CPUsThreshold)
 	}
-	if err := validateCPUPercentage(config.DeltaUsageThreshold); err != nil {
-		return fmt.Errorf("usage delta threshold: %w", err)
+	if err := validateCPUPercentage(c.PercentDeltaThreshold); err != nil {
+		return fmt.Errorf("PercentDeltaThreshold: %w", err)
 	}
-	if config.RelativeIncreaseThreshold < 0 {
+	if c.RelativeIncreaseThreshold < 0 {
 		return fmt.Errorf("relative increase threshold must not be negative, got %d",
-			config.RelativeIncreaseThreshold)
+			c.RelativeIncreaseThreshold)
 	}
-	if config.SustainedIntervals < 1 {
-		return fmt.Errorf("sustained intervals must be at least 1, got %d", config.SustainedIntervals)
+	if c.SampleThreshold < 1 {
+		return fmt.Errorf("SampleThreshold must be at least 1, got %d", c.SampleThreshold)
 	}
-	if err := validateCPUPercentage(config.UsageThreshold); err != nil {
-		return fmt.Errorf("usage threshold: %w", err)
+	if err := validateCPUPercentage(c.PercentThreshold); err != nil {
+		return fmt.Errorf("PercentThreshold: %w", err)
 	}
 	return nil
 }

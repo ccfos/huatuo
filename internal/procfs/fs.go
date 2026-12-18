@@ -44,6 +44,7 @@ var defaultPaths = map[string]func() string{
 }
 
 type (
+	CPUStat = procfs.CPUStat
 	FS      = procfs.FS
 	ProcMap = procfs.ProcMap
 )

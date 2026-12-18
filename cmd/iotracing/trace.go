@@ -40,12 +40,10 @@ import (
 // and signal handler are scoped to this call so the BPF object is always
 // detached and closed before returning.
 func runTrace(ctx context.Context, bpfPath string, cfg ioConfig, filters map[string]any, resolver *symbol.Resolver) (*types.IOTracingSnapshot, error) {
-	bpfBytes, err := os.ReadFile(bpfPath)
-	if err != nil {
-		return nil, fmt.Errorf("read bpf object: %w", err)
-	}
-
-	b, err := bpf.LoadBPFFromBytes(filepath.Base(bpfPath), bpfBytes, filters)
+	b, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath(filepath.Base(bpfPath), bpfPath),
+		Constants:    filters,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("load bpf: %w", err)
 	}
@@ -129,7 +127,7 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64, resolver *symbol
 		}
 
 		pcs := bpf.SampledStack(event.Stack[:], int64(event.StackSize))
-		resolved, err := resolver.Symbolize(0, pcs)
+		resolved, err := resolver.SymbolizeStack(0, pcs)
 		if err != nil {
 			readErr = fmt.Errorf("symbolize I/O stall: %w", err)
 			break

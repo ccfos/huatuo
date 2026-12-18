@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const requiredConfig = `
@@ -41,7 +42,7 @@ func TestLoadFileDefaults(t *testing.T) {
 		t.Fatalf("Runtime = %+v", config.Runtime)
 	}
 	if config.APIServer.ListenAddress != ":12740" ||
-		config.APIServer.RateLimit != (RateLimitConfig{200, 200}) {
+		config.APIServer.RequestRateLimit != (RequestRateLimitConfig{200, 200}) {
 		t.Fatalf("APIServer = %+v", config.APIServer)
 	}
 	if config.Jobs.Profiling != (JobQuotaConfig{3, 500}) ||
@@ -64,13 +65,17 @@ func TestLoadFileDefaults(t *testing.T) {
 	if config.Elasticsearch.Index != "huatuo_bamai" {
 		t.Fatalf("Elasticsearch.Index = %q, want huatuo_bamai", config.Elasticsearch.Index)
 	}
-	if config.Profiling.DashboardBaseURL != "" {
-		t.Fatalf("Profiling = %+v", config.Profiling)
+	if config.Grafana.DashboardBaseURL != "" {
+		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
 }
 
 func TestLoadFileCanonicalOverrides(t *testing.T) {
 	config := loadTestConfig(t, `
+[APIServer.RequestRateLimit]
+RequestsPerSecond = 80
+Burst = 120
+
 [Jobs]
 StoreDSN = "state/jobs.db"
 
@@ -95,7 +100,7 @@ HTTPPort = 29704
 [Agent.Auth]
 BearerToken = "node-override"
 
-[Profiling]
+[Grafana]
 DashboardBaseURL = "https://grafana.example/d"
 
 [[Auth.Users]]
@@ -108,6 +113,9 @@ Permissions = ["GET /v1/profiling/**"]
 		config.Jobs.Tracing != (JobQuotaConfig{4, 200}) {
 		t.Fatalf("Jobs quotas = %+v", config.Jobs)
 	}
+	if config.APIServer.RequestRateLimit != (RequestRateLimitConfig{RequestsPerSecond: 80, Burst: 120}) {
+		t.Fatalf("RequestRateLimit = %+v", config.APIServer.RequestRateLimit)
+	}
 	wantController := JobControllerConfig{7, 40, 80, 50, 48}
 	if config.Jobs.Controller != wantController || config.Jobs.StoreDSN != "state/jobs.db" {
 		t.Fatalf("Jobs lifecycle = %+v", config.Jobs)
@@ -115,17 +123,21 @@ Permissions = ["GET /v1/profiling/**"]
 	if config.Agent.HTTPPort != 29704 || config.Agent.Auth.BearerToken != "node-override" {
 		t.Fatalf("Agent = %+v", config.Agent)
 	}
-	if config.Profiling.DashboardBaseURL != "https://grafana.example/d" {
-		t.Fatalf("Profiling = %+v", config.Profiling)
+	if config.Grafana.DashboardBaseURL != "https://grafana.example/d" {
+		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
 }
 
 func TestLoadFileRejectsRemovedConfiguration(t *testing.T) {
 	removed := []string{
+		`[APIServer.RateLimit]
+RequestsPerSecond = 80
+Burst = 120
+`,
 		`TaskConfig = { JobStoreDSN = "jobs.db" }`,
 		`[Agent.StatusPolling]
 IntervalSeconds = 5`,
-		`[Profiling]
+		`[Grafana]
 AggregationIntervalSeconds = 10`,
 	}
 	for _, value := range removed {
@@ -181,9 +193,16 @@ func TestConfigValidation(t *testing.T) {
 		{
 			name: "dashboard scheme",
 			mutate: func(config *Config) {
-				config.Profiling.DashboardBaseURL = "ftp://grafana.example/d"
+				config.Grafana.DashboardBaseURL = "ftp://grafana.example/d"
 			},
-			wantErr: "must use http or https",
+			wantErr: "requires an HTTP or HTTPS host",
+		},
+		{
+			name: "dashboard credentials",
+			mutate: func(config *Config) {
+				config.Grafana.DashboardBaseURL = "https://user:secret@grafana.example/d"
+			},
+			wantErr: "must not include credentials",
 		},
 	}
 	for _, tt := range tests {
@@ -224,4 +243,66 @@ func writeTestConfig(t *testing.T, contents string) string {
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 	return path
+}
+
+func TestMCPConfigLimitsAndStorage(t *testing.T) {
+	defaults := loadTestConfig(t, requiredConfig).MCP
+	if time.Duration(defaults.MaxQueryTimeRange) != 12*time.Hour || defaults.MaxRegionsPerQuery != 1 || defaults.MaxOutputPerQuery != 1<<20 || time.Duration(defaults.ToolTimeout) != 30*time.Second {
+		t.Fatalf("MCP defaults=%+v", defaults)
+	}
+	for _, tc := range []struct{ name, value string }{
+		{"zero window", `MaxQueryTimeRange = "0s"`},
+		{"long window", `MaxQueryTimeRange = "12h1ns"`},
+		{"numeric window", `MaxQueryTimeRange = 1`},
+		{"unitless window", `MaxQueryTimeRange = "100"`},
+		{"multiple regions", `MaxRegionsPerQuery = 2`},
+		{"zero regions", `MaxRegionsPerQuery = 0`},
+		{"small output", `MaxOutputPerQuery = 4095`},
+		{"numeric timeout", `ToolTimeout = 1`},
+		{"negative timeout", `ToolTimeout = "-1s"`},
+		{"overflow timeout", `ToolTimeout = "9223372036854775807h"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := LoadFile(writeTestConfig(t, requiredConfig+"\n[MCP]\n"+tc.value)); err == nil {
+				t.Fatal("invalid MCP configuration accepted")
+			}
+		})
+	}
+	for _, tc := range []struct{ name, storage string }{
+		{"invalid regex", `[[MCP.Storage.Prometheus]]
+RegionPattern = "["
+Address = "http://localhost:9090"`},
+		{"credentials in url", `[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://user:secret@localhost:9090"`},
+		{"duplicate pattern", `[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://localhost:9090"
+[[MCP.Storage.Prometheus]]
+RegionPattern = ".*"
+Address = "http://localhost:9091"`},
+		{"incomplete elasticsearch", `[[MCP.Storage.Elasticsearch]]
+RegionPattern = ".*"
+Address = "http://localhost:9200"
+Index = "observations"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := LoadFile(writeTestConfig(t, requiredConfig+"\n"+tc.storage)); err == nil {
+				t.Fatal("invalid storage configuration accepted")
+			}
+		})
+	}
+	config := loadTestConfig(t, requiredConfig+`
+[MCP]
+MaxQueryTimeRange = "12h"
+MaxRegionsPerQuery = 1
+MaxOutputPerQuery = 4096
+ToolTimeout = "90s"
+[[MCP.Storage.Prometheus]]
+RegionPattern = "test-.*"
+Address = "http://localhost:9090"
+`)
+	if time.Duration(config.MCP.ToolTimeout) != 90*time.Second || len(config.MCP.Storage.Prometheus) != 1 {
+		t.Fatalf("MCP=%+v", config.MCP)
+	}
 }

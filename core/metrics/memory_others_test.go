@@ -152,3 +152,102 @@ func TestMemoryPerCPUSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryMetricHelpQuantities(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		describe func(string) string
+		field    string
+		want     string
+	}{
+		{
+			name:     "host page count",
+			describe: hostVmstatHelp,
+			field:    "nr_active_anon",
+			want:     "current host pages on the active anonymous LRU list.",
+		},
+		{
+			name:     "container byte count",
+			describe: cgroupMemoryStatHelp,
+			field:    "active_anon",
+			want:     "current cgroup memory on the active anonymous LRU list, in bytes.",
+		},
+		{
+			name:     "host block I/O",
+			describe: hostVmstatHelp,
+			field:    "pgpgin",
+			want:     "cumulative host data read from block devices in KiB.",
+		},
+		{
+			name:     "container charge count",
+			describe: cgroupMemoryStatHelp,
+			field:    "pgpgin",
+			want:     "cumulative memory charge events in the cgroup; one large-page charge is one event.",
+		},
+		{
+			name:     "OOM conditions",
+			describe: memoryEventHelp,
+			field:    "oom",
+			want:     "cumulative cgroup allocation failures reaching the OOM state; not a process-kill count.",
+		},
+		{
+			name:     "OOM kills",
+			describe: memoryEventHelp,
+			field:    "oom_kill",
+			want:     "cumulative processes in the cgroup killed by an OOM killer.",
+		},
+		{
+			name:     "unknown host field",
+			describe: hostVmstatHelp,
+			field:    "future_field",
+			want:     "host /proc/vmstat field future_field; raw value, kernel-defined units and accounting.",
+		},
+		{
+			name:     "unknown cgroup field",
+			describe: cgroupMemoryStatHelp,
+			field:    "future_field",
+			want:     "cgroup memory.stat field future_field; raw value, kernel-defined units and accounting.",
+		},
+		{
+			name:     "unknown memory event",
+			describe: memoryEventHelp,
+			field:    "future_event",
+			want:     "cgroup memory.events field future_event; raw value, kernel-defined accounting.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.describe(tt.field); got != tt.want {
+				t.Errorf("HELP for %s = %q, want %q", tt.field, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMemoryMetricHelpCatalog(t *testing.T) {
+	t.Parallel()
+
+	checked := 0
+	for name, want := range readMetricHelpCatalog(t) {
+		var got string
+		switch {
+		case strings.HasPrefix(name, "huatuo_bamai_memory_vmstat_container_"):
+			got = cgroupMemoryStatHelp(strings.TrimPrefix(name, "huatuo_bamai_memory_vmstat_container_"))
+		case strings.HasPrefix(name, "huatuo_bamai_memory_vmstat_"):
+			got = hostVmstatHelp(strings.TrimPrefix(name, "huatuo_bamai_memory_vmstat_"))
+		case strings.HasPrefix(name, "huatuo_bamai_memory_events_container_"):
+			got = memoryEventHelp(strings.TrimPrefix(name, "huatuo_bamai_memory_events_container_"))
+		default:
+			continue
+		}
+		checked++
+		if got != want {
+			t.Errorf("%s HELP = %q, catalog = %q", name, got, want)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("metric HELP catalog contains no memory fields")
+	}
+}

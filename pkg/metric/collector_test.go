@@ -240,3 +240,20 @@ func TestCollectorWrapperMutex(t *testing.T) {
 		t.Errorf("collector Update() executed concurrently, maxInFlight=%d", atomic.LoadInt32(&maxInFlight))
 	}
 }
+
+func TestNewCollectorManagerRejectsUnknownModules(t *testing.T) {
+	names := []string{"metric_selection_missing"}
+	option := WithEnabledModules(names)
+	names[0] = "caller_changed_selection"
+	for range 2 {
+		_, err := NewCollectorManager(
+			&observation.Metadata{},
+			WithBlacklist([]string{"metric_selection_missing"}),
+			WithEnabledModules([]string{"overridden_selection"}),
+			option,
+		)
+		if err == nil || !strings.Contains(err.Error(), "metric_selection_missing") {
+			t.Fatalf("error = %v, want the captured enabled module rejected", err)
+		}
+	}
+}

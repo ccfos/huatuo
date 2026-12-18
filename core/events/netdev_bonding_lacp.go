@@ -28,6 +28,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/vishvananda/netlink"
 )
@@ -107,7 +108,7 @@ func (lacp *lacpTracing) Start(ctx context.Context) (retErr error) {
 
 			log.Debugf("bond info: %s", tracerData.Content)
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "lacp",
+				TracerName:        types.TracerNameLACP,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        tracerData,
 			}); err != nil {
@@ -120,7 +121,7 @@ func (lacp *lacpTracing) Start(ctx context.Context) (retErr error) {
 func (lacp *lacpTracing) Update() ([]*metric.Data, error) {
 	return []*metric.Data{
 		metric.NewCounterData("total", float64(atomic.LoadUint64(&lacp.count)),
-			"lacp disabled count", nil),
+			"cumulative observations of a bond member losing LACP collecting or distributing state.", nil),
 	}, nil
 }
 

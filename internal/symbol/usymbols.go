@@ -78,7 +78,7 @@ type UsymResolver struct {
 	files           map[elfIdentity]*elfCache
 	pendingLines    []*cachedLineResolver
 	elfSymbolLimits ELFSymbolLimits
-	session         *lineSession
+	lineState       *lineResolverState
 	closed          bool
 }
 
@@ -156,10 +156,10 @@ func (r *UsymResolver) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame, err
 
 	frames := make([]ResolvedFrame, len(pcs))
 	p, err := r.processMappings(pid)
-	if r.session.canReport() {
+	if r.lineState.canReport() {
 		defer func() {
 			for i, pc := range pcs {
-				r.session.report(pid, p.exePath, pc, &frames[i], p.mappings)
+				r.lineState.report(pid, p.exePath, pc, &frames[i], p.mappings)
 			}
 		}()
 	}
@@ -393,7 +393,7 @@ func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displa
 	}
 	lines := entry.lines
 	if linesWanted && lines == nil {
-		lines = r.session.open(path, func() (LineResolver, error) {
+		lines = r.lineState.open(path, func() (LineResolver, error) {
 			return r.openUserLines(entry.file, entry.image)
 		})
 		if !lines.retryOpen() {
@@ -405,32 +405,34 @@ func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displa
 	var matches map[uint64]*symbol
 	if len(misses) > 0 {
 		matches, err = elfSymbolsForPCsWithState(entry.image, misses, entry.state)
-		for _, pc := range misses {
-			if uint64(len(entry.symbolsByELFPC)) >= r.elfSymbolLimits.MaxSymbolAndCacheCount {
-				break
-			}
-			if sym := matches[pc]; sym != nil {
-				entry.symbolsByELFPC[pc] = sym
-			}
-		}
 	}
+
 	for _, q := range group {
 		f := &frames[q.index]
 		if f.SymbolErr != nil {
 			continue
 		}
+
 		pc := q.queryPC
 		if f.Symbol == nil {
 			f.Symbol = matches[pc]
+			cause := elfErrorForPC(err, pc)
+			switch {
+			case f.Symbol == nil:
+				f.SymbolErr = &userSymbolError{
+					reason: missReason,
+					path:   displayPath,
+					cause:  cause,
+				}
+			case cause != nil:
+				// Keep the dynamic name, but retry the failed symbol table on the next stack.
+				f.SymbolErr = fmt.Errorf("resolve symbol in %q at PC %#x: %w", path, pc, cause)
+			case uint64(len(entry.symbolsByELFPC)) < r.elfSymbolLimits.MaxSymbolAndCacheCount:
+				entry.symbolsByELFPC[pc] = f.Symbol
+			}
 		}
 		if f.Symbol != nil {
 			f.Offset = pc - f.Symbol.Addr
-		} else {
-			f.SymbolErr = &userSymbolError{
-				reason: missReason,
-				path:   displayPath,
-				cause:  elfErrorForPC(err, pc),
-			}
 		}
 		if f.LineErr == nil {
 			f.LineInfo, f.LineErr = lines.resolve(pc)
@@ -523,7 +525,7 @@ func (r *UsymResolver) openUserLines(file *os.File, image *elf.File) (LineResolv
 	if debugFile != file {
 		defer debugFile.Close()
 	}
-	reader, err := dwarf.Open(debugFile, &r.session.mappings, r.session.mode == LinesWithInline)
+	reader, err := dwarf.Open(debugFile, &r.lineState.mappings, r.lineState.mode == LinesWithInline)
 	if reader == nil {
 		return nil, err
 	}

@@ -288,8 +288,47 @@ Success returns `200 OK` with the current task snapshot. Terminal tasks return `
 
 ## Unified flame graph queries
 
+Administrators can retrieve the default grouping labels with `GET /v1/profiling/flamegraph/metadata`.
+The required `profile_type` query parameter is a Pyroscope profile type ID such as `irqtracing:irq:count:irq:count`.
+The JSON response lists `default_grouping_label_keys` in display priority order.
+
+| Profile type | `default_grouping_label_keys` |
+|---|---|
+| IRQ | `["irq_context","comm","pid","irq_vector"]` |
+| On-CPU, including Java CPU | `["comm","pid","java_entry"]` |
+| Off-CPU | `["comm","pid","offcpu_reason"]` |
+| Dload | `["stack_scope","comm","pid"]` |
+| Other types | `[]` |
+
+The root `total` shows the total weight for the query. Label groups use
+`[key=value,...]`, for example `[comm=worker,pid=123]`. CPU groups include
+`java_entry` or `offcpu_reason` when present for their profile type. Java groups show each `java_entry` value in sorted order.
+
+For Dload, use `scope="container"` for the profile. Within it, `stack_scope`
+selects container or host stacks, `comm` selects the sampled task name, and
+`pid` selects the host process ID (TGID) as a decimal string. Combine them
+in a selector such as `{scope="container",id="job-1",stack_scope="host",comm="worker",pid="1234"}`.
+Only profiles collected after the upgrade contain the new labels. Older
+profiles with `stack_scope` still support filtering by collection scope.
+
+Grafana uses the `huatuo-apiserver` data source to request links for published Autotracing profiles
+from `GET /v1/profiling/flamegraph/autotracing-views`. The request requires administrator access,
+`tracer_name` (`cpuidle`, `cpusys`, `dload`, or `irqtracing`), and `from` and `to` in Unix milliseconds.
+Optional repeated `var-region` and `var-hostname` parameters narrow the selection.
+The response contains up to 500 `rows` with event document `_id` and a Grafana-relative `view_url`.
+Links use the event's `started_timestamp` and `uploaded_timestamp`. The response skips individual
+events with unpublished profiles or unusable timestamps and returns links for the remaining events.
+Storage query failures return `502`.
+
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
 Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
+
+Error responses use JSON. Invalid parameters or an exceeded pagination result window return
+`400/invalid_request`; `SelectMergeStacktraces` returns `404/result_not_found` when no profiles match.
+Backend timeouts, shard failures, denied access, unsupported queries, and retrieval or processing
+failures return `503/service_unavailable` without raw backend diagnostics. For persistent failures,
+check the server logs and storage configuration.
+
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.
 Container queries require `container_id` or one task `id`. Host queries cannot include container filters.

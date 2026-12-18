@@ -31,6 +31,8 @@ import (
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/stretchr/testify/assert"
@@ -783,6 +785,84 @@ func TestSchedBlameEvaluatesEveryActiveTarget(t *testing.T) {
 	assert.Equal(t, uint8(7), events[1].targetIndex)
 	assert.Zero(t, state.runtimeNsByTarget[0])
 	assert.Zero(t, state.runtimeNsByTarget[7])
+}
+
+func TestSchedBlameContentionMetrics(t *testing.T) {
+	registration, err := newSchedBlameTracing()
+	require.NoError(t, err)
+	require.Equal(t, tracing.FlagTracing|tracing.FlagMetric, registration.Flag)
+	collector, ok := registration.TracingData.(*schedBlameTracing)
+	require.True(t, ok, "unexpected SchedBlame registration type %T", registration.TracingData)
+
+	state := newSchedBlameState(0)
+	state.contentionMetrics = collector.schedBlameMetricCollector
+	var targets [schedBlameMaxTargets]schedBlameTarget
+	ids := []string{"0123456789abcdef", "1123456789abcdef", "2123456789abcdef", "3123456789abcdef"}
+	for index, id := range ids {
+		targets[index] = schedBlameTarget{
+			cssAddr:     uint64(index + 1),
+			cgroupID:    uint64(index + 1),
+			containerID: id,
+			container: &pod.Container{
+				ID: id,
+				Labels: map[string]any{
+					observation.FieldContainerNamespace: "default",
+				},
+			},
+		}
+	}
+	state.setTargets(&targets)
+	data, err := collector.Update()
+	require.ErrorIs(t, err, metric.ErrNoData)
+	assert.Empty(t, data)
+
+	state.runtimeNsByTarget[0] = 150
+	state.externalContentionNsByTarget[0] = 50
+	state.internalContentionNsByTarget[0] = 75
+	state.externalContentionNsByTarget[1] = 100
+	state.runtimeNsByTarget[2] = 100
+
+	// Publish even before anomaly warmup. The idle target has no valid ratios.
+	assert.Empty(t, state.evaluateExternalContentionRatios())
+	data, err = collector.Update()
+	require.NoError(t, err)
+	require.Len(t, data, 5)
+	for index, expected := range []struct {
+		name  string
+		id    string
+		value float64
+	}{
+		{"container_external_contention_percent", ids[0], 25},
+		{"container_internal_contention_percent", ids[0], 50},
+		{"container_external_contention_percent", ids[1], 100},
+		{"container_external_contention_percent", ids[2], 0},
+		{"container_internal_contention_percent", ids[2], 0},
+	} {
+		assert.Equal(t, expected.name, data[index].Name())
+		assert.Equal(t, expected.value, data[index].Value)
+		assert.Equal(t, expected.id, data[index].Labels()[observation.FieldContainerID])
+		assert.Equal(t, "default", data[index].Labels()[observation.FieldContainerNamespace])
+	}
+
+	// An in-flight scrape can keep reading the old snapshot during publication.
+	previous := collector.latest.Load()
+	targets[1] = schedBlameTarget{}
+	state.setTargets(&targets)
+	state.runtimeNsByTarget[2] = 100
+	assert.Empty(t, state.evaluateExternalContentionRatios())
+	data, err = collector.Update()
+	require.NoError(t, err)
+	require.Len(t, data, 2)
+	for _, datum := range data {
+		assert.Equal(t, ids[2], datum.Labels()[observation.FieldContainerID])
+	}
+	assert.Len(t, *previous, 3)
+	assert.Equal(t, 25.0, (*previous)[0].externalPercent)
+
+	assert.Empty(t, state.evaluateExternalContentionRatios())
+	data, err = collector.Update()
+	require.ErrorIs(t, err, metric.ErrNoData)
+	assert.Empty(t, data)
 }
 
 func TestSchedBlameDoesNotRecordInactiveRatio(t *testing.T) {
@@ -2178,7 +2258,7 @@ func TestSchedBlamePipeline(t *testing.T) {
 		t.Fatal("sched-blame anomaly was not written")
 	}
 	require.NotNil(t, request)
-	assert.Equal(t, schedBlameExternalTracerName, request.TracerName)
+	assert.Equal(t, types.TracerNameSchedBlameExternal, request.TracerName)
 	assert.Equal(t, targets[schedBlameHighlightIndex].containerID,
 		request.ContainerID)
 	assert.Equal(t, start.Add(

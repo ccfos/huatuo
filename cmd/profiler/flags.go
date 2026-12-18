@@ -14,7 +14,11 @@
 
 package main
 
-import "github.com/urfave/cli/v2"
+import (
+	"github.com/urfave/cli/v2"
+
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+)
 
 var appFlags = []cli.Flag{
 	&cli.StringFlag{
@@ -78,8 +82,8 @@ var appFlags = []cli.Flag{
 		Usage: "Native source lines (0 = user only, 1 = user and main kernel, 2 = also expand DWARF inline frames)",
 	},
 	&cli.BoolFlag{
-		Name:  "require-hardware-pmu",
-		Usage: "Require native on-CPU profiling to use the hardware PMU",
+		Name:  "with-hardware-pmu",
+		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",
 	},
 	&cli.UintFlag{
 		Name:  "physical-memory-probability",
@@ -98,7 +102,7 @@ var appFlags = []cli.Flag{
 	&cli.IntFlag{
 		Name:    "duration",
 		Aliases: []string{"d"},
-		Usage:   "Profiling duration in seconds",
+		Usage:   "Collection duration in seconds",
 		Value:   10,
 	},
 	&cli.StringFlag{
@@ -107,9 +111,10 @@ var appFlags = []cli.Flag{
 	},
 	&cli.StringFlag{
 		Name:  "output-format",
-		Usage: "Output format: collapsed|flamegraph|svg|json|speedscope|chrometrace|remote-store",
+		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, remote-store",
 		Value: "collapsed",
 	},
+	profcli.TUIOpenFlag(),
 	&cli.StringFlag{
 		Name:  "log-level",
 		Usage: "Log level: trace|debug|info|warn|error",

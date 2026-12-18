@@ -27,6 +27,10 @@ import (
 	"github.com/ccfos/huatuo/core/events"
 	collector "github.com/ccfos/huatuo/core/metrics"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/strutil"
+	"github.com/ccfos/huatuo/internal/tracing"
+	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
 // LogConfig controls process logging.
@@ -86,17 +90,10 @@ type ProfilingConfig struct {
 	ToolDir string
 }
 
-// PodConfig controls Pod metadata discovery.
-type PodConfig struct {
-	KubeletReadOnlyPort   uint32 `default:"10255"`
-	KubeletAuthorizedPort uint32 `default:"10250"`
-	KubeletClientCertPath string
-	DockerAPIVersion      string `default:"1.24"`
-}
-
 // Config is the global huatuo-bamai configuration.
 type Config struct {
-	BlackList []string
+	EnabledModules []string
+	BlackList      []string
 
 	Log        LogConfig
 	Runtime    RuntimeConfig
@@ -105,11 +102,14 @@ type Config struct {
 	Operations OperationsConfig
 	Profiling  ProfilingConfig
 
-	Pod PodConfig
+	Pod pod.Config
 
 	AutoTracing     autotracing.Config
 	EventTracing    events.Config
 	MetricCollector collector.Config
+
+	// Profiling storage is selected once for the lifetime of Toolstream.
+	profilingStorage internalconfig.ElasticsearchConfig
 }
 
 var (
@@ -129,8 +129,13 @@ func init() {
 	configState.current.Store(&Config{})
 }
 
+// Options holds command-line settings used when loading configuration.
+type Options struct {
+	DisableStorage bool
+}
+
 // Load loads the config file and updates module level configs.
-func Load(path string) error {
+func Load(path string, startup Options) error {
 	loaded := &Config{}
 	if err := internalconfig.Load(path, loaded); err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -138,6 +143,9 @@ func Load(path string) error {
 	loaded.normalizeBlacklist()
 	if err := loaded.Validate(); err != nil {
 		return err
+	}
+	if !startup.DisableStorage && loaded.Storage.Elasticsearch.Enabled() {
+		loaded.profilingStorage = loaded.Storage.Elasticsearch
 	}
 
 	configState.writerMu.Lock()
@@ -148,8 +156,26 @@ func Load(path string) error {
 	return nil
 }
 
+// ProfilingStoreConfig resolves the Toolstream storage configuration selected at startup.
+func (c *Config) ProfilingStoreConfig() *profilingstore.Config {
+	storage := c.profilingStorage
+	if !storage.Enabled() {
+		return nil
+	}
+
+	return &profilingstore.Config{
+		Addresses: strutil.SplitCommaList(storage.Address),
+		Username:  storage.Username,
+		Password:  storage.Password,
+		Index:     storage.Index,
+	}
+}
+
 // Validate rejects invalid operational settings before startup side effects.
 func (c *Config) Validate() error {
+	if err := tracing.ValidateEnabledModules(c.EnabledModules); err != nil {
+		return fmt.Errorf("validating EnabledModules: %w", err)
+	}
 	if err := c.Log.Validate(); err != nil {
 		return fmt.Errorf("validating log config: %w", err)
 	}
@@ -168,7 +194,7 @@ func (c *Config) Validate() error {
 	if err := c.Storage.Validate(); err != nil {
 		return fmt.Errorf("validating storage config: %w", err)
 	}
-	if err := c.Pod.Validate(); err != nil {
+	if err := c.Pod.KubeletSync.Validate(); err != nil {
 		return fmt.Errorf("validating pod config: %w", err)
 	}
 	if err := c.AutoTracing.Validate(); err != nil {
@@ -277,17 +303,6 @@ func (c *StorageConfig) Validate() error {
 	return nil
 }
 
-// Validate rejects invalid kubelet ports.
-func (c PodConfig) Validate() error {
-	if c.KubeletReadOnlyPort > 65535 {
-		return errors.New("kubelet read-only port must not exceed 65535")
-	}
-	if c.KubeletAuthorizedPort > 65535 {
-		return errors.New("kubelet authorized port must not exceed 65535")
-	}
-	return nil
-}
-
 // Get returns the current immutable bamai configuration snapshot. Callers must
 // not modify the returned value or any nested reference.
 func Get() *Config {
@@ -371,7 +386,10 @@ func (c *Config) normalizeBlacklist() {
 }
 
 func publishConfig(next *Config) {
-	autotracing.Set(&next.AutoTracing)
+	autoTracing := next.AutoTracing
+	// Keep the requested setting in the bamai config for later updates and persistence.
+	autoTracing.Dload.EnableProfiling = autoTracing.Dload.EnableProfiling && next.profilingStorage.Enabled()
+	autotracing.Set(&autoTracing)
 	events.Set(&next.EventTracing)
 	collector.Set(&next.MetricCollector)
 	configState.current.Store(next)
@@ -384,6 +402,7 @@ func (c *Config) Clone() *Config {
 	}
 
 	dst := *c
+	dst.EnabledModules = slices.Clone(c.EnabledModules)
 	dst.BlackList = slices.Clone(c.BlackList)
 	dst.AutoTracing = *c.AutoTracing.Clone()
 	dst.EventTracing = *c.EventTracing.Clone()

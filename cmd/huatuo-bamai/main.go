@@ -36,7 +36,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	_ "github.com/ccfos/huatuo/core/autotracing"
 	_ "github.com/ccfos/huatuo/core/events"
 	_ "github.com/ccfos/huatuo/core/metrics"
 )

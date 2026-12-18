@@ -23,6 +23,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
+
+	"github.com/ccfos/huatuo/internal/pod"
 )
 
 func loadConfigForTest(t *testing.T, content string, flags ...string) (*standaloneConfig, error) {
@@ -46,8 +48,7 @@ func TestStandaloneConfigDefaults(t *testing.T) {
 	config, err := loadConfigForTest(t, "")
 	require.NoError(t, err)
 	assert.Equal(t, "Info", config.Log.Level)
-	assert.Equal(t, uint32(10255), config.Pod.KubeletReadOnlyPort)
-	assert.Equal(t, uint32(10250), config.Pod.KubeletAuthorizedPort)
+	assert.Equal(t, pod.KubeletSyncDisabled, config.Pod.KubeletSync.Mode)
 	assert.Equal(t, "1.24", config.Pod.DockerAPIVersion)
 	assert.Equal(t, "normal", config.AutoTracing.SchedBlame.TargetContainerScope)
 	assert.Equal(t, 1.0, config.AutoTracing.SchedBlame.ExternalAnomalyK)
@@ -64,9 +65,10 @@ func TestStandaloneConfigAcceptsDaemonSections(t *testing.T) {
 Address = "unused"
 [HTTPServer.Auth]
 BearerToken = "unused"
-[Pod]
-KubeletReadOnlyPort = 12345
-KubeletClientCertPath = "client.pem, client-key.pem"
+[Pod.KubeletSync]
+Mode = "ClientCertificate"
+KubeletAddress = "10.20.30.40:12345"
+CredentialFile = "client.pem, client-key.pem"
 [AutoTracing.SchedBlame]
 SliceDropPercent = 0
 ExternalAnomalyK = 0.0
@@ -74,8 +76,9 @@ HighlightContainer = "configured"
 ExternalRatioDebugFile = "configured.csv"
 `)
 	require.NoError(t, err)
-	assert.Equal(t, uint32(12345), config.Pod.KubeletReadOnlyPort)
-	assert.Equal(t, "client.pem, client-key.pem", config.Pod.KubeletClientCertPath)
+	assert.Equal(t, pod.KubeletSyncClientCertificate, config.Pod.KubeletSync.Mode)
+	assert.Equal(t, "10.20.30.40:12345", config.Pod.KubeletSync.KubeletAddress)
+	assert.Equal(t, "client.pem, client-key.pem", config.Pod.KubeletSync.CredentialFile)
 	assert.Zero(t, config.AutoTracing.SchedBlame.SliceDropPercent)
 	assert.Zero(t, config.AutoTracing.SchedBlame.ExternalAnomalyK)
 	assert.Equal(t, "configured", config.AutoTracing.SchedBlame.HighlightContainer)
@@ -108,7 +111,8 @@ func TestStandaloneConfigRejectsInvalidSettings(t *testing.T) {
 		{"[AutoTracing.SchedBlame]\nSliceDropPercent = 100", "slice drop percent"},
 		{"[AutoTracing.SchedBlame]\nPerfEventQueueRecords = 0", "queue records"},
 		{"[AutoTracing.SchedBlame]\nPollIntervalMs = 1001", "poll interval"},
-		{"[Pod]\nKubeletAuthorizedPort = 65536", "kubelet ports"},
+		{"[Pod.KubeletSync]\nKubeletAddress = 'https://10.0.0.1'", "invalid KubeletAddress"},
+		{"[Pod.KubeletSync]\nKubeletAddress = 'node:65536'", "invalid KubeletAddress port"},
 		{"[Log]\nLevel = 'invalid'", "invalid log level"},
 		{"[AutoTracing.SchedBlame", "decode config"},
 	} {

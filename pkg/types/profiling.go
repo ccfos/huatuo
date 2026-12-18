@@ -16,6 +16,11 @@ package types
 
 import profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
+const (
+	ProfileToolPerf     = "perf"
+	ProfileToolProfiler = "profiler"
+)
+
 // ProfilingWindow is the legacy complete pprof envelope. It preserves metadata
 // that the scalar aggregation protocol cannot represent.
 type ProfilingWindow struct {
@@ -42,22 +47,6 @@ type ProfileFrame struct {
 	Name string `json:"name"`
 	File string `json:"file,omitempty"`
 	Line int64  `json:"line,omitempty"`
-}
-
-type ProfileLabelKind uint8
-
-const (
-	ProfileLabelUnknown ProfileLabelKind = iota
-	ProfileLabelString
-	ProfileLabelNumber
-)
-
-type ProfileLabel struct {
-	Name        string           `json:"name"`
-	Kind        ProfileLabelKind `json:"kind"`
-	StringValue string           `json:"string_value,omitempty"`
-	NumberValue int64            `json:"number_value,omitempty"`
-	NumberUnit  string           `json:"number_unit,omitempty"`
 }
 
 type AggregatedProfile struct {

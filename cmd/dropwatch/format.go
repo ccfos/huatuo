@@ -175,7 +175,7 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sour
 	}
 
 	pcs := bpf.SampledStack(ev.Stack[:], int64(ev.StackSize))
-	resolved, err := resolver.Symbolize(0, pcs)
+	resolved, err := resolver.SymbolizeStack(0, pcs)
 	if err != nil {
 		return nil, fmt.Errorf("symbolize dropwatch event: %w", err)
 	}

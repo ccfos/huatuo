@@ -43,13 +43,22 @@ type dloadSample struct {
 }
 
 func runDload(args []string) error {
-	if len(args) == 0 || args[0] != "sample" {
-		return errors.New("use sample")
+	if len(args) == 0 {
+		return errors.New("loadavg requires sample")
 	}
+	switch args[0] {
+	case "sample":
+		return sampleDload(args[1:])
+	default:
+		return fmt.Errorf("unknown loadavg command %q; use sample", args[0])
+	}
+}
+
+func sampleDload(args []string) error {
 	flags := flag.NewFlagSet("loadavg sample", flag.ContinueOnError)
 	path := flags.String("cgroup", "", "CPU cgroup directory")
 	duration := flags.Duration("duration", 0, "sampling duration; zero reads once")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *path == "" || *duration < 0 {

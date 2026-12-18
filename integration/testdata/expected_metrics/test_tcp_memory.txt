@@ -1,12 +1,12 @@
-# HELP huatuo_bamai_tcp_memory_limit_pages tcp mem limit(pages)
+# HELP huatuo_bamai_tcp_memory_limit_pages host TCP memory high watermark in pages, from the third tcp_mem value.
 # TYPE huatuo_bamai_tcp_memory_limit_pages gauge
 huatuo_bamai_tcp_memory_limit_pages{hostname="huatuo-dev",region="dev"} 1.234077e+07
-# HELP huatuo_bamai_tcp_memory_usage_bytes tcp mem usage(bytes)
+# HELP huatuo_bamai_tcp_memory_usage_bytes current host TCP socket memory allocation in bytes.
 # TYPE huatuo_bamai_tcp_memory_usage_bytes gauge
 huatuo_bamai_tcp_memory_usage_bytes{hostname="huatuo-dev",region="dev"} 40960
-# HELP huatuo_bamai_tcp_memory_usage_pages tcp mem usage(pages)
+# HELP huatuo_bamai_tcp_memory_usage_pages current host TCP socket memory allocation in pages.
 # TYPE huatuo_bamai_tcp_memory_usage_pages gauge
 huatuo_bamai_tcp_memory_usage_pages{hostname="huatuo-dev",region="dev"} 10
-# HELP huatuo_bamai_tcp_memory_usage_percent tcp mem usage percent
+# HELP huatuo_bamai_tcp_memory_usage_percent host TCP memory allocation as a percentage of the tcp_mem high watermark; 0 when the watermark is zero.
 # TYPE huatuo_bamai_tcp_memory_usage_percent gauge
 huatuo_bamai_tcp_memory_usage_percent{hostname="huatuo-dev",region="dev"} 8.103222084197339e-05

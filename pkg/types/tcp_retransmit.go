@@ -16,6 +16,9 @@ package types
 
 import "github.com/ccfos/huatuo/internal/timeutil"
 
+// TracerNameTCPRetransmit identifies stored tcp_retransmit observations.
+const TracerNameTCPRetransmit = "tcp_retransmit"
+
 // TCPRetransmitPhase is the connection state-machine stage for a TCP retransmission.
 type TCPRetransmitPhase uint8
 

@@ -640,6 +640,88 @@ func TestClientRejectsNegativeSendTimeout(t *testing.T) {
 	}
 }
 
+func TestClientHandshakeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		sendTimeout time.Duration
+	}{
+		{
+			name:        "configured",
+			sendTimeout: 200 * time.Millisecond,
+		},
+		{name: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantTimeout := tc.sendTimeout
+			if wantTimeout == 0 {
+				wantTimeout = toolstream.DefaultSendTimeout
+			}
+			path := filepath.Join(t.TempDir(), "handshake.sock")
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{
+				Name: path,
+				Net:  "unix",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			started := time.Now()
+			var clients sync.WaitGroup
+			clients.Add(1)
+			defer clients.Wait()
+			go func() {
+				defer clients.Done()
+				client, err := toolstream.NewClient(&toolstream.ClientOptions{
+					SockPath:    path,
+					ServiceName: "test",
+					ToolName:    strings.Repeat("x", 1<<20),
+					Version:     "test",
+					SendTimeout: tc.sendTimeout,
+				})
+				if client != nil {
+					_ = client.Close()
+				}
+				done <- err
+			}()
+			peer, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			if err := peer.SetReadDeadline(time.Now().Add(wantTimeout + 2*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// A large Connect frame fills the socket buffer without changing the protocol.
+			var first [1]byte
+			if _, err := io.ReadFull(peer, first[:]); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, toolstream.ErrOutputTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("NewClient = %v, want handshake timeout", err)
+				}
+				if elapsed := time.Since(started); elapsed < wantTimeout {
+					t.Fatalf("NewClient timed out after %s, before %s", elapsed, wantTimeout)
+				}
+			case <-time.After(wantTimeout + time.Second):
+				_ = peer.Close()
+				<-done
+				t.Fatal("SendTimeout did not bound the handshake")
+			}
+			if _, err := io.Copy(io.Discard, peer); err != nil {
+				t.Fatalf("timed-out constructor did not close the connection: %v", err)
+			}
+		})
+	}
+}
+
 func TestClientSendRenewsDeadline(t *testing.T) {
 	client, peer := newClientPeer(t, 100*time.Millisecond)
 	decoder := capnp.NewDecoder(peer)

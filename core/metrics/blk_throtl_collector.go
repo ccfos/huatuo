@@ -32,11 +32,8 @@ import (
 const (
 	blkThrotlDelayedCountName = "delayed_io_count"
 	blkThrotlAverageWaitName  = "delayed_average_wait_ms"
-	blkThrotlDelayedCountHelp = "Number of blk-throttle delayed IO episodes " +
-		"released between consecutive successful blk_throtl collections."
-	blkThrotlAverageWaitHelp = "Average blk-throttle queue wait in milliseconds " +
-		"for delayed IO episodes released between consecutive successful " +
-		"blk_throtl collections."
+	blkThrotlDelayedCountHelp = "number of blk-throttle I/O waits released between successful collections."
+	blkThrotlAverageWaitHelp  = "average blk-throttle queue wait in milliseconds for I/O waits released between successful collections."
 )
 
 var blkThrotlWaitMetrics = ioControlWaitMetrics{

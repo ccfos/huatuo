@@ -313,11 +313,11 @@ func TestPromServerHandlerWithRegistry(t *testing.T) {
 	}
 }
 
-func TestNewRateLimitMiddleware(t *testing.T) {
+func TestNewRequestRateLimitMiddleware(t *testing.T) {
 	httpGin.SetMode(httpGin.TestMode)
 
 	engine := httpGin.New()
-	engine.Use(middlewareContext(), newRateLimitMiddleware(rate.Every(time.Hour), 1))
+	engine.Use(middlewareContext(), newRequestRateLimitMiddleware(rate.Every(time.Hour), 1))
 	engine.GET("/tasks", func(c *httpGin.Context) {
 		c.Status(http.StatusOK)
 	})
@@ -344,10 +344,10 @@ func TestNewRateLimitMiddleware(t *testing.T) {
 	}
 }
 
-func TestNewServerRateLimit(t *testing.T) {
+func TestNewServerRequestRateLimit(t *testing.T) {
 	tests := []struct {
 		name                 string
-		rateLimit            *RateLimitConfig
+		rateLimit            *RequestRateLimitConfig
 		expectedSecondStatus int
 	}{
 		{
@@ -356,7 +356,7 @@ func TestNewServerRateLimit(t *testing.T) {
 		},
 		{
 			name: "enabled when configured",
-			rateLimit: &RateLimitConfig{
+			rateLimit: &RequestRateLimitConfig{
 				RequestsPerSecond: 1,
 				Burst:             1,
 			},
@@ -366,7 +366,7 @@ func TestNewServerRateLimit(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			s := NewServer(&Config{RateLimit: test.rateLimit})
+			s := NewServer(&Config{RequestRateLimit: test.rateLimit})
 			s.MustRegisterRoutes("", []Route{{
 				Method: http.MethodGet,
 				Path:   "/tasks",

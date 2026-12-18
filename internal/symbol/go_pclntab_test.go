@@ -38,8 +38,8 @@ func TestGoFunctionWithoutSourcePosition(t *testing.T) {
 		Obj:       &gosym.Obj{},
 		LineTable: &gosym.LineTable{},
 	}}}
-	var session lineSession
-	lines := session.open("stripped", func() (LineResolver, error) {
+	var lineState lineResolverState
+	lines := lineState.open("stripped", func() (LineResolver, error) {
 		return addr2line.NewGoLineResolver(table), nil
 	})
 	defer lines.close()
@@ -113,12 +113,20 @@ func TestReadGoTable(t *testing.T) {
 			}
 			section := file.Section(".gopclntab")
 			if mode == "stripped" {
-				// With the header slot cleared and no ELF symbols, only the legacy
-				// caller can use .text as its best-effort link-time anchor.
+				// Source lookups must reject missing or inconsistent anchors.
+				// The legacy symbol lookup can still fall back to ELF .text.
 				data := bytes.Clone(raw)
 				pcln := data[section.Offset:]
 				setPCLNTextStart(t, file, pcln, 0)
 				noAnchor := openELFFixture(t, data)
+				if module := noAnchor.Section(".go.module"); module != nil {
+					// Leave the text address intact but invalidate its pcHeader reference.
+					data[module.Offset] ^= 1
+					if _, err := openGoLineResolver(noAnchor); err == nil {
+						t.Fatal("accepted a module referring to a different pclntab")
+					}
+					module.Name = ""
+				}
 				if _, err := openGoLineResolver(noAnchor); err == nil {
 					t.Fatal("strict Go source lookup accepted an unanchored stripped ELF")
 				}
@@ -203,21 +211,37 @@ func checkGoRuntimeTextAnchor(t *testing.T, file *elf.File, raw []byte, pclnOffs
 		name        string
 		headerPC    uint64
 		hideSymbols bool
+		mergedPCLN  bool
 		wantError   bool
 	}{
 		{name: "header", headerPC: textPC, hideSymbols: true},
 		{name: "runtime-symbol"},
+		{name: "merged-pclntab", mergedPCLN: true},
 		{name: "invalid-header", headerPC: 1, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := bytes.Clone(raw)
 			setPCLNTextStart(t, file, data[pclnOffset:], tc.headerPC)
-			image := openELFFixture(t, data)
+			probe := &indexReadProbe{data: data}
+			image, err := elf.NewFile(probe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer image.Close()
+
 			// External linking can place a C prefix before Go functions.
 			image.Section(".text").Addr = textPC - 0x100
+			if module := image.Section(".go.module"); module != nil {
+				module.Name = ""
+			}
 			if tc.hideSymbols {
 				image.SectionByType(elf.SHT_SYMTAB).Type = elf.SHT_NULL
 			}
+			if tc.mergedPCLN {
+				image.Section(".gopclntab").Name = ""
+			}
+
+			probe.bytes = 0
 			r, err := openGoLineResolver(image)
 			if tc.wantError {
 				if err == nil {
@@ -229,6 +253,15 @@ func checkGoRuntimeTextAnchor(t *testing.T, file *elf.File, raw []byte, pclnOffs
 				t.Fatal(err)
 			}
 			defer r.Close()
+			if tc.mergedPCLN {
+				// One pass reads the symbol and string tables, then the pclntab range.
+				symtab := image.SectionByType(elf.SHT_SYMTAB)
+				limit := symtab.Size + image.Sections[symtab.Link].Size + file.Section(".gopclntab").Size
+				if uint64(probe.bytes) > limit {
+					t.Fatalf("read %d bytes for merged pclntab, one pass needs at most %d", probe.bytes, limit)
+				}
+			}
+
 			line, err := r.Resolve(mainPC)
 			if err != nil || line.FullChain || !errors.Is(line.Fallback, addr2line.ErrNoInlineInfo) || len(line.Frames) != 1 {
 				t.Fatalf("main.main PC %#x: %+v, %v", mainPC, line, err)

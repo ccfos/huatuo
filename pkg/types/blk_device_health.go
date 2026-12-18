@@ -14,6 +14,9 @@
 
 package types
 
+// TracerNameBlkDeviceHealth identifies stored blk_device_health observations.
+const TracerNameBlkDeviceHealth = "blk_device_health"
+
 // BlkDeviceHealthEvent is the persisted payload for one block device health event
 // and its optional evidence. Event identity and trigger time remain in the outer
 // tracing document.

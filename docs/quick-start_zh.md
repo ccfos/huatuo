@@ -12,17 +12,17 @@ weight: 1
 
 登录[示例网站](http://console.huatuo.tech)查看内核指标、异常事件和火焰图。示例账户为 `huatuo`，密码为 `huatuo1024`。
 
-- [事件与自动追踪](http://console.huatuo.tech/d/autotracing-event)
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/autotracing-event)
 
-  ![事件与自动追踪仪表盘](/docs/img/quickstart-autotracing-event.png)
+  ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [宿主机指标](http://console.huatuo.tech/d/metrics-host)
+- [Metric Dashboard - Host View](http://console.huatuo.tech/d/metrics-host)
 
-  ![宿主机指标仪表盘](/docs/img/quickstart-metrics-host.png)
+  ![Metric Dashboard - Host View](/docs/img/quickstart-metrics-host.png)
 
-- [容器指标](http://console.huatuo.tech/d/metrics-container)
+- [Metric Dashboard - Container View](http://console.huatuo.tech/d/metrics-container)
 
-  ![容器指标仪表盘](/docs/img/quickstart-metrics-container.png)
+  ![Metric Dashboard - Container View](/docs/img/quickstart-metrics-container.png)
 
 ## 运行容器
 
@@ -52,7 +52,7 @@ $ curl -s localhost:19704/metrics
 $ docker compose --project-directory ./build/docker up
 ```
 
-服务启动后访问 [Grafana](http://localhost:3000)，默认管理员账户和密码均为 `admin`。事件与自动追踪面板仅在有对应采集结果时显示数据。数据源和仪表盘配置见[数据源配置](/docs/best-practice/datasource_zh.md)。
+服务启动后访问 [Grafana](http://localhost:3000)，默认管理员账户和密码均为 `admin`。**HuaTuo AutoTracing Event** 的各面板在采集到对应结果后显示数据。数据源和仪表盘配置见[数据源配置](/docs/best-practice/datasource_zh.md)。
 
 ![huatuo-bamai 运行流程](/docs/img/quickstart-components.png)
 
@@ -88,11 +88,12 @@ $ ./huatuo-bamai --region example --config huatuo-bamai.conf
 
 ### 容器信息
 
-HUATUO 通过 kubelet 接口获取 Pod 和容器信息。按实际环境设置端口与证书；`KubeletAuthorizedPort` 和 `KubeletReadOnlyPort` 均为 `0` 时关闭该功能。
+华佗通过 kubelet 同步 Pod 和容器信息。在 `[Pod.KubeletSync]` 下选择同步方式。要关闭同步，将 `Mode` 设为 `"Disabled"`，并清空或删除 `CredentialFile`。
 
 ```toml
-  [Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 ### 存储

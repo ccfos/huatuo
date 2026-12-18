@@ -27,7 +27,6 @@ source "${ROOT_DIR}/integration/lib_continuous_profiling.sh"
 readonly ES_PASSWORD="huatuo-integration"
 readonly API_TOKEN="integration-admin"
 readonly OTHER_API_TOKEN="integration-other"
-readonly PROFILE_DURATION=12
 readonly PROFILE_INTERVAL=5
 readonly PROFILE_COUNT=2
 
@@ -54,7 +53,7 @@ create_native_cpu_profiles() {
 	for ((index = 0; index < PROFILE_COUNT; index++)); do
 		continuous_profile_create_cpu \
 			"${HUATUO_BAMAI_TEST_TMPDIR}/create-profile-${index}.json" \
-			"${PROFILE_DURATION}" \
+			"${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}" \
 			"create native CPU profile ${index}" &
 		pids+=("$!")
 	done
@@ -101,7 +100,7 @@ wait_for_profile_results() {
 
 	local profile_id
 	for profile_id in "${PROFILE_IDS[@]}"; do
-		jq -e --argjson duration "${PROFILE_DURATION}" \
+		jq -e --argjson duration "${CONTINUOUS_PROFILING_MULTI_WINDOW_SECONDS}" \
 			'.data.duration_seconds == $duration
 				and .data.created_at != null
 				and .data.ended_at != null

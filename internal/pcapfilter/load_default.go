@@ -45,7 +45,10 @@ func Load(
 		return nil, fmt.Errorf("inject filters: %w", err)
 	}
 
-	return bpf.LoadBPFFromCollectionSpec(bpfName, spec, consts)
+	return bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromSpec(bpfName, spec),
+		Constants:    consts,
+	})
 }
 
 func excludeProgramSections(spec *ebpf.CollectionSpec, excludedSections []string) {

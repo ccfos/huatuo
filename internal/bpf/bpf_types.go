@@ -33,6 +33,21 @@ type Option struct {
 	KeepaliveTimeout int
 }
 
+// LoadOptions configures an object before its maps and programs are created.
+// Map and constant names refer to symbols in the BPF object.
+type LoadOptions struct {
+	// ObjectSource is required and supplies the loaded object's name.
+	ObjectSource ObjectSource
+	Constants    map[string]any
+	Maps         map[string]MapOptions
+}
+
+// MapOptions adjusts the definition of one map at load time.
+type MapOptions struct {
+	// ExtraMaxEntries is added to the max_entries declared in the BPF object.
+	ExtraMaxEntries uint64
+}
+
 // AttachOption is an option for attaching a program.
 type AttachOption struct {
 	ProgramName string

@@ -1,36 +1,36 @@
-# HELP huatuo_bamai_memory_vmstat_balloon_deflate
+# HELP huatuo_bamai_memory_vmstat_balloon_deflate cumulative host pages released by the memory balloon.
 # TYPE huatuo_bamai_memory_vmstat_balloon_deflate gauge
 huatuo_bamai_memory_vmstat_balloon_deflate{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_balloon_inflate
+# HELP huatuo_bamai_memory_vmstat_balloon_inflate cumulative host pages given to the memory balloon.
 # TYPE huatuo_bamai_memory_vmstat_balloon_inflate gauge
 huatuo_bamai_memory_vmstat_balloon_inflate{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_balloon_migrate
+# HELP huatuo_bamai_memory_vmstat_balloon_migrate cumulative host memory-balloon pages migrated.
 # TYPE huatuo_bamai_memory_vmstat_balloon_migrate gauge
 huatuo_bamai_memory_vmstat_balloon_migrate{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_pgfault
+# HELP huatuo_bamai_memory_vmstat_pgfault cumulative host page faults, including minor and major faults.
 # TYPE huatuo_bamai_memory_vmstat_pgfault gauge
 huatuo_bamai_memory_vmstat_pgfault{hostname="huatuo-dev",region="dev"} 123456
-# HELP huatuo_bamai_memory_vmstat_swap_ra
+# HELP huatuo_bamai_memory_vmstat_swap_ra cumulative host pages read by swap readahead.
 # TYPE huatuo_bamai_memory_vmstat_swap_ra gauge
 huatuo_bamai_memory_vmstat_swap_ra{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_swap_ra_hit
+# HELP huatuo_bamai_memory_vmstat_swap_ra_hit cumulative host swap-readahead pages used by a fault.
 # TYPE huatuo_bamai_memory_vmstat_swap_ra_hit gauge
 huatuo_bamai_memory_vmstat_swap_ra_hit{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_thp_split_pmd
+# HELP huatuo_bamai_memory_vmstat_thp_split_pmd cumulative host transparent-huge-page PMD splits.
 # TYPE huatuo_bamai_memory_vmstat_thp_split_pmd gauge
 huatuo_bamai_memory_vmstat_thp_split_pmd{hostname="huatuo-dev",region="dev"} 3902
-# HELP huatuo_bamai_memory_vmstat_thp_split_pud
+# HELP huatuo_bamai_memory_vmstat_thp_split_pud cumulative host transparent-huge-page PUD splits.
 # TYPE huatuo_bamai_memory_vmstat_thp_split_pud gauge
 huatuo_bamai_memory_vmstat_thp_split_pud{hostname="huatuo-dev",region="dev"} 28
-# HELP huatuo_bamai_memory_vmstat_thp_swpout
+# HELP huatuo_bamai_memory_vmstat_thp_swpout cumulative host transparent huge pages swapped out without splitting.
 # TYPE huatuo_bamai_memory_vmstat_thp_swpout gauge
 huatuo_bamai_memory_vmstat_thp_swpout{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_thp_swpout_fallback
+# HELP huatuo_bamai_memory_vmstat_thp_swpout_fallback cumulative host transparent huge pages split before swap-out.
 # TYPE huatuo_bamai_memory_vmstat_thp_swpout_fallback gauge
 huatuo_bamai_memory_vmstat_thp_swpout_fallback{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_thp_zero_page_alloc
+# HELP huatuo_bamai_memory_vmstat_thp_zero_page_alloc cumulative host huge zero-page allocations.
 # TYPE huatuo_bamai_memory_vmstat_thp_zero_page_alloc gauge
 huatuo_bamai_memory_vmstat_thp_zero_page_alloc{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_memory_vmstat_thp_zero_page_alloc_failed
+# HELP huatuo_bamai_memory_vmstat_thp_zero_page_alloc_failed cumulative host failed huge zero-page allocations.
 # TYPE huatuo_bamai_memory_vmstat_thp_zero_page_alloc_failed gauge
 huatuo_bamai_memory_vmstat_thp_zero_page_alloc_failed{hostname="huatuo-dev",region="dev"} 1

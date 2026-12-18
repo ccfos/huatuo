@@ -160,12 +160,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		return fmt.Errorf("initialize BPF: %w", err)
 	}
 	defer bpf.Shutdown()
-	if err := pod.InitManager(&pod.ManagerCtx{
-		PodReadOnlyPort:   config.Pod.KubeletReadOnlyPort,
-		PodAuthorizedPort: config.Pod.KubeletAuthorizedPort,
-		PodClientCertPath: config.Pod.KubeletClientCertPath,
-		DockerAPIVersion:  config.Pod.DockerAPIVersion,
-	}); err != nil {
+	if err := pod.InitManager(config.Pod); err != nil {
 		return fmt.Errorf("initialize container discovery: %w", err)
 	}
 	defer pod.ReleaseManager()

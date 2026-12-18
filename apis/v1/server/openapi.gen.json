@@ -242,6 +242,22 @@
         ],
         "type": "object"
       },
+      "FlameGraphMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "default_grouping_label_keys": {
+            "description": "Sample label keys in display priority order. Empty for profile types without default label grouping.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "default_grouping_label_keys"
+        ],
+        "type": "object"
+      },
       "Job": {
         "additionalProperties": false,
         "properties": {
@@ -1026,6 +1042,54 @@
         ]
       }
     },
+    "/v1/profiling/flamegraph/metadata": {
+      "get": {
+        "operationId": "getFlameGraphMetadata",
+        "parameters": [
+          {
+            "description": "Pyroscope profile type ID.",
+            "in": "query",
+            "name": "profile_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlameGraphMetadata"
+                }
+              }
+            },
+            "description": "Default flame graph grouping for the profile type."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      }
+    },
     "/v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames": {
       "post": {
         "operationId": "getProfileLabelNames",
@@ -1189,6 +1253,9 @@
           },
           "403": {
             "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
@@ -1644,7 +1711,7 @@
       "httpStatus": 429
     },
     "result_not_found": {
-      "description": "The published Profiling result does not exist or has expired.",
+      "description": "The requested Profiling result does not exist or has expired.",
       "httpStatus": 404
     },
     "result_not_ready": {

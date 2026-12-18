@@ -19,7 +19,7 @@ The standard project build discovers `cmd/irqtracing` and compiles `bpf/irqtraci
 make build
 ```
 
-The binary is written to `_output/bin/irqtracing` and the BPF object to `_output/bpf/irqtracing.o`. Specify the object with `--bpf-path` at runtime.
+The binary is written to `_output/bin/irqtracing` and the BPF object to `_output/bpf/irqtracing.o`. Pass the BPF object as a regular file using `--bpf-path`.
 
 ## Run
 
@@ -40,12 +40,14 @@ The tool caches the process mappings for each PID on first lookup and does not r
 
 ## Output
 
-Explicitly specify both `--output-path` and `--output-format`. Supported formats are `collapsed` (the default shown in help), `flamegraph`, `svg`, `json`, and `remote-store`. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
+Explicitly specify `--output-format`. Supported formats are `collapsed` (the default shown in help), `flamegraph`, `svg`, `tui`, `json`, and `remote-store`. Only `tui` can omit `--output-path`. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
 
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
 victim;victim[worker(123),NET_RX];work 4
 ```
+
+Use `--output-format tui` in an interactive terminal to explore all collected call stacks after collection. The viewer combines weights for identical stacks by default. Press `g` to group by `irq_context`, `irq_type`, or `irq_vector`. Live and replay views display known sample-loss counts by reason. Omit `--output-path` for terminal-only viewing, or specify a local file or directory to save a gob report and print its path before the viewer opens. Replay the saved file with `irqtracing --tui-open FILE` or `profiler --tui-open FILE` in an interactive terminal. If the capture has no displayable samples, the command prints a notice and exits successfully without opening the viewer or modifying any existing report.
 
 Use `--output-format flamegraph` or `--output-format svg` to produce an SVG flame graph directly:
 
@@ -99,8 +101,6 @@ Use `--output-format json --output-path irqtracing.json` to save the same window
 
 Display formats map `irq_vector` to names such as NET_RX only for `irq_type=softirq`;
 storage and queries retain the numeric string. Kernel frames use the `_[k]` suffix.
-New results replace `irq` and `softirq_vector` with `irq_context` and `irq_vector`.
-Historical data is unchanged; queries for those results still use the original labels.
 
 `dropped_samples.collection` combines losses from rate limiting and counts-map
 write failures without distinguishing their causes. Nonzero values indicate
@@ -117,11 +117,47 @@ When its rules detect a spike or sustained high irq/softirq utilization on a CPU
 
 It passes `--bpf-path <CoreBpfDir>/irqtracing.o`, `--cpu-list <cpu>`, `--duration <RunTracingToolTimeout>`, and `--max-events-per-second-per-cpu <MaxEventsPerSecond>`. `MaxEventsPerSecond` defaults to 1000, giving raise and entry a default limit of 500/s each.
 
-This path requires Elasticsearch configuration. Tracing local-file storage alone cannot save IRQ profiles. Trigger rules and the triggering CPU's utilization are recorded in daemon logs.
+Configure Elasticsearch to save IRQ profiles. With only local-file tracing
+storage configured, you can still inspect the Autotracing event, including the
+matched rule, selected CPU, utilization, and publication status.
 
 ### Results and Compatibility
 
-IRQ results are written to `profile_data` in profiling storage with `tracer_name=irqtracing` and `tracer_type=profiling`. Query them through the profiling API using `irqtracing:irq:count:irq:count`. Historical tracing documents remain accessible through the original tracing queries and are not rewritten. The old `flamedata`/`nmissed` transport format has been removed; protocol version 3 requires the CLI and daemon to be upgraded together.
+An automatic capture writes an event with `tracer_name=irqtracing` and
+`tracer_type=autotracing`. Its separate profile uses `tracer_type=profiling` and
+shares the event's `tracer_id`. Query profiles through the profiling API using
+`irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
+Historical tracing documents remain accessible through tracing queries.
+Protocol version 3 replaced the `flamedata`/`nmissed` transport format and
+requires matching CLI and daemon versions.
+
+### Grafana
+
+The **CPU → irqtracing** section in **HuaTuo AutoTracing Event** shows the count,
+trend, and details of automatic IRQ events for the selected region, node, and
+time range. Counts include events whose profile publication failed. Find
+profiles from manual API or CLI captures through the profiling API.
+
+In **IRQ autotracing details**, click **Open flame graph** in the **Flame graph**
+column once `profile_status` is `ready`. The link opens the host profile using
+the event's `started_timestamp` and `uploaded_timestamp`. Flame graph weights
+count stack samples. A nonzero `dropped_samples` value in the profile indicates
+collection losses.
+
+The flame graph groups stacks under `[irq_context=source]` and
+`[irq_context=victim]`. These groups show the total sample counts for the triggering
+context and the directly preempted task in the current query.
+Detail groups show names such as `[irq_context=source,comm=raiser,pid=11,irq_vector=NET_RX]`
+or `[irq_context=victim,comm=worker,pid=22,irq_vector=NET_RX]`.
+Each detail group uses `comm`, `pid`, and `irq_vector`. Known softirq vectors
+use names, and unknown vectors display their numbers. Samples missing any of
+these three labels are grouped directly under their category root. The graph
+preserves original stack frames, including frames whose names match a category
+or detail group.
+
+Grafana's **Labels** bar shows controls for available `irq_context`, `comm`,
+`pid`, and `irq_vector` labels, each initially set to **all**. To filter for
+`NET_RX`, choose the `irq_vector` value `3`.
 
 ### Completion
 

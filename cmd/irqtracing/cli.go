@@ -21,6 +21,7 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
@@ -61,9 +62,8 @@ func appFlags() []cli.Flag {
 			Usage: "source lines (0 = user only, 1 = user and main kernel, 2 = also expand DWARF inline frames)",
 		},
 		&cli.StringFlag{
-			Name:     cliFlagBPFPath,
-			Usage:    "path to the irqtracing BPF object file",
-			Required: true,
+			Name:  cliFlagBPFPath,
+			Usage: "path to the irqtracing BPF object file (required for collection)",
 		},
 		&cli.StringFlag{
 			Name:  cliFlagCPUList,
@@ -72,7 +72,7 @@ func appFlags() []cli.Flag {
 		&cli.IntFlag{
 			Name:  cliFlagDuration,
 			Value: 3,
-			Usage: "collect duration in seconds",
+			Usage: "Collection duration in seconds",
 		},
 		&cli.Uint64Flag{
 			Name:  cliFlagMaxEventsPerSecondPerCPU,
@@ -86,8 +86,9 @@ func appFlags() []cli.Flag {
 		&cli.StringFlag{
 			Name:  cliFlagOutputFormat,
 			Value: string(profileroutput.FormatCollapsed),
-			Usage: "Output format: collapsed|flamegraph|svg|json|remote-store",
+			Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, remote-store",
 		},
+		profcli.TUIOpenFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagTaskID,
 			Usage: "Profiling task ID; required when --output-format=remote-store",
@@ -106,16 +107,30 @@ func validateFlags(c *cli.Context) error {
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}
+
+	return validateOutputFlags(c)
+}
+
+func validateOutputFlags(c *cli.Context) error {
+	format := profileroutput.OutputFormat(c.String(cliFlagOutputFormat))
+	path := c.String(cliFlagOutputPath)
+	if format == profileroutput.FormatTUI {
+		if err := profileroutput.ValidateTUIDestination(path); err != nil {
+			return err
+		}
+		return profileroutput.ValidateTUITerminal()
+	}
+
 	if !c.IsSet(cliFlagOutputPath) || !c.IsSet(cliFlagOutputFormat) {
 		return fmt.Errorf("--output-path and --output-format must both be specified")
 	}
-	path := c.String(cliFlagOutputPath)
 	if err := profileroutput.ValidateDestination(path); err != nil {
 		return err
 	}
-	format := profileroutput.OutputFormat(c.String(cliFlagOutputFormat))
+
 	switch format {
-	case profileroutput.FormatCollapsed, profileroutput.FormatFlameGraph, profileroutput.FormatSVG, profileroutput.FormatJSON, profileroutput.FormatRemoteStore:
+	case profileroutput.FormatCollapsed, profileroutput.FormatFlameGraph, profileroutput.FormatSVG,
+		profileroutput.FormatJSON, profileroutput.FormatRemoteStore:
 	default:
 		return fmt.Errorf("unsupported output format %q", format)
 	}
@@ -161,7 +176,7 @@ func parseCPUListID(list string) (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("--cpu-list: %w", err)
 	}
-	if err := cpuutil.ValidateOnline(ids, cpuutil.SystemCPUOnlinePath); err != nil {
+	if err := cpuutil.ValidateOnline(ids, cpuutil.OnlineCPUPath); err != nil {
 		return 0, fmt.Errorf("--cpu-list: %w", err)
 	}
 	if len(ids) == 0 {

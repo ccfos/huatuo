@@ -60,6 +60,12 @@ integration_huatuo_bamai_start write_config_bamai_memory_metrics \
 	--region dev --procfs-prefix "${fixture_root}" --disable-storage --disable-kubelet --log-debug
 assert_memory_metric_samples huatuo_bamai_memory_buddyinfo_ "${expected_buddy}"
 assert_memory_metric_samples huatuo_bamai_memory_vmstat_ "${expected_vmstat}"
+assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_vmstat_nr_free_pages \
+	'current host free physical memory in pages.' || fatal "vmstat page HELP differs"
+assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_vmstat_pgfault \
+	'cumulative host page faults, including minor and major faults.' || fatal "vmstat event HELP differs"
+assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_buddyinfo_blocks \
+	'current free buddy-allocator blocks by node, zone and order; each block contains 2^order pages.' || fatal "buddyinfo HELP differs"
 
 # Removing nodes, zones, orders and fields must not leave stale metric series.
 printf 'Node 1, zone Normal 31\n' > "${fixture_root}/proc/buddyinfo.next"

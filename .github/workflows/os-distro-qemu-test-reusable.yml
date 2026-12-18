@@ -26,51 +26,15 @@ jobs:
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v4
       - name: Build matrix
         id: build
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_OS: ${{ inputs.os }}
         run: |
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            INPUT_OS=rocky8,openeuler22.03,openeuler24.03,ubuntu26.04,ubuntu20.04
-          elif [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
-            INPUT_OS=all
-          elif [[ -z "${INPUT_OS//[[:space:]]/}" ]]; then
-            echo "os is required for manual runs" >&2
-            exit 1
-          fi
-
-          distros='[
-            {"arch": "amd64", "os": "ubuntu26.04", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:ubuntu26.04.amd64-20260915032000-8d05de220887-fae8fc715bea6500-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "ubuntu24.04", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:ubuntu24.04.amd64-20260915032000-8d05de220887-fcedeb44fa774175-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "ubuntu22.04", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:ubuntu22.04.amd64-20260915032000-8d05de220887-9548f93344760678-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "ubuntu20.04", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:ubuntu20.04.amd64-20260915032000-8d05de220887-763a29a10e27ccf1-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "debian12", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:debian12.amd64-20260915032000-8d05de220887-1c1844affc9ec324-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "debian13", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:debian13.amd64-20260915032000-8d05de220887-8fc205ebdce62ea0-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "rocky8", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:rocky8.amd64-20260915032000-8d05de220887-a80018bc4ab22aa3-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "rocky9", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:rocky9.amd64-20260915032000-8d05de220887-b7a56faa7fc2bf5c-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "fedora44", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:fedora44.amd64-20260915032000-8d05de220887-6f8e78db95104a60-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "openeuler22.03", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:openeuler22.03.amd64-20260915032000-8d05de220887-3c601405ed9199bb-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "openeuler24.03", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:openeuler24.03.amd64-20260915032000-8d05de220887-64101e9d1a712c78-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "anolis8.10", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:anolis8.10.amd64-20260915032000-f449e1ab76e5-a5153e73d65abc41-efbbd69167ddaa34"},
-            {"arch": "amd64", "os": "opencloudos9", "runner": "ubuntu-24.04", "image": "huatuo/os-distro-test:opencloudos9.amd64-20260915032000-f449e1ab76e5-cf94cf60daa13e63-efbbd69167ddaa34"}
-          ]'
-          matrix=$(jq -cn \
-            --arg selected "$INPUT_OS" \
-            --argjson distros "${distros?}" '
-            def chunks: split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; ""))
-              | map(select(length > 0));
-            ($selected | chunks) as $selected_distros
-            | ($selected_distros | length == 0 or any(. == "all")) as $all_selected
-            | [ $distros[] | select($all_selected or (.os as $os | $selected_distros | any(. == $os))) ]
-            | {include: .}
-          ')
-          if [ "$(jq '.include | length' <<< "$matrix")" -eq 0 ]; then
-            echo "Invalid os input: $INPUT_OS" >&2
-            exit 1
-          fi
-          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+          matrix=$(.github/workflows/scripts/vm-test/matrix.sh "$EVENT_NAME" "$INPUT_OS")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
   # start VMs and test in them
   qemu-vm:
@@ -93,14 +57,31 @@ jobs:
         run: |
           .github/workflows/scripts/qemu-0-host-init.sh "${{ matrix.arch }}"
 
+      - name: Restore VM package
+        id: vm-package-cache
+        if: matrix.package_cache_dir != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/${{ matrix.package_cache_dir }}
+          key: qemu-vm-package-v1-${{ matrix.image }}
+
       - name: Start VM
         id: start-vm
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.package_cache_dir && 35 || 20 }}
         env:
           VM_IMAGE_REF: ${{ matrix.image }}
+          VM_IMAGE_PULL_TIMEOUT: ${{ matrix.package_cache_dir && '25m' || '12m' }}
+          VM_PACKAGE_CACHE_DIR: ${{ matrix.package_cache_dir && format('{0}/{1}', runner.temp, matrix.package_cache_dir) || '' }}
         run: |
           .github/workflows/scripts/qemu-1-start-vm.sh \
             "${{ matrix.arch }}" "${{ matrix.os }}"
+
+      - name: Save VM package
+        if: matrix.package_cache_dir != '' && steps.vm-package-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/${{ matrix.package_cache_dir }}
+          key: ${{ steps.vm-package-cache.outputs.cache-primary-key }}
 
       - name: Receive generated sources
         env:
@@ -120,7 +101,7 @@ jobs:
           done
           [[ "$status" == success ]] || { echo 'Timed out waiting for generated sources' >&2; exit 1; }
           gh run download "$GITHUB_RUN_ID" --name portable-generated --dir "$generated_dir"
-          .github/workflows/scripts/vm-test/sync-generated-to-vm.sh "$generated_dir/portable-generated.tar"
+          .github/workflows/scripts/vm-test/qemu-sync-generated.sh "$generated_dir/portable-generated.tar"
 
       - name: Prepare VM
         id: prepare-in-vm
@@ -132,7 +113,7 @@ jobs:
         continue-on-error: true
         env:
           VM_IMAGE_REF: ${{ matrix.image }}
-        run: .github/workflows/scripts/vm-test/go-cache.sh key >> "$GITHUB_OUTPUT"
+        run: .github/workflows/scripts/vm-test/ci-cache.sh key >> "$GITHUB_OUTPUT"
 
       - name: Cache VM Go build
         id: go-cache
@@ -147,7 +128,7 @@ jobs:
       - name: Restore Go cache into VM
         if: steps.go-cache-key.outputs.key != ''
         continue-on-error: true
-        run: .github/workflows/scripts/vm-test/go-cache.sh restore
+        run: .github/workflows/scripts/vm-test/ci-cache.sh restore
 
       - name: 'Debug VM: Start session before test'
         id: upterm-before
@@ -181,7 +162,7 @@ jobs:
       - name: Collect VM Go cache
         if: steps.run-in-vm.outcome == 'success' && steps.go-cache-key.outputs.key != '' && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        run: .github/workflows/scripts/vm-test/go-cache.sh save
+        run: .github/workflows/scripts/vm-test/ci-cache.sh save
 
       - name: 'Debug VM: Start session after test'
         id: upterm-after
@@ -226,7 +207,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24.x'
+          go-version: '1.25.14'
           cache: true
       - name: Install generation tools
         run: |
@@ -234,8 +215,8 @@ jobs:
           sudo apt-get install -y clang libbpf-dev libelf-dev capnproto
           go install github.com/vektra/mockery/v2@v2.53.6
           go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2
-      - name: Generate and verify
-        run: make portable-generated
+      - name: Generate and package portable sources
+        run: .github/workflows/scripts/vm-test/qemu-package-generated.sh _output/portable-generated.tar
       - uses: actions/upload-artifact@v4
         with:
           name: portable-generated

@@ -19,7 +19,7 @@ weight: 4
 
 使用内置默认值无需取消注释。手动修改配置文件后需重启；通过 Node API 更新时，生效范围见 5.1 节。
 
-### 2. 全局黑名单
+### 2. 全局模块选择
 
 ```toml
 # Global tracing and metrics configuration.
@@ -27,16 +27,21 @@ weight: 4
 # Uncommented assignments override those values; commented assignments are
 # inactive examples and may differ from the built-in defaults.
 #
+EnabledModules = []
+
 # - BlackList
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "blk_iostat", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `BlackList` | 禁用的追踪器和指标采集器名称数组，内置默认值为 `[]`。启用模块需从黑名单移除对应名称，满足其依赖和开关条件，并重启以完成注册。 |
+| `EnabledModules` | 功能测试专用，默认 `[]`。非空时仅启用列表中的模块，忽略 `BlackList` 和 `--disable-tracing`；为空时按黑名单筛选。修改后需重启，不建议用于生产。 |
+| `BlackList` | 禁用的模块名称数组，默认 `[]`，仅在 `EnabledModules` 为空时生效。修改后需重启。 |
+
+`EnabledModules` 覆盖自动追踪、事件追踪和指标采集，使用当前注册名并区分大小写；未知名称或空字符串校验失败。模块自身的开关和依赖仍需满足。
 
 `BlackList` 和 `--disable-tracing` 兼容旧名称 `io_health`、`iolatency`、`iocost`、`diskio`，分别转换为 `blk_device_health`、`blk_iotrace`、`blk_iocost`、`blk_iostat`。旧配置仍禁用相同的采集器，新配置请使用新名称。
 
@@ -49,7 +54,6 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 | `net_conntrack` | 连接跟踪统计 |
 | `metax_gpu` | Metax GPU 指标 |
 | `ascend_npu` | Ascend NPU 指标 |
-| `blk_iostat` | 磁盘 I/O 指标 |
 | `tcp_retransmit` | TCP 重传追踪 |
 | `mthreads_gpu` | 摩尔线程 GPU 指标 |
 | `mthreads_xid` | 摩尔线程 GPU XID 事件 |
@@ -315,16 +319,17 @@ CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。G
 
 使用过开发版 `SourceLines` 的配置需要删除旧字段。原来的 `true` 对应 `EnableLine = 2`。原来的 `false` 可改为 `EnableLine = 0`，但此时 IRQTracing 仍会查询用户态行号。
 
-查询主内核源码时，工具从 `/sys/kernel/notes` 读取运行内核的 GNU Build ID。工具依次检查 `/usr/lib/debug/.build-id/xx/rest.debug`（`xx` 为 ID 的前两位十六进制数字，`rest` 为剩余部分）、`/usr/lib/debug/boot/vmlinux-<release>` 和 `/usr/lib/debug/lib/modules/<release>/vmlinux`，使用首个 Build ID 匹配的文件。找不到匹配文件时，栈中保留可用的内核符号或原始地址。
+查询主内核源码时，工具从 `/sys/kernel/notes` 读取运行内核的 GNU Build ID。工具依次检查 `/usr/lib/debug/.build-id/xx/rest.debug`（`xx` 为 ID 的前两位十六进制数字，`rest` 为剩余部分）、`/usr/lib/debug/boot/vmlinux-<release>` 和 `/usr/lib/debug/lib/modules/<release>/vmlinux`。工具使用首个 Build ID 匹配且 DWARF 索引、必要调试节和 `.text` 范围均通过检查的文件。找不到可用文件时，栈中保留可用的内核符号或原始地址。
 
-`AutoTracing.CPUIdle.Tool` 和 `AutoTracing.CPUSys.Tool` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
+`AutoTracing.CPUIdle.ToolName` 和 `AutoTracing.CPUSys.ToolName` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
 
-- `perf`：沿用事件中的 `flamedata`，展示无需 huatuo-apiserver。
+- `perf` 使用 `huatuo-bamai-infinity-auto-flamegraph` 数据源按文档 ID 读取事件中的 `flamedata`。当事件的 `profile_tool=perf` 且 `flamedata` 为非空数组时，Grafana 和 MCP 提供火焰图链接。Grafana 可独立于 huatuo-apiserver 展示。Elasticsearch 地址或凭据变更时，同步更新该数据源。
 - `profiler`：使用原生 CPU on-CPU 采集，将 profile 独立存入 Elasticsearch，通过 huatuo-apiserver 的 Pyroscope 兼容接口展示。需要启用 bamai 的 Elasticsearch 存储，且不能使用 `--disable-storage`。事件保留触发指标，`flamedata` 为 `null`。
 
 两种工具均使用 `RunTracingToolTimeout` 指定采集秒数。工具失败时不自动切换。
 
-查看 profiler 结果时，打开目标对应的 Continuous Profiling 宿主机或容器面板，将 Task ID 设为事件的 `tracer_id`，`type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，时间范围覆盖采样时段。面板入口和交互操作见[查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)。
+点击 Grafana CPU 事件列表的火焰图入口，打开所选事件对应的图。两种工具的展示时间都取自事件的 `started_timestamp` 和 `uploaded_timestamp`。
+也可在 Continuous Profiling 的宿主机或容器面板查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
 
 #### 7.1 容器 CPU 突增
 
@@ -380,8 +385,8 @@ CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。G
 # 3. UsageThreshold and DeltaUsageThreshold
 #
 [AutoTracing.CPUIdle]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # SysThreshold = 45
     # UsageThreshold = 90
@@ -491,8 +496,8 @@ CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。G
 # SysThreshold and DeltaSysThreshold are true.
 #
 [AutoTracing.CPUSys]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # DeltaUserThreshold = 45
     # UsageThreshold = 90
@@ -523,7 +528,9 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 
 #### 7.3 容器 D 状态负载
 
-依赖 cgroup v1 的负载统计接口；cgroup v2 下跳过该追踪器。
+常规阈值触发依赖 Legacy cgroup v1 的负载统计接口。cgroup v2 可通过 `EnableDebug = true` 采集栈。
+
+火焰图快照默认关闭。将 `EnableProfiling` 设为 `true` 并配置 Elasticsearch 后，dload 才会发布采到的有效任务栈。仅配置 LocalFile 时，文本仍写入本地，`profile_status` 为 `disabled`。`--disable-storage` 关闭持久化。状态与看板用法见 [dload 参考页](../reference/autotracing_zh.md#容器-d-状态负载)。
 
 ```toml
 # dload
@@ -554,6 +561,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
     # Interval = 10
     # IntervalTracing = 1800
     # EnableDebug = false
+    # EnableProfiling = false
 ```
 
 | 字段 | 说明 |
@@ -561,7 +569,8 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 | `ThresholdLoad` | 容器 D 状态（不可中断睡眠）任务的负载平均值阈值，默认 `5`。D 状态负载严格大于该值且满足 `IntervalTracing` 时触发追踪；不使用包含运行中任务的总负载判断。 |
 | `Interval` | 容器负载采样间隔，单位秒，默认 `10`。 |
 | `IntervalTracing` | 两次自动追踪之间的最小间隔，单位秒，默认 `1800`（30 分钟）。 |
-| `EnableDebug` | 调试开关，默认 `false`。启用后跳过负载阈值和最小追踪间隔检查，尝试采集容器及宿主机各状态任务的栈，可能增加开销，仅用于调试。 |
+| `EnableDebug` | 调试开关，默认 `false`。支持 Legacy cgroup v1 和 cgroup v2。启用后跳过负载阈值和最小追踪间隔检查，尝试采集容器及宿主机各状态任务的栈，可能增加开销，仅用于调试。cgroup v2 的调试事件省略负载统计字段。 |
+| `EnableProfiling` | 发布 Dload 火焰图快照，默认 `false`。需要启用 Elasticsearch。修改后重启 huatuo-bamai 生效。 |
 
 #### 7.4 容器 I/O 性能
 
@@ -712,7 +721,8 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 #### 7.7 中断利用率异常
 
 该模块检测单个 CPU 的 irq+softirq 利用率异常，并调用 `irqtracing` 采集
-softirq source 和 victim 调用栈。IRQ 结果统一写入 profiling 存储，需要
+softirq source 和 victim 调用栈。自动触发事件记录触发规则、CPU 和发布状态，通过 `tracer_id` 关联独立 profile。
+IRQ profile 写入 profiling 存储，需要
 配置 Elasticsearch。窗口可查询且发布标记保存成功后，任务才成功；仅配置
 LocalFile 不足以保存该结果。
 
@@ -724,7 +734,7 @@ LocalFile 不足以保存该结果。
 # RunTracingToolTimeout seconds to capture the softirq source/victim stacks
 # and a flame graph.
 #
-# - Interval
+# - SampleInterval
 # The sample interval of /proc/stat per-cpu irq+softirq utilization.
 # Default: 2s
 #
@@ -745,34 +755,34 @@ LocalFile 不足以保存该结果。
 # - Rules
 # Trigger conditions. Evaluated in order; the first match wins.
 #
-# Spike rule: fires when >= MinCPUs cpus simultaneously rise by >=
-# DeltaUsageThreshold percentage points and >= RelativeIncreaseThreshold%
+# Spike rule: fires when >= CPUsThreshold cpus simultaneously rise by >=
+# PercentDeltaThreshold percentage points and >= RelativeIncreaseThreshold%
 # relative to the previous sample.
 #
 # Sustained rule: fires when a single CPU's irq+softirq util stays >=
-# UsageThreshold for SustainedIntervals consecutive samples.
+# PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
     # EnableLine = 0
-    # Interval = 2
+    # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
     # MaxEventsPerSecond = 1000
-    # MinCPUs = 3
-    # DeltaUsageThreshold = 20
+    # CPUsThreshold = 3
+    # PercentDeltaThreshold = 20
     # RelativeIncreaseThreshold = 30
-    # SustainedIntervals = 10
-    # UsageThreshold = 80
+    # SampleThreshold = 10
+    # PercentThreshold = 80
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `Interval` | 各 CPU 的 irq+softirq 利用率采样间隔，数据来自 `/proc/stat`，单位秒，默认 `2`。 |
+| `SampleInterval` | 各 CPU 的 irq+softirq 利用率采样间隔，数据来自 `/proc/stat`，单位秒，默认 `2`。 |
 | `RunTracingToolTimeout` | 单次 `irqtracing` 采集时长，单位秒，默认 `3`。 |
 | `IntervalTracing` | 两次触发之间的最小间隔，单位秒，默认 `300`。 |
 | `MaxEventsPerSecond` | 被跟踪 CPU 上每秒采集的 source 与 victim 栈样本总上限，默认 `1000`，范围 `2–8589934590`。额度尽量均分给 `softirq_raise` 和 `softirq_entry`，默认各 `500` 条/秒。 |
-| `MinCPUs`、`DeltaUsageThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
-| `SustainedIntervals` 和 `UsageThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
+| `CPUsThreshold`、`PercentDeltaThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
+| `SampleThreshold` 和 `PercentThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
 | `EnableLine` | 默认值 `0` 查询用户态文件和行号，内核只查符号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。 |
 
 #### 7.8 SchedBlame CPU 竞争归因
@@ -780,6 +790,9 @@ LocalFile 不足以保存该结果。
 SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒的竞争比例
 超过该目标基于历史数据计算的自适应阈值时，生成
 `sched-blame-external` 事件。
+
+要同时关闭事件追踪和指标采集，将 `sched_blame` 加入 `BlackList` 后重启
+`huatuo-bamai`，或在启动时传入 `--disable-tracing sched_blame`。
 
 ```toml
 [AutoTracing.SchedBlame]
@@ -1297,44 +1310,21 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 
 ### 10. Pod 容器信息
 
-本节配置从 kubelet 获取 Pod 信息的端口和凭证，用于关联容器与 Pod 标签。
+在本节选择华佗如何从 kubelet 获取 Pod 元数据，并将其与容器关联。
 
 ```toml
-# Pod Configuration
-#
-# Configure these parameters for fetching pods from kubelet.
-#
-# - KubeletReadOnlyPort
-# The KubeletReadOnlyPort is kubelet read-only port for the Kubelet to serve on with
-# no authentication/authorization. The port number must be between 1 and 65535, inclusive.
-# Setting this field to 0 disables fetching pods from kubelet read-only service.
-# Default: 10255
-#
-# - KubeletAuthorizedPort
-# The port is the HTTPs port of the kubelet. The port number must be between 1 and 65535,
-# inclusive. Setting this field to 0 disables fetching pods from kubelet HTTPS port.
-# Default: 10250
-#
-# - KubeletClientCertPath
-# https://kubernetes.io/docs/setup/best-practices/certificates/
-#
-# Client certificate and private key file name. One file or two files:
-# "/path/to/xxx-kubelet-client.crt,/path/to/xxx-kubelet-client.key",
-# "/path/to/kubelet-client-current.pem"
-# Default: "". The assignment below supplies explicit deployment paths.
-#
-# You can disable this kubelet fetching pods, for bare metal service, by
-# KubeletReadOnlyPort = 0, and KubeletAuthorizedPort = 0.
-#
-[Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `KubeletReadOnlyPort` | kubelet 只读端口，默认 `10255`，通过无认证方式获取 Pod 列表。端口范围为 `1–65535`，设为 `0` 时禁用该方式。 |
-| `KubeletAuthorizedPort` | kubelet HTTPS 端口，默认 `10250`，使用证书认证获取 Pod 信息。端口范围为 `1–65535`，设为 `0` 时禁用该方式。生产环境建议使用此方式。 |
-| `KubeletClientCertPath` | kubelet 客户端证书及私钥路径，内置默认值为 `""`。支持逗号分隔的证书、私钥两条路径，或包含两者的单个 PEM 文件。配置文件显式使用上方 `/etc/kubernetes/pki/` 下的路径，部署时需核对。非 Kubernetes 环境可将两个 kubelet 端口都设为 `0`，禁用 Pod 获取。 |
+| `Mode` | `ReadOnly` 通过 HTTP 读取 Pod 列表，从节点文件读取 kubelet 配置。 `ClientCertificate` 和 `ServiceAccount` 使用 HTTPS。 `Disabled` 关闭同步，也是内置默认值。随附配置显式选择 `ClientCertificate`。 |
+| `KubeletAddress` | kubelet 的 `host:port` 地址。主机可用域名或 IP，IPv6 地址用方括号包裹，端口范围为 `1–65535`。显式地址优先于 `KUBELET_HOST` 和默认值。留空时，`ReadOnly` 使用 `127.0.0.1:10255`，`ClientCertificate` 使用 `127.0.0.1:10250`，`ServiceAccount` 使用 `KUBELET_HOST` 或 `127.0.0.1`，端口为 `10250`。 |
+| `CredentialFile` | `ClientCertificate` 模式下指定包含证书和私钥的 PEM，或用逗号分隔证书和私钥路径。此模式跳过服务端证书校验。 `ServiceAccount` 模式下指定 kubelet 服务端 CA，默认使用 Pod 挂载的 `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`。每次请求都从 `/var/run/secrets/kubernetes.io/serviceaccount/token` 读取 Token。 `ReadOnly` 和 `Disabled` 模式留空。 |
+
+Docker 运行时 API 版本在 `[Pod]` 下通过 `DockerAPIVersion` 配置，默认值为 `1.24`。修改 kubelet 同步配置后需重启采集器。
 
 ### 11. 命令行参数
 

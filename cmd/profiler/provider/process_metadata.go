@@ -37,7 +37,7 @@ func readProcessLabels(pid int) ([]types.ProfileLabel, error) {
 		return nil, err
 	}
 
-	labels = append(labels, types.ProfileStringLabel("comm", stat.Comm))
+	labels = append(labels, types.ProfileStringLabel(types.ProfileLabelComm, stat.Comm))
 
 	return labels, nil
 }

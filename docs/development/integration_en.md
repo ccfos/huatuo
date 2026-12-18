@@ -57,7 +57,7 @@ sudo env INTEGRATION_JOBS=2 make integration
 
 Some cases require exclusive execution, so actual concurrency may be lower. Run only one suite runner per host. E2E always runs serially and does not accept `-j` greater than 1.
 
-E2E cases use a runner-started default bamai unless declared otherwise in `integration/lib_runner.sh`. A case that needs its own blacklist or configuration can add `["e2e/test_example.sh"]=case` to `runner_test_bamai_startup` (`runner` is the default). The runner still initializes service addresses, but the case launches bamai with its own configuration and verifies each daemon's logs before replacement, including daemons in subdirectories. Cleanup retains strict checks for logs/PID files in the case workspace; skipping before startup does not require a daemon log. Integration tests continue to manage their own services.
+E2E cases use a runner-started default bamai unless declared otherwise in `integration/lib_runner.sh`. A case that needs its own blacklist or configuration can add `["e2e/test_example.sh"]=script-self-managed` to `runner_test_bamai_startup` (`runner` is the default). The runner still initializes service addresses, but the case launches bamai with its own configuration and verifies each daemon's logs before replacement, including daemons in subdirectories. Cleanup retains strict checks for logs/PID files in the case workspace; skipping before startup does not require a daemon log. Integration tests continue to manage their own services.
 
 ## Environment Requirements
 
@@ -73,10 +73,12 @@ Common environment variables:
 | `KUBELET_CERT`, `KUBELET_KEY` | Client certificate and private key paths for the local kubelet |
 | `PROFILER_TOOL_DIR` | Java/Python collection tool directory; default `_output/tools` |
 | `APISERVER_TEST_NODE` | Local Kubernetes node name for the apiserver matrix |
-| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images |
+| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images. C/C++ uses the same pinned GCC image digest as CI by default. |
 | `TEST_IO_DISK` | Dedicated scratch disk for IO tests; contents may be overwritten |
 
 Pass overrides with `sudo env NAME=value ...` so sudo environment filtering does not discard them.
+
+On a Kubernetes test node, run `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` to verify ServiceAccount sync. The test requires a kubeconfig that can create Pods and RBAC resources, local kubelet Webhook authentication and authorization, a verifiable kubelet serving certificate, and `busybox:1.36.1` in the local CRI image store. It uses the cluster CA from kubeconfig by default. Set `HUATUO_KUBELET_SYNC_TEST_CA` to use a different CA file.
 
 ## Results and Logs
 
@@ -142,11 +144,21 @@ sudo bash e2e/run.sh test_metrics_cpu_stat.sh
 sudo bash e2e/run.sh test_metrics_cpu_runqlat_tracing.sh
 sudo bash e2e/run.sh test_autotracing_cpuidle.sh
 sudo bash e2e/run.sh test_autotracing_dload.sh
+sudo bash e2e/run.sh test_autotracing_dload_debug.sh
+sudo bash e2e/run.sh test_autotracing_dload_profiling.sh
+sudo bash e2e/run.sh test_autotracing_dload_recovery.sh
 ```
 
-These cases need local Kubernetes/kubelet access. The reference environment is a VM with 4 CPUs and 8 GB of memory. Install `stress-ng`; CPU util/stat also require `sysstat`. The container runtime must be able to obtain workload images. CPU reference collection, cpuidle, and dload also require Docker.
+These cases need local Kubernetes/kubelet access. The reference environment is a VM with 4 CPUs and 8 GB of memory. Install `stress-ng`. CPU util/stat also require `sysstat`. The container runtime must be able to obtain workload images. CPU reference collection and cpuidle also require Docker.
 
-CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. Dload functional checks require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. Other cgroup modes report unsupported behavior and a skip reason.
+CPU metrics support cgroup v1/v2. Runqlat and cpuidle require the relevant kernel sampling capabilities. The Dload functional, profiling, and recovery tests require Legacy cgroups, taskstats, dm-delay, `dmsetup`, `losetup`, `mkfs.ext4`, `modprobe`, `nsenter`, mount privileges, and an available loop device. The Dload Debug test requires cgroup v2 and running containers visible to the kubelet. The Debug, profiling, and recovery tests use Docker to start Elasticsearch. The profiling test also requires Python 3 and starts an apiserver to check flame graph queries and Grafana link configuration.
+
+The startup configuration and non-Legacy cgroup tests run without Kubernetes or block devices.
+
+```bash
+sudo bash integration/run.sh test_autotracing_dload_config.sh
+sudo bash integration/run.sh test_autotracing_dload_cgroup.sh
+```
 
 ### Apiserver
 

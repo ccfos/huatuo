@@ -24,6 +24,19 @@ import (
 	capnp "capnproto.org/go/capnp/v3"
 )
 
+// ClientOptions configures a client connection and its Connect frame.
+type ClientOptions struct {
+	SockPath    string
+	ServiceName string
+	ToolName    string
+	Version     string
+	TaskID      string
+
+	// SetupTimeout is the shared budget for dialing and writing the Connect frame.
+	// A nonpositive budget is already expired.
+	SetupTimeout time.Duration
+}
+
 // Client is the transport-side connection; use NewClient to create one.
 type Client struct {
 	encoder *capnp.Encoder
@@ -168,21 +181,39 @@ func (c *Client) receiveCommitResult() error {
 	return nil
 }
 
-// NewClient dials path, sends the handshake, and returns a ready Client.
-func NewClient(path, serviceName, toolName, version, taskID string) (*Client, error) {
-	conn, err := DialUDS(path)
+// NewClient dials the socket and writes the Connect frame within SetupTimeout.
+// It clears the setup deadline before returning the client.
+func NewClient(opts *ClientOptions) (_ *Client, returnedErr error) {
+	deadline := time.Now().Add(opts.SetupTimeout)
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.Dial("unix", opts.SockPath)
 	if err != nil {
 		return nil, err
+	}
+	defer func() {
+		if returnedErr != nil {
+			// Construction owns cleanup until the caller receives a ready client.
+			_ = conn.Close()
+		}
+	}()
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return nil, fmt.Errorf("transport: set handshake deadline: %w", err)
 	}
 
 	c := &Client{
 		encoder: capnp.NewEncoder(conn),
 		conn:    conn,
 	}
-	if err := c.handshake(serviceName, toolName, version, taskID); err != nil {
-		// The caller never sees the connection, so it must not leak.
-		_ = c.Close()
+	if err := c.handshake(
+		opts.ServiceName,
+		opts.ToolName,
+		opts.Version,
+		opts.TaskID,
+	); err != nil {
 		return nil, fmt.Errorf("transport: send connect: %w", err)
+	}
+	if err := conn.SetWriteDeadline(time.Time{}); err != nil {
+		return nil, fmt.Errorf("transport: clear handshake deadline: %w", err)
 	}
 
 	return c, nil

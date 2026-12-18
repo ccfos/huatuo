@@ -1,9 +1,9 @@
-# HELP huatuo_bamai_loadavg_load1 system load average, 1 minute
+# HELP huatuo_bamai_loadavg_load1 host exponentially averaged runnable and uninterruptible tasks; 1-minute time constant.
 # TYPE huatuo_bamai_loadavg_load1 gauge
 huatuo_bamai_loadavg_load1{hostname="huatuo-dev",region="dev"} 1.31
-# HELP huatuo_bamai_loadavg_load15 system load average, 15 minutes
+# HELP huatuo_bamai_loadavg_load15 host exponentially averaged runnable and uninterruptible tasks; 15-minute time constant.
 # TYPE huatuo_bamai_loadavg_load15 gauge
 huatuo_bamai_loadavg_load15{hostname="huatuo-dev",region="dev"} 1.11
-# HELP huatuo_bamai_loadavg_load5 system load average, 5 minutes
+# HELP huatuo_bamai_loadavg_load5 host exponentially averaged runnable and uninterruptible tasks; 5-minute time constant.
 # TYPE huatuo_bamai_loadavg_load5 gauge
 huatuo_bamai_loadavg_load5{hostname="huatuo-dev",region="dev"} 1.29

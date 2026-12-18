@@ -16,11 +16,14 @@ package symbol
 
 import (
 	"bytes"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -424,6 +427,22 @@ func TestKernelResolverStack(t *testing.T) {
 		t.Errorf("unknown PC returned %+v", frames[3])
 	}
 
+	// Only the caller at the next function's entry belongs to the preceding
+	// function. Unresolved callers must still display their unmodified PCs.
+	stack := []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}
+	sampled, err := r.SymbolizeStack(0, stack)
+	if err != nil || len(sampled) != 3 {
+		t.Fatalf("SymbolizeStack = %+v, %v", sampled, err)
+	}
+	for i, want := range []string{"second/+0 [kernel]", "first/+4095 [kernel]", "0xf"} {
+		if got := sampled[i].PhysicalName(stack[i]); got != want {
+			t.Errorf("sampled frame %d = %q, want %q", i, got, want)
+		}
+	}
+	if !reflect.DeepEqual(stack, []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}) {
+		t.Fatalf("changed sampled PCs: %x", stack)
+	}
+
 	if got, err := r.Symbolize(0, []uint64{0, 0x1000}); err != nil || len(got) != 0 {
 		t.Errorf("zero first PC = %+v, %v", got, err)
 	}
@@ -454,6 +473,105 @@ func TestKernelResolverMissingKallsyms(t *testing.T) {
 	if frames[0].Symbol != nil || !errors.Is(frames[0].SymbolErr, os.ErrNotExist) ||
 		!errors.Is(frames[0].LineErr, ErrLinesDisabled) {
 		t.Errorf("missing kallsyms frame = %+v", frames[0])
+	}
+}
+
+func TestKernelResolverDebugCandidates(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("native DWARF requires x86-64")
+	}
+	for _, tool := range []string{"cc", "objcopy", "nm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("vmlinux fixture requires %s: %v", tool, err)
+		}
+	}
+
+	dir := t.TempDir()
+	good := filepath.Join(dir, "vmlinux")
+	source := "../../integration/testdata/symbolize/test_native.c"
+	id := []byte{0x12, 0x34, 0x56, 0x78}
+	build := exec.CommandContext(t.Context(), "cc", "-DFIXTURE_LIB", "-fPIC", "-shared", "-gdwarf-4", "-O0",
+		fmt.Sprintf("-Wl,--build-id=0x%x", id), source, "-o", good)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("compile vmlinux fixture: %v: %s", err, out)
+	}
+
+	var incomplete []string
+	for _, fixture := range []struct {
+		name    string
+		options []string
+	}{
+		{"stripped", []string{"--strip-debug"}},
+		{"no-text", []string{"--rename-section=.text=.other"}},
+		{"no-abbrev", []string{"--remove-section=.debug_abbrev"}},
+		{"no-line", []string{"--remove-section=.debug_line"}},
+		{"nobits-info", []string{"--remove-section=.debug_info", "--rename-section=.bss=.debug_info"}},
+	} {
+		path := filepath.Join(dir, fixture.name)
+		args := fixture.options
+		args = append(args, good, path)
+		if out, err := exec.CommandContext(t.Context(), "objcopy", args...).CombinedOutput(); err != nil {
+			t.Fatalf("objcopy %v: %v: %s", args, err, out)
+		}
+		incomplete = append(incomplete, path)
+	}
+
+	image, err := elf.Open(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := image.Section(".text")
+	if err := image.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := linkAddress(good, "fixture_lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const slide = 0x100000
+	resetKernelSymbolFixture(t, []string{
+		fmt.Sprintf("%x T _text", text.Addr+slide),
+		fmt.Sprintf("%x T _stext", text.Addr+slide),
+		fmt.Sprintf("%x T fixture_lib", entry+slide),
+		fmt.Sprintf("%x T _etext", text.Addr+text.Size+slide),
+	})
+	table, err := ensureKsymsLoaded(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestResolver(t, LinesOnly)
+	k := r.kernel.(*kernelSymbolizer)
+	reader, err := k.selectKernelLines(table, id, incomplete)
+	if reader != nil || err == nil {
+		t.Fatalf("accepted incomplete vmlinux, got hasReader=%t err=%v", reader != nil, err)
+	}
+	for _, path := range incomplete {
+		if !strings.Contains(err.Error(), path) {
+			t.Errorf("missing vmlinux candidate %q in error: %v", path, err)
+		}
+	}
+
+	k.lines = k.lineState.open("vmlinux", func() (LineResolver, error) {
+		return k.selectKernelLines(table, id, append(incomplete, good))
+	})
+	frames, err := r.Symbolize(0, []uint64{entry + slide})
+	if err != nil || len(frames) != 1 || frames[0].LineErr != nil || len(frames[0].LineInfo.Frames) != 1 {
+		t.Fatalf("resolve relocated kernel PC with last candidate: %+v, %v", frames, err)
+	}
+	if line := frames[0].LineInfo.Frames[0]; filepath.Base(line.File) != filepath.Base(source) || line.Line == 0 {
+		t.Fatalf("unexpected vmlinux source position: %+v", line)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mappings, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(mappings, []byte(dir+"/")) {
+		t.Fatalf("retained a vmlinux mapping under %s", dir)
 	}
 }
 

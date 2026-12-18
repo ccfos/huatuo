@@ -24,6 +24,8 @@ readonly ELASTICSEARCH_RALLY_IMAGE='elastic/rally:2.12.0'
 readonly ELASTICSEARCH_DURATION=60
 readonly ELASTICSEARCH_MODES=(oncpu object_alloc object_usage)
 readonly ELASTICSEARCH_WARMUP=30
+readonly ELASTICSEARCH_CPU_LIMIT=2
+readonly ELASTICSEARCH_IDLE_PERCENT=10
 readonly ELASTICSEARCH_DOCUMENTS=5000
 readonly ELASTICSEARCH_JAVA_ENTRY='org.elasticsearch.server/org.elasticsearch.bootstrap.Elasticsearch'
 readonly ELASTICSEARCH_HTTP_PORT=19200
@@ -40,7 +42,7 @@ readonly ELASTICSEARCH_CRI_ENDPOINT=${CONTAINER_RUNTIME_ENDPOINT:-unix:///run/co
 
 write_config_elasticsearch_pod() {
 	# Java memory profiling attaches to the root JVM in each process tree.
-	jq -n --arg node "$1" --arg image "$ELASTICSEARCH_IMAGE" \
+	jq -n --arg node "$1" --arg image "$ELASTICSEARCH_IMAGE" --arg cpu_limit "$ELASTICSEARCH_CPU_LIMIT" \
 		--arg http "$ELASTICSEARCH_HTTP_PORT" --arg transport "$ELASTICSEARCH_TRANSPORT_PORT" '{
  apiVersion:"v1",kind:"Pod",metadata:{name:"elasticsearch"},
  spec:{nodeName:$node,restartPolicy:"Never",terminationGracePeriodSeconds:10,securityContext:{fsGroup:1000},
@@ -65,7 +67,7 @@ write_config_elasticsearch_pod() {
  "-Expack.ml.enabled=false","-Enode.store.allow_mmap=false"],
  env:[{name:"ES_LOG_STYLE",value:"file"},
  {name:"ES_JAVA_OPTS",value:"-Xms1g -Xmx1g -XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints"}],
- resources:{requests:{cpu:"100m",memory:"1Gi"},limits:{cpu:"2",memory:"3Gi"}},
+ resources:{requests:{cpu:"100m",memory:"1Gi"},limits:{cpu:$cpu_limit,memory:"3Gi"}},
  startupProbe:{exec:{command:["bash","-ec","curl --noproxy localhost -fsS --max-time 5 \"http://localhost:"+$http+"/_cluster/health?wait_for_status=yellow&timeout=3s\""]},periodSeconds:2,timeoutSeconds:6,failureThreshold:150},
  volumeMounts:[{name:"data",mountPath:"/usr/share/elasticsearch/data"}]}],volumes:[{name:"data",emptyDir:{sizeLimit:"2Gi"}}]}}
  '
@@ -73,7 +75,7 @@ write_config_elasticsearch_pod() {
 
 write_config_rally_track() {
 	# Finish a bounded race naturally so its report covers errors and throughput.
-	jq -n --argjson duration "$((ELASTICSEARCH_DURATION * ${#elasticsearch_modes[@]} + ELASTICSEARCH_WARMUP + 60))" \
+	jq -n --argjson duration "$1" \
 		--argjson documents "$ELASTICSEARCH_DOCUMENTS" '{
  version:2,description:"Local Elasticsearch Java profiling workload",
  indices:[{name:"huatuo-benchmark",body:"index.json"}],
@@ -101,8 +103,9 @@ write_config_rally_pod() {
  echo HUATUO_RALLY_REPORT_END"],
  env:[{name:"ES_TARGET",value:$address},{name:"PYTHONUNBUFFERED",value:"1"}],
  resources:{requests:{cpu:"100m",memory:"256Mi"},limits:{cpu:"2",memory:"1Gi"}},
- readinessProbe:{exec:{command:["python3","-c",
- "import json,os,urllib.request; u=\"http://\"+os.environ[\"ES_TARGET\"]+\"/huatuo-benchmark/_stats/search\"; r=json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(u,timeout=3)); raise SystemExit(0 if r[\"_all\"][\"primaries\"][\"search\"][\"query_total\"]>0 else 1)"]},periodSeconds:2,timeoutSeconds:5},
+ readinessProbe:{exec:{command:["/bin/sh","-ec",
+ "stats=$(wget --no-proxy --timeout=3 --tries=1 -qO- \"http://$ES_TARGET/huatuo-benchmark/_stats/search?filter_path=_all.primaries.search.query_total\")
+ printf \"%s\\n\" \"$stats\" | grep -Eq \"\\\"query_total\\\"[[:space:]]*:[[:space:]]*[1-9][0-9]*[[:space:]]*}\""]},periodSeconds:2,timeoutSeconds:5},
  volumeMounts:[{name:"source",mountPath:"/source",readOnly:true},{name:"track",mountPath:"/rally/track"},
  {name:"state",mountPath:"/rally/.rally"},{name:"output",mountPath:"/rally/output"}]}],
  volumes:[{name:"source",configMap:{name:"rally-track"}},{name:"track",emptyDir:{}},
@@ -111,9 +114,9 @@ write_config_rally_pod() {
 }
 
 rally_start() {
-	local output_dir=$1 namespace=$2 node=$3 address=$4
+	local output_dir=$1 namespace=$2 node=$3 address=$4 duration=$5
 	mkdir -p "${output_dir}/track"
-	write_config_rally_track > "${output_dir}/track/track.json"
+	write_config_rally_track "$duration" > "${output_dir}/track/track.json"
 	jq -n '{settings:{number_of_shards:1,number_of_replicas:0,"index.queries.cache.enabled":false},
  mappings:{dynamic:"strict",properties:{message:{type:"text"},category:{type:"keyword"},price:{type:"integer"}}}}' \
 		> "${output_dir}/track/index.json"
@@ -196,9 +199,14 @@ assert_elasticsearch_profile() {
 }
 
 elasticsearch_result_write() {
-	local output_dir=$1 status=$2 elapsed=$3 result='{}' mode=${elasticsearch_modes[0]} extra=()
+	local output_dir=$1 status=$2 elapsed=$3 result='{}' mode=${elasticsearch_modes[0]:-load_only} extra=()
 	local memory_mode
-	if ((status == 0)); then
+	if ((status == 0 && elasticsearch_load_only)); then
+		result=$(jq --arg region "$ELASTICSEARCH_REGION" --arg hostname "$ELASTICSEARCH_TARGET_HOST" \
+			--arg window_start "$elasticsearch_workload_start" --arg window_end "$elasticsearch_workload_end" \
+			'{status:"passed",region:$region,hostname:$hostname,container_id,window:{start:$window_start,end:$window_end}}' \
+			"${output_dir}/target.json") || return 1
+	elif ((status == 0)); then
 		result=$(profiling_result_write "$output_dir" "$ELASTICSEARCH_GRAFANA_BASE" "$ELASTICSEARCH_REGION") || return 1
 		for memory_mode in "${elasticsearch_modes[@]:1}"; do
 			extra+=("${output_dir}/${memory_mode}/result.json")
@@ -215,7 +223,7 @@ elasticsearch_result_write() {
  duration_seconds:$duration,elapsed_seconds:$elapsed,documents:$documents,clients:4,http_port:19200,transport_port:19300,
  output_dir:$output,benchmark_log:($output+"/benchmark.log"),benchmark_report:($output+"/benchmark-report.csv"),request_id:$id,grafana_url:null}
  + (if $status==0 then $result
- else {status:"failed",error:("Profiling failed; inspect "+$output+"/*.log. "+($error|rtrimstr("\n")))} end)'
+ else {status:"failed",error:("Elasticsearch "+$mode+" failed; inspect "+$output+"/*.log. "+($error|rtrimstr("\n")))} end)'
 }
 
 cleanup() {
@@ -274,8 +282,13 @@ elasticsearch_profile_collect() {
 
 main() {
 	local output_dir=$1 node namespace container_id address queries deadline pod_file mode profile_dir
+	local duration=$ELASTICSEARCH_DURATION endpoints=("${ELASTICSEARCH_NODE_BASE}/readyz")
 	require_commands kubectl ip curl crictl
-	require_endpoints_ready "$output_dir" "${ELASTICSEARCH_NODE_BASE}/readyz" "${ELASTICSEARCH_API_BASE}/readyz"
+	if ((!elasticsearch_load_only)); then
+		endpoints+=("${ELASTICSEARCH_API_BASE}/readyz")
+		duration=$((ELASTICSEARCH_DURATION * ${#elasticsearch_modes[@]} + ELASTICSEARCH_WARMUP + 60))
+	fi
+	require_endpoints_ready "$output_dir" "${endpoints[@]}"
 	node=$(require_local_kubernetes_node "$output_dir")
 	cri_images_ensure_present "$output_dir" "$ELASTICSEARCH_CRI_ENDPOINT" "$ELASTICSEARCH_IMAGE" "$ELASTICSEARCH_RALLY_IMAGE"
 	namespace="huatuo-elasticsearch-${output_dir##*.}"
@@ -292,7 +305,12 @@ main() {
 	address="${address}:${ELASTICSEARCH_HTTP_PORT}"
 	http_request "$output_dir" service-info "http://${address}/" --noproxy '*' > /dev/null
 	node_container_wait_discovered "$output_dir" "$ELASTICSEARCH_NODE_BASE" "$ELASTICSEARCH_NODE_TOKEN" "$container_id"
-	rally_start "$output_dir" "$namespace" "$node" "$address"
+	if ((elasticsearch_idle_seconds > 0)); then
+		cri_container_wait_idle "$output_dir" "$ELASTICSEARCH_CRI_ENDPOINT" "$container_id" "$elasticsearch_idle_seconds" \
+			"$ELASTICSEARCH_CPU_LIMIT" "$ELASTICSEARCH_IDLE_PERCENT"
+	fi
+	elasticsearch_workload_start=$(date -u +%FT%TZ)
+	rally_start "$output_dir" "$namespace" "$node" "$address" "$duration"
 	queries=$(elasticsearch_query_count_read "$output_dir" "$address")
 	deadline=$((SECONDS + ELASTICSEARCH_WARMUP))
 	while ((SECONDS < deadline)); do
@@ -311,14 +329,59 @@ main() {
 		fi
 	done
 	rally_report_save "$output_dir" "$namespace"
+	# The MCP window is half-open and must include starts in the last second.
+	elasticsearch_workload_end=$(date -u -d '+1 second' +%FT%TZ)
 }
 
 elasticsearch_usage() {
 	printf '%s\n' \
-		'Usage: run_test_elasticsearch_profiling.sh [MODE...]' \
-		'Modes: --oncpu --object-alloc --object-usage' \
-		'Default: all three modes. Modes can be combined, 60s per mode.' \
+		'Usage: run_test_elasticsearch_profiling.sh [--load-only | --profiling-mode MODE ...] [--with-idle-time SECONDS]' \
+		'Profiling modes: oncpu, object-alloc, object-usage. Repeat --profiling-mode to select several.' \
+		'Default: all three profiling modes, 60s per mode.' \
+		'--load-only runs Rally for 60s. --with-idle-time waits for a low CPU baseline before Rally.' \
 		'Setup: make install-tools && make compose-dev-up'
+}
+
+elasticsearch_options_parse() {
+	local -a mode_flags=()
+	local selection
+	while (($#)); do
+		case $1 in
+		--load-only)
+			elasticsearch_load_only=1
+			shift
+			;;
+		--profiling-mode)
+			if [[ -z ${2:-} || $2 == --* ]]; then
+				printf '%s requires a mode.\n' "$1" >&2
+				return 2
+			fi
+			mode_flags+=("--$2")
+			shift 2
+			;;
+		--with-idle-time)
+			if [[ ! ${2:-} =~ ^[1-9][0-9]{0,8}$ ]]; then
+				printf '%s requires a positive number of seconds.\n' "$1" >&2
+				return 2
+			fi
+			elasticsearch_idle_seconds=$2
+			shift 2
+			;;
+		*)
+			printf 'Unknown argument: %s\n' "$1" >&2
+			return 2
+			;;
+		esac
+	done
+	if ((elasticsearch_load_only)); then
+		if ((${#mode_flags[@]})); then
+			printf '%s and %s cannot be combined.\n' --load-only --profiling-mode >&2
+			return 2
+		fi
+		return 0
+	fi
+	selection=$(profiling_modes_parse "${ELASTICSEARCH_MODES[*]}" "${ELASTICSEARCH_MODES[*]}" "${mode_flags[@]}") || return 2
+	mapfile -t elasticsearch_modes <<< "$selection"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
@@ -326,11 +389,11 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 		elasticsearch_usage
 		exit 0
 	fi
-	if ! elasticsearch_selection=$(profiling_modes_parse "${ELASTICSEARCH_MODES[*]}" "${ELASTICSEARCH_MODES[*]}" "$@"); then
+	elasticsearch_load_only=0 elasticsearch_idle_seconds=0 elasticsearch_modes=()
+	if ! elasticsearch_options_parse "$@"; then
 		elasticsearch_usage >&2
 		exit 2
 	fi
-	mapfile -t elasticsearch_modes <<< "$elasticsearch_selection"
 	if ! command -v jq > /dev/null; then
 		printf '{"status":"failed","grafana_url":null,"error":"Install jq before running this script."}\n'
 		exit 1
@@ -338,6 +401,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	mkdir -p "${ROOT_DIR}/_output/profiling"
 	elasticsearch_run_dir=$(mktemp -d "${ROOT_DIR}/_output/profiling/elasticsearch.XXXXXX")
 	elasticsearch_started=$SECONDS elasticsearch_namespace=''
+	elasticsearch_workload_start='' elasticsearch_workload_end=''
 	declare -A elasticsearch_job_ids=()
 	: > "${elasticsearch_run_dir}/stderr.log"
 	# Signals can run cleanup while main still redirects its output to log files.
@@ -345,6 +409,6 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	trap cleanup EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	printf 'Profiling Elasticsearch (Java %s); logs: %s\n' "${elasticsearch_modes[*]}" "$elasticsearch_run_dir" >&2
+	printf 'Elasticsearch modes: %s; logs: %s\n' "${elasticsearch_modes[*]:-load-only}" "$elasticsearch_run_dir" >&2
 	main "$elasticsearch_run_dir" > "${elasticsearch_run_dir}/execution.log" 2> "${elasticsearch_run_dir}/stderr.log"
 fi

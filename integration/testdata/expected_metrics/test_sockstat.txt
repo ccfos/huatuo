@@ -1,42 +1,42 @@
-# HELP huatuo_bamai_sockstat_FRAG_inuse Number of FRAG sockets in state inuse.
+# HELP huatuo_bamai_sockstat_FRAG_inuse current IPv4 fragment reassembly queues.
 # TYPE huatuo_bamai_sockstat_FRAG_inuse gauge
 huatuo_bamai_sockstat_FRAG_inuse{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_sockstat_FRAG_memory Number of FRAG sockets in state memory.
+# HELP huatuo_bamai_sockstat_FRAG_memory current IPv4 fragment reassembly memory in bytes.
 # TYPE huatuo_bamai_sockstat_FRAG_memory gauge
 huatuo_bamai_sockstat_FRAG_memory{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_sockstat_RAW_inuse Number of RAW sockets in state inuse.
+# HELP huatuo_bamai_sockstat_RAW_inuse current IPv4 RAW sockets in use in the network namespace.
 # TYPE huatuo_bamai_sockstat_RAW_inuse gauge
 huatuo_bamai_sockstat_RAW_inuse{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_sockstat_TCP_alloc Number of TCP sockets in state alloc.
+# HELP huatuo_bamai_sockstat_TCP_alloc current allocated TCP sockets; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_TCP_alloc gauge
 huatuo_bamai_sockstat_TCP_alloc{hostname="huatuo-dev",region="dev"} 63
-# HELP huatuo_bamai_sockstat_TCP_inuse Number of TCP sockets in state inuse.
+# HELP huatuo_bamai_sockstat_TCP_inuse current IPv4 TCP sockets in use in the network namespace.
 # TYPE huatuo_bamai_sockstat_TCP_inuse gauge
 huatuo_bamai_sockstat_TCP_inuse{hostname="huatuo-dev",region="dev"} 30
-# HELP huatuo_bamai_sockstat_TCP_mem Number of TCP sockets in state mem.
+# HELP huatuo_bamai_sockstat_TCP_mem current TCP socket memory allocation in pages; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_TCP_mem gauge
 huatuo_bamai_sockstat_TCP_mem{hostname="huatuo-dev",region="dev"} 10
-# HELP huatuo_bamai_sockstat_TCP_mem_bytes Number of TCP sockets in state mem_bytes.
+# HELP huatuo_bamai_sockstat_TCP_mem_bytes current TCP socket memory allocation in bytes, converted from pages; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_TCP_mem_bytes gauge
 huatuo_bamai_sockstat_TCP_mem_bytes{hostname="huatuo-dev",region="dev"} 40960
-# HELP huatuo_bamai_sockstat_TCP_orphan Number of TCP sockets in state orphan.
+# HELP huatuo_bamai_sockstat_TCP_orphan current TCP sockets without a user-space file handle; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_TCP_orphan gauge
 huatuo_bamai_sockstat_TCP_orphan{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_sockstat_TCP_tw Number of TCP sockets in state tw.
+# HELP huatuo_bamai_sockstat_TCP_tw current TCP TIME-WAIT sockets; namespace scope depends on kernel version.
 # TYPE huatuo_bamai_sockstat_TCP_tw gauge
 huatuo_bamai_sockstat_TCP_tw{hostname="huatuo-dev",region="dev"} 724
-# HELP huatuo_bamai_sockstat_UDPLITE_inuse Number of UDPLITE sockets in state inuse.
+# HELP huatuo_bamai_sockstat_UDPLITE_inuse current IPv4 UDPLITE sockets in use in the network namespace.
 # TYPE huatuo_bamai_sockstat_UDPLITE_inuse gauge
 huatuo_bamai_sockstat_UDPLITE_inuse{hostname="huatuo-dev",region="dev"} 0
-# HELP huatuo_bamai_sockstat_UDP_inuse Number of UDP sockets in state inuse.
+# HELP huatuo_bamai_sockstat_UDP_inuse current IPv4 UDP sockets in use in the network namespace.
 # TYPE huatuo_bamai_sockstat_UDP_inuse gauge
 huatuo_bamai_sockstat_UDP_inuse{hostname="huatuo-dev",region="dev"} 5
-# HELP huatuo_bamai_sockstat_UDP_mem Number of UDP sockets in state mem.
+# HELP huatuo_bamai_sockstat_UDP_mem current UDP socket memory allocation in pages; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_UDP_mem gauge
 huatuo_bamai_sockstat_UDP_mem{hostname="huatuo-dev",region="dev"} 6
-# HELP huatuo_bamai_sockstat_UDP_mem_bytes Number of UDP sockets in state mem_bytes.
+# HELP huatuo_bamai_sockstat_UDP_mem_bytes current UDP socket memory allocation in bytes, converted from pages; kernel-wide count.
 # TYPE huatuo_bamai_sockstat_UDP_mem_bytes gauge
 huatuo_bamai_sockstat_UDP_mem_bytes{hostname="huatuo-dev",region="dev"} 24576
-# HELP huatuo_bamai_sockstat_sockets_used Number of IPv4 sockets in use.
+# HELP huatuo_bamai_sockstat_sockets_used current allocated sockets reported by sockstat in the host network namespace.
 # TYPE huatuo_bamai_sockstat_sockets_used gauge
 huatuo_bamai_sockstat_sockets_used{hostname="huatuo-dev",region="dev"} 773

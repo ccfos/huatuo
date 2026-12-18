@@ -1,0 +1,903 @@
+{
+	"uid": "huatuo-mcp-metrics",
+	"title": "MCP",
+	"schemaVersion": 41,
+	"version": 1,
+	"editable": false,
+	"tags": [
+		"huatuo",
+		"mcp"
+	],
+	"time": {
+		"from": "now-1h",
+		"to": "now"
+	},
+	"timezone": "browser",
+	"refresh": "",
+	"templating": {
+		"list": [
+			{
+				"name": "request",
+				"label": "MCP request",
+				"type": "textbox",
+				"query": "",
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"hide": 2
+			},
+			{
+				"name": "mode",
+				"label": "Mode",
+				"type": "custom",
+				"query": "Time Series : time_series,Aggregation : summary,Trends & Fluctuations : changes,Period-over-Period : comparison",
+				"current": {
+					"text": "Time Series",
+					"value": "time_series"
+				},
+				"options": [
+					{
+						"text": "Time Series",
+						"value": "time_series",
+						"selected": true
+					},
+					{
+						"text": "Aggregation",
+						"value": "summary"
+					},
+					{
+						"text": "Trends & Fluctuations",
+						"value": "changes"
+					},
+					{
+						"text": "Period-over-Period",
+						"value": "comparison"
+					}
+				]
+			},
+			{
+				"name": "region",
+				"label": "Region",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"region\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"}}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": false,
+				"includeAll": false,
+				"options": [],
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"allowCustomValue": false
+			},
+			{
+				"name": "node",
+				"label": "Node",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"nodes\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"}}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": false,
+				"includeAll": false,
+				"options": [],
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"allowCustomValue": false
+			},
+			{
+				"name": "scope",
+				"label": "Scope",
+				"type": "custom",
+				"query": "All : all,Host : host,Container : container",
+				"current": {
+					"text": "All",
+					"value": "all"
+				}
+			},
+			{
+				"name": "container_hostname",
+				"label": "Container hostname",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"container_hostnames\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"},\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\"}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": false,
+				"includeAll": false,
+				"options": [],
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"allowCustomValue": false
+			},
+			{
+				"name": "metric",
+				"label": "Metric",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"metrics\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"}}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": true,
+				"includeAll": true,
+				"options": [],
+				"current": {
+					"text": "All",
+					"value": "$__all"
+				},
+				"allValue": "__all"
+			},
+			{
+				"name": "panel_metric",
+				"label": "Displayed metric",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 2,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"panels\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"},\"mode\":\"${mode:raw}\",\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\",\"container_hostname\":\"${container_hostname:raw}\",\"metric\":\"${metric:csv}\"}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": true,
+				"includeAll": true,
+				"options": [],
+				"current": {
+					"text": "All",
+					"value": "$__all"
+				},
+				"skipUrlSync": true
+			},
+			{
+				"name": "series",
+				"label": "Series",
+				"type": "textbox",
+				"query": "",
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"hide": 2
+			},
+			{
+				"name": "step",
+				"label": "Step (seconds)",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"steps\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"},\"mode\":\"${mode:raw}\",\"scrape_seconds\":{\"pre-test\":15}}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": false,
+				"includeAll": false,
+				"options": [],
+				"current": {
+					"text": "",
+					"value": ""
+				},
+				"allowCustomValue": true
+			},
+			{
+				"name": "display",
+				"label": "Counters",
+				"type": "query",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"refresh": 2,
+				"hide": 0,
+				"query": {
+					"queryType": "infinity",
+					"infinityQuery": {
+						"refId": "variable",
+						"datasource": {
+							"type": "yesoreyeram-infinity-datasource",
+							"uid": "huatuo-mcp-metrics"
+						},
+						"type": "json",
+						"parser": "backend",
+						"source": "url",
+						"format": "table",
+						"url": "/v1/grafana/metrics",
+						"url_options": {
+							"method": "POST",
+							"body_type": "raw",
+							"body_content_type": "application/json",
+							"data": "{\"request\":\"${request:raw}\",\"view\":\"display\",\"window\":{\"start\":\"${__from:date:iso}\",\"end\":\"${__to:date:iso}\"},\"mode\":\"${mode:raw}\",\"metric\":\"${panel_metric:csv}\",\"scrape_seconds\":{\"pre-test\":15}}"
+						},
+						"root_selector": "$.rows",
+						"columns": [
+							{
+								"selector": "text",
+								"text": "__text",
+								"type": "string"
+							},
+							{
+								"selector": "value",
+								"text": "__value",
+								"type": "string"
+							}
+						]
+					}
+				},
+				"multi": false,
+				"includeAll": false,
+				"options": [],
+				"current": {
+					"text": "Raw",
+					"value": "Raw"
+				},
+				"allowCustomValue": false
+			}
+		]
+	},
+	"annotations": {
+		"list": [
+			{
+				"name": "Change intervals",
+				"enable": true,
+				"hide": true,
+				"iconColor": "rgba(255, 245, 158, 1)",
+				"datasource": {
+					"type": "yesoreyeram-infinity-datasource",
+					"uid": "huatuo-mcp-metrics"
+				},
+				"target": {
+					"refId": "changes",
+					"datasource": {
+						"type": "yesoreyeram-infinity-datasource",
+						"uid": "huatuo-mcp-metrics"
+					},
+					"type": "json",
+					"parser": "backend",
+					"source": "url",
+					"format": "dataframe",
+					"url": "/v1/grafana/metrics",
+					"url_options": {
+						"method": "POST",
+						"body_type": "raw",
+						"body_content_type": "application/json",
+						"data": "{\"request\":\"${request:raw}\",\"view\":\"annotations\",\"window\":{\"start\":\"${__timeFrom:date:iso}\",\"end\":\"${__timeTo:date:iso}\"},\"mode\":\"${mode:raw}\",\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\",\"container_hostname\":\"${container_hostname:raw}\",\"metric\":\"${panel_metric:csv}\",\"series\":\"${series:csv}\",\"step\":\"${step:raw}\",\"display\":\"${display:raw}\",\"scrape_seconds\":{\"pre-test\":15}}"
+					},
+					"root_selector": "$.annotations",
+					"columns": [
+						{
+							"selector": "time",
+							"text": "time",
+							"type": "timestamp"
+						},
+						{
+							"selector": "timeEnd",
+							"text": "timeEnd",
+							"type": "timestamp"
+						},
+						{
+							"selector": "text",
+							"text": "text",
+							"type": "string"
+						}
+					]
+				}
+			}
+		]
+	},
+	"panels": [
+		{
+			"id": 1,
+			"title": "${panel_metric:text}",
+			"type": "timeseries",
+			"datasource": {
+				"type": "yesoreyeram-infinity-datasource",
+				"uid": "huatuo-mcp-metrics"
+			},
+			"description": "Aggregation reference lines use raw samples; the curve follows Step. Trends & Fluctuations shows the first selected metric and series. Period-over-Period aligns the preceding equal-length window with the selected range.",
+			"gridPos": {
+				"x": 0,
+				"y": 0,
+				"w": 24,
+				"h": 12
+			},
+			"repeat": "panel_metric",
+			"repeatDirection": "v",
+			"targets": [
+				{
+					"refId": "A",
+					"datasource": {
+						"type": "yesoreyeram-infinity-datasource",
+						"uid": "huatuo-mcp-metrics"
+					},
+					"type": "json",
+					"parser": "backend",
+					"source": "url",
+					"format": "table",
+					"url": "/v1/grafana/metrics",
+					"url_options": {
+						"method": "POST",
+						"body_type": "raw",
+						"body_content_type": "application/json",
+						"data": "{\"request\":\"${request:raw}\",\"view\":\"plot\",\"window\":{\"start\":\"${__timeFrom:date:iso}\",\"end\":\"${__timeTo:date:iso}\"},\"mode\":\"${mode:raw}\",\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\",\"container_hostname\":\"${container_hostname:raw}\",\"metric\":\"${panel_metric:raw}\",\"series\":\"${series:csv}\",\"step\":\"${step:raw}\",\"display\":\"${display:raw}\",\"scrape_seconds\":{\"pre-test\":15}}"
+					},
+					"root_selector": "$.rows",
+					"columns": [
+						{
+							"selector": "time",
+							"text": "Time",
+							"type": "timestamp"
+						},
+						{
+							"selector": "series",
+							"text": "Series",
+							"type": "string"
+						},
+						{
+							"selector": "value",
+							"text": "Value",
+							"type": "number"
+						}
+					]
+				},
+				{
+					"refId": "B",
+					"datasource": {
+						"type": "yesoreyeram-infinity-datasource",
+						"uid": "huatuo-mcp-metrics"
+					},
+					"type": "json",
+					"parser": "backend",
+					"source": "url",
+					"format": "table",
+					"url": "/v1/grafana/metrics",
+					"url_options": {
+						"method": "POST",
+						"body_type": "raw",
+						"body_content_type": "application/json",
+						"data": "{\"request\":\"${request:raw}\",\"view\":\"unit\",\"window\":{\"start\":\"${__timeFrom:date:iso}\",\"end\":\"${__timeTo:date:iso}\"},\"mode\":\"${mode:raw}\",\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\",\"container_hostname\":\"${container_hostname:raw}\",\"metric\":\"${panel_metric:raw}\",\"series\":\"${series:csv}\",\"step\":\"${step:raw}\",\"display\":\"${display:raw}\",\"scrape_seconds\":{\"pre-test\":15}}"
+					},
+					"root_selector": "$.rows",
+					"columns": [
+						{
+							"selector": "unit",
+							"text": "Unit",
+							"type": "string"
+						}
+					]
+				},
+				{
+					"refId": "C",
+					"datasource": {
+						"type": "yesoreyeram-infinity-datasource",
+						"uid": "huatuo-mcp-metrics"
+					},
+					"type": "json",
+					"parser": "backend",
+					"source": "url",
+					"format": "table",
+					"url": "/v1/grafana/metrics",
+					"url_options": {
+						"method": "POST",
+						"body_type": "raw",
+						"body_content_type": "application/json",
+						"data": "{\"request\":\"${request:raw}\",\"view\":\"unit\",\"window\":{\"start\":\"${__timeFrom:date:iso}\",\"end\":\"${__timeTo:date:iso}\"},\"mode\":\"${mode:raw}\",\"node\":\"${node:raw}\",\"scope\":\"${scope:raw}\",\"container_hostname\":\"${container_hostname:raw}\",\"metric\":\"${panel_metric:raw}\",\"series\":\"${series:csv}\",\"step\":\"${step:raw}\",\"display\":\"${display:raw}\",\"scrape_seconds\":{\"pre-test\":15}}"
+					},
+					"root_selector": "$.rows",
+					"columns": [
+						{
+							"selector": "difference",
+							"text": "Unit",
+							"type": "string"
+						}
+					]
+				}
+			],
+			"transformations": [
+				{
+					"id": "configFromData",
+					"options": {
+						"configRefId": "B",
+						"applyTo": {
+							"id": "byNames",
+							"options": {
+								"names": [
+									"Value"
+								]
+							}
+						},
+						"mappings": [
+							{
+								"fieldName": "Unit",
+								"handlerKey": "unit"
+							}
+						]
+					}
+				},
+				{
+					"id": "partitionByValues",
+					"filter": {
+						"id": "byRefId",
+						"options": "A"
+					},
+					"options": {
+						"fields": [
+							"Series"
+						]
+					}
+				},
+				{
+					"id": "configFromData",
+					"options": {
+						"configRefId": "C",
+						"applyTo": {
+							"id": "byRegexp",
+							"options": "^Difference$"
+						},
+						"mappings": [
+							{
+								"fieldName": "Unit",
+								"handlerKey": "unit"
+							}
+						]
+					}
+				},
+				{
+					"id": "prepareTimeSeries",
+					"options": {
+						"format": "wide"
+					}
+				}
+			],
+			"options": {
+				"legend": {
+					"showLegend": true,
+					"placement": "bottom",
+					"displayMode": "list"
+				},
+				"tooltip": {
+					"mode": "multi"
+				}
+			},
+			"fieldConfig": {
+				"defaults": {
+					"custom": {
+						"drawStyle": "line",
+						"lineWidth": 2,
+						"showPoints": "auto",
+						"spanNulls": false
+					}
+				},
+				"overrides": [
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "Average · .+"
+						},
+						"properties": [
+							{
+								"id": "custom.lineStyle",
+								"value": {
+									"fill": "dash",
+									"dash": [
+										8,
+										5
+									]
+								}
+							},
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "#8b98a9"
+								}
+							},
+							{
+								"id": "custom.lineWidth",
+								"value": 1
+							},
+							{
+								"id": "custom.showPoints",
+								"value": "never"
+							},
+							{
+								"id": "custom.spanNulls",
+								"value": true
+							}
+						]
+					},
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "(Minimum|Maximum) · .+"
+						},
+						"properties": [
+							{
+								"id": "custom.lineStyle",
+								"value": {
+									"fill": "dash",
+									"dash": [
+										4,
+										5
+									]
+								}
+							},
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "#6b7888"
+								}
+							},
+							{
+								"id": "custom.lineWidth",
+								"value": 1
+							},
+							{
+								"id": "custom.showPoints",
+								"value": "never"
+							},
+							{
+								"id": "custom.spanNulls",
+								"value": true
+							}
+						]
+					},
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "^Change region fill$"
+						},
+						"properties": [
+							{
+								"id": "unit",
+								"value": "suffix: region"
+							},
+							{
+								"id": "min",
+								"value": 0
+							},
+							{
+								"id": "max",
+								"value": 1
+							},
+							{
+								"id": "custom.axisPlacement",
+								"value": "hidden"
+							},
+							{
+								"id": "custom.lineInterpolation",
+								"value": "stepAfter"
+							},
+							{
+								"id": "custom.lineWidth",
+								"value": 0
+							},
+							{
+								"id": "custom.fillOpacity",
+								"value": 22
+							},
+							{
+								"id": "custom.spanNulls",
+								"value": true
+							},
+							{
+								"id": "custom.showPoints",
+								"value": "never"
+							},
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "#ffef9e"
+								}
+							},
+							{
+								"id": "custom.hideFrom",
+								"value": {
+									"viz": false,
+									"legend": true,
+									"tooltip": true
+								}
+							}
+						]
+					},
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "^Baseline$"
+						},
+						"properties": [
+							{
+								"id": "custom.lineStyle",
+								"value": {
+									"fill": "dash",
+									"dash": [
+										6,
+										4
+									]
+								}
+							},
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "gray"
+								}
+							}
+						]
+					},
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "^Current$"
+						},
+						"properties": [
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "blue"
+								}
+							}
+						]
+					},
+					{
+						"matcher": {
+							"id": "byRegexp",
+							"options": "^Difference$"
+						},
+						"properties": [
+							{
+								"id": "color",
+								"value": {
+									"mode": "fixed",
+									"fixedColor": "rgba(0,0,0,0)"
+								}
+							},
+							{
+								"id": "custom.axisPlacement",
+								"value": "hidden"
+							},
+							{
+								"id": "custom.lineWidth",
+								"value": 0
+							},
+							{
+								"id": "custom.fillOpacity",
+								"value": 0
+							},
+							{
+								"id": "custom.showPoints",
+								"value": "never"
+							},
+							{
+								"id": "custom.hideFrom",
+								"value": {
+									"viz": false,
+									"legend": true,
+									"tooltip": false
+								}
+							}
+						]
+					}
+				]
+			}
+		}
+	]
+}

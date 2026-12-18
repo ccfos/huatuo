@@ -371,8 +371,8 @@ cpu_util_container_phase pod-recreated "${cpu_util_half_pod}" half 500 user 250 
 
 cpu_util_disabled=true
 cpu_util_restart_daemon
-assert_cpu_collector_disabled cpu_util || fatal "blacklisted cpu_util still exports metrics"
+assert_cpu_collector_disabled cpu_util || fatal "unselected cpu_util still exports metrics"
 cpu_util_disabled=false
 cpu_util_restart_daemon
-cpu_util_container_phase blacklist-reenabled "${cpu_util_half_pod}" half 500 user 250 250
+cpu_util_container_phase selection-reenabled "${cpu_util_half_pod}" half 500 user 250 250
 log_info "cpu_util E2E passed; artifacts: ${CPU_UTIL_DIR}"

@@ -32,6 +32,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var netdevEventHelp = map[linkstatus.Types]string{
+	linkstatus.AdminUp:     "cumulative network-device administrative transitions to UP.",
+	linkstatus.AdminDown:   "cumulative network-device administrative transitions to DOWN.",
+	linkstatus.CarrierUp:   "cumulative network-device carrier transitions to UP.",
+	linkstatus.CarrierDown: "cumulative network-device carrier transitions to DOWN.",
+}
+
 type netdevInfo struct {
 	flags           uint32
 	driver          string
@@ -40,7 +47,6 @@ type netdevInfo struct {
 }
 
 type netdevTracing struct {
-	name                  string
 	linkUpdateCh          chan netlink.LinkUpdate
 	linkDoneCh            chan struct{}
 	mu                    sync.Mutex
@@ -62,7 +68,7 @@ type netdevEventData struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing("netdev_events", newNetdevTracing)
+	tracing.RegisterEventTracing(types.TracerNameNetdevEvents, newNetdevTracing)
 }
 
 func newNetdevTracing() (*tracing.EventTracingAttr, error) {
@@ -75,7 +81,6 @@ func newNetdevTracing() (*tracing.EventTracingAttr, error) {
 		TracingData: &netdevTracing{
 			netdevInfoStore:       make(map[string]*netdevInfo),
 			linkStatusEventCounts: initMap,
-			name:                  "netdev_events",
 		},
 		Interval: 10,
 		Flag:     tracing.FlagTracing | tracing.FlagMetric,
@@ -129,7 +134,7 @@ func (netdev *netdevTracing) Update() ([]*metric.Data, error) {
 				continue
 			}
 			metrics = append(metrics, metric.NewCounterData(
-				typ.String()+"_total", float64(count), typ.String(),
+				typ.String()+"_total", float64(count), netdevEventHelp[typ],
 				map[string]string{
 					"device":           ifname,
 					"driver":           info.driver,
@@ -216,7 +221,7 @@ func (netdev *netdevTracing) updateAndSaveEvent(data *netdevEventData) {
 	if !data.IsAtStart && data.LinkStatus != "" {
 		log.Infof("%s %+v", data.LinkStatus, data)
 		if err := tracing.Save(&tracing.WriteRequest{
-			TracerName:        netdev.name,
+			TracerName:        types.TracerNameNetdevEvents,
 			ObservedTimestamp: timeutil.Now(),
 			TracerData:        data,
 		}); err != nil {

@@ -681,8 +681,10 @@ func TestELFNameFailureLeavesBudgetForFallback(t *testing.T) {
 	limits.MaxMetadataBytes = section.Size
 	limits.MaxSymbolAndCacheCount = 2
 	state := newELFSymbolParseState(limits)
-	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, state)
-	if err == nil || matchedName(got[0x1001]) != "dynamic" {
+	// Both PCs can use dynsym. Only the first PC has a broken symtab entry.
+	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001, 0x1020}, state)
+	if matchedName(got[0x1001]) != "dynamic" || matchedName(got[0x1020]) != "dynamic" ||
+		elfErrorForPC(err, 0x1001) == nil || elfErrorForPC(err, 0x1020) != nil {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	if len(state.indexes) != 1 || state.symbolCount != 1 || state.metadataBytes != 2*elf.Sym64Size {
@@ -812,33 +814,33 @@ func (r *testLineReader) Close() error {
 }
 
 func TestLineCacheFailureOwnership(t *testing.T) {
-	var session lineSession
-	negative := session.open("missing", func() (LineResolver, error) { return nil, os.ErrNotExist })
-	if _, err := negative.resolve(1); !errors.Is(err, os.ErrNotExist) || negative.retryOpen() || session.targets != 0 {
-		t.Fatalf("missing file: err=%v retry=%t targets=%d", err, negative.retryOpen(), session.targets)
+	var lineState lineResolverState
+	negative := lineState.open("missing", func() (LineResolver, error) { return nil, os.ErrNotExist })
+	if _, err := negative.resolve(1); !errors.Is(err, os.ErrNotExist) || negative.retryOpen() || lineState.targets != 0 {
+		t.Fatalf("missing file: err=%v retry=%t targets=%d", err, negative.retryOpen(), lineState.targets)
 	}
 
 	openErr := fmt.Errorf("open debug ELF: %w", syscall.EMFILE)
-	temporary := session.open("busy", func() (LineResolver, error) { return nil, openErr })
-	if _, err := temporary.resolve(1); !errors.Is(err, syscall.EMFILE) || !temporary.retryOpen() || session.targets != 0 {
-		t.Fatalf("temporary failure: err=%v retry=%t targets=%d", err, temporary.retryOpen(), session.targets)
+	temporary := lineState.open("busy", func() (LineResolver, error) { return nil, openErr })
+	if _, err := temporary.resolve(1); !errors.Is(err, syscall.EMFILE) || !temporary.retryOpen() || lineState.targets != 0 {
+		t.Fatalf("temporary failure: err=%v retry=%t targets=%d", err, temporary.retryOpen(), lineState.targets)
 	}
 
 	// A partial open still owns its reader until release succeeds.
 	closeErr := errors.New("release failed")
 	reader := &testLineReader{closeErr: closeErr}
-	partial := session.open("partial", func() (LineResolver, error) { return reader, openErr })
+	partial := lineState.open("partial", func() (LineResolver, error) { return reader, openErr })
 	if _, err := partial.resolve(1); !errors.Is(err, openErr) || partial.retryOpen() || reader.queries != 0 {
 		t.Fatalf("partial open: err=%v retry=%t queries=%d", err, partial.retryOpen(), reader.queries)
 	}
-	if err := partial.close(); !errors.Is(err, closeErr) || session.targets != 1 {
-		t.Fatalf("first close: err=%v targets=%d", err, session.targets)
+	if err := partial.close(); !errors.Is(err, closeErr) || lineState.targets != 1 {
+		t.Fatalf("first close: err=%v targets=%d", err, lineState.targets)
 	}
 	var others []*cachedLineResolver
 	for i := 1; i < maxLineTargets; i++ {
-		others = append(others, session.open("live", func() (LineResolver, error) { return &testLineReader{}, nil }))
+		others = append(others, lineState.open("live", func() (LineResolver, error) { return &testLineReader{}, nil }))
 	}
-	rejected := session.open("over limit", func() (LineResolver, error) {
+	rejected := lineState.open("over limit", func() (LineResolver, error) {
 		t.Fatal("opened a reader with no available slot")
 		return nil, nil
 	})
@@ -846,8 +848,8 @@ func TestLineCacheFailureOwnership(t *testing.T) {
 		t.Fatalf("reader limit: err=%v retry=%t", err, rejected.retryOpen())
 	}
 	reader.closeErr = nil
-	if err := partial.close(); err != nil || session.targets != maxLineTargets-1 {
-		t.Fatalf("close retry: err=%v targets=%d", err, session.targets)
+	if err := partial.close(); err != nil || lineState.targets != maxLineTargets-1 {
+		t.Fatalf("close retry: err=%v targets=%d", err, lineState.targets)
 	}
 	if err := partial.close(); err != nil || reader.closes != 2 {
 		t.Fatalf("repeated close: err=%v backend closes=%d", err, reader.closes)
@@ -857,17 +859,17 @@ func TestLineCacheFailureOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if session.targets != 0 {
-		t.Fatalf("%d targets still charged after release", session.targets)
+	if lineState.targets != 0 {
+		t.Fatalf("%d targets still charged after release", lineState.targets)
 	}
 }
 
 func TestLineCacheRetainsOnlyReliableResults(t *testing.T) {
-	session := lineSession{mode: LinesWithInline}
+	lineState := lineResolverState{mode: LinesWithInline}
 	reader := &testLineReader{result: addr2line.Result{
 		Frames: []types.ProfileFrame{{File: "main.go", Line: 12}}, Fallback: addr2line.ErrNoInlineInfo,
 	}}
-	e := session.open("image", func() (LineResolver, error) { return reader, nil })
+	e := lineState.open("image", func() (LineResolver, error) { return reader, nil })
 	defer e.close()
 	first, err := e.resolve(1)
 	if err != nil || len(first.Frames) != 1 {
@@ -908,19 +910,19 @@ func TestLineCacheRetainsOnlyReliableResults(t *testing.T) {
 			t.Fatalf("PC %#x reused a result after terminal backend failure: %v", pc, err)
 		}
 	}
-	if reader.queries != 5 || session.resultBytes != 0 {
-		t.Fatalf("terminal failure: queries=%d cached bytes=%d", reader.queries, session.resultBytes)
+	if reader.queries != 5 || lineState.resultBytes != 0 {
+		t.Fatalf("terminal failure: queries=%d cached bytes=%d", reader.queries, lineState.resultBytes)
 	}
 }
 
 func TestLineCacheResultByteBudgets(t *testing.T) {
-	var session lineSession
+	var lineState lineResolverState
 	// Two of these results exceed a file's byte limit. Four fit in the
-	// task's session. A fifth such file can resolve, but cannot retain its result.
+	// task's cache budget. A fifth such file can resolve, but cannot retain its result.
 	large := addr2line.Result{Frames: []types.ProfileFrame{{File: strings.Repeat("x", maxFileResultBytes-1024)}}, FullChain: true}
 	var entries []*cachedLineResolver
 	for range maxTaskResultBytes/maxFileResultBytes + 1 {
-		e := session.open("image", func() (LineResolver, error) { return &testLineReader{result: large}, nil })
+		e := lineState.open("image", func() (LineResolver, error) { return &testLineReader{result: large}, nil })
 		entries = append(entries, e)
 		for _, pc := range []uint64{1, 2, 1} {
 			r, err := e.resolve(pc)
@@ -928,8 +930,8 @@ func TestLineCacheResultByteBudgets(t *testing.T) {
 				t.Fatalf("PC %d: %+v, %v", pc, r.FullChain, err)
 			}
 		}
-		if e.cachedResultBytes > maxFileResultBytes || session.resultBytes > maxTaskResultBytes {
-			t.Fatalf("cache exceeds budget: file=%d task=%d", e.cachedResultBytes, session.resultBytes)
+		if e.cachedResultBytes > maxFileResultBytes || lineState.resultBytes > maxTaskResultBytes {
+			t.Fatalf("cache exceeds budget: file=%d task=%d", e.cachedResultBytes, lineState.resultBytes)
 		}
 		if len(entries) <= maxTaskResultBytes/maxFileResultBytes {
 			if e.results.Len() != 1 || !e.results.Contains(uint64(1)) {
@@ -944,8 +946,8 @@ func TestLineCacheResultByteBudgets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if session.resultBytes != 0 || session.targets != 0 {
-		t.Fatalf("close left %d bytes and %d targets charged", session.resultBytes, session.targets)
+	if lineState.resultBytes != 0 || lineState.targets != 0 {
+		t.Fatalf("close left %d bytes and %d targets charged", lineState.resultBytes, lineState.targets)
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -132,7 +133,7 @@ func (o *Options) AddFlags(app *cli.App) {
 		},
 		&cli.StringSliceFlag{
 			Name:  cliFlagDisableTracing,
-			Usage: "disable tracing. This is related to BlackList in config, and complement each other",
+			Usage: "disable modules in addition to BlackList; ignored when EnabledModules is nonempty",
 		},
 		&cli.BoolFlag{
 			Name:  cliFlagLogDebug,
@@ -204,7 +205,9 @@ func configureRuntime(opts *Options) error {
 	bpf.DefaultObjDir = opts.BPFObjDir
 	internalconfig.CoreBinDir = opts.ToolBinDir
 
-	if err := config.Load(filepath.Join(opts.ConfigDir, opts.ConfigFile)); err != nil {
+	if err := config.Load(filepath.Join(opts.ConfigDir, opts.ConfigFile), config.Options{
+		DisableStorage: opts.DisableStorage,
+	}); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 
@@ -241,6 +244,14 @@ func configureRuntime(opts *Options) error {
 			return err
 		}
 		log.Infof("merged tracer blacklist from CLI: %v", config.Get().BlackList)
+	}
+
+	if names := config.Get().EnabledModules; len(names) > 0 {
+		names = slices.Clone(names)
+		slices.Sort(names)
+		log.WithField("modules", slices.Compact(names)).Warn(
+			"EnabledModules is for functional testing only; BlackList and --disable-tracing are ignored; not recommended for production",
+		)
 	}
 
 	if opts.ProcfsPrefix != "" {

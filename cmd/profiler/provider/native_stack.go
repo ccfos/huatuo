@@ -64,7 +64,7 @@ func (r *nativeStackResolver) resolveFrames(stackID int32, pid uint32, kernel bo
 
 	var resolved []symbol.ResolvedFrame
 	if kernel || pid != 0 {
-		resolved, err = r.symbols.Symbolize(pid, trace[:])
+		resolved, err = r.symbols.SymbolizeStack(pid, trace[:])
 		if err != nil {
 			return nil, err
 		}

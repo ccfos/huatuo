@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	v1 "github.com/ccfos/huatuo/apis/v1"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/version"
 
@@ -43,7 +44,7 @@ const (
 // Config defines the configuration options for the HTTP server.
 type Config struct {
 	EnablePProf       bool
-	RateLimit         *RateLimitConfig
+	RequestRateLimit  *RequestRateLimitConfig
 	EnableRetry       bool
 	AuthTokens        []string
 	AuthUsers         []UserConfig
@@ -60,8 +61,8 @@ type Config struct {
 	ErrorStatusMapper response.HTTPStatusMapper
 }
 
-// RateLimitConfig enables per-client rate limiting.
-type RateLimitConfig struct {
+// RequestRateLimitConfig enables per-client rate limiting.
+type RequestRateLimitConfig struct {
 	RequestsPerSecond int
 	Burst             int
 }
@@ -295,7 +296,7 @@ func (c *Config) applyDefaults() {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	if c.ErrorStatusMapper == nil {
-		c.ErrorStatusMapper = response.LegacyHTTPStatusForErrorCode
+		c.ErrorStatusMapper = v1.HTTPStatusForErrorCode
 	}
 }
 

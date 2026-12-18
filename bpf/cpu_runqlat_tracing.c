@@ -4,83 +4,64 @@
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 
+#include "abi/runqueue_lat_types.h"
 #include "bpf_common.h"
 #include "bpf_sched.h"
 
-// defaultly, we use task_group address as key to operate map.
-#define TG_ADDR_KEY
+/* Group counters by task_group address in the default build. */
+#define RUNQLAT_USE_TASK_GROUP
 
 #define TASK_RUNNING 0
-#define TASK_ON_RQ_QUEUED 1
 
 char __license[] SEC("license") = "Dual MIT/GPL";
-
-struct stat_t {
-	unsigned long nvcsw;  // task_group counts of voluntary context switch
-	unsigned long nivcsw; // task_group counts of involuntary context switch
-	unsigned long
-	    nlat_01; // task_group counts of sched latency range [0, 10)ms
-	unsigned long
-	    nlat_02; // task_group counts of sched latency range [10, 20)ms
-	unsigned long
-	    nlat_03; // task_group counts of sched latency range [20, 50)ms
-	unsigned long
-	    nlat_04; // task_group counts of sched latency range [50, inf)ms
-};
-
-struct g_stat_t {
-	unsigned long g_nvcsw;	// global counts of voluntary context switch
-	unsigned long g_nivcsw; // global counts of involuntary context switch
-	unsigned long
-	    g_nlat_01; // global counts of sched latency range [0, 10)ms
-	unsigned long
-	    g_nlat_02; // global counts of sched latency range [10, 20)ms
-	unsigned long
-	    g_nlat_03; // global counts of sched latency range [20, 50)ms
-	unsigned long
-	    g_nlat_04; // global counts of sched latency range [50, inf)ms
-};
 
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__type(key, u32);
 	__type(value, u64);
-	// FIXME: is 10000 enough or too large?
+	/* The loader adds a running-task slot per possible CPU. */
 	__uint(max_entries, 10000);
-} latency SEC(".maps");
+} runnable_at_ns SEC(".maps");
 
-struct stat_t;
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
-#ifdef TG_ADDR_KEY
+#ifdef RUNQLAT_USE_TASK_GROUP
 	__type(key, u64);
 #else
 	__type(key, u32);
 #endif
-	__type(value, struct stat_t);
+	__type(value, struct runqueue_lat_counters);
 	__uint(max_entries, 10000);
-} cpu_tg_metric SEC(".maps");
+} runqlat_groups SEC(".maps");
 
-struct g_stat_t;
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__type(key, u32);
-	__type(value, struct g_stat_t);
-	// all global counts are integrated in one g_stat_t struct
+	__type(value, struct runqueue_lat_counters);
+	/* Index zero holds the host counters for each CPU. */
 	__uint(max_entries, 1);
-} cpu_host_metric SEC(".maps");
+} runqlat_host SEC(".maps");
 
-// record enqueue timestamp
-static int trace_enqueue(u32 pid)
+static __always_inline void record_runnable_switch_out(u32 tid, u64 now_ns)
 {
-	// u64 *valp;
-	u64 ts;
+	u64 *runnable_slot = bpf_map_lookup_elem(&runnable_at_ns, &tid);
 
-	if (pid == 0)
+	if (runnable_slot)
+		*runnable_slot = now_ns;
+	else
+		bpf_map_update_elem(&runnable_at_ns, &tid, &now_ns,
+				    COMPAT_BPF_ANY);
+}
+
+static int record_wakeup(u32 tid)
+{
+	u64 now_ns;
+
+	if (tid == 0)
 		return 0;
 
-	ts = bpf_ktime_get_ns();
-	bpf_map_update_elem(&latency, &pid, &ts, COMPAT_BPF_ANY);
+	now_ns = bpf_ktime_get_ns();
+	bpf_map_update_elem(&runnable_at_ns, &tid, &now_ns, COMPAT_BPF_ANY);
 
 	return 0;
 }
@@ -88,136 +69,142 @@ static int trace_enqueue(u32 pid)
 SEC("tracepoint/sched/sched_wakeup_new")
 int sched_wakeup_new_entry(struct trace_event_raw_sched_wakeup_template *ctx)
 {
-	return trace_enqueue(ctx->pid);
+	return record_wakeup(ctx->pid);
 }
-
-struct sched_wakeup_args {
-	unsigned long long pad;
-	char comm[16];
-	int pid;
-	int prio;
-	int success;
-	int target_cpu;
-};
 
 SEC("tracepoint/sched/sched_wakeup")
 int sched_wakeup_entry(struct trace_event_raw_sched_wakeup_template *ctx)
 {
-	return trace_enqueue(ctx->pid);
+	return record_wakeup(ctx->pid);
 }
 
 SEC("raw_tracepoint/sched_switch")
 int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 {
-	u32 prev_pid, next_pid, g_key = 0;
-	u64 *tsp, delta;
+	u32 prev_tid, next_tid, host_index = 0;
+	u64 *runnable_slot, wait_ns;
 	bool is_voluntary;
 	long state;
-	struct stat_t *entry;
-	struct g_stat_t *g_entry;
+	struct runqueue_lat_counters *group_counters = NULL;
+	struct runqueue_lat_counters *host_counters;
 
 	// TP_PROTO(bool preempt, struct task_struct *prev, struct task_struct
 	// *next)
 	struct task_struct *prev = (struct task_struct *)ctx->args[1];
 	struct task_struct *next = (struct task_struct *)ctx->args[2];
 
-	u64 now = bpf_ktime_get_ns();
-#ifdef TG_ADDR_KEY
-	// get task_group addr: task_struct->sched_task_group
-	u64 key = (u64)BPF_CORE_READ(prev, sched_task_group);
+	u64 now_ns = bpf_ktime_get_ns();
+#ifdef RUNQLAT_USE_TASK_GROUP
+	u64 prev_group_key = (u64)BPF_CORE_READ(prev, sched_task_group);
 #else
-	// get pid ns id: task_struct->nsproxy->pid_ns_for_children->ns.inum
-	u32 key = BPF_CORE_READ(prev, nsproxy, pid_ns_for_children, ns.inum);
+	u32 prev_group_key = BPF_CORE_READ(prev, nsproxy, pid_ns_for_children,
+					   ns.inum);
 #endif
 
 	state = task_state(prev);
 
-	// ivcsw: treat like an enqueue event and store timestamp
-	prev_pid = BPF_CORE_READ(prev, pid);
+	/* sched_switch runs in the outgoing task before the context switch. */
+	prev_tid = (u32)bpf_get_current_pid_tgid();
 	if (state == TASK_RUNNING) {
-		if (prev_pid != 0) {
-			bpf_map_update_elem(&latency, &prev_pid, &now,
-					    COMPAT_BPF_ANY);
+		if (prev_tid != 0) {
+			record_runnable_switch_out(prev_tid, now_ns);
 		}
-		is_voluntary = 0;
+		is_voluntary = false;
 	} else {
-		is_voluntary = 1;
+		/* Only a running task needs an empty reusable slot. */
+		if (prev_tid) {
+			runnable_slot = bpf_map_lookup_elem(&runnable_at_ns,
+							    &prev_tid);
+			if (runnable_slot && !*runnable_slot)
+				bpf_map_delete_elem(&runnable_at_ns, &prev_tid);
+		}
+		is_voluntary = true;
 	}
 
-	// for key=0<max_entries, no need to check and init
-	g_entry = bpf_map_lookup_elem(&cpu_host_metric, &g_key);
-	if (!g_entry)
+	/* A per-CPU array provides the host counters at index zero. */
+	host_counters = bpf_map_lookup_elem(&runqlat_host, &host_index);
+	if (!host_counters)
 		return 0;
 
-	// When use pid namespace id as key, sometimes we would encounter
-	// null id because task->nsproxy is freed, usually means that this
-	// task is almost dead (zombie), so ignore it.
-	if (key && prev_pid) {
-		entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
-		if (!entry) {
-			struct stat_t new_stat = {};
-			bpf_map_update_elem(&cpu_tg_metric, &key, &new_stat,
-					    COMPAT_BPF_NOEXIST);
-			entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
-			if (!entry)
+	/* An exiting task can have a zero group key after losing its nsproxy.
+	 */
+	if (prev_group_key && prev_tid) {
+		group_counters = bpf_map_lookup_elem(&runqlat_groups,
+						     &prev_group_key);
+		if (!group_counters) {
+			struct runqueue_lat_counters zero_counters = {};
+			bpf_map_update_elem(&runqlat_groups, &prev_group_key,
+					    &zero_counters, COMPAT_BPF_NOEXIST);
+			group_counters = bpf_map_lookup_elem(&runqlat_groups,
+							     &prev_group_key);
+			if (!group_counters)
 				return 0;
 		}
 
 		if (is_voluntary) {
-			entry->nvcsw++;
-			g_entry->g_nvcsw++;
+			group_counters->voluntary_switches++;
+			host_counters->voluntary_switches++;
 		} else {
-			entry->nivcsw++;
-			g_entry->g_nivcsw++;
+			group_counters->involuntary_switches++;
+			host_counters->involuntary_switches++;
 		}
 	}
 
-	// trace_sched_switch is called under prev != next, no need to check
-	// again.
-
-	next_pid = BPF_CORE_READ(next, pid);
+	next_tid = BPF_CORE_READ(next, pid);
 	// ignore idle
-	if (next_pid == 0)
+	if (next_tid == 0)
 		return 0;
 
-	// fetch timestamp and calculate delta
-	tsp = bpf_map_lookup_elem(&latency, &next_pid);
-	if (tsp == 0 || *tsp == 0) {
-		return 0; // missed enqueue
-	}
+	runnable_slot = bpf_map_lookup_elem(&runnable_at_ns, &next_tid);
+	if (!runnable_slot || !*runnable_slot)
+		return 0;
 
-	delta = now - *tsp;
-	bpf_map_delete_elem(&latency, &next_pid);
+	wait_ns = now_ns - *runnable_slot;
+	/* Keep the slot for the next runnable switch-out on any CPU. */
+	*runnable_slot = 0;
 
-#ifdef TG_ADDR_KEY
-	key = (u64)BPF_CORE_READ(next, sched_task_group);
+#ifdef RUNQLAT_USE_TASK_GROUP
+	u64 next_group_key = (u64)BPF_CORE_READ(next, sched_task_group);
 #else
-	key = BPF_CORE_READ(next, nsproxy, pid_ns_for_children, ns.inum);
+	u32 next_group_key = BPF_CORE_READ(next, nsproxy, pid_ns_for_children,
+					   ns.inum);
 #endif
 
-	if (key) {
-		entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
-		if (!entry) {
-			struct stat_t new_stat = {};
-			bpf_map_update_elem(&cpu_tg_metric, &key, &new_stat,
-					    COMPAT_BPF_NOEXIST);
-			entry = bpf_map_lookup_elem(&cpu_tg_metric, &key);
-			if (!entry)
+	if (next_group_key) {
+		/* A same-group switch can reuse the per-CPU counters. */
+		if (!group_counters || next_group_key != prev_group_key)
+			group_counters = bpf_map_lookup_elem(&runqlat_groups,
+							     &next_group_key);
+		if (!group_counters) {
+			struct runqueue_lat_counters zero_counters = {};
+			bpf_map_update_elem(&runqlat_groups, &next_group_key,
+					    &zero_counters, COMPAT_BPF_NOEXIST);
+			group_counters = bpf_map_lookup_elem(&runqlat_groups,
+							     &next_group_key);
+			if (!group_counters)
 				return 0;
 		}
 
-		if (delta < 10 * NSEC_PER_MSEC) {
-			entry->nlat_01++;
-			g_entry->g_nlat_01++;
-		} else if (delta < 20 * NSEC_PER_MSEC) {
-			entry->nlat_02++;
-			g_entry->g_nlat_02++;
-		} else if (delta < 50 * NSEC_PER_MSEC) {
-			entry->nlat_03++;
-			g_entry->g_nlat_03++;
+		if (wait_ns < 10 * NSEC_PER_MSEC) {
+			group_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_LT_10_MS]++;
+			host_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_LT_10_MS]++;
+		} else if (wait_ns < 20 * NSEC_PER_MSEC) {
+			group_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_10_TO_20_MS]++;
+			host_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_10_TO_20_MS]++;
+		} else if (wait_ns < 50 * NSEC_PER_MSEC) {
+			group_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_20_TO_50_MS]++;
+			host_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_20_TO_50_MS]++;
 		} else {
-			entry->nlat_04++;
-			g_entry->g_nlat_04++;
+			group_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_GE_50_MS]++;
+			host_counters->wait_buckets
+				[RUNQUEUE_LAT_WAIT_GE_50_MS]++;
 		}
 	}
 
@@ -227,55 +214,47 @@ int sched_switch_entry(struct bpf_raw_tracepoint_args *ctx)
 SEC("raw_tracepoint/sched_process_exit")
 int sched_process_exit_entry(struct bpf_raw_tracepoint_args *ctx)
 {
-	u32 pid;
+	u32 tid;
 
 	// TP_PROTO(struct task_struct *tsk)
-	struct task_struct *p = (struct task_struct *)ctx->args[0];
+	struct task_struct *task = (struct task_struct *)ctx->args[0];
 
-	pid = BPF_CORE_READ(p, pid);
-	/*
-	 * check latency table to fix latency table overflow in below scenario:
-	 * when wake up the target task, but the target task always running in
-	 * the other cpu, the target cpu will never be the next pid, because the
-	 * target task will be exiting, the latency item never delete.
-	 * To avoid latency table overflow, we should delete the latency item in
-	 * exit process.
-	 */
-
-	if (bpf_map_lookup_elem(&latency, &pid)) {
-		bpf_map_delete_elem(&latency, &pid);
+	tid = BPF_CORE_READ(task, pid);
+	/* A woken task can exit before it is scheduled again. */
+	if (bpf_map_lookup_elem(&runnable_at_ns, &tid)) {
+		bpf_map_delete_elem(&runnable_at_ns, &tid);
 	}
 
 	return 0;
 }
 
-#ifdef TG_ADDR_KEY
+#ifdef RUNQLAT_USE_TASK_GROUP
 // When cgroup is removed, the record should be deleted.
 SEC("kprobe/free_fair_sched_group")
 int free_fair_sched_group_entry(struct pt_regs *ctx)
 {
 	struct task_group *tg = (void *)PT_REGS_PARM1(ctx);
-	struct stat_t *entry;
+	struct runqueue_lat_counters *group_counters;
 
-	entry = bpf_map_lookup_elem(&cpu_tg_metric, &tg);
-	if (entry)
-		bpf_map_delete_elem(&cpu_tg_metric, &tg);
+	group_counters = bpf_map_lookup_elem(&runqlat_groups, &tg);
+	if (group_counters)
+		bpf_map_delete_elem(&runqlat_groups, &tg);
 
 	return 0;
 }
 #else
-// When pid namespace is destroyed, the record should be deleted.
+// When PID namespace is destroyed, the record should be deleted.
 SEC("kprobe/destroy_pid_namespace")
 int destroy_pid_namespace_entry(struct pt_regs *ctx)
 {
 	struct pid_namespace *ns = (void *)PT_REGS_PARM1(ctx);
-	struct stat_t *entry;
+	struct runqueue_lat_counters *group_counters;
 
 	// ns->ns.inum
-	u32 pidns = BPF_CORE_READ(ns, ns.inum);
-	entry	  = bpf_map_lookup_elem(&cpu_tg_metric, &pidns);
-	if (entry)
-		bpf_map_delete_elem(&cpu_tg_metric, &pidns);
+	u32 pidns_inum = BPF_CORE_READ(ns, ns.inum);
+	group_counters = bpf_map_lookup_elem(&runqlat_groups, &pidns_inum);
+	if (group_counters)
+		bpf_map_delete_elem(&runqlat_groups, &pidns_inum);
 
 	return 0;
 }

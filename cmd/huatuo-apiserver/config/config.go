@@ -19,11 +19,12 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/url"
 	"strings"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/grafana"
 )
 
 // LogConfig controls process logging.
@@ -31,8 +32,8 @@ type LogConfig struct {
 	Level string
 }
 
-// ProfilingConfig controls profiler subprocess execution.
-type ProfilingConfig struct {
+// GrafanaConfig configures dashboard links produced by the API server.
+type GrafanaConfig struct {
 	DashboardBaseURL string
 }
 
@@ -42,16 +43,16 @@ type RuntimeConfig struct {
 	MemoryLimitMiB int64
 }
 
-// RateLimitConfig controls the process-wide HTTP token bucket.
-type RateLimitConfig struct {
+// RequestRateLimitConfig controls HTTP request rates per user or source address.
+type RequestRateLimitConfig struct {
 	RequestsPerSecond int
 	Burst             int
 }
 
 // APIServerConfig controls the HTTP server.
 type APIServerConfig struct {
-	ListenAddress string
-	RateLimit     RateLimitConfig
+	ListenAddress    string
+	RequestRateLimit RequestRateLimitConfig
 }
 
 // UserConfig defines one authenticated principal.
@@ -101,8 +102,12 @@ type AgentConfig struct {
 	Auth     AgentAuthConfig
 }
 
+// MCPConfig configures the shared read-only query service.
+type MCPConfig = mcp.MCPConfig
+
 // Config contains API server configuration.
 type Config struct {
+	MCP           MCPConfig
 	Log           LogConfig
 	Runtime       RuntimeConfig
 	APIServer     APIServerConfig
@@ -110,11 +115,12 @@ type Config struct {
 	Jobs          JobsConfig
 	Agent         AgentConfig
 	Elasticsearch internalconfig.ElasticsearchConfig
-	Profiling     ProfilingConfig
+	Grafana       GrafanaConfig
 }
 
 func defaultConfig() Config {
 	return Config{
+		MCP: mcp.DefaultConfig(),
 		Log: LogConfig{
 			Level: "Info",
 		},
@@ -124,7 +130,7 @@ func defaultConfig() Config {
 		},
 		APIServer: APIServerConfig{
 			ListenAddress: ":12740",
-			RateLimit: RateLimitConfig{
+			RequestRateLimit: RequestRateLimitConfig{
 				RequestsPerSecond: 200,
 				Burst:             200,
 			},
@@ -150,12 +156,14 @@ func defaultConfig() Config {
 		Agent: AgentConfig{
 			HTTPPort: 19704,
 		},
-		Profiling: ProfilingConfig{},
 	}
 }
 
 // Validate rejects invalid or incomplete API server configuration.
 func (c *Config) Validate() error {
+	if err := c.MCP.Validate(); err != nil {
+		return fmt.Errorf("validating MCP config: %w", err)
+	}
 	if err := c.Log.Validate(); err != nil {
 		return err
 	}
@@ -174,30 +182,11 @@ func (c *Config) Validate() error {
 	if err := c.Auth.Validate(); err != nil {
 		return fmt.Errorf("validating auth config: %w", err)
 	}
-	if err := c.Profiling.Validate(); err != nil {
-		return fmt.Errorf("validating profiling config: %w", err)
+	if _, err := grafana.ParseDashboardBaseURL(c.Grafana.DashboardBaseURL); err != nil {
+		return fmt.Errorf("validating Grafana.DashboardBaseURL: %w", err)
 	}
 	if err := c.Elasticsearch.Validate(); err != nil {
 		return fmt.Errorf("validating Elasticsearch config: %w", err)
-	}
-	return nil
-}
-
-// Validate rejects profiling settings that cannot produce a valid job.
-func (c ProfilingConfig) Validate() error {
-	if c.DashboardBaseURL == "" {
-		return nil
-	}
-
-	dashboardURL, err := url.Parse(c.DashboardBaseURL)
-	if err != nil {
-		return fmt.Errorf("parsing dashboard base url: %w", err)
-	}
-	if dashboardURL.Scheme != "http" && dashboardURL.Scheme != "https" {
-		return errors.New("dashboard base url must use http or https")
-	}
-	if dashboardURL.Host == "" {
-		return errors.New("dashboard base url must include a host")
 	}
 	return nil
 }
@@ -223,8 +212,8 @@ func (c *APIServerConfig) Validate() error {
 		name  string
 		value int
 	}{
-		{name: "rate limit requests per second", value: c.RateLimit.RequestsPerSecond},
-		{name: "rate limit burst", value: c.RateLimit.Burst},
+		{name: "rate limit requests per second", value: c.RequestRateLimit.RequestsPerSecond},
+		{name: "rate limit burst", value: c.RequestRateLimit.Burst},
 	}
 	for _, item := range values {
 		if item.value <= 0 {

@@ -24,6 +24,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type txqueueTracingData struct {
@@ -37,7 +38,7 @@ type txqueueTimeout struct{}
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/netdev_txqueue_timeout.c -o $BPF_DIR/netdev_txqueue_timeout.o
 
 func init() {
-	tracing.RegisterEventTracing("netdev_txqueue_timeout", newTxqueueTimeout)
+	tracing.RegisterEventTracing(types.TracerNameNetdevTXQueueTimeout, newTxqueueTimeout)
 }
 
 func newTxqueueTimeout() (*tracing.EventTracingAttr, error) {
@@ -91,7 +92,7 @@ func (c *txqueueTimeout) Start(ctx context.Context) (retErr error) {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "netdev_txqueue_timeout",
+				TracerName:        types.TracerNameNetdevTXQueueTimeout,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        data,
 			}); err != nil {

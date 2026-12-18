@@ -166,15 +166,17 @@ value. `pid` is the host TGID. Native on-CPU `cpu` identifies the sampling CPU;
 native off-CPU `cpu` identifies the original switch-out CPU. Off-CPU also supports
 filtering by `offcpu_reason`; see the [sample label reference](/docs/reference/profiling-api_en.md#unified-flame-graph-queries).
 
-- Click `+` and select a label and value to refresh the flame graph. Conditions use AND.
-- Click an existing condition to edit it or its `×` to remove it.
+- Profile types with default grouping labels show controls for those labels. Open a control
+  and choose a value from its dropdown. Select **all** to clear the conditions for that label.
+- Click `+` to add other labels. Click an added condition to edit it or its `×` to remove it.
+  Conditions use AND.
 - Changing the target, task, or profile type clears conditions. Changing the global time range
-  preserves them and refreshes suggestions, with warnings for selected values that no longer match.
+  preserves them. Open a control to check whether its selected value still matches.
 - Suggestions use the current task, type, time range, and other conditions, excluding the condition
   being edited.
 
 Label filters affect only the flame graph; the window timeline is unchanged.
-With All containers selected, the task still identifies one target. Physical usage always requires
+With **Container ID** set to **all**, the task still identifies one target. Physical usage always requires
 one task and selects only the latest snapshot.
 
 After the local trial, run `docker compose --project-directory ./build/docker down` from the repository root to stop and remove these Compose services.
@@ -239,7 +241,7 @@ sudo _output/bin/profiler \
 
 Add `--thread-group` to include worker threads in the same process, or `--cpu-list 2,4-7` to restrict CPUs. Native CPU collection also supports container and host scopes:
 
-Native on-CPU collection prefers hardware CPU cycle events and falls back to software CPU clock when the hardware PMU is unavailable. `--freq` means samples per second with either source. Use `--require-hardware-pmu` if software-clock fallback would hide CPU time spent with IRQs disabled.
+Native on-CPU collection prefers hardware CPU cycle events and falls back to software CPU clock when the hardware PMU is unavailable. `--freq` means samples per second with either source. Use `--with-hardware-pmu` if software-clock fallback would hide CPU time spent with IRQs disabled.
 
 ```bash
 # Collect a specific container
@@ -380,6 +382,7 @@ A run with no samples may produce no display file; an existing file alone does n
 | `collapsed` | `perf_<Unix timestamp>.folded`; semicolon-separated frames followed by a numeric value | Scripted searches, comparisons, or rendering with other flame graph tools |
 | `flamegraph` | `flamegraph_<Unix timestamp>.svg`; SVG with interactive scripts | Recommended for visual analysis; search, zoom, and inspect frame values in a browser |
 | `svg` | Same interactive SVG as `flamegraph` | For callers explicitly requesting SVG; currently equivalent to `flamegraph` |
+| `tui` | Interactive terminal flame graph with an optional gob report | [Inspect profiles in a terminal and replay saved reports](../reference/profiler-cli_en.md#terminal-flame-graph-and-replay) |
 | `json` | One JSON line per collection window; streaming collection may emit multiple lines | Preserve windows, sample labels, and signed values |
 | `speedscope` | Speedscope profile JSON | Inspect the profile interactively at speedscope.app or in any Speedscope viewer |
 | `chrometrace` | Chrome tracing JSON | Load the collection into `chrome://tracing` or Perfetto; the timeline is synthesised from the sample unit, so it does not preserve the real event order or concurrency |

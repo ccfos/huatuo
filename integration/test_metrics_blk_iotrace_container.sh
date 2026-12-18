@@ -68,7 +68,9 @@ run_container_latency() {
 	printf 'device=%s\nowned=%s\nscsi_debug_owner=%s\n' \
 		"${container_device}" "${io_test_disk_exclusive}" "${io_test_scsi_owner}" >> "${CONTAINER_WORK}/resources.txt"
 	write_config_bamai_blk_iotrace_container() {
-		write_config_bamai_sched_tick | sed 's/"blk_iotrace"/"sched_tick"/'
+		write_config_enabled_modules blk_iotrace
+		write_config_bamai_auth
+		write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 		write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}"
 	}
 

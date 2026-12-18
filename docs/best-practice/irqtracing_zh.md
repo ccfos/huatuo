@@ -19,7 +19,7 @@ weight: 6
 make build
 ```
 
-命令输出到 `_output/bin/irqtracing`，BPF 对象输出到 `_output/bpf/irqtracing.o`；运行时需要通过 `--bpf-path` 指定该对象。
+命令输出到 `_output/bin/irqtracing`，BPF 对象输出到 `_output/bpf/irqtracing.o`；运行时通过 `--bpf-path` 指定普通文件形式的 BPF 对象。
 
 ## 运行
 
@@ -40,13 +40,15 @@ sudo ./_output/bin/irqtracing \
 
 ## 输出
 
-必须显式同时指定 `--output-path` 和 `--output-format`。支持 `collapsed`（帮助中显示的默认值）、`flamegraph`、`svg`、`json`、`remote-store`。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`
+必须显式指定 `--output-format`，支持 `collapsed`（帮助中显示的默认值）、`flamegraph`、`svg`、`tui`、`json`、`remote-store`。只有 `tui` 可省略 `--output-path`。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`
 输出可供火焰图工具使用的 folded stack：
 
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
 victim;victim[worker(123),NET_RX];work 4
 ```
+
+在交互终端使用 `--output-format tui`，可在采集结束后浏览所有采集到的调用栈。默认合并相同调用栈的权重。按 `g` 可按 `irq_context`、`irq_type` 或 `irq_vector` 分组。实时查看和报告回看均会提示已知的丢样原因和数量。省略 `--output-path` 时仅在终端查看，指定本地文件或目录会在打开查看器前保存 gob 报告并显示路径，可在交互终端用 `irqtracing --tui-open FILE` 或 `profiler --tui-open FILE` 回看。 如果采集没有可显示的样本，命令会提示并成功退出，查看器不会打开，已有报告会保留。
 
 使用 `--output-format flamegraph` 或 `--output-format svg` 可直接输出 SVG 火焰图：
 
@@ -99,8 +101,7 @@ sudo ./_output/bin/irqtracing \
 | `pid`、`comm` | 采样时的进程 ID（TGID）和当前任务名；source 不代表业务来源进程归属 |
 
 展示时仅对 `irq_type=softirq` 将 `irq_vector` 映射为 NET_RX 等名称；存储和查询仍使用编号。
-内核栈帧带 `_[k]` 后缀。新结果使用 `irq_context`、`irq_vector` 替代原来的 `irq`、
-`softirq_vector`；历史数据不改写，查询历史结果时仍使用原标签。
+内核栈帧带 `_[k]` 后缀。
 
 `dropped_samples.collection` 合计限速和 counts map 写入失败的丢样数，不区分原因。
 非零表示结果不完整；读取计数器失败则采集失败。零值可省略。
@@ -116,11 +117,38 @@ sudo ./_output/bin/irqtracing \
 
 调用时传入 `--bpf-path <CoreBpfDir>/irqtracing.o`、`--cpu-list <cpu>`、`--duration <RunTracingToolTimeout>` 和 `--max-events-per-second-per-cpu <MaxEventsPerSecond>`。`MaxEventsPerSecond` 默认是 1000，因此 raise 和 entry 默认各限制为 500/s。
 
-该路径要求配置 Elasticsearch，仅配置 tracing 本地文件存储不足以保存 IRQ profile。触发规则及命中 CPU 利用率保留在守护进程日志中。
+配置 Elasticsearch 后可保存 IRQ profile。仅配置 tracing 本地文件存储时，仍可查看
+自动追踪事件中的命中规则、选中 CPU、占用率和发布状态。
 
 ### 结果与兼容性
 
-IRQ 结果写入 profiling 存储的 `profile_data`，`tracer_name=irqtracing`、`tracer_type=profiling`，可通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询。历史 tracing 文档继续通过原 tracing 查询读取，不改写历史数据。旧 `flamedata`/`nmissed` 传输格式已移除，协议版本 3 要求 CLI 与守护进程同时升级。
+自动追踪事件使用 `tracer_name=irqtracing` 和 `tracer_type=autotracing`。
+独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_id`。
+通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询 profile。
+[宿主机 IRQ 事件字段](../reference/autotracing_zh.md#宿主机-irq)描述事件内容。
+历史 tracing 文档仍可通过 tracing 查询读取。协议版本 3 替换了
+`flamedata`/`nmissed` 传输格式，要求 CLI 和守护进程版本匹配。
+
+### Grafana
+
+在 **HuaTuo AutoTracing Event** 的 **CPU → irqtracing** 分组查看所选区域、节点和时间范围内的
+IRQ 自动追踪事件数量、趋势和明细。统计包含 profile 发布失败的事件。
+通过 API 或命令行手动采集的 profile 可在 profiling API 中查询。
+
+在 **IRQ autotracing details** 中，`profile_status` 为 `ready` 时，点击 **Flame graph**
+列中的 **Open flame graph**。链接使用事件的 `started_timestamp` 和
+`uploaded_timestamp` 打开宿主机火焰图。火焰图权重为栈样本数，profile 中的
+`dropped_samples` 非零表示采集存在丢样。
+
+火焰图按 `irq_context` 分为 `[irq_context=source]` 和 `[irq_context=victim]` 两类分组，
+分别汇总当前查询中触发来源和被直接抢占任务的栈样本。
+两类明细节点使用同一格式，例如 `[irq_context=source,comm=raiser,pid=11,irq_vector=NET_RX]` 和
+`[irq_context=victim,comm=worker,pid=22,irq_vector=NET_RX]`。
+明细按 `comm`、`pid` 和 `irq_vector` 聚合。已知软中断向量显示为名称，未知向量保留编号。
+缺少其中任一标签的样本直接归入所属分类根。原始栈帧完整保留，即使名称与分类根或明细组相同。
+
+Grafana 的 **Labels** 栏默认展开可用的 `irq_context`、`comm`、`pid` 和 `irq_vector`，初始值为 **all**。
+按 `NET_RX` 筛选时，选择 `irq_vector` 的值 `3`。
 
 ### 完成条件
 

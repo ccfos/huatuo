@@ -21,6 +21,35 @@ curl -L -o huatuo-bamai.conf https://github.com/ccfos/huatuo/raw/main/huatuo-bam
 
 Adjust the configuration for your environment, including the storage backend and Pod information source. See the [configuration guide](/docs/configuration/huatuo-bamai-configuration_en.md).
 
+**Optional ServiceAccount Token authentication**
+
+Use this mode when the Pod has no kubelet client certificate. The kubelet must enable bearer-token Webhook authentication and Webhook authorization. Keep ServiceAccount token automount enabled so the Pod receives the token and cluster CA. [Kubelet authentication and authorization](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/).
+
+1. Replace `[Pod.KubeletSync]` in `huatuo-bamai.conf` with the following configuration to remove the existing client certificate and key paths.
+
+   ```toml
+   [Pod.KubeletSync]
+       Mode = "ServiceAccount"
+       # CredentialFile = "/etc/kubernetes/pki/kubelet-ca.crt"
+   ```
+
+   The DaemonSet sets `KUBELET_HOST` from `status.hostIP` by default. Leave `KubeletAddress` empty in a shared multi-node DaemonSet configuration so each Pod connects to its own node. If kubelet certificates use DNS SANs and each node name resolves and matches its certificate, change the `KUBELET_HOST` field reference to `spec.nodeName` in the DaemonSet manifest. With Helm, apply the change in the template or through a post-renderer.
+
+   If a separate CA signs the kubelet certificate, mount it in the Pod and set `CredentialFile` to the mounted path. Verify the certificate with the same CA before deploying. Set `KUBELET_ADDRESS` to `host:port`, such as `192.0.2.10:10250` or `[2001:db8::10]:10250`. Set `NODE_IP` to the bare IP and `CA_FILE` to the CA file path.
+
+   ```bash
+   openssl s_client -connect "${KUBELET_ADDRESS}" -CAfile "${CA_FILE}" \
+     -verify_ip "${NODE_IP}" -verify_return_error </dev/null
+   ```
+
+   For DNS, set `KUBELET_ADDRESS` to the node hostname and port, and use `-verify_hostname "${NODE_HOSTNAME}"` in place of `-verify_ip "${NODE_IP}"`.
+
+2. Grant RBAC permissions for `/pods` and `/configz`:
+   - **Recommended (Kubernetes 1.33+ with `KubeletFineGrainedAuthz`)**: grant least-privilege `get` on `nodes/pods` and `nodes/configz`.
+     - **Helm**: pass `--set serviceAccount.create=true --set rbac.create=true` in section 2.5.
+     - **Manifest**: create a `ServiceAccount`, a `ClusterRole` granting `get` on `nodes/pods` and `nodes/configz`, and a `ClusterRoleBinding`, then set `spec.template.spec.serviceAccountName` on the DaemonSet.
+   - **Legacy clusters (without `KubeletFineGrainedAuthz`)**: older Kubernetes versions do not authorize `nodes/pods` and `nodes/configz` separately and require `get` on `nodes/proxy` instead. With Helm, pass `--set rbac.allowLegacyNodesProxy=true` alongside `serviceAccount.create=true` and `rbac.create=true`. **Security note**: `nodes/proxy` `get` is not strictly read-only—it also permits kubelet WebSocket `GET` operations (`exec`, `attach`, `portForward`) against containers on nodes; restrict access to the DaemonSet Pod and upgrade to fine-grained kubelet authorization when possible.
+
 ### 1.3 Create a ConfigMap
 
 ```bash
@@ -78,6 +107,8 @@ kubectl get daemonset huatuo \
   --namespace default \
   --output jsonpath='{.spec.template.spec.containers[?(@.name=="huatuo")].resources}'
 ```
+
+With kubelet sync enabled, select a running container on the same node as a Huatuo Pod. Take its ID from the workload Pod's `.status.containerStatuses[].containerID` and strip the runtime prefix, such as `containerd://`. Call `GET /v1/containers/{container_id}` on that node's Huatuo HTTP endpoint and confirm it returns HTTP 200 with a matching `.data.id`.
 
 After updating `huatuo-bamai.conf`, repeat section 1.3 to update the ConfigMap, then trigger a rolling update manually:
 
@@ -182,6 +213,8 @@ kubectl --context "${TARGET_CONTEXT}" \
   rollout status daemonset/huatuo \
   --timeout=10m
 ```
+
+If kubelet sync is enabled, verify it by querying container metadata on the same node as described in section 1.5.
 
 Inspect the collector logs:
 

@@ -31,7 +31,7 @@ cleanup() {
 trap cleanup EXIT
 
 write_config_bamai_build_info() {
-	write_config_blacklist_except
+	write_config_enabled_modules tracing_status
 	write_config_bamai_auth
 }
 

@@ -156,6 +156,27 @@ func TestUsymResolverRetriesMissingMaps(t *testing.T) {
 }
 
 func TestUsymResolverLoadELFCaches(t *testing.T) {
+	t.Run("dynsym-hit-after-symtab-failure", func(t *testing.T) {
+		p := setupMappedProcess(t)
+		p.mapCode(t, p.exe, p.exe, testCodeStart)
+		r := newTestResolver(t, UserLinesOnly)
+		// Only the one-symbol dynamic table fits the budget.
+		r.user.(*UsymResolver).elfSymbolLimits.MaxSymbolAndCacheCount = 1
+		pcs := []uint64{testCodeStart + 1, testCodeStart + 1}
+		for attempt := range 2 {
+			frames, err := r.Symbolize(testUserPID, pcs)
+			if err != nil || len(frames) != len(pcs) {
+				t.Fatalf("lookup %d: %+v, %v", attempt, frames, err)
+			}
+
+			for i := range frames {
+				f := &frames[i]
+				if f.PhysicalName(pcs[i]) != "dynamic" || f.Offset != 1 || !errors.Is(f.SymbolErr, errELFSymbolLimit) {
+					t.Fatalf("lookup %d frame %d: %+v, want dynamic+1 with symtab limit error", attempt, i, f)
+				}
+			}
+		}
+	})
 	t.Run("non-xfs-executable-with-other-xfs-mounts", func(t *testing.T) {
 		p := setupMappedProcess(t)
 		setTestXfsMounts(t, []string{"/media/xfs-data", "/media/xfs-logs"})
@@ -597,8 +618,19 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 		pcs = append(pcs, want[i].pc)
 	}
 	pcs = append(pcs, 0, 0x1234)
-	for query := 0; query < 2; query++ {
-		frames, err := r.Symbolize(pid, pcs)
+	// A caller reports the return address. Replaying the same instructions
+	// as callers must preserve the exact-PC results, including inline frames.
+	stack := slices.Clone(pcs)
+	for i := 1; i < len(want); i++ {
+		stack[i]++
+	}
+	for query := 0; query < 3; query++ {
+		var frames []ResolvedFrame
+		if query == 2 {
+			frames, err = r.SymbolizeStack(pid, stack)
+		} else {
+			frames, err = r.Symbolize(pid, pcs)
+		}
 		if err != nil {
 			return fmt.Errorf("resolve source batch: %w", err)
 		}

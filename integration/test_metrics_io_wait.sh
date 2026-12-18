@@ -174,7 +174,9 @@ run_wait_metrics() {
 	printf 'device=%s\nscsi_debug_owner=%s\n' "${wait_device}" "${io_test_scsi_owner}" >> "${WAIT_WORK}/resources.txt"
 
 	write_config_bamai_io_wait() {
-		write_config_bamai_sched_tick | sed "s/\"${wait_collector}\"/\"sched_tick\"/"
+		write_config_enabled_modules "${wait_collector}"
+		write_config_bamai_auth
+		write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	}
 
 	run_wait_workload() {

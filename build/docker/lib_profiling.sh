@@ -60,6 +60,48 @@ cri_images_ensure_present() {
 	done
 }
 
+cri_container_wait_idle() {
+	local output_dir=$1 endpoint=$2 container_id=$3 idle_seconds=$4 cpu_limit=$5 idle_percent=$6
+	local sample sampled_at cpu_time cpu_delta capacity_time cpu_percent
+	local previous_time=0 previous_cpu=0 idle_since=0 deadline=$((SECONDS + idle_seconds + 60))
+	local -a cri=(crictl --runtime-endpoint "$endpoint" --timeout=5s)
+
+	# Use cumulative container CPU time so startup work resets the idle measurement.
+	printf 'time_nanoseconds,cpu_nanoseconds,cpu_percent\n' > "${output_dir}/idle-cpu.csv"
+	while ((SECONDS < deadline)); do
+		if ! "${cri[@]}" stats -o json "$container_id" > "${output_dir}/idle-cpu.response.json" \
+			|| ! sample=$(jq -er --arg id "$container_id" '
+ .stats[] | select(.attributes.id == $id) | .cpu
+ | [.timestamp, .usageCoreNanoSeconds.value]
+ | select(all(.[]; type == "string" and test("^[0-9]+$"))) | @tsv' "${output_dir}/idle-cpu.response.json"); then
+			printf 'Cannot sample CPU for container %s; inspect %s/idle-cpu.response.json.\n' "$container_id" "$output_dir" >&2
+			return 1
+		fi
+		read -r sampled_at cpu_time <<< "$sample"
+		if ((sampled_at > previous_time)); then
+			if ((previous_time > 0 && cpu_time >= previous_cpu)); then
+				cpu_delta=$((cpu_time - previous_cpu))
+				capacity_time=$(((sampled_at - previous_time) * cpu_limit))
+				cpu_percent=$((cpu_delta * 100 / capacity_time))
+				printf '%s,%s,%s\n' "$sampled_at" "$cpu_time" "$cpu_percent" >> "${output_dir}/idle-cpu.csv"
+				if ((cpu_delta * 100 <= capacity_time * idle_percent)); then
+					if ((idle_since == 0)); then idle_since=$previous_time; fi
+					if (((sampled_at - idle_since) / 1000000000 >= idle_seconds)); then return 0; fi
+				else
+					idle_since=0
+				fi
+			else
+				idle_since=0
+			fi
+			previous_time=$sampled_at previous_cpu=$cpu_time
+		fi
+		sleep 5
+	done
+	printf 'Container %s did not stay at or below %s%% CPU for %ss; inspect %s/idle-cpu.csv.\n' \
+		"$container_id" "$idle_percent" "$idle_seconds" "$output_dir" >&2
+	return 1
+}
+
 require_local_kubernetes_node() {
 	local output_dir=$1 node
 	local KUBECTL=(kubectl --request-timeout=10s)
@@ -176,11 +218,13 @@ node_container_wait_discovered() {
 		if status=$(curl --noproxy 127.0.0.1,localhost -sS --connect-timeout 2 --max-time 5 \
 			-H "Authorization: Bearer ${token}" "${node_base}/v1/containers/${container_id}" \
 			-o "${output_dir}/container.response.json" -w '%{http_code}' 2> "${output_dir}/container.log") \
-			&& [[ $status =~ ^[123][0-9]{2}$ ]]; then
+			&& [[ $status == 200 ]] \
+			&& jq -e --arg id "$container_id" '.data.id == $id' "${output_dir}/container.response.json" > /dev/null; then
 			return 0
 		fi
 		if ((SECONDS >= deadline)); then
-			printf 'Agent did not discover container %s.\n' "$container_id" >&2
+			printf 'Agent did not discover container %s (HTTP %s); inspect %s/container.response.json and container.log.\n' \
+				"$container_id" "$status" "$output_dir" >&2
 			return 1
 		fi
 		sleep 2 || return 1
@@ -331,7 +375,7 @@ write_config_profiling_request() {
 	local hostname=$1 container_id=$2 duration=$3 mode=$4 cpu=${5:-} metadata
 	metadata=$(profiling_mode_metadata "$mode") || return 1
 	if [[ $mode == irq && ! $cpu =~ ^[0-9]+$ ]]; then
-		printf 'IRQ profiling requires the CPU selected for its loopback workload.\n' >&2
+		printf 'IRQ profiling requires a single numeric host CPU.\n' >&2
 		return 1
 	fi
 	jq -n --arg host "$hostname" --arg container "$container_id" --argjson duration "$duration" \
@@ -347,73 +391,6 @@ write_config_profile_query() {
  from_ms:(.created_at|sub("\\.[0-9]+Z$";"Z")|fromdateiso8601*1000),
  to_ms:(.ended_at|sub("\\.[0-9]+Z$";"Z")|(fromdateiso8601+1)*1000)}}
  + (if .scope=="host" then {host_cpu_list} else {container_id} end)' "$task"
-}
-
-profiling_irq_load_start() {
-	local output_dir=$1 duration=$2 cpu
-	require_commands python3 taskset timeout || return 1
-	cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))') || return 1
-	printf '%s\n' "$cpu" > "${output_dir}/irq-cpu.txt" || return 1
-	# A single CPU bounds collection cost and keeps the load and IRQ selection aligned.
-	timeout --kill-after=5 "$((duration + 150))" taskset -c "$cpu" python3 -u -c '
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(("127.0.0.1", 0))
-s.settimeout(2)
-destination = s.getsockname()
-print("ready", flush=True)
-while True:
-    s.sendto(b"irq", destination)
-    s.recvfrom(16)
-' > "${output_dir}/irq-load.log" 2>&1 &
-	printf '%s\n' "$!" > "${output_dir}/irq-load.pid"
-}
-
-assert_irq_load_active() {
-	local output_dir=$1 pid
-	pid=$(cat "${output_dir}/irq-load.pid") || return 1
-	if ! kill -0 "$pid" 2> /dev/null; then
-		printf 'IRQ loopback workload exited; inspect %s/irq-load.log.\n' "$output_dir" >&2
-		return 1
-	fi
-}
-
-profiling_irq_load_stop() {
-	local output_dir=$1 pid status=0
-	[[ -s ${output_dir}/irq-load.pid ]] || return 0
-	pid=$(cat "${output_dir}/irq-load.pid") || return 1
-	kill -TERM "$pid" 2> /dev/null || true
-	wait "$pid" || status=$?
-	: > "${output_dir}/irq-load.pid" || return 1
-	case $status in
-	0 | 124 | 137 | 143) return 0 ;;
-	*)
-		printf 'IRQ workload failed (exit=%s); inspect %s/irq-load.log.\n' "$status" "$output_dir" >&2
-		return 1
-		;;
-	esac
-}
-
-assert_irq_profile() {
-	local output_dir=$1 cpu
-	cpu=$(cat "${output_dir}/irq-cpu.txt") || return 1
-	assert_profile_windows "${output_dir}/raw.json" 1 'irqtracing:irq:count:irq:count' || return 1
-	jq -e --arg cpu "$cpu" '
- [.items[].profile | . as $p | .sample[]? | {value:.value,labels:
-   [.label[]? | {key:$p.string_table[.key],value:$p.string_table[.str]}] | from_entries}] as $samples
- |
- (.has_more|not) and (.items|length)==1 and all(.items[];
-   (.container_id // "")=="" and .profile.duration_nanos>0 and
-   ((.dropped_samples // {}) | type=="object" and all(.[]; type=="number" and .>=0 and floor==.))) and
- ($samples|length)>0 and all($samples[];
-   (.value|length>0 and all(.[];.>0)) and .labels.cpu==$cpu and .labels.irq_type=="softirq" and
-   (.labels.irq_context|IN("source","victim")) and
-   (.labels.irq_vector|type=="string" and length>0) and
-   (.labels.pid|type=="string" and test("^(0|[1-9][0-9]*)$")) and (.labels.comm|type=="string"))' \
-		"${output_dir}/raw.json" > /dev/null || {
-		printf 'Expected a host IRQ window with positive counts and IRQ labels for CPU %s; inspect %s/raw.json.\n' "$cpu" "$output_dir" >&2
-		return 1
-	}
 }
 
 profiling_task_stop_if_active() {

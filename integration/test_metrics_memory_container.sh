@@ -199,6 +199,10 @@ config_case=fixture
 start_container_memory_agent
 assert_container_memory_values memory_vmstat < "${fixture_container}/memory.stat"
 assert_container_memory_values memory_events < "${fixture_container}/memory.events"
+assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_vmstat_container_active_anon \
+	'current cgroup memory on the active anonymous LRU list, in bytes.' || fatal "container memory byte HELP differs"
+assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_events_container_oom \
+	'cumulative cgroup allocation failures reaching the OOM state; not a process-kill count.' || fatal "container OOM HELP differs"
 if [[ ${memory_mount} == "${cgroup_root}" ]]; then
 	assert_container_memory_values memory_others << 'EXPECTED'
 directstall_time 0

@@ -111,7 +111,7 @@ type rasTracing struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing("ras", newRasTracing)
+	tracing.RegisterEventTracing(types.TracerNameRAS, newRasTracing)
 }
 
 func newRasTracing() (*tracing.EventTracingAttr, error) {
@@ -757,7 +757,7 @@ func (ras *rasTracing) rasEventLoop(ctx context.Context, reader bpf.PerfEventRea
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:              "ras",
+				TracerName:              types.TracerNameRAS,
 				ObservedTimestamp:       observedTimestamp,
 				KernelObservedTimestamp: tracerData.kernelObservedTimestamp,
 				TracerData:              tracerData,
@@ -774,7 +774,7 @@ func (ras *rasTracing) Update() ([]*metric.Data, error) {
 		metrics[i] = metric.NewCounterData(
 			"hw_err_total",
 			float64(ras.counts[i].Load()),
-			"total RAS hardware error events by source type",
+			"cumulative RAS hardware-error events observed by this collector, by source type.",
 			map[string]string{labelType: typeLabel},
 		)
 	}

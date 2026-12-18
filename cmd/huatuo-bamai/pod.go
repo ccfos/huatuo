@@ -29,14 +29,7 @@ func setupPodManager(d *Daemon) (func(context.Context) error, error) {
 		return nil, nil
 	}
 
-	mgrCtx := pod.ManagerCtx{
-		PodReadOnlyPort:   config.Get().Pod.KubeletReadOnlyPort,
-		PodAuthorizedPort: config.Get().Pod.KubeletAuthorizedPort,
-		PodClientCertPath: config.Get().Pod.KubeletClientCertPath,
-		DockerAPIVersion:  config.Get().Pod.DockerAPIVersion,
-	}
-
-	if err := pod.InitManager(&mgrCtx); err != nil {
+	if err := pod.InitManager(config.Get().Pod); err != nil {
 		return nil, fmt.Errorf("init podlist and sync module: %w", err)
 	}
 

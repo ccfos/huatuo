@@ -64,9 +64,10 @@ type SymbolResolver interface {
 
 // Resolver belongs to a single task. Its caller serializes queries and Close.
 type Resolver struct {
-	kernel SymbolResolver
-	user   SymbolResolver
-	closed bool
+	kernel    SymbolResolver
+	user      SymbolResolver
+	closed    bool
+	lookupPCs [KsymStackMaxDepth]uint64 // Reused across serialized stack lookups.
 }
 
 var (
@@ -78,17 +79,17 @@ var (
 // New enables user source lines in every mode. Cached process mappings last
 // until Close, so PID reuse or a remapped address can lead to stale results.
 func New(mode LineMode) *Resolver {
-	session := &lineSession{mode: mode}
+	lineState := &lineResolverState{mode: mode}
 	return &Resolver{
-		kernel: &kernelSymbolizer{session: session},
+		kernel: &kernelSymbolizer{lineState: lineState},
 		user: &UsymResolver{
-			session:         session,
+			lineState:       lineState,
 			elfSymbolLimits: DefaultELFSymbolLimits(),
 		},
 	}
 }
 
-// Symbolize uses PID zero for kernel stacks and a process PID for user stacks.
+// Symbolize looks up exact PCs, using PID zero for the kernel and a process PID for user space.
 // It preserves physical frame order and duplicates up to the first zero PC.
 func (r *Resolver) Symbolize(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, error) {
 	if r.closed {
@@ -102,6 +103,26 @@ func (r *Resolver) Symbolize(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, 
 		return nil, errors.New("symbol: uninitialized resolver")
 	}
 	return backend.Symbolize(pid, runtimePCs)
+}
+
+// SymbolizeStack resolves a leaf-first BPF stack captured without skipping frames.
+// The leaf is the sampled PC. Caller return addresses point past the call, so
+// look up its last byte while keeping the original PCs for display fallback.
+func (r *Resolver) SymbolizeStack(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, error) {
+	if len(runtimePCs) < 2 || len(runtimePCs) > len(r.lookupPCs) {
+		return r.Symbolize(pid, runtimePCs)
+	}
+	pcs := r.lookupPCs[:0]
+	for i, pc := range runtimePCs {
+		if pc == 0 {
+			break
+		}
+		if i > 0 && pc > 1 { // Never turn a caller into the zero terminator.
+			pc--
+		}
+		pcs = append(pcs, pc)
+	}
+	return r.Symbolize(pid, pcs)
 }
 
 func stackPrefix(pcs []uint64) ([]uint64, error) {

@@ -15,7 +15,7 @@
 package main
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -30,6 +30,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
+	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/version"
 )
@@ -47,6 +48,14 @@ var (
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/perf.c -o $BPF_DIR/perf.o
 
 func mainAction(ctx *cli.Context) error {
+	mode := symbol.LineMode(ctx.Int("enable-line"))
+	showTUI := ctx.Bool("tui")
+	if showTUI {
+		if err := output.ValidateTUITerminal(); err != nil {
+			return err
+		}
+	}
+
 	bpfPath := ctx.String("bpf-path")
 	optPid := ctx.Uint64("pid")
 	optDuration := ctx.Int("duration")
@@ -67,15 +76,13 @@ func mainAction(ctx *cli.Context) error {
 	}
 	defer bpf.Shutdown()
 
-	bpfBytes, err := os.ReadFile(bpfPath)
-	if err != nil {
-		return fmt.Errorf("read bpf object: %w", err)
-	}
-
-	b, err := bpf.LoadBPFFromBytes(bpfPath, bpfBytes, map[string]any{
-		"perf_filter_css_addr":  cgroupCSSRef.CSSAddr,
-		"perf_filter_cgroup_id": cgroupCSSRef.CgroupID,
-		"pid":                   optPid,
+	b, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath(bpfPath, bpfPath),
+		Constants: map[string]any{
+			"perf_filter_css_addr":  cgroupCSSRef.CSSAddr,
+			"perf_filter_cgroup_id": cgroupCSSRef.CgroupID,
+			"pid":                   optPid,
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("failed to load bpf: %w", err)
@@ -92,8 +99,17 @@ func mainAction(ctx *cli.Context) error {
 		return fmt.Errorf("attach err %w", err)
 	}
 
+	viewerCtx := ctx.Context
+	if showTUI {
+		// Register before sampling ends so hangups during viewer preparation cancel it too.
+		signalCtx, stop := signal.NotifyContext(viewerCtx, syscall.SIGHUP, syscall.SIGQUIT)
+		defer stop()
+		viewerCtx = signalCtx
+	}
+
 	signalWait := make(chan os.Signal, 1)
 	signal.Notify(signalWait, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(signalWait)
 
 	select {
 	case <-time.After(time.Duration(optDuration) * time.Second):
@@ -102,19 +118,29 @@ func mainAction(ctx *cli.Context) error {
 	case sig := <-signalWait:
 		return fmt.Errorf("received signal %s", sig)
 	}
+	signal.Stop(signalWait)
 
-	resolver := symbol.New(symbol.LineMode(ctx.Int("enable-line")))
-	flameData, buildErr := buildFlameData(b, resolver)
-	if buildErr != nil {
-		buildErr = fmt.Errorf("build flame data: %w", buildErr)
+	if err := b.Detach(); err != nil {
+		return fmt.Errorf("stop perf sampling: %w", err)
 	}
-	if err := errors.Join(buildErr, resolver.Close()); err != nil {
-		return err
+	if showTUI {
+		model, err := buildTUIModel(viewerCtx, b, mode)
+		if err != nil {
+			return err
+		}
+		if err := b.Close(); err != nil {
+			return fmt.Errorf("close perf sampling resources: %w", err)
+		}
+		return flamegraphtui.Run(viewerCtx, model, flamegraphtui.ViewerManagedSignals)
 	}
-	if ctx.Bool("tui") {
-		return flamegraphtui.Run(flameData)
+	flameData, err := buildFlameData(b, mode)
+	if err != nil {
+		return fmt.Errorf("build flame data: %w", err)
 	}
-	if err := writeFlameDataJSON(os.Stdout, flameData); err != nil {
+	if err := b.Close(); err != nil {
+		return fmt.Errorf("close perf sampling resources: %w", err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(flameData); err != nil {
 		return fmt.Errorf("write flame data: %w", err)
 	}
 
@@ -148,7 +174,7 @@ func main() {
 		&cli.IntFlag{
 			Name:  "duration",
 			Value: 5,
-			Usage: "Tool duration(s)",
+			Usage: "Collection duration in seconds",
 		},
 		&cli.BoolFlag{
 			Name:  "tui",

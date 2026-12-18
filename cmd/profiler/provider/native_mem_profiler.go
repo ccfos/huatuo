@@ -151,7 +151,7 @@ func (p *memNativeProfiler) Start(ctx context.Context) error {
 		ctx,
 		4096*257,
 		p.internalMode,
-		cfg,
+		cfg.LineMode,
 	)
 	if err != nil {
 		readerErr := fmt.Errorf("create native memory event readers: %w", err)

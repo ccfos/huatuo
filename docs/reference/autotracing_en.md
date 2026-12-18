@@ -37,7 +37,7 @@ Records contain these common fields. Container fields are provided only when a c
 
 ### Host CPU
 
-Tracer: `cpusys`. Select `perf` (default) or `profiler` with `AutoTracing.CPUSys.Tool`.
+Tracer: `cpusys`. Select `perf` (default) or `profiler` with `AutoTracing.CPUSys.ToolName`.
 
 Periodically reads `/proc/stat` to detect host system, user (`user + nice`), and executing-total (`user + nice + system + irq + softirq`) CPU bursts, including container work. Any group triggers profiling when both utilization and its increase strictly exceed its thresholds. Default utilization/increase thresholds are system 45%/20 percentage points, user 75%/45 percentage points, and total 90%/55 percentage points.
 
@@ -67,6 +67,7 @@ Example with some common fields omitted:
 | `system_percent_threshold` | System-mode utilization threshold (%) |
 | `system_percent_delta` | Increase between consecutive samples (percentage points) |
 | `system_percent_delta_threshold` | Increase threshold (percentage points) |
+| `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
 | `flamedata` | `perf`: flame graph frames, with fields listed below. `profiler`: `null`; query the separate profile using the event `tracer_id` |
 | `flamedata.level` | Stack depth |
 | `flamedata.value` | Sample count for the frame, including children |
@@ -75,7 +76,7 @@ Example with some common fields omitted:
 
 ### Container CPU
 
-Tracer: `cpuidle`. Select `perf` (default) or `profiler` with `AutoTracing.CPUIdle.Tool`.
+Tracer: `cpuidle`. Select `perf` (default) or `profiler` with `AutoTracing.CPUIdle.ToolName`.
 
 Periodically reads container cgroup CPU statistics. Container-level CPU sampling starts when user, system, or total utilization exceeds both its utilization threshold and its increase threshold between consecutive samples.
 
@@ -121,21 +122,26 @@ Example with some common fields omitted:
 | `system_percent_delta` / `system_percent_delta_threshold` | System-mode utilization increase (percentage points) and its threshold |
 | `total_percent` / `total_percent_threshold` | Container total CPU utilization at trigger time (%) and its threshold |
 | `total_percent_delta` / `total_percent_delta_threshold` | Total utilization increase (percentage points) and its threshold |
+| `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
 | `flamedata` | `perf`: container flame graph frames, with the same fields as `cpusys`. `profiler`: `null`; query the separate profile using the event `tracer_id` |
 
 ### Container D-State Load
 
 Tracer: `dload`.
 
-Reads container process states through netlink and cgroups to calculate an exponential moving average (EMA) of uninterruptible (D-state) process load. It triggers when the EMA exceeds the threshold (default: 5), with a default 30-minute cooldown per container.
+In normal mode, dload reads container process states through the cgroup v1 netlink interface to calculate an exponential moving average (EMA) of uninterruptible (D-state) process load. It triggers when the EMA exceeds the threshold (default: 5), with a default 30-minute cooldown per container.
 
 Results include kernel stacks of container and host D-state processes. `AutoTracing.IssuesList` labels known issues.
 
-Example with some common fields omitted:
+With `EnableDebug` on cgroup v2, dload attempts to collect stacks for tasks in all states in one container and on the host at each `Interval`. Debug events omit `nr_sleeping`, `nr_running`, `nr_stopped`, `nr_uninterruptible`, `nr_iowait`, `load_avg`, and `dload_avg`.
+
+Example of a cgroup v1 event with some common fields omitted:
 
 ```json
 {
     "tracer_name": "dload",
+    "tracer_type": "autotracing",
+    "tracer_id": "dload-task-id",
     "tracer_data": {
         "threshold": 5,
         "nr_sleeping": 120,
@@ -146,7 +152,9 @@ Example with some common fields omitted:
         "load_avg": 7.23,
         "dload_avg": 6.81,
         "known_issue": "",
-        "stack": "task:java            state:D stack:    0 pid: 12345 tgid: 12345 ...\n  io_schedule+0x18/0x40\n  ext4_file_write_iter+0x..."
+        "profile_type": "dload:tasks:count:tasks:count",
+        "profile_status": "ready",
+        "stack": "\nstacktrace of D task in cgroup:\nComm: java\tPid: 12345\n[<0>] io_schedule+0x18/0x40\n[<0>] ext4_file_write_iter+0x22/0x90\n\n"
     }
 }
 ```
@@ -163,6 +171,51 @@ Example with some common fields omitted:
 | `dload_avg` | Container D-state load EMA at trigger time |
 | `known_issue` | Matched known-issue description; empty if none matched |
 | `stack` | Kernel stacks of D-state processes as multiline text |
+
+The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
+
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → details** and select the link in the first column, **Flame graph**, to open **Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
+
+| Field | Meaning |
+| --- | --- |
+| `profile_type` | `dload:tasks:count:tasks:count` |
+| `profile_status` | `ready`: publication confirmed, `empty`: no usable stacks, `disabled`: snapshot publishing turned off or profiling storage unavailable by configuration, `failed`: publication unconfirmed |
+| `profile_error` | Publication stage and troubleshooting detail when the status is `failed` |
+
+Under `total`, the flame graph groups samples by collection scope, for example
+`[stack_scope=container,container=redis-cache-0]` and `[stack_scope=host]`.
+Within each scope, a group such as `[comm=worker,pid=1234]` shows the sampled
+task name from `/proc/<tid>/comm` and the host process ID (TGID). Threads in the
+same process can have different names. The event’s `Pid` identifies the task
+whose stack was read. Its `Comm` field may display a longer executable name.
+
+Keep **Scope** set to `container`. In **Labels**, select `stack_scope`, `comm`,
+or `pid` individually or together. Leave `stack_scope` at **all** to compare
+both collection scopes. Only newly collected profiles have the process labels.
+Samples without `pid` can contribute to the total when the PID filter is unset.
+Selecting a PID counts only matching samples. The same rule applies to `comm`.
+Historical profiles with only `stack_scope` retain their scope branches, and
+samples without it retain their original paths.
+
+Flame graph widths count usable stack records. Container collection reads the cgroup task list. Host collection enumerates processes and can miss non-leader threads. It can also include processes from the target container, so the combined total counts records from both groups.
+
+### Host IRQ
+
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → IRQ autotracing details** to view the selected CPU's usage and open the flame graph after publication.
+
+| `tracer_data` field | Meaning |
+| --- | --- |
+| `mode` | Trigger type. `spike` indicates a spike and `sustained` indicates sustained high usage. |
+| `profile_cpu` | CPU selected for profiling. The spike rule picks the largest usage increase; the sustained rule picks the highest current usage. |
+| `profile_should_cpus` | Matched CPUs and their usage. `previous_usage` is the previous sample for a spike or the first sample in the sustained window. `current_usage` is the latest sample. Both are percentages. `delta_usage` is the difference in percentage points |
+| `irq_percent` | Hardware and software interrupt usage on the selected CPU at trigger time, as a percentage |
+| `irq_sample_interval_secs` | Configured usage sampling interval in seconds |
+| `irq_percent_delta`, `irq_percent_delta_threshold` | Observed usage increase and threshold for the spike rule, in percentage points |
+| `irq_cpus_threshold` | Minimum number of CPUs that must meet the spike rule simultaneously |
+| `irq_percent_threshold`, `irq_sample_threshold` | Usage threshold (percent) and minimum consecutive sample count for sustained high usage |
+| `profile_status` | `ready` means publication was confirmed. `failed` means publication was unconfirmed. |
+
+Rule-specific fields appear only when that rule triggers.
 
 ### Disk I/O
 

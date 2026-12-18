@@ -185,7 +185,7 @@ func openToolstream(c *cli.Context) (*toolstream.Client, error) {
 
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    path,
-		ServiceName: iotracingToolName,
+		ServiceName: types.TracerNameIOTracing,
 		Version:     versionInfo.Version,
 		TaskID:      c.String(cliFlagTaskID),
 	})

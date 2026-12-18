@@ -192,7 +192,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 				container,
 				"wait_sum_percent",
 				dataCache.waitPercent,
-				"CFS cgroup runqueue wait as a percentage of total schedulable time (requires kernel.sched_schedstats=1)",
+				"container runqueue wait as a percentage of wait plus CPU execution time over the sampling interval; requires schedstats.",
 				nil,
 			))
 		}
@@ -201,7 +201,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 				container,
 				"nr_throttled",
 				float64(dataCache.nrThrottled),
-				"number of CFS periods in which the cgroup was throttled",
+				"cumulative CFS bandwidth periods in which the container was throttled.",
 				nil,
 			))
 		}
@@ -210,7 +210,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 				container,
 				"throttled_time",
 				float64(dataCache.throttledTime),
-				"total CFS cgroup throttled time in nanoseconds",
+				"cumulative container CFS bandwidth throttling time in nanoseconds.",
 				nil,
 			))
 		}
@@ -219,7 +219,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 				container,
 				"nr_bursts",
 				float64(dataCache.nrBursts),
-				"number of CFS periods in which the cgroup used burst capacity",
+				"cumulative CFS bandwidth periods in which the container used burst capacity.",
 				nil,
 			))
 		}
@@ -228,7 +228,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 				container,
 				"burst_time",
 				float64(dataCache.burstTime),
-				"total CFS cgroup burst time in nanoseconds",
+				"cumulative container CFS burst CPU time in nanoseconds.",
 				nil,
 			))
 		}

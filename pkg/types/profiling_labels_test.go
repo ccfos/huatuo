@@ -39,7 +39,7 @@ func TestValidateNumericProfileLabels(t *testing.T) {
 	}
 }
 
-func TestValidateIRQLabels(t *testing.T) {
+func TestValidateEnumProfileLabels(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		values []string
@@ -52,6 +52,10 @@ func TestValidateIRQLabels(t *testing.T) {
 			name:   "irq_type",
 			values: []string{"hardirq", "softirq"},
 		},
+		{
+			name:   "stack_scope",
+			values: []string{"container", "host"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range tc.values {
@@ -60,7 +64,7 @@ func TestValidateIRQLabels(t *testing.T) {
 				}
 			}
 
-			for _, value := range []string{"", "unknown", "SOURCE", "softirq ", "0"} {
+			for _, value := range []string{"", "unknown", "all", "SOURCE", "softirq ", "0"} {
 				if err := ValidateLabels([]ProfileLabel{ProfileStringLabel(tc.name, value)}); err == nil {
 					t.Errorf("accepted invalid %s=%q", tc.name, value)
 				}
@@ -146,5 +150,25 @@ func BenchmarkValidateNumericProfileLabels(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestProfileSampleLabelDefinitionsAreOwnedAndUsable(t *testing.T) {
+	definitions := ProfileSampleLabelDefinitions()
+	seen := make(map[string]bool)
+	for _, definition := range definitions {
+		if definition.Name == "" || definition.Help == "" || definition.Kind != ProfileLabelString || seen[definition.Name] {
+			t.Fatalf("invalid or duplicate built-in label: %+v", definition)
+		}
+		seen[definition.Name] = true
+	}
+	for _, name := range []string{ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelOffCPUReason, ProfileLabelStackScope, ProfileLabelJavaEntry, ProfileLabelPythonEntry} {
+		if !seen[name] {
+			t.Fatalf("producer label missing from declarations: %q", name)
+		}
+	}
+	definitions[0].Name = "mutated"
+	if ProfileSampleLabelDefinitions()[0].Name == "mutated" {
+		t.Fatal("caller changed shared declarations")
 	}
 }

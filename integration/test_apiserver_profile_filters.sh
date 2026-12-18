@@ -106,7 +106,7 @@ jq -cn --arg type "${PROFILE_FILTER_TYPE}" '
   {tracer_id:"host-before",hostname:"host-a",uploaded_timestamp:"1969-12-31T23:59:59.999Z"},
   {tracer_id:"host-after",hostname:"host-a",uploaded_timestamp:"1970-01-01T00:00:00.001Z"}
  ][] | {index:{_id:.tracer_id}},
- ({region:"east",uploaded_timestamp:"1970-01-01T00:00:00.000Z",profile_data:{profile_type:$type,profile:{string_table:["","cpu","nanoseconds"],sample_type:[{type:1,unit:2}],sample:[]}}} + .)
+ ({region:"east",tracer_type:"profiling",uploaded_timestamp:"1970-01-01T00:00:00.000Z",profile_data:{profile_type:$type,profile:{string_table:["","cpu","nanoseconds"],sample_type:[{type:1,unit:2}],sample:[]}}} + .)
 ' > "${HUATUO_BAMAI_TEST_TMPDIR}/profiles.ndjson"
 assert_profile_storage_request "seed profiles" "${HUATUO_BAMAI_TEST_TMPDIR}/seed-profiles.json" \
 	-X POST "${STORAGE_ADDR}/${PROFILE_FILTER_INDEX}/_bulk?refresh=true" \
@@ -215,4 +215,10 @@ assert_profile_query_result SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
 		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"sample-task-a\",future_label=\"a+b\"}"}')" \
 	'.flamegraph.total == "7"'
+assert_profile_query "$PROFILE_FILTER_ADDR" "$PROFILE_FILTER_TOKEN" SelectMergeStacktraces \
+	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"missing-task\"}"}')" \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" 404
+jq -e '.error.code == "result_not_found"' "${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" > /dev/null \
+	|| fatal "missing Profile did not return result_not_found"
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" "huatuo-apiserver"

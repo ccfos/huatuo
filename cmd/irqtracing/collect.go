@@ -20,16 +20,14 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
-
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	bpfabi "github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // mapSnapshotter is the narrow backend surface used to detach the probes and
@@ -133,7 +131,7 @@ func enqueueStackMap(
 		}
 		var resolved []symbol.ResolvedFrame
 		if kernel || pid != 0 {
-			resolved, err = resolver.Symbolize(pid, stack[:])
+			resolved, err = resolver.SymbolizeStack(pid, stack[:])
 			if err != nil {
 				return nil, err
 			}
@@ -178,10 +176,10 @@ func enqueueStackMap(
 
 			labels, err := types.NormalizeLabels([]types.ProfileLabel{
 				types.ProfilePIDLabel(key.PID), types.ProfileCPULabel(uint32(offset / 8)),
-				types.ProfileStringLabel("comm", bytesutil.ToStr(key.Comm[:])),
-				types.ProfileStringLabel("irq_context", role),
-				types.ProfileStringLabel("irq_type", "softirq"),
-				types.ProfileStringLabel("irq_vector", strconv.FormatUint(uint64(key.Vec), 10)),
+				types.ProfileStringLabel(types.ProfileLabelComm, bytesutil.ToStr(key.Comm[:])),
+				types.ProfileStringLabel(types.ProfileLabelIRQContext, role),
+				types.ProfileStringLabel(types.ProfileLabelIRQType, "softirq"),
+				types.ProfileStringLabel(types.ProfileLabelIRQVector, strconv.FormatUint(uint64(key.Vec), 10)),
 			})
 			if err != nil {
 				return err

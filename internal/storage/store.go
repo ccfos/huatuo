@@ -174,6 +174,16 @@ func (s *Store[T]) Ping(ctx context.Context) error {
 // Query decodes and delivers one batch at a time so consumers need not retain
 // the entire result. A consumer error stops the read without rolling back prior batches.
 func (s *Store[T]) Query(ctx context.Context, q driver.Query, consume func([]T) error) error {
+	return s.query(ctx, q, consume, false)
+}
+
+// QueryValidRecords omits records rejected by the mapper. The query limit
+// counts records examined, and backend and consumer errors still stop the read.
+func (s *Store[T]) QueryValidRecords(ctx context.Context, q driver.Query, consume func([]T) error) error {
+	return s.query(ctx, q, consume, true)
+}
+
+func (s *Store[T]) query(ctx context.Context, q driver.Query, consume func([]T) error, skipInvalid bool) error {
 	if err := validateQuery(q); err != nil {
 		return err
 	}
@@ -192,6 +202,9 @@ func (s *Store[T]) Query(ctx context.Context, q driver.Query, consume func([]T) 
 			}
 			value, err := s.mapper.Decode(records[i])
 			if err != nil {
+				if skipInvalid {
+					continue
+				}
 				return fmt.Errorf("%w: %w", driver.ErrDecodeFailed, err)
 			}
 			values = append(values, value)

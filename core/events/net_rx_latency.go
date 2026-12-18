@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/netutil"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"golang.org/x/sys/unix"
 )
@@ -67,7 +68,7 @@ var latencyStageNames = []string{
 }
 
 func init() {
-	tracing.RegisterEventTracing("net_rx_latency", newNetRcvLat)
+	tracing.RegisterEventTracing(types.TracerNameNetRXLatency, newNetRcvLat)
 }
 
 func newNetRcvLat() (*tracing.EventTracingAttr, error) {
@@ -208,7 +209,7 @@ func (c *netRecvLatTracing) Start(ctx context.Context) (retErr error) {
 
 			// save storage
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "net_rx_latency",
+				TracerName:        types.TracerNameNetRXLatency,
 				ContainerID:       containerID,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        tracerData,

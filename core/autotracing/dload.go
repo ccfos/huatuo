@@ -29,18 +29,21 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
-	cadvisorV1 "github.com/google/cadvisor/info/v1"
 	"github.com/google/cadvisor/utils/cpuload/netlink"
 	"github.com/prometheus/procfs"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
 func init() {
-	tracing.RegisterEventTracing("dload", newDload)
+	tracing.RegisterEventTracing(types.TracerNameDLoad, newDload)
 }
 
 func newDload() (*tracing.EventTracingAttr, error) {
@@ -68,9 +71,8 @@ type containerDloadInfo struct {
 	lastTraceAt time.Time
 }
 
-// DloadTracingData contains the load and task stacks captured by dload tracing.
-type DloadTracingData struct {
-	Threshold         uint64  `json:"threshold"`
+// DloadLoadStats contains the measured cgroup v1 load statistics for an event.
+type DloadLoadStats struct {
 	NrSleeping        uint64  `json:"nr_sleeping"`
 	NrRunning         uint64  `json:"nr_running"`
 	NrStopped         uint64  `json:"nr_stopped"`
@@ -78,16 +80,19 @@ type DloadTracingData struct {
 	NrIoWait          uint64  `json:"nr_iowait"`
 	LoadAvg           float64 `json:"load_avg"`
 	DLoadAvg          float64 `json:"dload_avg"`
-	KnownIssue        string  `json:"known_issue"`
-	Stack             string  `json:"stack"`
 }
 
-const (
-	taskScopeHost taskScope = iota + 1
-	taskScopeCgroup
-)
+// DloadTracingData contains task stacks and any available load statistics.
+type DloadTracingData struct {
+	*DloadLoadStats
+	Threshold  uint64 `json:"threshold"`
+	KnownIssue string `json:"known_issue"`
+	Stack      string `json:"stack"`
 
-type taskScope int
+	ProfileType   string             `json:"profile_type"`
+	ProfileStatus dloadProfileStatus `json:"profile_status"`
+	ProfileError  string             `json:"profile_error,omitempty"`
+}
 
 type dloadTracing struct {
 	containers map[string]*containerDloadInfo
@@ -167,10 +172,10 @@ func (d *dloadTracing) shouldTrace(container *containerDloadInfo, sampledAt time
 
 func (d *dloadTracing) selectTraceTarget(
 	sampledAt time.Time,
-) (*containerDloadInfo, cadvisorV1.LoadStats, error) {
+) (*containerDloadInfo, *DloadLoadStats, error) {
 	n, err := netlink.New()
 	if err != nil {
-		return nil, cadvisorV1.LoadStats{}, fmt.Errorf("open dload netlink connection: %w", err)
+		return nil, nil, fmt.Errorf("open dload netlink connection: %w", err)
 	}
 	defer n.Stop()
 
@@ -194,48 +199,112 @@ func (d *dloadTracing) selectTraceTarget(
 			WithField("load_average", container.loadAvg[0]).
 			WithField("dload_average", container.dLoad[0]).
 			Info("dload threshold exceeded")
-		return container, stats, nil
+		return container, &DloadLoadStats{
+			NrSleeping:        stats.NrSleeping,
+			NrRunning:         stats.NrRunning,
+			NrStopped:         stats.NrStopped,
+			NrUninterruptible: stats.NrUninterruptible,
+			NrIoWait:          stats.NrIoWait,
+			LoadAvg:           container.loadAvg[0],
+			DLoadAvg:          container.dLoad[0],
+		}, nil
 	}
 
-	return nil, cadvisorV1.LoadStats{}, nil
+	return nil, nil, nil
+}
+
+func (d *dloadTracing) traceDebugContainer(
+	ctx context.Context,
+	containers map[string]*pod.Container,
+	profileSocketPath string,
+) error {
+	for _, container := range containers {
+		if container.CgroupPath == "" || container.CgroupPath == "/" {
+			continue
+		}
+
+		return d.buildAndSave(ctx, container, nil, profileSocketPath)
+	}
+
+	return nil
+}
+
+type dloadTaskStack struct {
+	tid       int32
+	tgid      int32
+	eventName string
+	comm      string
+	raw       string
+}
+
+func formatDloadTaskStacks(scope observation.Scope, tasks []dloadTaskStack) string {
+	if len(tasks) == 0 {
+		return ""
+	}
+	var stacks bytes.Buffer
+	if scope == observation.ScopeTypeHost {
+		stacks.WriteString("\nstacktrace of D task in host:\n")
+	} else {
+		stacks.WriteString("\nstacktrace of D task in cgroup:\n")
+	}
+	for i := range tasks {
+		task := &tasks[i]
+		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.eventName, task.tid, task.raw)
+	}
+	return stacks.String()
 }
 
 func (d *dloadTracing) buildAndSave(
-	container *containerDloadInfo,
-	loadStats cadvisorV1.LoadStats,
+	ctx context.Context,
+	container *pod.Container,
+	loadStats *DloadLoadStats,
+	profileSocketPath string,
 ) error {
 	startedTimestamp := timeutil.Now()
-	cgroupPath := container.cgroupName
-	containerID := container.container.ID
-
-	cgroupStack, err := dumpUninterruptibleTaskStack(
-		taskScopeCgroup,
-		cgroupPath,
-		d.threshold.isDebug,
-	)
+	profilingEnabled := profileSocketPath != ""
+	cgroupTasks, err := d.collectTaskStacks(observation.ScopeTypeContainer, container.CgroupPath, profilingEnabled)
 	if err != nil {
+		// The v2 debug path can select a container just before its cgroup disappears.
+		if loadStats == nil && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
 		return fmt.Errorf("capture container task stacks: %w", err)
 	}
 
-	if cgroupStack == "" && !d.threshold.isDebug {
+	if len(cgroupTasks) == 0 && !d.threshold.isDebug {
 		return nil
 	}
 
-	hostStack, err := dumpUninterruptibleTaskStack(taskScopeHost, "", d.threshold.isDebug)
+	hostTasks, err := d.collectTaskStacks(observation.ScopeTypeHost, "", profilingEnabled)
 	if err != nil {
 		return fmt.Errorf("capture host task stacks: %w", err)
 	}
+	return d.publishAndSaveDloadEvent(ctx, container, loadStats, startedTimestamp, cgroupTasks, hostTasks, profileSocketPath)
+}
+
+func (d *dloadTracing) publishAndSaveDloadEvent(
+	ctx context.Context,
+	container *pod.Container,
+	loadStats *DloadLoadStats,
+	startedTimestamp timeutil.Timestamp,
+	cgroupTasks, hostTasks []dloadTaskStack,
+	profileSocketPath string,
+) error {
+	containerMetadata := container.ObservationMetadata()
+	taskID, err := randomid.New()
+	if err != nil {
+		return fmt.Errorf("allocate dload task id: %w", err)
+	}
+	cgroupStack := formatDloadTaskStacks(observation.ScopeTypeContainer, cgroupTasks)
+	hostStack := formatDloadTaskStacks(observation.ScopeTypeHost, hostTasks)
 
 	data := &DloadTracingData{
-		NrSleeping:        loadStats.NrSleeping,
-		NrRunning:         loadStats.NrRunning,
-		NrStopped:         loadStats.NrStopped,
-		NrUninterruptible: loadStats.NrUninterruptible,
-		NrIoWait:          loadStats.NrIoWait,
-		LoadAvg:           container.loadAvg[0],
-		DLoadAvg:          container.dLoad[0],
-		Threshold:         uint64(d.threshold.load),
-		Stack:             cgroupStack + hostStack,
+		DloadLoadStats: loadStats,
+		Threshold:      uint64(d.threshold.load),
+		Stack:          cgroupStack + hostStack,
+		ProfileType:    profiling.ProfileTypeDloadSample,
+		ProfileStatus:  dloadProfileDisabled,
 	}
 
 	// Check if this is caused by known issues.
@@ -243,14 +312,31 @@ func (d *dloadTracing) buildAndSave(
 	knownIssue, _ := matcher.Classify(cfg.IssuesList, cgroupStack)
 	data.KnownIssue = knownIssue
 
+	if profileSocketPath != "" {
+		published, err := publishDloadSnapshot(ctx, profileSocketPath, taskID, &containerMetadata, startedTimestamp.Time, cgroupTasks, hostTasks)
+		switch {
+		case err != nil:
+			data.ProfileStatus = dloadProfileFailed
+			data.ProfileError = err.Error()
+			log.WithField("task_id", taskID).
+				WithField("profile_error", data.ProfileError).
+				Warn("dload profile publication failed")
+		case published:
+			data.ProfileStatus = dloadProfileReady
+		default:
+			data.ProfileStatus = dloadProfileEmpty
+		}
+	}
+
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       "dload",
-		ContainerID:      containerID,
-		StartedTimestamp: startedTimestamp,
-		TracerData:       data,
-		TracerRunType:    types.TracerRunTypeAutotracing,
+		TracerName:        types.TracerNameDLoad,
+		TracerID:          taskID,
+		ContainerMetadata: &containerMetadata,
+		StartedTimestamp:  startedTimestamp,
+		TracerData:        data,
+		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
-		return fmt.Errorf("save dload trace: %w", err)
+		return fmt.Errorf("save dload trace %s: %w", taskID, err)
 	}
 	return nil
 }
@@ -310,16 +396,16 @@ func pidStack(pid int32) string {
 	return string(data)
 }
 
-func cgroupHostTasks(scope taskScope, path string) ([]int32, error) {
+func cgroupHostTasks(scope observation.Scope, path string) ([]int32, error) {
 	switch scope {
-	case taskScopeCgroup:
+	case observation.ScopeTypeContainer:
 		cgroup, err := cgroups.NewManager()
 		if err != nil {
 			return nil, err
 		}
 
 		return cgroup.Pids(path)
-	case taskScopeHost:
+	case observation.ScopeTypeHost:
 		procs, err := procfs.AllProcs()
 		if err != nil {
 			return nil, err
@@ -331,61 +417,59 @@ func cgroupHostTasks(scope taskScope, path string) ([]int32, error) {
 		}
 		return pidList, nil
 	default:
-		return nil, fmt.Errorf("unsupported task scope %d", scope)
+		return nil, fmt.Errorf("unsupported task scope %q", scope)
 	}
 }
 
-func dumpUninterruptibleTaskStack(scope taskScope, path string, all bool) (string, error) {
+func (d *dloadTracing) collectTaskStacks(scope observation.Scope, path string, profilingEnabled bool) ([]dloadTaskStack, error) {
 	tasks, err := cgroupHostTasks(scope, path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
-	var stacks bytes.Buffer
-	for _, pid := range tasks {
-		proc, err := process.NewProcess(pid)
+	var stacks []dloadTaskStack
+	for _, tid := range tasks {
+		proc, err := process.NewProcess(tid)
 		if err != nil {
 			continue
 		}
 
 		status, err := proc.Status()
-		if err != nil {
+		if !d.threshold.isDebug && (err != nil || !slices.Contains(status, process.Blocked)) {
 			continue
 		}
-
-		if !all && !slices.Contains(status, process.Blocked) {
-			continue
-		}
-		comm, err := proc.Name()
-		if err != nil {
-			continue
-		}
-		stack := pidStack(pid)
+		stack := pidStack(tid)
 		if stack == "" {
 			continue
 		}
 
-		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", comm, pid, stack)
+		task := dloadTaskStack{tid: tid, raw: stack}
+		task.eventName, _ = proc.Name()
+		if profilingEnabled {
+			// Event matching uses gopsutil's display name, which can expand comm from argv[0].
+			if comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", tid)); err == nil {
+				task.comm = string(bytes.TrimSuffix(comm, []byte("\n")))
+			}
+			task.tgid, _ = proc.Tgid()
+		}
+		stacks = append(stacks, task)
 	}
-
-	if stacks.Len() == 0 {
-		return "", nil
-	}
-
-	title := "\nstacktrace of D task in cgroup:\n"
-	if scope == taskScopeHost {
-		title = "\nstacktrace of D task in host:\n"
-	}
-	return title + stacks.String(), nil
+	return stacks, nil
 }
 
 // Start detect work, monitor the load of containers.
-// CGROUPSTATS_CMD_GET netlink API only works with cgroup v1.
 func (d *dloadTracing) Start(ctx context.Context) error {
-	if cgroups.CgroupMode() != cgroups.Legacy {
+	mode := cgroups.CgroupMode()
+	// CGROUPSTATS_CMD_GET requires a v1 hierarchy. Debug can collect stacks on v2.
+	if mode != cgroups.Legacy && !(mode == cgroups.Unified && d.threshold.isDebug) {
 		log.Info("skipping dload tracing because cgroup v2 lacks load statistics")
 		<-ctx.Done()
 		return types.ErrExitByCancelCtx
+	}
+
+	var profileSocketPath string
+	if configSnapshot().Dload.EnableProfiling {
+		profileSocketPath = toolstream.DefaultSockPath
 	}
 
 	ticker := time.NewTicker(d.interval)
@@ -400,6 +484,14 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("list containers for dload sampling: %w", err)
 			}
+			if mode == cgroups.Unified {
+				if err := d.traceDebugContainer(ctx, containers, profileSocketPath); err != nil {
+					return err
+				}
+
+				continue
+			}
+
 			d.reconcileContainers(containers)
 
 			container, loadStats, err := d.selectTraceTarget(sampledAt)
@@ -410,7 +502,7 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 				continue
 			}
 
-			if err := d.buildAndSave(container, loadStats); err != nil {
+			if err := d.buildAndSave(ctx, container.container, loadStats, profileSocketPath); err != nil {
 				return err
 			}
 			container.lastTraceAt = sampledAt

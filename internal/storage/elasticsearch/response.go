@@ -19,7 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
+
+	"github.com/ccfos/huatuo/internal/storage/driver"
 
 	"github.com/elastic/go-elasticsearch/v8/esapi"
 	essearch "github.com/elastic/go-elasticsearch/v8/typedapi/core/search"
@@ -28,11 +31,12 @@ import (
 
 func checkSearchStatus(payload *essearch.Response) error {
 	// HTTP success can still carry incomplete hits or aggregations.
+	var timeout error
 	if payload.TimedOut {
-		return errors.New("timed out")
+		timeout = driver.ErrQueryTimeout
 	}
 
-	return checkShardStatus(&payload.Shards_)
+	return errors.Join(timeout, checkShardStatus(&payload.Shards_))
 }
 
 func checkShardStatus(shards *types.ShardStatistics) error {
@@ -41,7 +45,7 @@ func checkShardStatus(shards *types.ShardStatistics) error {
 	}
 
 	if len(shards.Failures) == 0 {
-		return fmt.Errorf("failed on %d shards", shards.Failed)
+		return fmt.Errorf("%w: failed on %d shards", driver.ErrShardFailure, shards.Failed)
 	}
 
 	failure := &shards.Failures[0]
@@ -50,8 +54,16 @@ func checkShardStatus(shards *types.ShardStatistics) error {
 		index = *failure.Index
 	}
 
-	return fmt.Errorf("failed on %d shards: index=%s shard=%d: %s",
-		shards.Failed, index, failure.Shard, formatErrorCause(&failure.Reason))
+	var windowErr error
+	for i := range shards.Failures {
+		if resultWindowExceeded(&shards.Failures[i].Reason) {
+			windowErr = driver.ErrResultWindowExceeded
+			break
+		}
+	}
+
+	return errors.Join(windowErr, fmt.Errorf("%w: failed on %d shards: index=%s shard=%d: %s",
+		driver.ErrShardFailure, shards.Failed, index, failure.Shard, formatErrorCause(&failure.Reason)))
 }
 
 func responseError(action, target string, res *esapi.Response) error {
@@ -66,6 +78,16 @@ func responseError(action, target string, res *esapi.Response) error {
 	if len(body) <= maxBodyBytes && json.Unmarshal(body, &payload) == nil &&
 		(payload.ErrorCause.Type != "" || payload.ErrorCause.Reason != nil ||
 			payload.ErrorCause.CausedBy != nil || len(payload.ErrorCause.RootCause) > 0) {
+		var cause error
+		if resultWindowExceeded(&payload.ErrorCause) {
+			cause = driver.ErrResultWindowExceeded
+		} else if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+			cause = driver.ErrAccessDenied
+		}
+		if cause != nil {
+			return fmt.Errorf("elasticsearch %s %s: status %d: %w: %s",
+				action, target, res.StatusCode, cause, formatErrorCause(&payload.ErrorCause))
+		}
 		return fmt.Errorf("elasticsearch %s %s: status %d: %s",
 			action, target, res.StatusCode, formatErrorCause(&payload.ErrorCause))
 	}
@@ -75,6 +97,20 @@ func responseError(action, target string, res *esapi.Response) error {
 	}
 
 	return fmt.Errorf("elasticsearch %s %s: status %d: %s", action, target, res.StatusCode, strings.TrimSpace(string(body)))
+}
+
+func resultWindowExceeded(cause *types.ErrorCause) bool {
+	if cause.Type == "illegal_argument_exception" && cause.Reason != nil &&
+		strings.Contains(*cause.Reason, "Result window is too large") &&
+		strings.Contains(*cause.Reason, "index.max_result_window") {
+		return true
+	}
+	for i := range cause.RootCause {
+		if resultWindowExceeded(&cause.RootCause[i]) {
+			return true
+		}
+	}
+	return cause.CausedBy != nil && resultWindowExceeded(cause.CausedBy)
 }
 
 func formatErrorCause(cause *types.ErrorCause) string {

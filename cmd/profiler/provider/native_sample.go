@@ -32,7 +32,7 @@ type userStackCacheKey struct {
 }
 
 func nativeProcessLabels(pid uint32, comm string) []types.ProfileLabel {
-	return []types.ProfileLabel{types.ProfileStringLabel("comm", comm), types.ProfilePIDLabel(pid)}
+	return []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelComm, comm), types.ProfilePIDLabel(pid)}
 }
 
 // nativeSampleProcessor owns caches only for the lifetime of one drained ring.

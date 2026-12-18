@@ -1,0 +1,14 @@
+{"index":{"_id":"event-a"}}
+{"region":"test","hostname":"node-a","tracer_id":"event-a","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:01:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"type":"block_error","device":"中文设备\"","sector":9007199254740993},"container_id":" container.*\"\\ "}
+{"index":{"_id":"event-b"}}
+{"region":"test","hostname":"node-a","tracer_id":"event-b","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:02:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"type":"block_error","device":"中文设备\"","sector":9007199254740993}}
+{"index":{"_id":"event-end"}}
+{"region":"test","hostname":"node-a","tracer_id":"event-end","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:08:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"type":"block_error","device":"中文设备\"","sector":9007199254740993}}
+{"index":{"_id":"event-other-region"}}
+{"region":"other","hostname":"node-a","tracer_id":"event-other-region","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:01:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"type":"block_error","device":"中文设备\"","sector":9007199254740993}}
+{"index":{"_id":"event-filter-match"}}
+{"region":"test","hostname":"node-a","container_id":" container.*\"\\ ","container_name":"worker","tracer_id":"event-filter-match","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:40:01Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"fixture":"and-filter"}}
+{"index":{"_id":"event-filter-id-only"}}
+{"region":"test","hostname":"node-a","container_id":" container.*\"\\ ","container_name":"other","tracer_id":"event-filter-id-only","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:40:02Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"fixture":"and-filter"}}
+{"index":{"_id":"event-filter-name-only"}}
+{"region":"test","hostname":"node-a","container_id":"other-container","container_name":"worker","tracer_id":"event-filter-name-only","tracer_type":"event","tracer_name":"blk_device_health","observed_timestamp":"2025-01-01T00:40:03Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"fixture":"and-filter"}}

@@ -202,7 +202,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "C",
           "timeField": "uploaded_timestamp"
         },
@@ -556,6 +556,32 @@
           "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "P",
           "timeField": "uploaded_timestamp"
+        },
+        {
+          "alias": "tcp_retransmit",
+          "bucketAggs": [
+            {
+              "field": "uploaded_timestamp",
+              "id": "2",
+              "settings": {
+                "interval": "auto"
+              },
+              "type": "date_histogram"
+            }
+          ],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
+          "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
+          "refId": "Q",
+          "timeField": "uploaded_timestamp"
         }
       ],
       "title": "Events",
@@ -671,7 +697,7 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR tracer_name:dload \nOR tracer_name:waitrate \nOR tracer_name:memory_reclaim_events \nOR (tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) \nOR tracer_name:memburst \nOR tracer_name:iotracing \nOR tracer_name:dropwatch \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev AND tracer_data.linkstatus:*down*) \nOR tracer_name:netdev_bonding_lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
+          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR (tracer_name:dload AND tracer_type:autotracing) \nOR tracer_name:waitrate \nOR tracer_name:memory_reclaim_events \nOR (tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) \nOR tracer_name:memburst \nOR tracer_name:iotracing \nOR tracer_name:dropwatch\nOR tracer_name:tcp_retransmit \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev AND tracer_data.linkstatus:*down*) \nOR tracer_name:netdev_bonding_lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -1231,7 +1257,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -2004,7 +2030,7 @@
         "type": "elasticsearch",
         "uid": "huatuo-bamai-es"
       },
-      "description": "",
+      "description": "Stored TCP retransmission events, including loss probes when enabled.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2071,52 +2097,12 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:null AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "null",
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "_id": true,
-              "_index": true,
-              "_type": true,
-              "uploaded_timestamp": true
-            },
-            "indexByName": {
-              "_id": 2,
-              "_index": 3,
-              "_type": 4,
-              "container_namespace": 5,
-              "container_hostname": 6,
-              "container_id": 7,
-              "container_qos": 8,
-              "container_type": 9,
-              "es_index_time": 10,
-              "highlight": 11,
-              "hostname": 12,
-              "region": 13,
-              "sort": 14,
-              "time": 15,
-              "tracer_data.deltauser": 16,
-              "tracer_data.deltauserth": 17,
-              "tracer_data.flamedata": 18,
-              "tracer_data.nowsys": 19,
-              "tracer_data.nowuser": 20,
-              "tracer_data.systhreshold": 21,
-              "tracer_data.userthreshold": 22,
-              "tracer_name": 23,
-              "observed_timestamp": 0,
-              "uploaded_timestamp": 1
-            },
-            "renameByName": {}
-          }
-        }
-      ],
+      "title": "tcp_retransmit",
       "type": "stat"
     },
     {
@@ -2724,7 +2710,7 @@
         "type": "elasticsearch",
         "uid": "huatuo-bamai-es"
       },
-      "description": "",
+      "description": "Stored IRQ profiling windows. This counts collected windows, not interrupts or trigger attempts.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2791,52 +2777,13 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:null AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "null",
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "_id": true,
-              "_index": true,
-              "_type": true,
-              "uploaded_timestamp": true
-            },
-            "indexByName": {
-              "_id": 2,
-              "_index": 3,
-              "_type": 4,
-              "container_namespace": 5,
-              "container_hostname": 6,
-              "container_id": 7,
-              "container_qos": 8,
-              "container_type": 9,
-              "es_index_time": 10,
-              "highlight": 11,
-              "hostname": 12,
-              "region": 13,
-              "sort": 14,
-              "time": 15,
-              "tracer_data.deltauser": 16,
-              "tracer_data.deltauserth": 17,
-              "tracer_data.flamedata": 18,
-              "tracer_data.nowsys": 19,
-              "tracer_data.nowuser": 20,
-              "tracer_data.systhreshold": 21,
-              "tracer_data.userthreshold": 22,
-              "tracer_name": 23,
-              "observed_timestamp": 0,
-              "uploaded_timestamp": 1
-            },
-            "renameByName": {}
-          }
-        }
-      ],
+      "title": "irqtracing",
+      "transformations": [],
       "type": "stat"
     },
     {
@@ -2894,38 +2841,14 @@
           },
           "id": 156,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    cpusys\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 23
-          },
-          "id": 119,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## cpusys(Autotracing)\n\nDetects abnormal spikes in system CPU usage (`sys`, kernel space) on physical hosts.  \nWhen triggered, it automatically generates flame graphs and provides process-level context for root cause analysis.\n\nHelps identify and resolve application jitter and latency issues caused by abnormal system load.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- `sys` CPU usage > 50%\n- `sys` CPU usage fluctuation > 30% within 1 second",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "cpusys",
+          "description": "Profiles host CPU spikes when user, system, or total usage and its rise both exceed their limits. Default usage and rise: system 45% and 20 percentage points, user 75% and 45, total 90% and 55."
         },
         {
           "datasource": {
@@ -2952,7 +2875,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 23
           },
           "id": 120,
@@ -3101,8 +3024,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 23
           },
           "id": 121,
@@ -3195,8 +3118,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -3233,16 +3156,6 @@
                 },
                 "properties": [
                   {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-redirect/autotracing-flame-redirect?var-id=${__data.fields._id}"
-                      }
-                    ]
-                  },
-                  {
                     "id": "custom.width",
                     "value": 205
                   }
@@ -3257,6 +3170,54 @@
                   {
                     "id": "custom.inspect",
                     "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
                   }
                 ]
               }
@@ -3277,7 +3238,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -3303,15 +3264,101 @@
               "query": "tracer_name:cpusys AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=cpusys&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-bamai-infinity-auto-flamegraph"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/huatuo_bamai*/_search",
+              "url_options": {
+                "method": "POST",
+                "body_type": "raw",
+                "body_content_type": "application/json",
+                "params": [
+                  {
+                    "key": "q",
+                    "value": "tracer_name:cpusys AND tracer_type:autotracing AND region.keyword:${region:lucene} AND hostname.keyword:${hostname:lucene} AND uploaded_timestamp:[\"${__from:date:iso}\" TO \"${__to:date:iso}\"]"
+                  }
+                ],
+                "data": "{\"size\":500,\"_source\":false,\"sort\":[{\"uploaded_timestamp\":{\"order\":\"desc\",\"unmapped_type\":\"date\"}}],\"script_fields\":{\"view_url\":{\"script\":{\"source\":\"def event = params['_source'];\\nif (event.tracer_id == null || event.started_timestamp == null || event.uploaded_timestamp == null) return null;\\ndef data = event.tracer_data;\\nif (!(data instanceof Map) || data.profile_tool != 'perf' || !(data.flamedata instanceof List) || data.flamedata.isEmpty()) return null;\\nString id = event.tracer_id;\\nif (id.isEmpty()) return null;\\nfor (int i = 0; i < id.length(); i++) {\\n  int code = (int) id.charAt(i);\\n  if (code != 45 && code != 95 && (code < 48 || code > 57) && (code < 65 || code > 90) && (code < 97 || code > 122)) return null;\\n}\\ntry {\\n  def started = ZonedDateTime.parse((String)event.started_timestamp).toInstant();\\n  def uploaded = ZonedDateTime.parse((String)event.uploaded_timestamp).toInstant();\\n  if (uploaded.isBefore(started)) return null;\\n  long from = started.toEpochMilli();\\n  long to = uploaded.toEpochMilli();\\n  if ((from == -62135596800000L && started.getNano() == 0) || (to == -62135596800000L && uploaded.getNano() == 0)) return null;\\n  if (uploaded.getNano() % 1000000 != 0 || from == to) to++;\\n  return 'd/autotracing-flame-redirect?var-id=' + id + '&from=' + from + '&to=' + to;\\n} catch (Exception e) {\\n  return null;\\n}\\n\"}}}}"
+              },
+              "root_selector": "$.hits.hits",
+              "filterExpression": "view_url != null && view_url != ''",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "fields.view_url.0",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
             {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": false,
+                  "_id": true,
                   "_index": true,
                   "_type": true,
                   "container_namespace": true,
@@ -3322,7 +3369,6 @@
                   "es_index_time": true,
                   "highlight": true,
                   "hostname": false,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.delta_sys": true,
@@ -3432,38 +3478,14 @@
           },
           "id": 155,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    cpuidle\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 43
-          },
-          "id": 113,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## cpuidle (Autotracing)\n\nDetects abnormal decreases in container CPU idle rate, automatically generates flame graphs and provides process context information.\n\nAddresses abnormal container CPU usage and helps analyze process hotspots.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- `sys` CPU usage > 45%  \n- `user` CPU usage > 75% AND fluctuation > 30% within 10 seconds  \n- `usage` CPU usage > 90% AND fluctuation > 30% within 10 seconds  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "cpuidle",
+          "description": "Profiles container CPU spikes when user, system, or total usage and its rise both exceed their limits. Default usage and rise: system 45% and 20 percentage points, user 75% and 45, total 90% and 55."
         },
         {
           "datasource": {
@@ -3490,7 +3512,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 43
           },
           "id": 154,
@@ -3639,8 +3661,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 43
           },
           "id": 115,
@@ -3733,8 +3755,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -3770,16 +3792,6 @@
                   "options": "_id"
                 },
                 "properties": [
-                  {
-                    "id": "links",
-                    "value": [
-                      {
-                        "targetBlank": true,
-                        "title": "Click to view flame graph",
-                        "url": "/d/autotracing-flame-redirect/autotracing-flame-redirect?var-id=${__data.fields._id}"
-                      }
-                    ]
-                  },
                   {
                     "id": "custom.width",
                     "value": 205
@@ -3821,6 +3833,54 @@
                     "value": 206
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -3839,7 +3899,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -3865,15 +3925,101 @@
               "query": "tracer_name:cpuidle AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=cpuidle&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-bamai-infinity-auto-flamegraph"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/huatuo_bamai*/_search",
+              "url_options": {
+                "method": "POST",
+                "body_type": "raw",
+                "body_content_type": "application/json",
+                "params": [
+                  {
+                    "key": "q",
+                    "value": "tracer_name:cpuidle AND tracer_type:autotracing AND region.keyword:${region:lucene} AND hostname.keyword:${hostname:lucene} AND uploaded_timestamp:[\"${__from:date:iso}\" TO \"${__to:date:iso}\"]"
+                  }
+                ],
+                "data": "{\"size\":500,\"_source\":false,\"sort\":[{\"uploaded_timestamp\":{\"order\":\"desc\",\"unmapped_type\":\"date\"}}],\"script_fields\":{\"view_url\":{\"script\":{\"source\":\"def event = params['_source'];\\nif (event.tracer_id == null || event.started_timestamp == null || event.uploaded_timestamp == null) return null;\\ndef data = event.tracer_data;\\nif (!(data instanceof Map) || data.profile_tool != 'perf' || !(data.flamedata instanceof List) || data.flamedata.isEmpty()) return null;\\nString id = event.tracer_id;\\nif (id.isEmpty()) return null;\\nfor (int i = 0; i < id.length(); i++) {\\n  int code = (int) id.charAt(i);\\n  if (code != 45 && code != 95 && (code < 48 || code > 57) && (code < 65 || code > 90) && (code < 97 || code > 122)) return null;\\n}\\ntry {\\n  def started = ZonedDateTime.parse((String)event.started_timestamp).toInstant();\\n  def uploaded = ZonedDateTime.parse((String)event.uploaded_timestamp).toInstant();\\n  if (uploaded.isBefore(started)) return null;\\n  long from = started.toEpochMilli();\\n  long to = uploaded.toEpochMilli();\\n  if ((from == -62135596800000L && started.getNano() == 0) || (to == -62135596800000L && uploaded.getNano() == 0)) return null;\\n  if (uploaded.getNano() % 1000000 != 0 || from == to) to++;\\n  return 'd/autotracing-flame-redirect?var-id=' + id + '&from=' + from + '&to=' + to;\\n} catch (Exception e) {\\n  return null;\\n}\\n\"}}}}"
+              },
+              "root_selector": "$.hits.hits",
+              "filterExpression": "view_url != null && view_url != ''",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "fields.view_url.0",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
             {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
               "id": "organize",
               "options": {
                 "excludeByName": {
-                  "_id": false,
+                  "_id": true,
                   "_index": true,
                   "_type": true,
                   "container_namespace": true,
@@ -3884,7 +4030,6 @@
                   "es_index_time": true,
                   "highlight": true,
                   "hostname": false,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.deltasys": true,
@@ -4038,38 +4183,14 @@
           },
           "id": 157,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    loadavg\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 63
-          },
-          "id": 11,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## container loadavg (Autotracing)\n\nDetects sudden increases in container load average.  \nAutomatically captures call stack information of D-state processes within the container.\n\nHelps identify and resolve issues caused by spikes in D-state processes, resource contention, or long-held locks.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- D-state process detected in container",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "loadavg",
+          "description": "Captures kernel stacks when container D-state load exceeds its threshold (default 5). Debug mode samples all task states on cgroup v1 or v2. Open published profiles from **details**."
         },
         {
           "datasource": {
@@ -4096,7 +4217,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 63
           },
           "id": 101,
@@ -4141,7 +4262,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -4245,8 +4366,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 63
           },
           "id": 50,
@@ -4289,7 +4410,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -4339,8 +4460,8 @@
         },
         {
           "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
+            "type": "datasource",
+            "uid": "-- Mixed --"
           },
           "fieldConfig": {
             "defaults": {
@@ -4413,6 +4534,58 @@
                     "value": 203
                   }
                 ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.width",
+                    "value": 150
+                  }
+                ]
               }
             ]
           },
@@ -4431,7 +4604,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -4459,13 +4632,61 @@
                   "type": "logs"
                 }
               ],
-              "query": "tracer_name:dload AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "(tracer_name:dload AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=dload&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
             }
           ],
           "title": "details",
           "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
             {
               "id": "organize",
               "options": {
@@ -4476,11 +4697,16 @@
                   "container_type": true,
                   "es_index_time": true,
                   "highlight": true,
-                  "region": true,
                   "sort": true,
                   "time": true,
                   "tracer_data.in_known_list": false,
-                  "uploaded_timestamp": true
+                  "uploaded_timestamp": true,
+                  "tracer_data.profile_type": true,
+                  "tracer_data.profile_error": true,
+                  "_source": false,
+                  "container_name": true,
+                  "id": true,
+                  "tracer_id": true
                 },
                 "indexByName": {
                   "_id": 2,
@@ -4510,9 +4736,10 @@
                   "tracer_data.stack": 26,
                   "tracer_data.threshold": 27,
                   "tracer_name": 14,
-                  "started_timestamp": 0,
+                  "started_timestamp": 1,
                   "tracer_type": 28,
-                  "uploaded_timestamp": 1
+                  "tracer_data.profile_status": 31,
+                  "view_url": 0
                 },
                 "renameByName": {
                   "tracer_data.dload_avg": "dload_avg",
@@ -4525,7 +4752,8 @@
                   "tracer_data.nr_stopped": "nr_stopped",
                   "tracer_data.nr_uninterruptible": "nr_uninterruptible",
                   "tracer_data.stack": "stack",
-                  "tracer_data.threshold": "threshold"
+                  "tracer_data.threshold": "threshold",
+                  "tracer_data.profile_status": "profile_status"
                 }
               }
             }
@@ -4541,38 +4769,14 @@
           },
           "id": 158,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    waitrate\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 82
-          },
-          "id": 20,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## waitrate (Autotracing)\n\nDetects abnormal increases in container wait rate based on statistical anomaly detection.  \nContinuously analyzes historical wait rate behavior and identifies significant deviations.\n\nHelps identify performance degradation caused by resource contention, scheduling delays, or blocking operations.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- For each container, compute `mean` and `std` of wait rate over the past 30 minutes  \n- Alert is triggered when:\n  - `waitrate > mean + std × factor`\n\n**Service levels:**\n- Level 0: factor = 30  \n- Level 1: factor = 40  \n- Level 2: factor = 60  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "waitrate",
+          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
         },
         {
           "datasource": {
@@ -4599,7 +4803,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 82
           },
           "id": 110,
@@ -4748,8 +4952,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 82
           },
           "id": 77,
@@ -4986,6 +5190,546 @@
             }
           ],
           "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 2,
+            "w": 24,
+            "x": 0,
+            "y": 100
+          },
+          "id": 198,
+          "options": {
+            "content": "",
+            "mode": "markdown"
+          },
+          "pluginVersion": "9.5.21",
+          "transparent": true,
+          "type": "text",
+          "title": "irqtracing",
+          "description": "Profiles softirq sources and preempted tasks when IRQ or softirq utilization rises or stays high. Flame graph weights count stack samples. `dropped_samples` counts missed samples."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 3,
+            "x": 0,
+            "y": 102
+          },
+          "id": 200,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "sum"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "auto",
+            "wideLayout": true
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "IRQ autotracing events",
+          "transformations": [],
+          "type": "stat",
+          "description": "Number of stored IRQ profiling windows in the selected time range."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "#39a7bb",
+                "mode": "fixed"
+              },
+              "custom": {
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 50,
+                "gradientMode": "opacity",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "log": 2,
+                  "type": "log"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 21,
+            "x": 3,
+            "y": 102
+          },
+          "id": 201,
+          "options": {
+            "legend": {
+              "calcs": [
+                "sum"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.0.3",
+          "targets": [
+            {
+              "alias": "Profiling windows",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "IRQ autotracing trend",
+          "transformations": [],
+          "type": "timeseries",
+          "description": "Stored profiling windows per time bucket, not individual interrupt events."
+        },
+        {
+          "datasource": {
+            "type": "datasource",
+            "uid": "-- Mixed --"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "left",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": true,
+                "inspect": false
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "tracer_id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 220
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "hostname"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 180
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "started_timestamp"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 210
+                  },
+                  {
+                    "id": "unit",
+                    "value": "dateTimeAsIso"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "dropped_samples"
+                },
+                "properties": [
+                  {
+                    "id": "custom.width",
+                    "value": 160
+                  },
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "noValue",
+                    "value": "0"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "region"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "profile_type"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "uploaded_timestamp"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_id"
+                },
+                "properties": [
+                  {
+                    "id": "custom.hidden",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "view_url"
+                },
+                "properties": [
+                  {
+                    "id": "displayName",
+                    "value": "Flame graph"
+                  },
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "regex",
+                        "options": {
+                          "pattern": "^d/.+",
+                          "result": {
+                            "text": "Open flame graph"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "links",
+                    "value": [
+                      {
+                        "title": "Open flame graph",
+                        "url": "${__value.raw:raw}",
+                        "targetBlank": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 109
+          },
+          "id": 202,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "countRows": true,
+              "fields": "",
+              "reducer": [
+                "count"
+              ],
+              "show": false
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": true,
+                "displayName": "started_timestamp"
+              }
+            ]
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "tracer_name:irqtracing AND tracer_type:autotracing AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "yesoreyeram-infinity-datasource",
+                "uid": "huatuo-apiserver"
+              },
+              "type": "json",
+              "source": "url",
+              "format": "table",
+              "parser": "backend",
+              "url": "/v1/profiling/flamegraph/autotracing-views?tracer_name=irqtracing&from=${__from}&to=${__to}&${region:queryparam}&${hostname:queryparam}",
+              "url_options": {
+                "method": "GET"
+              },
+              "root_selector": "$.rows",
+              "columns": [
+                {
+                  "selector": "_id",
+                  "text": "_id",
+                  "type": "string"
+                },
+                {
+                  "selector": "view_url",
+                  "text": "view_url",
+                  "type": "string"
+                }
+              ]
+            }
+          ],
+          "title": "IRQ autotracing details",
+          "transformations": [
+            {
+              "id": "merge",
+              "options": {}
+            },
+            {
+              "id": "filterByValue",
+              "options": {
+                "type": "include",
+                "match": "all",
+                "filters": [
+                  {
+                    "fieldName": "_index",
+                    "config": {
+                      "id": "isNotNull",
+                      "options": {}
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "filterFieldsByName",
+              "options": {
+                "include": {
+                  "names": [
+                    "started_timestamp",
+                    "uploaded_timestamp",
+                    "hostname",
+                    "tracer_id",
+                    "tracer_data.mode",
+                    "tracer_data.profile_cpu",
+                    "tracer_data.irq_percent",
+                    "tracer_data.profile_status",
+                    "view_url"
+                  ]
+                }
+              }
+            },
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true
+                },
+                "indexByName": {
+                  "started_timestamp": 0,
+                  "uploaded_timestamp": 1,
+                  "hostname": 2,
+                  "tracer_id": 3,
+                  "tracer_data.mode": 4,
+                  "tracer_data.profile_cpu": 5,
+                  "tracer_data.irq_percent": 6,
+                  "tracer_data.profile_status": 7,
+                  "view_url": 8
+                },
+                "renameByName": {
+                  "tracer_data.mode": "mode",
+                  "tracer_data.profile_cpu": "profile_cpu",
+                  "tracer_data.irq_percent": "irq_percent",
+                  "tracer_data.profile_status": "profile_status"
+                }
+              }
+            }
+          ],
+          "type": "table",
+          "description": "IRQ triggers and their profiling publication status."
         }
       ]
     },
@@ -5023,38 +5767,14 @@
           },
           "id": 159,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    reclaim\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 24
-          },
-          "id": 21,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## reclaim (Event)\n\nDetects direct memory reclaim events, recording reclaim duration along with process and container context.\n\nHelps identify and resolve application stalls caused by memory pressure.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Within a 1-second sampling window, cumulative time a process spends in `sys` state > 900 ms  \n  *(Note: due to non-preemptible kernel execution, observed duration may exceed 1 second)*",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "reclaim",
+          "description": "Shows direct memory reclaim stalls longer than the configured duration (default 900 ms), with process and container context."
         },
         {
           "datasource": {
@@ -5081,7 +5801,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 24
           },
           "id": 100,
@@ -5230,8 +5950,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 24
           },
           "id": 47,
@@ -5408,7 +6128,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -5507,38 +6227,14 @@
           },
           "id": 161,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    memory_oom_kill\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 45
-          },
-          "id": 13,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## memory_oom_kill (Event)\n\nDetects Out-Of-Memory (OOM) events on the host or within containers.\n\nFocuses on memory exhaustion issues and provides detailed fault snapshots for analysis.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- OOM event detected on host or container",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "memory_oom_kill",
+          "description": "Shows host and container out-of-memory kills with process and memory details."
         },
         {
           "datasource": {
@@ -5565,7 +6261,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 45
           },
           "id": 107,
@@ -5714,8 +6410,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 45
           },
           "id": 68,
@@ -5864,7 +6560,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -5971,38 +6667,14 @@
           },
           "id": 162,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    memburst\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 66
-          },
-          "id": 18,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## memburst (Autotracing)\n\nDetects sudden bursts in memory allocation on physical hosts.  \nAutomatically captures process-level memory usage context.\n\nHelps identify scenarios with rapid memory growth that may trigger direct reclaim or OOM conditions.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Memory usage doubles within the last 5 minutes AND current anonymous memory usage on the host ≥ 70%",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "memburst",
+          "description": "Captures process memory snapshots during sharp growth in host anonymous memory. By default, usage must double and reach 70% of host RAM."
         },
         {
           "datasource": {
@@ -6029,7 +6701,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 66
           },
           "id": 105,
@@ -6178,8 +6850,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 66
           },
           "id": 62,
@@ -6340,7 +7012,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -6447,39 +7119,14 @@
           },
           "id": 163,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    iotracing\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 25
-          },
-          "id": 16,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## iotracing (Autotracing)\n\nDetects abnormal disk I/O latency on physical hosts.  \nAutomatically captures related process, container, disk, and file-level context.\n\nHelps identify and resolve application latency and system performance jitter caused by I/O saturation or sudden spikes in disk access.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n\n**1. HDD / SATA SSD:**\n- `io.util` > 90% sustained for > 2 seconds  \n- 2-second average I/O latency > 100 ms  \n\n**2. NVMe SSD:**\n- `io.util` > 90% AND I/O bandwidth exceeds:\n  - Read > 2000 MB/s **OR**\n  - Write > 1500 MB/s  \n- 2-second average I/O latency > 100 ms",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "iotracing",
+          "description": "Traces disk saturation and slow I/O, with process and file context. Default thresholds across two samples:\n\n- Read or write wait exceeds 100 ms.\n- Utilization exceeds 90%. NVMe also requires read throughput above 2,000 MiB/s or write throughput above 1,500 MiB/s."
         },
         {
           "datasource": {
@@ -6506,7 +7153,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 25
           },
           "id": 104,
@@ -6655,8 +7302,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 25
           },
           "id": 59,
@@ -6845,7 +7492,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -6973,39 +7620,14 @@
           },
           "id": 164,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    dropwatch\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 8,
-            "w": 4,
-            "x": 0,
-            "y": 26
-          },
-          "id": 19,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## dropwatch (Event)\n\nDetects packet drops within the kernel network protocol stack.  \nOutputs kernel call stack and network context for analysis.\n\nHelps identify and resolve application jitter and latency caused by packet drops in the protocol stack.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- TCP request traffic AND TCP state != `CLOSED`\n\n**Excluded scenarios:**\n- Out-of-order (OOO) packets in `CLOSE_WAIT` state\n\n```\n// state: CLOSE_WAIT\n// stack:\n//  1. kfree_skb/ffffffff963047b0\n//  2. kfree_skb/ffffffff963047b0\n//  3. skb_rbtree_purge/ffffffff963089e0\n//  4. tcp_fin/ffffffff963ac200\n//  5. ...\n```",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "dropwatch",
+          "description": "Shows software and hardware packet drops that match the configured filter. Inspect the device, packet headers, drop reason, and kernel stack."
         },
         {
           "datasource": {
@@ -7032,7 +7654,7 @@
           "gridPos": {
             "h": 8,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 26
           },
           "id": 102,
@@ -7184,8 +7806,8 @@
           },
           "gridPos": {
             "h": 8,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 26
           },
           "id": 53,
@@ -7308,7 +7930,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "tracer_data.stack"
+                  "options": "stack"
                 },
                 "properties": [
                   {
@@ -7347,7 +7969,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -7390,109 +8012,286 @@
                   "sort": true,
                   "time": true,
                   "tracer_data.ack_seq": true,
-                  "tracer_data.max_ack_backlog": false,
-                  "tracer_data.pid": true,
                   "tracer_data.seq": true,
-                  "tracer_data.stack": false,
                   "tracer_name": true,
                   "tracer_type": true,
                   "uploaded_timestamp": true
                 },
                 "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_source": 29,
-                  "_type": 4,
-                  "es_index_time": 5,
-                  "highlight": 6,
-                  "hostname": 7,
-                  "region": 8,
-                  "sort": 9,
-                  "time": 10,
-                  "tracer_data.ack_seq": 25,
-                  "tracer_data.comm": 13,
-                  "tracer_data.daddr": 18,
-                  "tracer_data.dest_hostname": 19,
-                  "tracer_data.dport": 21,
-                  "tracer_data.max_ack_backlog": 27,
-                  "tracer_data.pid": 14,
-                  "tracer_data.packet_len_bytes": 23,
-                  "tracer_data.queue_mapping": 24,
-                  "tracer_data.saddr": 16,
-                  "tracer_data.seq": 26,
-                  "tracer_data.sport": 20,
-                  "tracer_data.src_hostname": 17,
-                  "tracer_data.stack": 15,
-                  "tracer_data.state": 22,
-                  "tracer_data.type": 12,
-                  "tracer_name": 11,
                   "observed_timestamp": 0,
-                  "tracer_type": 28,
-                  "uploaded_timestamp": 1
+                  "hostname": 1,
+                  "tracer_data.drop_reason": 2,
+                  "tracer_data.drop_source": 3,
+                  "tracer_data.drop_reason_group": 4,
+                  "tracer_data.netdev_name": 5,
+                  "tracer_data.comm": 6,
+                  "tracer_data.pid": 7,
+                  "tracer_data.layers.label": 8,
+                  "tracer_data.layers.ipv4.saddr": 9,
+                  "tracer_data.layers.ipv4.daddr": 10,
+                  "tracer_data.layers.ipv6.saddr": 11,
+                  "tracer_data.layers.ipv6.daddr": 12,
+                  "tracer_data.layers.tcp.sport": 13,
+                  "tracer_data.layers.tcp.dport": 14,
+                  "tracer_data.layers.udp.sport": 15,
+                  "tracer_data.layers.udp.dport": 16,
+                  "tracer_data.packet_len_bytes": 17,
+                  "tracer_data.drop_location": 18,
+                  "tracer_data.stack": 19
                 },
                 "renameByName": {
-                  "tracer_data.comm": "comm",
-                  "tracer_data.daddr": "daddr",
-                  "tracer_data.dest_hostname": "dest_hostname",
-                  "tracer_data.dport": "dport",
-                  "tracer_data.max_ack_backlog": "max_ack_backlog",
-                  "tracer_data.pid": "pid",
-                  "tracer_data.packet_len_bytes": "packet_len_bytes",
-                  "tracer_data.queue_mapping": "queue_mapping",
-                  "tracer_data.saddr": "saddr",
-                  "tracer_data.sport": "sport",
-                  "tracer_data.src_hostname": "src_hostname",
-                  "tracer_data.stack": "stack",
-                  "tracer_data.state": "state",
-                  "tracer_data.type": "type"
+                  "tracer_data.container_id": "event_container_id"
                 }
+              }
+            },
+            {
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^tracer_data\\.(?:layers\\.)?(.+)$",
+                "renamePattern": "$1"
               }
             }
           ],
           "type": "table"
         },
         {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 5,
+            "x": 0,
+            "y": 44
+          },
+          "id": 195,
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "TCP retransmit events",
+          "type": "stat",
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "sum"
+              ],
+              "fields": "",
+              "values": false
+            }
+          },
+          "description": "Stored TCP retransmission events, including loss probes when enabled."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 19,
+            "x": 5,
+            "y": 44
+          },
+          "id": 196,
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "TCP retransmit event trend",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 51
+          },
+          "id": 197,
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "TCP retransmit details",
+          "type": "table",
+          "description": "tcp_reason classifies the retransmission. correlation_reason and drop fields describe optional local drop correlation.",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "es_index_time": true,
+                  "highlight": true,
+                  "region": true,
+                  "sort": true,
+                  "time": true,
+                  "tracer_name": true,
+                  "tracer_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "observed_timestamp": 0,
+                  "hostname": 1,
+                  "tracer_data.event_type": 2,
+                  "tracer_data.phase": 3,
+                  "tracer_data.tcp_reason": 4,
+                  "tracer_data.tcp_state": 5,
+                  "tracer_data.tcp_saddr": 6,
+                  "tracer_data.tcp_sport": 7,
+                  "tracer_data.tcp_daddr": 8,
+                  "tracer_data.tcp_dport": 9,
+                  "tracer_data.comm": 10,
+                  "tracer_data.pid": 11,
+                  "tracer_data.correlation_reason": 12,
+                  "tracer_data.drop_source": 13,
+                  "tracer_data.drop_reason": 14,
+                  "tracer_data.drop_reason_group": 15,
+                  "tracer_data.drop_location": 16,
+                  "tracer_data.drop_stack": 17,
+                  "tracer_data.tcp_flags": 18,
+                  "tracer_data.tcp_seq": 19,
+                  "tracer_data.tcp_end_seq": 20,
+                  "tracer_data.tcp_ack_seq": 21
+                },
+                "renameByName": {
+                  "tracer_data.container_id": "event_container_id"
+                }
+              }
+            },
+            {
+              "id": "renameByRegex",
+              "options": {
+                "regex": "^tracer_data\\.(.+)$",
+                "renamePattern": "$1"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "filterable": true
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "drop_stack"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
           "gridPos": {
             "h": 2,
             "w": 24,
             "x": 0,
-            "y": 44
+            "y": 62
           },
           "id": 165,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    net rx latency\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 46
-          },
-          "id": 12,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## net rx latency (Event)\n\nDetects latency events along the network receive path (driver → protocol stack → user space).\n\nHelps identify and resolve application timeouts and jitter caused by receive-side latency.\n\n### Threshold Definition\n\n**Trigger conditions (ANY of the following):**\n- NIC → driver receive latency > 5 ms  \n- NIC → protocol stack receive latency > 10 ms  \n- NIC → user-space copy latency > 115 ms  \n\n**Latency location filters (`where`):**\n- `TO_NETIF_RCV`  \n- `TO_TCPV4_RCV`  \n- `TO_USER_COPY`  \n\n> Note: Most events are attributed to `TO_USER_COPY`, indicating delays caused by user-space read operations exceeding the threshold.",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "net rx latency",
+          "description": "Shows slow receive paths. Default limits from the driver: network stack 5 ms, TCP 10 ms, and userspace copy 115 ms."
         },
         {
           "datasource": {
@@ -7519,8 +8318,8 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
-            "y": 46
+            "x": 0,
+            "y": 64
           },
           "id": 106,
           "options": {
@@ -7668,9 +8467,9 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
-            "y": 46
+            "w": 21,
+            "x": 3,
+            "y": 64
           },
           "id": 65,
           "options": {
@@ -7808,7 +8607,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 53
+            "y": 71
           },
           "id": 66,
           "options": {
@@ -7934,43 +8733,18 @@
             "h": 2,
             "w": 24,
             "x": 0,
-            "y": 65
+            "y": 83
           },
           "id": 166,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_carrier_down\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 67
-          },
-          "id": 173,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## netdev carrier down (Event)\n\nDetects network device link status changes.\n\nIdentifies physical link failures on network interfaces.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Network interface down event detected (physical layer)",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_carrier_down",
+          "description": "Reports network interfaces that lose physical carrier."
         },
         {
           "datasource": {
@@ -7997,8 +8771,8 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
-            "y": 67
+            "x": 0,
+            "y": 85
           },
           "id": 137,
           "options": {
@@ -8110,9 +8884,9 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
-            "y": 67
+            "w": 21,
+            "x": 3,
+            "y": 85
           },
           "id": 131,
           "options": {
@@ -8213,7 +8987,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 74
+            "y": 92
           },
           "id": 143,
           "options": {
@@ -8224,7 +8998,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -8308,43 +9082,18 @@
             "h": 2,
             "w": 24,
             "x": 0,
-            "y": 85
+            "y": 103
           },
           "id": 167,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_admin_down\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 87
-          },
-          "id": 174,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## netdev admin down (Event)\n\nDetects network device link status changes.\n\nIdentifies administrative (software-triggered) link-down events on network interfaces.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Network interface down event detected (administrative down)",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_admin_down",
+          "description": "Reports interfaces brought down administratively."
         },
         {
           "datasource": {
@@ -8371,8 +9120,8 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
-            "y": 87
+            "x": 0,
+            "y": 105
           },
           "id": 139,
           "options": {
@@ -8484,9 +9233,9 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
-            "y": 87
+            "w": 21,
+            "x": 3,
+            "y": 105
           },
           "id": 133,
           "options": {
@@ -8582,7 +9331,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 94
+            "y": 112
           },
           "id": 145,
           "options": {
@@ -8593,7 +9342,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true
           },
@@ -8674,43 +9423,18 @@
             "h": 2,
             "w": 24,
             "x": 0,
-            "y": 105
+            "y": 123
           },
           "id": 168,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    netdev_bonding_lacp\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 107
-          },
-          "id": 175,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## lacp (Event)\n\nDetects status changes in bonding LACP (Link Aggregation Control Protocol).\n\nHelps identify fault boundaries between physical hosts and network switches.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Bonding (mode 4) aggregated link state changes to down",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "netdev_bonding_lacp",
+          "description": "Reports aggregated links that go down in an 802.3ad (LACP) bond."
         },
         {
           "datasource": {
@@ -8737,8 +9461,8 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
-            "y": 107
+            "x": 0,
+            "y": 125
           },
           "id": 141,
           "options": {
@@ -8850,9 +9574,9 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
-            "y": 107
+            "w": 21,
+            "x": 3,
+            "y": 125
           },
           "id": 135,
           "options": {
@@ -8965,7 +9689,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 114
+            "y": 132
           },
           "id": 147,
           "options": {
@@ -8976,7 +9700,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": []
@@ -9082,39 +9806,14 @@
           },
           "id": 169,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    sched_tick\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "description": "",
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 27
-          },
-          "id": 10,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## sched_tick (Event)\n\nDetects scheduler tick intervals that reach the configured threshold.  \nOutputs kernel call stack and sampled process context for analysis.\n\nHelps identify and resolve system stalls, network latency, and scheduling delays.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Scheduler tick interval >= 10 ms",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "sched_tick",
+          "description": "Captures kernel stacks and process context when the scheduler tick interval reaches its threshold (default 10 ms)."
         },
         {
           "datasource": {
@@ -9141,7 +9840,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 27
           },
           "id": 108,
@@ -9290,8 +9989,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 27
           },
           "id": 71,
@@ -9500,7 +10199,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -9596,38 +10295,14 @@
           },
           "id": 170,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    softlockup\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 47
-          },
-          "id": 14,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## softlockup (Event)\n\nDetects softlockup events and provides target process and kernel stack information.\n\nHelps locate and resolve system softlockup issues.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Softlockup event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "softlockup",
+          "description": "Reports kernel soft lockups with the affected process and kernel stack."
         },
         {
           "datasource": {
@@ -9654,7 +10329,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 47
           },
           "id": 109,
@@ -9803,8 +10478,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 47
           },
           "id": 74,
@@ -9965,7 +10640,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -10056,38 +10731,14 @@
           },
           "id": 172,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    hungtask\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 67
-          },
-          "id": 17,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## hungtask (Event)\n\nDetects hung task events and outputs all processes in D-state along with their stack traces.\n\nCaptures transient scenarios with large numbers of D-state processes and preserves the fault context for analysis.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Hung task event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "hungtask",
+          "description": "Reports hung tasks and captures kernel stacks of tasks in uninterruptible sleep (D state)."
         },
         {
           "datasource": {
@@ -10114,7 +10765,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 67
           },
           "id": 103,
@@ -10263,8 +10914,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 67
           },
           "id": 56,
@@ -10425,7 +11076,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -10516,38 +11167,14 @@
           },
           "id": 171,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    ras\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 87
-          },
-          "id": 180,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## ras (Event)\n\nDetects hardware faults across CPU, memory, PCIe, and other subsystems.\n\nEnables timely detection of hardware failures to minimize impact on applications.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- Hardware error event detected",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "ras",
+          "description": "Reports hardware errors from CPU, memory, PCIe, and other subsystems."
         },
         {
           "datasource": {
@@ -10574,7 +11201,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 87
           },
           "id": 181,
@@ -10723,8 +11350,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 87
           },
           "id": 182,
@@ -10886,7 +11513,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -10982,38 +11609,14 @@
           },
           "id": 179,
           "options": {
-            "code": {
-              "language": "go",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "<div style=\"\n  margin: 15px 0 10px 0; \n  padding-top: 4px; \n  border-top: 3px solid #39A7BB; /* 固定为 huatuo 主题色 */\n\">\n  <h3 style=\"\n    margin: 8px 0 0 0; \n    font-size: 15px; \n    font-weight: 700; \n    color: var(--text-primary);\n    display: flex;\n    align-items: center;\n  \">\n    <span style=\"\n      display: inline-block; \n      width: 8px; \n      height: 8px; \n      background-color: #39A7BB; \n      border-radius: 50%; \n      margin-right: 10px;\n    \"></span>\n    waitrate\n  </h3>\n</div>",
-            "mode": "html"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text"
-        },
-        {
-          "gridPos": {
-            "h": 7,
-            "w": 4,
-            "x": 0,
-            "y": 107
-          },
-          "id": 185,
-          "options": {
-            "code": {
-              "language": "plaintext",
-              "showLineNumbers": false,
-              "showMiniMap": false
-            },
-            "content": "## waitrate (Autotracing)\n\nDetects abnormal increases in container wait rate based on statistical anomaly detection.  \nContinuously analyzes historical wait rate behavior and identifies significant deviations.\n\nHelps identify performance degradation caused by resource contention, scheduling delays, or blocking operations.\n\n### Threshold Definition\n\n**Trigger conditions:**\n- For each container, compute `mean` and `std` of wait rate over the past 30 minutes  \n- Alert is triggered when:\n  - `waitrate > mean + std × factor`\n\n**Service levels:**\n- Level 0: factor = 30  \n- Level 1: factor = 40  \n- Level 2: factor = 60  ",
+            "content": "",
             "mode": "markdown"
           },
           "pluginVersion": "9.5.21",
           "transparent": true,
-          "type": "text"
+          "type": "text",
+          "title": "waitrate",
+          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
         },
         {
           "datasource": {
@@ -11040,7 +11643,7 @@
           "gridPos": {
             "h": 7,
             "w": 3,
-            "x": 4,
+            "x": 0,
             "y": 107
           },
           "id": 186,
@@ -11189,8 +11792,8 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 17,
-            "x": 7,
+            "w": 21,
+            "x": 3,
             "y": 107
           },
           "id": 187,
@@ -11352,7 +11955,7 @@
               "reducer": [
                 "count"
               ],
-              "show": true
+              "show": false
             },
             "showHeader": true,
             "sortBy": [
@@ -11694,7 +12297,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:(blk_device_health OR io_health) AND tracer_data.type:(scsi_timeout OR scsi_dispatch_error) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:(blk_device_health OR io_health) AND tracer_data.type:scsi_timeout AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "C",
               "timeField": "uploaded_timestamp"
             },
@@ -11983,7 +12586,7 @@
             "type": "elasticsearch",
             "uid": "huatuo-bamai-es"
           },
-          "description": "SCSI timeout、dispatch error 及可用的 smartctl 白名单证据。",
+          "description": "SCSI 命令超时及可用的 smartctl 取证结果。",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -12052,7 +12655,7 @@
                   "type": "raw_data"
                 }
               ],
-              "query": "tracer_name:(blk_device_health OR io_health) AND tracer_data.type:(scsi_timeout OR scsi_dispatch_error) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:(blk_device_health OR io_health) AND tracer_data.type:scsi_timeout AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }

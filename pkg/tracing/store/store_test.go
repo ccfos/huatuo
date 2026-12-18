@@ -17,6 +17,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/watch"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -68,6 +71,7 @@ func TestStoreSaveContextPropagatesContext(t *testing.T) {
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
 			TracerID:          "trace-1",
+			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
 		},
@@ -127,6 +131,7 @@ func TestStoreSavesAndPublishesTracingDocument(t *testing.T) {
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
 			TracerID:          "trace-1",
+			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
 		},
@@ -192,6 +197,7 @@ func TestMapperKeepsCommonFieldsFlat(t *testing.T) {
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
 			TracerID:          "trace-1",
+			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			UploadedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)},
 			ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
@@ -220,11 +226,15 @@ func TestMapperKernelObservationRoundTrip(t *testing.T) {
 			name = "kernel observation present"
 		}
 		t.Run(name, func(t *testing.T) {
-			doc := &Document{Document: types.Document{
-				TracerRunType:     types.TracerRunTypeEvent,
-				ObservedTimestamp: &timeutil.Timestamp{Time: observed},
-				UploadedTimestamp: timeutil.Timestamp{Time: observed.Add(time.Second)},
-			}}
+			doc := &Document{
+				Document: types.Document{
+					TracerName:        types.TracerNameDropwatch,
+					TracerRunType:     types.TracerRunTypeEvent,
+					ObservedTimestamp: &timeutil.Timestamp{Time: observed},
+					UploadedTimestamp: timeutil.Timestamp{Time: observed.Add(time.Second)},
+				},
+				TracerData: json.RawMessage(`{}`),
+			}
 			if available {
 				doc.KernelObservedTimestamp = &timeutil.Timestamp{Time: kernel}
 			}
@@ -365,6 +375,206 @@ func TestMapperOmitsMissingContainerMetadata(t *testing.T) {
 				if fieldPresent != jsonPresent {
 					t.Fatalf("metadata %s presence: mapper=%t JSON=%t", key, fieldPresent, jsonPresent)
 				}
+			}
+		})
+	}
+}
+
+func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
+	start := time.Unix(100, 0).UTC()
+	for _, tc := range []struct{ name, runType, timestamp string }{
+		{"event", types.TracerRunTypeEvent, types.DocumentFieldObservedTimestamp},
+		{"automatic tracing", types.TracerRunTypeAutotracing, types.DocumentFieldStartedTimestamp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query, err := buildSearchQuery(&Filter{
+				Regions:  []string{"east"},
+				Hostname: "node-a",
+				Window: observation.TimeRange{
+					Start: start,
+					End:   start.Add(time.Second),
+				},
+				TracerRunType: tc.runType,
+				TracerIDs:     []string{"trace-a"},
+				Limit:         2,
+				Offset:        3,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if query.Limit != 2 || query.Offset != 3 || query.Sorts[0].Field != tc.timestamp {
+				t.Fatalf("query=%+v", query)
+			}
+			predicates := map[string]driver.Op{}
+			for _, filter := range query.Filters {
+				if filter.Field == types.DocumentFieldUploadedTimestamp {
+					t.Fatal("upload time used for observation query")
+				}
+				predicates[filter.Field] = filter.Op
+			}
+			if predicates[tc.timestamp] != driver.OpLt || predicates[types.DocumentFieldTracerType+".keyword"] != driver.OpEq || predicates[observation.FieldRegion+".keyword"] != driver.OpIn {
+				t.Fatalf("predicates=%v", predicates)
+			}
+		})
+	}
+	if _, err := buildSearchQuery(&Filter{
+		Regions: []string{"east"},
+		Window: observation.TimeRange{
+			Start: start,
+			End:   start.Add(time.Second),
+		},
+		TracerRunType: types.TracerRunTypeProfiling,
+		Limit:         1,
+	}); !errors.Is(err, driver.ErrUnsupported) {
+		t.Fatalf("unsupported record type=%v", err)
+	}
+}
+
+func TestStoredTracingPayloadPreservesLargeIntegers(t *testing.T) {
+	raw := []byte(`{"uploaded_timestamp":"2026-11-01T00:00:01Z","observed_timestamp":"2026-11-01T00:00:00Z","tracer_type":"event","tracer_id":"a","tracer_name":"blk_device_health","tracer_data":{"type":"block_error","sector":18446744073709551615,"future_field":{"counter":18446744073709551615}}}`)
+	document, err := (mapper{}).Decode(driver.Record{Data: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(document.TracerData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"sector":18446744073709551615`) || !strings.Contains(string(encoded), `"future_field":{"counter":18446744073709551615}`) {
+		t.Fatalf("payload integer or forward-compatible fields changed: %s", encoded)
+	}
+	for _, tc := range []struct {
+		name    string
+		tracer  string
+		payload string
+		wantErr bool
+	}{
+		{
+			name:    "dropwatch",
+			tracer:  types.TracerNameDropwatch,
+			payload: `{"pid":123}`,
+		},
+		{
+			name:    "tcp retransmit",
+			tracer:  types.TracerNameTCPRetransmit,
+			payload: `{"tcp_sport":443}`,
+		},
+		{
+			name:    "io tracing",
+			tracer:  types.TracerNameIOTracing,
+			payload: `{"process_file_io_stats":[],"io_schedule_timeout_stacks":[]}`,
+		},
+		{
+			name:    "unknown tracer",
+			tracer:  "future_tracer",
+			payload: `{"future_field":true}`,
+		},
+		{
+			name:    "integer beyond uint64",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `{"sector":18446744073709551616}`,
+		},
+		{
+			name:    "producer field types",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `{"sector":"123"}`,
+		},
+		{
+			name:    "array",
+			tracer:  "future_tracer",
+			payload: `[1,{"counter":18446744073709551615}]`,
+		},
+		{
+			name:    "boolean",
+			tracer:  "future_tracer",
+			payload: `false`,
+		},
+		{
+			name:    "number",
+			tracer:  "future_tracer",
+			payload: `18446744073709551615`,
+		},
+		{
+			name:    "string",
+			tracer:  "future_tracer",
+			payload: `"value"`,
+		},
+		{
+			name:    "null",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `null`,
+			wantErr: true,
+		},
+		{
+			name:    "whitespace null",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: ` null `,
+			wantErr: true,
+		},
+		{
+			name:    "missing payload",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			wantErr: true,
+		},
+		{
+			name:    "invalid JSON",
+			tracer:  types.TracerNameBlkDeviceHealth,
+			payload: `{`,
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded := `{"uploaded_timestamp":"2026-11-01T00:00:01Z",` +
+				`"observed_timestamp":"2026-11-01T00:00:00Z",` +
+				`"tracer_type":"event","tracer_name":"` + tc.tracer + `"`
+			if tc.payload != "" {
+				encoded += `,"tracer_data":` + tc.payload
+			}
+			encoded += `}`
+			doc, err := (mapper{}).Decode(driver.Record{Data: []byte(encoded)})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("decode %s error=%v", tc.tracer, err)
+			}
+			if tc.wantErr {
+				return
+			}
+
+			payload, ok := doc.TracerData.(json.RawMessage)
+			if !ok || string(payload) != tc.payload {
+				t.Fatalf("stored JSON changed: %s", payload)
+			}
+		})
+	}
+}
+
+func TestStoredObservationDefinitions(t *testing.T) {
+	for _, definition := range tracing.ObservationDefinitions() {
+		t.Run(definition.RunType+"/"+definition.Name, func(t *testing.T) {
+			const payload = `{"counter":18446744073709551615,"future_field":{"value":true}}`
+			const timestamp = "2026-11-01T00:00:00Z"
+			timeField, err := TimestampField(definition.RunType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded := `{"uploaded_timestamp":"` + timestamp +
+				`","` + timeField + `":"` + timestamp +
+				`","tracer_type":"` + definition.RunType +
+				`","tracer_name":"` + definition.Name + `","tracer_data":` + payload + `}`
+			document, err := (mapper{}).Decode(driver.Record{Data: []byte(encoded)})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := json.Marshal(document.TracerData)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if string(data) != payload {
+				t.Fatalf("stored JSON changed: %s", data)
+			}
+			if document.TracerName != definition.Name || document.TracerRunType != definition.RunType {
+				t.Fatalf("observation identity changed: %+v", document)
 			}
 		})
 	}

@@ -78,7 +78,7 @@ HUATUO is now listed in the [CNCF Landscape](https://landscape.cncf.io/?item=obs
   
   ![](/docs/img/quickstart-continuous-profiling.png)
 
-  ![](/docs/img/quickstart-autotracing-event.png)
+  ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
 - **NOTE**
 

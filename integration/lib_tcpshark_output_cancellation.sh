@@ -138,7 +138,7 @@ run_tcpshark_output_cancellation() (
 
 	# Keep bamai's fixed runtime socket and PID file private to this scenario.
 	integration_huatuo_bamai_start write_config_bamai_toolstream_receiver \
-		--region dev --disable-kubelet --procfs-prefix "${HUATUO_BAMAI_TEST_FIXTURES}" \
+		--region dev --disable-kubelet --log-debug --procfs-prefix "${HUATUO_BAMAI_TEST_FIXTURES}" \
 		--bpf-dir "${ROOT_DIR}/_output/bpf" --tools-bin-dir "${ROOT_DIR}/_output/bin"
 
 	# Excluding loopback from dropwatch leaves retransmissions pending; the isolated

@@ -148,21 +148,32 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			args:     []string{"--cpu-list", "1"},
 		},
 		{
-			name: "Java source lines", language: "java", typ: "cpu",
+			name:      "Java source lines",
+			language:  "java",
+			typ:       "cpu",
 			args:      []string{"--enable-line", "1"},
 			wantError: "--enable-line requires native profiling",
 		},
 		{
-			name: "Python inline frames", language: "python", typ: "cpu",
+			name:      "Python inline frames",
+			language:  "python",
+			typ:       "cpu",
 			args:      []string{"--enable-line", "2"},
 			wantError: "--enable-line requires native profiling",
 		},
 		{
-			name: "invalid native line mode", language: "c", typ: "cpu",
+			name:      "invalid native line mode",
+			language:  "c",
+			typ:       "cpu",
 			args:      []string{"--enable-line", "-1"},
 			wantError: "--enable-line: expected 0, 1 or 2, got -1",
 		},
-		{name: "native hardware PMU", language: "go", typ: "cpu", args: []string{"--require-hardware-pmu"}},
+		{
+			name:     "native hardware PMU",
+			language: "go",
+			typ:      "cpu",
+			args:     []string{"--with-hardware-pmu"},
+		},
 		{name: "native off-CPU", language: "go", typ: "cpu", args: []string{"--cpu-mode", "offcpu"}},
 		{
 			name:      "Java off-CPU",
@@ -201,8 +212,8 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "off-CPU rejects hardware PMU",
 			language:  "go",
 			typ:       "cpu",
-			args:      []string{"--cpu-mode", "offcpu", "--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--cpu-mode", "offcpu", "--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "off-CPU minimum duration requires mode",
@@ -236,8 +247,8 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "Java hardware PMU",
 			language:  "java",
 			typ:       "cpu",
-			args:      []string{"--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "Python BPF debug",
@@ -382,7 +393,7 @@ func newValidationCLIContext(t *testing.T, args ...string) *cli.Context {
 }
 
 func TestParseCPUIDs(t *testing.T) {
-	data, err := os.ReadFile(cpuutil.SystemCPUOnlinePath)
+	data, err := os.ReadFile(cpuutil.OnlineCPUPath)
 	require.NoError(t, err)
 	online, err := cpuutil.ParseList(string(data))
 	require.NoError(t, err)
@@ -714,10 +725,25 @@ func TestCLIOutputOptions(t *testing.T) {
 		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
 		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile.json"}},
 		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
+		{
+			name:      "tui blank path",
+			args:      []string{"--output-format", "tui", "--output-path", " "},
+			wantError: "--output-path must not be empty",
+		},
 		{name: "removed storage flag", args: []string{"--output-storage", "/run/toolstream.sock"}, wantError: "flag provided but not defined"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := &cli.App{Flags: appFlags, Before: runBefore, Writer: io.Discard, ErrWriter: io.Discard, Action: func(*cli.Context) error { return nil }}
+			actionCalled := false
+			app := &cli.App{
+				Flags:     appFlags,
+				Before:    runBefore,
+				Writer:    io.Discard,
+				ErrWriter: io.Discard,
+				Action: func(*cli.Context) error {
+					actionCalled = true
+					return nil
+				},
+			}
 			args := []string{"profiler", "--type", "cpu", "--language", "c", "--pid", strconv.Itoa(os.Getpid())}
 			err := app.Run(append(args, tc.args...))
 			if tc.wantError == "" {
@@ -725,6 +751,7 @@ func TestCLIOutputOptions(t *testing.T) {
 			} else {
 				require.ErrorContains(t, err, tc.wantError)
 			}
+			require.Equal(t, tc.wantError == "", actionCalled, "CLI action must run only after successful validation")
 		})
 	}
 }

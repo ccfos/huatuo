@@ -14,7 +14,14 @@
 
 package autotracing
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/pkg/observation"
+)
 
 func BenchmarkDecodeSchedBlameBatch(b *testing.B) {
 	packedSlices := make([]schedBlamePackedSlice, schedBlameMaxBatchSlices)
@@ -69,4 +76,72 @@ func BenchmarkSchedBlameHandlePackedSlice(b *testing.B) {
 	for range b.N {
 		state.handlePackedSlice(&packedSlice)
 	}
+}
+
+func BenchmarkSchedBlameContentionMetrics(b *testing.B) {
+	var targets [schedBlameMaxTargets]schedBlameTarget
+	for index := range targets {
+		id := strconv.Itoa(index)
+		targets[index] = schedBlameTarget{
+			cssAddr:     uint64(index + 1),
+			cgroupID:    uint64(index + 1),
+			containerID: id,
+			container: &pod.Container{
+				ID: id,
+				Labels: map[string]any{
+					observation.FieldContainerNamespace: "default",
+				},
+			},
+		}
+	}
+	for _, scenario := range []struct {
+		name    string
+		publish bool
+	}{
+		{name: "evaluate"},
+		{name: "evaluate_with_snapshot", publish: true},
+	} {
+		b.Run(scenario.name, func(b *testing.B) {
+			state := newSchedBlameState(0)
+			if scenario.publish {
+				state.contentionMetrics = &schedBlameMetricCollector{}
+			}
+			state.setTargets(&targets)
+			config := schedBlameRuntimeConfig{externalAnomalyK: 1}
+			b.ReportAllocs()
+			for b.Loop() {
+				for index := range targets {
+					state.runtimeNsByTarget[index] = 750
+					state.externalContentionNsByTarget[index] = 250
+					state.internalContentionNsByTarget[index] = 375
+				}
+				_, err := state.evaluateExternalContentionRatiosWithDebug(
+					time.Time{}, nil, nil, nil, &config, nil,
+				)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+	b.Run("scrape_snapshot", func(b *testing.B) {
+		collector := &schedBlameMetricCollector{}
+		snapshot := make(schedBlameContentionSnapshot, len(targets))
+		for index := range targets {
+			snapshot[index] = schedBlameContentionSample{
+				container:       targets[index].container,
+				externalPercent: 25,
+				internalPercent: 50,
+				internalValid:   true,
+			}
+		}
+		collector.latest.Store(&snapshot)
+		b.ReportAllocs()
+		for b.Loop() {
+			data, err := collector.Update()
+			if err != nil || len(data) != 2*schedBlameMaxTargets {
+				b.Fatalf("scrape: got %d samples, error %v", len(data), err)
+			}
+		}
+	})
 }

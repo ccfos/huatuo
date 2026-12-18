@@ -16,7 +16,7 @@ package autotracing
 
 import "testing"
 
-func TestValidateMemBurst(t *testing.T) {
+func TestMemBurstConfigValidate(t *testing.T) {
 	valid := MemBurstConfig{
 		DeltaMemoryBurst:    100,
 		DeltaAnonThreshold:  70,
@@ -74,9 +74,9 @@ func TestValidateMemBurst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := valid
 			tc.modify(&c)
-			err := validateMemBurst(&c)
+			err := c.validate()
 			if (err != nil) != tc.wantErr {
-				t.Errorf("validateMemBurst() error = %v, wantErr %v", err, tc.wantErr)
+				t.Errorf("MemBurstConfig.validate() error = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
 	}

@@ -6,6 +6,8 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_helpers.h>
 
+#include "bpf_common.h"
+
 /* Local struct definitions for kernel 5.12+ compatibility.
  * In newer kernels, bio->bi_disk was moved to bio->bi_bdev->bd_disk.
  * These local structs with preserve_access_index enable BPF CO-RE to

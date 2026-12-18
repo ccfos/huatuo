@@ -16,12 +16,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ccfos/huatuo/internal/log"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/strutil"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 )
 
 func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Context) error, error) {
@@ -30,13 +32,15 @@ func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Cont
 		return nil, nil
 	}
 
+	elasticsearch := d.opts.Config.Elasticsearch
+	addresses := strutil.SplitCommaList(elasticsearch.Address)
 	profileStorage, err := profilingstore.NewFromConfig(
 		ctx,
 		profilingstore.Config{
-			Addresses: strutil.SplitCommaList(d.opts.Config.Elasticsearch.Address),
-			Username:  d.opts.Config.Elasticsearch.Username,
-			Password:  d.opts.Config.Elasticsearch.Password,
-			Index:     d.opts.Config.Elasticsearch.Index,
+			Addresses: addresses,
+			Username:  elasticsearch.Username,
+			Password:  elasticsearch.Password,
+			Index:     elasticsearch.Index,
 		},
 	)
 	if err != nil {
@@ -47,10 +51,23 @@ func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Cont
 		_ = profileStorage.Close(ctx)
 		return nil, err
 	}
+	tracingStorage, err := tracingstore.NewFromConfig(ctx, tracingstore.Config{
+		Elasticsearch: &tracingstore.ElasticsearchConfig{
+			Addresses: addresses,
+			Username:  elasticsearch.Username,
+			Password:  elasticsearch.Password,
+			Index:     elasticsearch.Index,
+		},
+	})
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize autotracing view storage: %w", err), profileStorage.Close(ctx))
+	}
+
 	d.profileStorage = profileStorage
 	d.profileQueryService = profileQueryService
+	d.tracingStorage = tracingStorage
 
 	return func(ctx context.Context) error {
-		return profileStorage.Close(ctx)
+		return errors.Join(profileStorage.Close(ctx), tracingStorage.Close(ctx))
 	}, nil
 }

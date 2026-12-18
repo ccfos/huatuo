@@ -43,7 +43,7 @@ type LineResolver interface {
 }
 
 // All readers in a task share the same lookup mode and resource limits.
-type lineSession struct {
+type lineResolverState struct {
 	mode        LineMode
 	mappings    dwarf.MappingBudget
 	targets     int
@@ -64,7 +64,7 @@ type cachedLineResolver struct {
 	reader            LineResolver
 	results           *simplelru.LRU
 	cachedResultBytes uint64
-	session           *lineSession
+	lineState         *lineResolverState
 	initErr           error // Includes terminal failures during lazy section initialization.
 	closed            bool
 }
@@ -100,7 +100,7 @@ func (r *cachedLineResolver) retryOpen() bool {
 
 // open must return an owner alongside an error if its cleanup is incomplete.
 // The caller stores the returned resolver in the target until release succeeds.
-func (s *lineSession) open(target string, open func() (LineResolver, error)) *cachedLineResolver {
+func (s *lineResolverState) open(target string, open func() (LineResolver, error)) *cachedLineResolver {
 	if s.targets >= maxLineTargets {
 		return targetLimitResolver
 	}
@@ -109,10 +109,10 @@ func (s *lineSession) open(target string, open func() (LineResolver, error)) *ca
 	// with live mappings. A negative result alone needs no backend slot.
 	s.targets++
 	reader, err := open()
-	resolver := &cachedLineResolver{reader: reader, session: s}
+	resolver := &cachedLineResolver{reader: reader, lineState: s}
 	if reader == nil {
 		s.targets--
-		resolver.session = nil
+		resolver.lineState = nil
 	}
 	switch {
 	case err != nil:
@@ -130,11 +130,11 @@ func (s *lineSession) open(target string, open func() (LineResolver, error)) *ca
 	return resolver
 }
 
-func (s *lineSession) canReport() bool {
+func (s *lineResolverState) canReport() bool {
 	return len(s.diagnostics) < maxLineDiagnostics
 }
 
-func (s *lineSession) report(pid uint32, target string, pc uint64, f *ResolvedFrame, mappings sections) {
+func (s *lineResolverState) report(pid uint32, target string, pc uint64, f *ResolvedFrame, mappings sections) {
 	if !s.canReport() {
 		return
 	}
@@ -206,7 +206,7 @@ func (r *cachedLineResolver) resolve(pc uint64) (addr2line.Result, error) {
 	case errors.Is(err, addr2line.ErrSourceLineNotFound) && len(result.Frames) == 0:
 		r.cache(pc, cachedLine{missing: true})
 	case err == nil:
-		lineOnly := r.session.mode != LinesWithInline && result.Fallback == nil
+		lineOnly := r.lineState.mode != LinesWithInline && result.Fallback == nil
 		if lineOnly || result.FullChain || errors.Is(result.Fallback, addr2line.ErrNoInlineInfo) {
 			r.cache(pc, cachedLine{result: result})
 		}
@@ -225,7 +225,7 @@ func (r *cachedLineResolver) cache(pc uint64, value cachedLine) {
 		return
 	}
 	for r.cachedResultBytes+value.bytes > maxFileResultBytes ||
-		r.session.resultBytes+value.bytes > maxTaskResultBytes {
+		r.lineState.resultBytes+value.bytes > maxTaskResultBytes {
 		if _, _, ok := r.results.RemoveOldest(); !ok {
 			return
 		}
@@ -235,13 +235,13 @@ func (r *cachedLineResolver) cache(pc uint64, value cachedLine) {
 	value.result.Frames = slices.Clone(value.result.Frames)
 	r.results.Add(pc, value)
 	r.cachedResultBytes += value.bytes
-	r.session.resultBytes += value.bytes
+	r.lineState.resultBytes += value.bytes
 }
 
 // The eviction callback only accounts for bytes. Dropping the entire LRU
 // releases its charge at once, independently of any reader close retry.
 func (r *cachedLineResolver) dropResults() {
-	r.session.resultBytes -= r.cachedResultBytes
+	r.lineState.resultBytes -= r.cachedResultBytes
 	r.cachedResultBytes = 0
 	r.results = nil
 }
@@ -256,7 +256,7 @@ func (r *cachedLineResolver) close() error {
 		return err
 	}
 	r.reader = nil
-	r.session.targets--
-	r.session = nil
+	r.lineState.targets--
+	r.lineState = nil
 	return nil
 }

@@ -15,230 +15,318 @@
 package tui
 
 import (
+	"context"
 	"math"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
 )
 
-func sampleFrames() []flamegraph.FrameData {
-	return []flamegraph.FrameData{
-		{Level: 0, Value: 100, Self: 0, Label: "root"},
-		{Level: 1, Value: 70, Self: 20, Label: "runtime.main"},
-		{Level: 2, Value: 40, Self: 40, Label: "handleRequest"},
-		{Level: 1, Value: 30, Self: 30, Label: "syscall"},
+func TestStackTreeWeightsAndOwnership(t *testing.T) {
+	tree := NewStackTree(t.Context())
+	require.NoError(t, tree.Add([]string{"a", "work"}, 30))
+	require.NoError(t, tree.Add([]string{"a", "work", "leaf"}, 40))
+	require.NoError(t, tree.Add([]string{"b", "work"}, 30))
+	model := buildTestModel(t, tree)
+	require.Len(t, model.visible, 6)
+	got := make(map[string][2]int64)
+	for _, node := range model.visible {
+		got[nodePath(node)] = [2]int64{node.Value, node.Self}
 	}
+	require.Equal(t, map[string][2]int64{
+		"total":                   {100, 0},
+		"total > a":               {70, 0},
+		"total > a > work":        {70, 30},
+		"total > a > work > leaf": {40, 40},
+		"total > b":               {30, 0},
+		"total > b > work":        {30, 30},
+	}, got)
+
+	require.Error(t, tree.Add([]string{"a"}, 1))
+	again, err := tree.BuildModel()
+	require.Error(t, err)
+	require.Nil(t, again)
+	require.EqualValues(t, 100, model.visible.root().Value)
 }
 
-func TestBuildTree(t *testing.T) {
-	root := BuildTree(sampleFrames())
-	if root.Label != "root" {
-		t.Fatalf("root label = %q, want root", root.Label)
-	}
-	if len(root.Children) != 2 {
-		t.Fatalf("root children = %d, want 2", len(root.Children))
-	}
-	if root.Children[0].Children[0].Label != "handleRequest" {
-		t.Fatalf("nested label = %q, want handleRequest", root.Children[0].Children[0].Label)
-	}
+func TestTopTableSelectsFunctionNamedTotal(t *testing.T) {
+	tree := NewStackTree(t.Context())
+	require.NoError(t, tree.Add([]string{"total", "leaf"}, 3))
+	require.NoError(t, tree.Add([]string{"other", "total"}, 2))
+
+	model, err := tree.BuildProfileModel("samples", "", nil, nil)
+	require.NoError(t, err)
+	model.view = viewTopTable
+	model.topTable.sortByTotal = true
+	model.topTable.sortRows()
+	require.Equal(t, "total", model.topTable.rows[0].name)
+
+	model.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
+	require.Equal(t, viewFrames, model.view)
+	require.Len(t, model.matches, 2)
+	require.Equal(t, "other", model.selectedNode().Parent.Label)
+
+	model.updateKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	require.Equal(t, "total", model.selectedNode().Label)
+	require.EqualValues(t, 1, model.selectedNode().Level)
 }
 
-func TestBuildTreeWithMultipleRoots(t *testing.T) {
-	root := BuildTree([]flamegraph.FrameData{
-		{Level: 0, Value: 60, Self: 10, Label: "pid-a"},
-		{Level: 1, Value: 50, Self: 50, Label: "work-a"},
-		{Level: 0, Value: 40, Self: 15, Label: "pid-b"},
-		{Level: 1, Value: 25, Self: 25, Label: "work-b"},
-	})
-	if root.Label != "all" {
-		t.Fatalf("root label = %q, want all", root.Label)
-	}
-	if root.Value != 100 {
-		t.Fatalf("root value = %d, want 100", root.Value)
-	}
-	if len(root.Children) != 2 {
-		t.Fatalf("root children = %d, want 2", len(root.Children))
-	}
+func TestStackTreeWeightLimits(t *testing.T) {
+	tree := NewStackTree(t.Context())
+	require.NoError(t, tree.Add([]string{"root"}, 0))
+	model, err := tree.BuildModel()
+	require.NoError(t, err)
+	require.Nil(t, model)
+
+	tree = NewStackTree(t.Context())
+	require.NoError(t, tree.Add([]string{"root"}, math.MaxInt64))
+	require.ErrorContains(t, tree.Add([]string{"root"}, 1), "exceeds int64")
+	require.ErrorContains(t, NewStackTree(t.Context()).Add([]string{"root"}, -1), "negative weight")
+	require.ErrorContains(t, NewStackTree(t.Context()).Add(nil, 1), "has no frames")
 }
 
-func TestModelSearchAndZoom(t *testing.T) {
-	model := NewModel(sampleFrames())
-	model.width = 80
-	model.height = 20
-
-	model.query = "runtime"
-	model.applySearch()
-	if selected := model.selectedNode(); selected.Label != "runtime.main" {
-		t.Fatalf("selected after search = %q, want runtime.main", selected.Label)
-	}
-
-	model, _ = model.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
-	if model.focus.Label != "runtime.main" {
-		t.Fatalf("focus after zoom = %q, want runtime.main", model.focus.Label)
-	}
-
-	model, _ = model.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
-	if model.focus.Label != "root" {
-		t.Fatalf("focus after zoom out = %q, want root", model.focus.Label)
-	}
+// Cancel at a context check so the test does not depend on a wall-clock delay.
+type cancelDuringWork struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
 }
 
-func TestModelViewIncludesDetails(t *testing.T) {
-	model := NewModel(sampleFrames())
-	model.width = 80
-	model.height = 20
-	view := model.View()
-	for _, want := range []string{"HUATUO perf flamegraph", "runtime.main", "selected:", "path:"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("View() missing %q in:\n%s", want, view)
+func (c *cancelDuringWork) Err() error {
+	c.checks--
+	if c.checks == 0 {
+		c.cancel()
+	}
+
+	return c.Context.Err()
+}
+
+func TestStackTreeCancellation(t *testing.T) {
+	ctx := cancelOnCheck(t, 3)
+	require.ErrorIs(t, NewStackTree(ctx).Add([]string{"root", "a", "b"}, 1), context.Canceled)
+	_, err := NewStackTree(ctx).BuildModel()
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestGraphNavigation(t *testing.T) {
+	m := testModel(t, map[string]int64{"root;a;x": 70, "root;b;y": 30})
+	step := func(key tea.KeyType, selected, focus string) {
+		t.Helper()
+		pressKey(&m, key, "")
+		if got := m.selectedNode().Label; got != selected || m.visible.root().Label != focus {
+			t.Fatalf("%s: selected=%q focus=%q, want %q and %q", key, got, m.visible.root().Label, selected, focus)
 		}
 	}
+	step(tea.KeyUp, "root", "root")
+	step(tea.KeyDown, "a", "root")
+	step(tea.KeyDown, "x", "root")
+	step(tea.KeyLeft, "x", "root")
+	step(tea.KeyRight, "y", "root")
+	step(tea.KeyRight, "y", "root")
+	step(tea.KeyUp, "b", "root")
+	step(tea.KeyEnter, "b", "b")
+	step(tea.KeyDown, "y", "b")
+	step(tea.KeyDown, "b", "b")
+	step(tea.KeyBackspace, "b", "root")
 }
 
-func TestSearchInputUsesRunesOnly(t *testing.T) {
-	model := NewModel(sampleFrames())
-	model.searching = true
-	model = model.updateSearch(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("sys")})
-	model = model.updateSearch(tea.KeyMsg{Type: tea.KeyCtrlA})
-	if model.query != "sys" {
-		t.Fatalf("query = %q, want sys", model.query)
-	}
-}
-
-func TestTruncateKeepsUTF8(t *testing.T) {
-	got := truncate("函数调用路径", 5)
-	if got != "函数..." {
-		t.Fatalf("truncate() = %q, want 函数...", got)
-	}
-}
-
-// TestSearchRefreshesAfterZoomOut verifies a zoom-out re-runs the active
-// search so matches in newly visible sibling branches are discoverable.
 func TestSearchRefreshesAfterZoomOut(t *testing.T) {
-	frames := []flamegraph.FrameData{
-		{Level: 0, Value: 100, Self: 0, Label: "root"},
-		{Level: 1, Value: 50, Self: 0, Label: "request-a"},
-		{Level: 2, Value: 50, Self: 50, Label: "handle-a"},
-		{Level: 1, Value: 50, Self: 0, Label: "request-b"},
-		{Level: 2, Value: 50, Self: 50, Label: "handle-b"},
-	}
-	model := NewModel(frames)
-	model.width = 80
-	model.height = 20
-
-	// Zoom into request-a and search for "handle".
-	model, _ = model.updateKey(tea.KeyMsg{Type: tea.KeyDown})
-	model, _ = model.updateKey(tea.KeyMsg{Type: tea.KeyEnter})
-	if model.focus.Label != "request-a" {
-		t.Fatalf("focus = %q, want request-a", model.focus.Label)
-	}
-	model.query = "handle"
-	model.applySearch()
-	if len(model.matches) != 1 {
-		t.Fatalf("matches while zoomed = %d, want 1", len(model.matches))
-	}
-
-	// Zoom out: handle-b is now visible and must be discovered.
-	model, _ = model.updateKey(tea.KeyMsg{Type: tea.KeyBackspace})
-	if model.focus.Label != "root" {
-		t.Fatalf("focus after zoom out = %q, want root", model.focus.Label)
-	}
-	if len(model.matches) != 2 {
-		t.Fatalf("matches after zoom out = %d, want 2", len(model.matches))
-	}
-
-	// n navigates to the second distinct match.
-	first := model.selectedNode()
-	model.nextMatch()
-	second := model.selectedNode()
-	if second == first {
-		t.Fatalf("nextMatch stayed on %v; matches not navigable after zoom out", first.Label)
+	m := testModel(t, map[string]int64{"root;a;work-a": 50, "root;b;work-b": 50})
+	pressKey(&m, tea.KeyDown, "")
+	pressKey(&m, tea.KeyEnter, "")
+	pressKey(&m, tea.KeyRunes, "/")
+	pressKey(&m, tea.KeyRunes, "work")
+	pressKey(&m, tea.KeyCtrlA, "")
+	pressKey(&m, tea.KeyEnter, "")
+	require.Len(t, m.matches, 1)
+	require.Equal(t, "work-a", m.selectedNode().Label)
+	pressKey(&m, tea.KeyBackspace, "")
+	require.Len(t, m.matches, 2)
+	for _, name := range []string{"work-a", "work-b"} {
+		pressKey(&m, tea.KeyRunes, "n")
+		require.Equal(t, name, m.selectedNode().Label)
 	}
 }
 
-func TestModelBarWidthLargeValues(t *testing.T) {
-	model := NewModel(nil)
-	model.width = 120
+func TestGraphGeometryAndTinyFrames(t *testing.T) {
+	m := testModel(t, map[string]int64{
+		"root;cold;leaf":  1,
+		"root;left;child": 500,
+		"root;left":       200,
+		"root;right":      299,
+	})
+	m.width, m.height = 100, 20
+	graph := viewRows(t, &m)
+	require.Equal(t, 70, strings.Index(graph[headerLines+1], "right"))
+	require.Equal(t, 20, strings.Index(graph[headerLines+2], "child"))
+	for _, size := range [][2]int{{1, 1}, {12, 8}, {40, 20}} {
+		m.width, m.height = size[0], size[1]
+		viewRows(t, &m)
+	}
+	for depth, name := range []string{"cold", "leaf"} {
+		pressKey(&m, tea.KeyDown, "")
+		rows := viewRows(t, &m)
+		require.True(t, strings.HasPrefix(rows[headerLines+1+depth], ">"), "%s cursor", name)
+		require.Contains(t, strings.Join(rows, "\n"), "selected: "+name+"\n")
+	}
+	pressKey(&m, tea.KeyRunes, "v")
+	view := strings.Join(viewRows(t, &m), "\n")
+	require.Regexp(t, `(?m)^ +cold +0\.10%$`, view)
+	require.Regexp(t, `(?m)^> +leaf +0\.10%$`, view)
+	pressKey(&m, tea.KeyRunes, "/")
+	pressKey(&m, tea.KeyRunes, "cold")
+	pressKey(&m, tea.KeyEnter, "")
+	pressKey(&m, tea.KeyEnter, "")
+	require.Equal(t, "cold", m.visible.root().Label)
+	pressKey(&m, tea.KeyBackspace, "")
+	require.Equal(t, "root", m.visible.root().Label)
+	require.Equal(t, viewFrames, m.view)
+	pressKey(&m, tea.KeyRunes, "v")
+	require.Equal(t, viewGraph, m.view)
+	require.Equal(t, "cold", m.selectedNode().Label)
+}
 
-	tests := []struct {
-		name  string
-		value int64
-		total int64
-		want  int
-	}{
-		{
-			name:  "full maximum",
-			value: math.MaxInt64,
-			total: math.MaxInt64,
-			want:  40,
-		},
-		{
-			name:  "just below maximum",
-			value: math.MaxInt64 - 1,
-			total: math.MaxInt64,
-			want:  39,
-		},
-		{
-			name:  "large half",
-			value: 1 << 59,
-			total: 1 << 60,
-			want:  20,
-		},
-		{
-			name:  "large three quarters",
-			value: 3 << 58,
-			total: 1 << 60,
-			want:  30,
-		},
-		{
-			name:  "above total",
-			value: math.MaxInt64,
-			total: 1,
-			want:  40,
-		},
-		{
-			name:  "ordinary quarter",
-			value: 25,
-			total: 100,
-			want:  10,
-		},
-		{
-			name:  "small sample",
-			value: 1,
-			total: 100,
-			want:  barMinWidth,
-		},
-		{
-			name:  "zero sample",
-			total: 100,
-			want:  barMinWidth,
-		},
-		{
-			name:  "zero total",
-			value: 100,
-			want:  barMinWidth,
-		},
-		{
-			name:  "negative sample",
-			value: -1,
-			total: 100,
-			want:  barMinWidth,
+func TestTerminalTextAndRawSearch(t *testing.T) {
+	const root = "根\x1b]0;title\a"
+	const raw = "函数\x1b[2J\n\r\u009b\u202e\xff"
+	const escaped = `函数\x1b[2J\n\r\u009b\u202e\xff`
+	tree := NewStackTree(t.Context())
+	require.NoError(t, tree.Add([]string{root, raw}, 1))
+	m := buildTestModel(t, tree)
+	m.query = "\x1b[2J"
+	m.applySearch()
+	require.Equal(t, raw, m.selectedNode().Label)
+	require.Equal(t, m.query, m.lastSearch)
+	m.updateSearch(tea.KeyMsg{Type: tea.KeyBackspace})
+	require.Equal(t, "\x1b[2", m.query)
+	m.width, m.height = 120, 20
+	for _, mode := range []viewMode{viewGraph, viewFrames} {
+		m.view = mode
+		rawView := m.View()
+		require.NotRegexp(t, "\x1b(?:\\[2J|]0;title)|[\r\a\u009b\u202e]", rawView)
+		require.True(t, utf8.ValidString(rawView), "mode %d rendered invalid UTF-8", mode)
+		view := strings.Join(viewRows(t, &m), "\n")
+		require.Contains(t, view, `focus=根\x1b]0;title\a`)
+		require.Contains(t, view, `search: \x1b[2J`)
+		require.Contains(t, view, "selected: "+escaped)
+		require.Contains(t, view, `path: 根\x1b]0;title\a > `+escaped)
+	}
+	require.Equal(t, " >xy", ansi.Strip(overlayCursor("\x1b[45m界xy\x1b[0m", 1, ">")))
+	node := &Node{Label: "函数调用路径"}
+	require.Equal(t, "函...", ansi.Strip(m.renderBlock(node, 5, false)))
+}
+
+func TestFrameColumn(t *testing.T) {
+	require.Equal(t, 100, frameColumn(math.MaxInt64, math.MaxInt64, 100), "full")
+	require.Equal(t, 99, frameColumn(math.MaxInt64-1, math.MaxInt64, 100), "just below full")
+	require.Equal(t, 50, frameColumn(1<<59, 1<<60, 100), "large half")
+	require.Equal(t, 100, frameColumn(math.MaxInt64, 1, 100), "above total")
+	require.Zero(t, frameColumn(1, 1000, 100), "less than one column")
+	require.Zero(t, frameColumn(0, 100, 100), "zero weight")
+	require.Zero(t, frameColumn(100, 0, 100), "zero total")
+	require.Zero(t, frameColumn(-1, 100, 100), "negative weight")
+}
+
+func TestGroupingReorderReusesFunctionNodes(t *testing.T) {
+	m := testModel(t, map[string]int64{"cpu0;comm=api;request": 2, "cpu0;comm=worker;work": 3})
+	originalRoot := m.tree.root()
+	originalParent := originalRoot.Children[0]
+	function := originalParent.Children[0]
+	m.focusOn(originalParent)
+
+	m.grouping = &groupingState{
+		allowedLabels:   []string{"cpu", "comm"},
+		ctx:             cancelOnCheck(t, 4),
+		groupLabelNames: []string{"cpu", "comm"},
+		input:           "comm,cpu",
+		buildTree: func(context.Context, []string) (*StackTree, error) {
+			t.Fatal("same-label reorder called the full tree builder")
+			return nil, nil
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := model.barWidth(tt.value, tt.total); got != tt.want {
-				t.Fatalf(
-					"barWidth(%d, %d) = %d, want %d",
-					tt.value,
-					tt.total,
-					got,
-					tt.want,
-				)
-			}
-		})
+	reorder := func() groupingUpdate {
+		t.Helper()
+		cmd := m.submitGrouping()
+		require.NotNil(t, cmd, "reorder did not start")
+		return cmd().(groupingUpdate)
 	}
+	update := reorder()
+	m.applyGrouping(&update)
+	require.ErrorIs(t, update.err, context.Canceled)
+	require.Same(t, originalRoot, m.tree.root())
+	require.Same(t, originalParent, m.visible.root())
+	require.Same(t, originalParent, function.Parent)
+	require.Equal(t, []string{"cpu", "comm"}, m.grouping.groupLabelNames)
+
+	m.grouping.ctx = t.Context()
+	update = reorder()
+	require.NoError(t, update.err)
+	require.Same(t, originalParent, function.Parent, "only the event loop may reparent nodes")
+	m.applyGrouping(&update)
+	require.Len(t, m.tree, 7)
+	require.Same(t, function, m.tree[3])
+	require.Equal(t, "total > comm=api > cpu0 > request", nodePath(function))
+	require.Equal(t, [2]int64{2, 2}, [2]int64{function.Value, function.Self})
+	require.EqualValues(t, 5, m.visible.root().Value)
+
+	m.grouping.input = "cpu,comm"
+	update = reorder()
+	m.applyGrouping(&update)
+	require.NoError(t, update.err)
+	require.Equal(t, "cpu0 > comm=api > request", nodePath(function))
+	require.EqualValues(t, 5, m.tree.root().Value)
+}
+
+func testModel(t *testing.T, paths map[string]int64) Model {
+	t.Helper()
+	tree := NewStackTree(t.Context())
+	for path, weight := range paths {
+		require.NoError(t, tree.Add(strings.Split(path, ";"), weight), "stack %q", path)
+	}
+
+	return buildTestModel(t, tree)
+}
+
+func buildTestModel(t *testing.T, tree *StackTree) Model {
+	t.Helper()
+	model, err := tree.BuildModel()
+	require.NoError(t, err)
+	require.NotNil(t, model)
+
+	return *model
+}
+
+func pressKey(m *Model, kind tea.KeyType, text string) {
+	updated, _ := m.Update(tea.KeyMsg{
+		Type:  kind,
+		Runes: []rune(text),
+	})
+	*m = updated.(Model)
+}
+
+func cancelOnCheck(t *testing.T, checks int) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	return &cancelDuringWork{
+		Context: ctx,
+		cancel:  cancel,
+		checks:  checks,
+	}
+}
+
+func viewRows(t *testing.T, m *Model) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(ansi.Strip(m.View()), "\n"), "\n")
+	require.LessOrEqual(t, len(lines), m.height, "view height")
+	for _, line := range lines {
+		require.LessOrEqual(t, ansi.StringWidth(line), m.width, "row %q", line)
+	}
+
+	return lines
 }

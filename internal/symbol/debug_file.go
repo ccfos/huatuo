@@ -206,10 +206,10 @@ func selectUserDebugFile(runFD *os.File, runELF *elf.File) (*os.File, error) {
 	return openMatchingDebugFile(buildIDDebugPath(id), id, runELF.Type)
 }
 
-func openKernelDebugFile() (*os.File, error) {
+func kernelDebugCandidates() ([]byte, []string, error) {
 	id, err := readSysfsBuildID(sysfs.Path("kernel", "notes"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	paths := []string{buildIDDebugPath(id)}
 	var uts unix.Utsname
@@ -220,15 +220,8 @@ func openKernelDebugFile() (*os.File, error) {
 				filepath.Join("/usr/lib/debug/lib/modules", release, "vmlinux"))
 		}
 	}
-	var failures []error
-	for _, path := range paths {
-		fd, err := openMatchingDebugFile(path, id, elf.ET_NONE)
-		if err == nil {
-			return fd, nil
-		}
-		failures = append(failures, err)
-	}
-	return nil, fmt.Errorf("find vmlinux with running build ID %x: %w", id, errors.Join(failures...))
+
+	return id, paths, nil
 }
 
 func readSysfsBuildID(path string) ([]byte, error) {

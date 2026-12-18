@@ -309,8 +309,42 @@ curl -sS \
 
 ## 统一火焰图查询
 
+管理员可通过 `GET /v1/profiling/flamegraph/metadata` 查询默认分组标签。
+必填的 `profile_type` 查询参数为 Pyroscope profile type ID，例如 `irqtracing:irq:count:irq:count`。
+成功响应为 JSON，其中 `default_grouping_label_keys` 按展示优先级排列。
+
+| Profile 类型 | `default_grouping_label_keys` |
+|---|---|
+| IRQ | `["irq_context","comm","pid","irq_vector"]` |
+| CPU on，含 Java CPU | `["comm","pid","java_entry"]` |
+| CPU off | `["comm","pid","offcpu_reason"]` |
+| Dload | `["stack_scope","comm","pid"]` |
+| 其他类型 | `[]` |
+
+火焰图根节点 `total` 表示当前查询的总权重。标签分组使用 `[key=value,...]`，如
+`[comm=worker,pid=123]`。样本有 `java_entry` 或 `offcpu_reason` 时，在对应 CPU
+分组中显示该字段。Java 样本有多个 `java_entry` 值时，按值排序并逐个显示。
+
+Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿主机侧的栈，
+`comm` 为采样任务名称，`pid` 为十进制字符串形式的宿主机进程 ID（TGID）。
+三者可单独或组合筛选，例如 `{scope="container",id="job-1",stack_scope="host",comm="worker",pid="1234"}`。
+升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
+
+Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
+请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、
+Unix 毫秒 `from` 和 `to`。可重复传入 `var-region` 和 `var-hostname` 限定范围。
+响应的 `rows` 最多包含 500 条记录，每行提供事件文档 `_id` 和相对 Grafana 基础路径的 `view_url`。
+链接时间由事件的 `started_timestamp` 和 `uploaded_timestamp` 计算。
+响应跳过未发布或时间无效的事件，返回其余可用链接。存储查询失败时返回 `502`。
+
 Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyroscope 兼容接口。
 请求与成功响应使用二进制 `application/proto`，需管理员权限；`id` 仅作过滤，不执行任务所有者授权。
+
+错误响应使用 JSON。参数错误或分页结果窗口超限返回 `400/invalid_request`；
+`SelectMergeStacktraces` 没有匹配的 Profile 时返回 `404/result_not_found`。
+后端查询超时、分片失败、访问被拒绝、不支持该查询或读取处理失败，返回
+`503/service_unavailable`，不返回后端原始诊断。持续失败时检查服务日志和存储配置。
+
 `SelectMergeStacktraces` 的标签选择器必须指定 `scope="host"` 或 `scope="container"`。
 `region` 是 Agent 配置的区域，`hostname` 仅表示采集节点，不隐含宿主机范围。
 容器查询使用 `container_id` 或单个任务 `id` 定位目标；宿主机查询不能携带容器条件。

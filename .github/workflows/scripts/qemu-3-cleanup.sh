@@ -28,10 +28,10 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-source "$ROOT_DIR/.github/workflows/scripts/vm-test/logging.sh"
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_logging.sh"
 trap 'vm_phase_result qemu-3 "$?"' EXIT
 if [[ -z "${VM_ENV_FILE:-}" ]]; then
 	vm_log 'VM state was not created; cleanup is not needed.'
 	exit 0
 fi
-"$ROOT_DIR/.github/workflows/scripts/vm-test/cleanup-vm-run.sh" "$VM_ENV_FILE"
+"$ROOT_DIR/.github/workflows/scripts/vm-test/qemu-cleanup-guest.sh" "$VM_ENV_FILE"

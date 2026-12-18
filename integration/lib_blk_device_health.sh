@@ -125,7 +125,9 @@ blk_device_health_md_command() {
 # Device events must finish before a name or MD member is reused. The udev and
 # mdadm state directories must refer to the same host state as those consumers.
 blk_device_health_md_wait_udev() {
-	blk_device_health_md_command udevadm settle --timeout=10
+	# A member change can queue several slow mdadm --examine probes on Rocky 9.
+	timeout --kill-after=2s 65s udevadm settle --timeout=60 \
+		>> "${blk_device_health_md_work_dir}/commands.log" 2>&1
 }
 
 blk_device_health_md_uuid_is_expected() {

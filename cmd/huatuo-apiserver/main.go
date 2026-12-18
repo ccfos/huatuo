@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/client"
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/job"
 	"github.com/ccfos/huatuo/internal/log"
@@ -31,6 +32,7 @@ import (
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -82,9 +84,11 @@ type Daemon struct {
 	metrics             *prometheus.Registry
 	jobManager          *job.Manager
 	profileStorage      *profilingstore.Store
+	tracingStorage      *tracingstore.Store
 	profileQueryService *profilequery.ProfileQueryService
 	agentObserver       client.NodeRequestObserver
 	apiServer           *httpserver.Server
+	queries             *mcp.Queries
 	steps               []daemonStep
 }
 
@@ -96,6 +100,10 @@ func NewDaemon(opts *Options) *Daemon {
 			{name: "cgroup", setup: setupCgroup},
 			{name: "profile-query-service", setup: setupProfileQueryService},
 			{name: "metrics", setup: setupMetrics},
+			{
+				name:  "mcp-queries",
+				setup: setupMCPQueries,
+			},
 			{name: "job-managers", setup: setupJobManagers},
 			{name: "handlers", setup: startHandlers},
 		},

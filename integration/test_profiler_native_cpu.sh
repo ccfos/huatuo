@@ -14,9 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify the native CPU profiler resolves user symbols: a main->f1->f2->f3
-# fixture sampled at 99 Hz must produce at least one ";f1;f2;f3 N" line in
-# the folded output. Anchoring on $ prevents prefix matches in deeper frames.
+# Check folded symbols, then compare the same native code with and without
+# DWARF. JSON stores each sampled stack as leaf-first location IDs.
 
 set -euo pipefail
 
@@ -30,71 +29,125 @@ require_readable /sys/kernel/btf/vmlinux
 # --- preconditions -----------------------------------------------------------
 
 bpf_tool_setup profiler native_oncpu_profiler profiler-callchain
-readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c"
+readonly CALLCHAIN_SOURCE="${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c"
 
-# Missing perf_event_paranoid ⇒ perf not exposed; skip rather than default
-# to "2" which would mask the real issue as a misleading BPF load failure.
-[[ -r /proc/sys/kernel/perf_event_paranoid ]] || skip "perf_event_paranoid not readable: perf unavailable"
-readonly PARANOID=$(cat /proc/sys/kernel/perf_event_paranoid)
-[[ "${PARANOID}" -le 2 ]] || skip "kernel.perf_event_paranoid=${PARANOID} (>2) blocks perf sampling"
+require_readable /proc/sys/kernel/perf_event_paranoid
+CALLCHAIN_PARANOID=$(< /proc/sys/kernel/perf_event_paranoid)
+readonly CALLCHAIN_PARANOID
+if ((CALLCHAIN_PARANOID > 2)); then
+	# Privileged profilers can still sample when unprivileged perf is disabled.
+	require_commands awk
+	callchain_caps=$(awk '$1 == "CapEff:" { print $2 }' "/proc/$$/status")
+	[[ ${callchain_caps} =~ ^[0-9a-fA-F]+$ ]] || fatal "cannot read effective capabilities"
+	readonly CALLCHAIN_SYS_ADMIN=$((1 << 21))
+	readonly CALLCHAIN_PERFMON_BPF=$(((1 << 38) | (1 << 39)))
+	((16#${callchain_caps} & CALLCHAIN_SYS_ADMIN)) \
+		|| (((16#${callchain_caps} & CALLCHAIN_PERFMON_BPF) == CALLCHAIN_PERFMON_BPF)) \
+		|| skip "kernel.perf_event_paranoid=${CALLCHAIN_PARANOID} requires CAP_SYS_ADMIN or both CAP_PERFMON and CAP_BPF"
+fi
 
-# --- tunables ----------------------------------------------------------------
+readonly CALLCHAIN_DIR="${TOOL_WORK_DIR}"
+readonly CALLCHAIN_FOLDED="${CALLCHAIN_DIR}/callchain"
+readonly CALLCHAIN_INLINE="${CALLCHAIN_DIR}/inline"
+readonly CALLCHAIN_STRIPPED="${CALLCHAIN_DIR}/no-debug"
 
-readonly PROFILER_DURATION=10
-readonly PROFILER_FREQ=99
-readonly PROFILER_AGGR_INTERVAL=5
-# Fixture runs 30 s (hardcoded), outlasting the 10 s profiler window.
-readonly CHAIN_PATTERN=';f1;f2;f3 [0-9]+$'
-
-# --- workspace + cleanup -----------------------------------------------------
-
-WORK_DIR=${TOOL_WORK_DIR}
-FIXTURE_BIN="${WORK_DIR}/callchain"
-FIXTURE_OUT="${WORK_DIR}/callchain.out"
-FIXTURE_ERR="${WORK_DIR}/callchain.err"
-TARGET_PID=""
-
+callchain_pid=""
 cleanup() {
-	[[ -n "${TARGET_PID}" ]] && stop_by_pid "${TARGET_PID}" 5 || true
+	if [[ -n ${callchain_pid} ]]; then
+		stop_by_pid "${callchain_pid}" 5
+		wait "${callchain_pid}" || true
+		callchain_pid=""
+	fi
 }
 trap cleanup EXIT
 
-# --- build fixture -----------------------------------------------------------
+profile_callchain() {
+	local binary=$1 format=$2 path=$3
+	shift 3
+	"${binary}" > "${binary}.out" 2> "${binary}.err" &
+	callchain_pid=$!
+	kill -0 "${callchain_pid}" 2> /dev/null || fatal "fixture exited: $(< "${binary}.err")"
 
-compile_user_fixture "${FIXTURE_SRC}" "${FIXTURE_BIN}"
+	log_info "profiling ${binary} pid=${callchain_pid} for 10s at 99 Hz"
+	if ! "${TOOL_BIN}" --type cpu --language c --pid "${callchain_pid}" \
+		--duration 10 --freq 99 --aggr-interval 5 \
+		--output-format "${format}" --output-path "${path}" "$@" \
+		> "${binary}.profiler.out" 2> "${binary}.profiler.err"; then
+		fatal "profiler failed for ${binary}: $(< "${binary}.profiler.err")"
+	fi
+}
 
-# --- launch target -----------------------------------------------------------
+assert_callchain_locations() {
+	local profile=$1 expected=$2
+	# IDs are local to one window. A loss-only window has no sample dictionaries.
+	jq -sce --arg pid "${callchain_pid}" --argjson expected "${expected}" '
+		def nonnegative_integer: type == "number" and . >= 0 and . == floor;
+		def id_key:
+			if nonnegative_integer and . > 0 then tostring
+			else error("invalid profile ID \(.)") end;
+		def optional_array($key):
+			if type != "object" then error("expected object containing \($key)")
+			elif has($key) | not then []
+			elif .[$key] | type == "array" then .[$key]
+			else error("expected array for \($key)") end;
+		($expected[0][1] == "") as $fallback
+		| .[]
+		| select((.profile.sample | length) > 0 or (any(.dropped_samples[]?; . > 0) | not))
+		| .profile as $p
+		| def string_at($id):
+			if ($id | nonnegative_integer) and ($p.string_table[$id] | type == "string")
+			then $p.string_table[$id] else error("invalid string ID \($id)") end;
+		($p | optional_array("function") | map({key:(.id | id_key), value:.}) | from_entries) as $functions
+		| ($p | optional_array("location") | map({key:(.id | id_key), value:.line}) | from_entries) as $locations
+		| $p.sample[] | optional_array("location_id") as $ids
+		| select(($ids | length) > 0 and any(.value[]; type == "number" and . > 0))
+		| select(any(.label[]; string_at(.key) == "pid" and string_at(.str) == $pid))
+		| [$ids[] | ($locations[id_key] // error("unknown location ID \(.)"))[]
+			| ($functions[.function_id | id_key] // error("unknown function ID \(.function_id)")) as $f
+			| string_at(if $f | has("filename") then $f.filename else 0 end) as $file
+			| (if has("line") then .line else 0 end) as $line
+			| if ($line | nonnegative_integer) then
+				[string_at($f.name), (if $fallback then $file else $file | split("/") | last end), $line]
+			  else error("invalid source line \($line)") end]
+		| if $fallback and any(.[]; .[0] == "hot_loop" or
+			((.[0] == "f3" or .[0] == "f2" or .[0] == "f1" or .[0] == "main") and .[1:] != ["",0]))
+			then error("unexpected source information in symbol-only stack \(.)") else . end
+		| select(.[:($expected | length)] == $expected)
+	' "${profile}" > "${profile}.matches" \
+		|| fatal "expected leaf-first [function,file,line] ${expected} for PID ${callchain_pid}; see ${profile}"
+	log_info "matched stack: $(head -1 "${profile}.matches")"
+}
 
-log_info "launching target with 30s"
-"${FIXTURE_BIN}" > "${FIXTURE_OUT}" 2> "${FIXTURE_ERR}" &
-TARGET_PID=$!
-# Confirm the fixture didn't crash on startup.
-kill -0 "${TARGET_PID}" 2> /dev/null || fatal "fixture exited immediately (pid=${TARGET_PID})"
+compile_user_fixture "${CALLCHAIN_SOURCE}" "${CALLCHAIN_FOLDED}"
+profile_callchain "${CALLCHAIN_FOLDED}" collapsed "${CALLCHAIN_DIR}"
+assert_folded_stack present ';f1;f2;f3 [0-9]+$' "${CALLCHAIN_DIR}"/perf_*.folded \
+	|| fatal "expected f1->f2->f3 chain in ${CALLCHAIN_DIR}/perf_*.folded"
+cleanup
 
-log_info "target pid=${TARGET_PID}"
+require_commands jq objcopy uname
+compile_user_fixture "${CALLCHAIN_SOURCE}" "${CALLCHAIN_INLINE}" -DPROFILE_INLINE -gdwarf-4
+# A local Build ID match would restore the debug information we want to omit.
+objcopy --strip-debug --remove-section=.note.gnu.build-id "${CALLCHAIN_INLINE}" "${CALLCHAIN_STRIPPED}"
+readonly CALLCHAIN_FALLBACK='[["f3","",0],["f2","",0],["f1","",0]]'
 
-# --- run profiler ------------------------------------------------------------
-
-log_info "running profiler for ${PROFILER_DURATION}s @ ${PROFILER_FREQ}Hz against pid=${TARGET_PID}"
-if ! "${TOOL_BIN}" \
-	--type cpu \
-	--language c \
-	--pid "${TARGET_PID}" \
-	--duration "${PROFILER_DURATION}" \
-	--freq "${PROFILER_FREQ}" \
-	--output-format collapsed \
-	--output-path "${WORK_DIR}" \
-	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
-	> "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
-	fatal "profiler exited non-zero (see ${TOOL_ERR})"
+# Derive call sites from the fixture itself so edits above the loop do not
+# invalidate the expected lines. A return address on the next line must fail.
+callchain_expected=$(jq -Rn --arg file "${CALLCHAIN_SOURCE##*/}" '
+	[inputs | sub("^[[:space:]]+"; "")] as $source
+	| def frame($name; $statement):
+		[$name, $file, (($source | index([$statement]) // error($statement)) + 1)];
+	[frame("hot_loop"; "acc += i * 2654435761UL;"),
+	 frame("f3"; "hot_loop(iters);"),
+	 frame("f2"; "f3(iters);"),
+	 frame("f1"; "f2(iters);")]
+' < "${CALLCHAIN_SOURCE}")
+if [[ $(uname -m) != x86_64 ]]; then
+	log_info "native DWARF requires x86_64; checking symbol fallback for both binaries"
+	callchain_expected=${CALLCHAIN_FALLBACK}
 fi
+profile_callchain "${CALLCHAIN_INLINE}" json "${CALLCHAIN_INLINE}.json" --enable-line 2
+assert_callchain_locations "${CALLCHAIN_INLINE}.json" "${callchain_expected}"
+cleanup
 
-# --- assert ------------------------------------------------------------------
-
-mapfile -t FOLDED_FILES < <(find "${WORK_DIR}" -maxdepth 1 -name 'perf_*.folded' -type f)
-[[ ${#FOLDED_FILES[@]} -gt 0 ]] || fatal "no perf_*.folded file produced in ${WORK_DIR}"
-
-log_info "found ${#FOLDED_FILES[@]} folded file(s); asserting f1->f2->f3 chain"
-
-assert_folded_stack present "$CHAIN_PATTERN" "${FOLDED_FILES[@]}" \
-	|| fatal "expected native CPU call chain is missing"
+profile_callchain "${CALLCHAIN_STRIPPED}" json "${CALLCHAIN_STRIPPED}.json" --enable-line 2
+assert_callchain_locations "${CALLCHAIN_STRIPPED}.json" "${CALLCHAIN_FALLBACK}"

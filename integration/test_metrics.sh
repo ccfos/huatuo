@@ -118,9 +118,9 @@ assert_tcp_memory_zero_limit() {
 
 assert_expected_metrics() {
 	local file=$1 status=0 missing
-	local samples="${HUATUO_BAMAI_TEST_TMPDIR}/expected-samples.txt"
-	grep -v '^[[:space:]]*\(#\|$\)' "${file}" > "${samples}" || status=$?
-	[[ ${status} -eq 0 ]] || fatal "cannot read nonempty metric expectations from ${file}: grep status=${status}"
+	local samples="${HUATUO_BAMAI_TEST_TMPDIR}/expected-exposition.txt"
+	grep -E '^# (HELP|TYPE) |^[^#[:space:]]' "${file}" > "${samples}" || status=$?
+	[[ ${status} -eq 0 ]] || fatal "cannot read metric samples and metadata expectations from ${file}: grep status=${status}"
 	missing=$(grep -Fvx -f "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" "${samples}") || status=$?
 	case ${status} in
 	0) fatal "missing metrics from ${file}: ${missing}" ;;

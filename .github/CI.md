@@ -52,3 +52,22 @@ Run CI selection tests with:
 ```sh
 python3 -B -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
 ```
+
+## Run the QEMU matrix locally
+
+The local entry point and the workflow both use `vm-test/matrix.sh`
+to select pinned images. Both run the guest setup and suites through
+`vm-test/run-guest-tests.sh`. Local runs require a KVM/libvirt host and the
+generation tools from the workflow's `Generate portable sources` job.
+
+```sh
+.github/workflows/scripts/qemu-local-test.sh --help
+.github/workflows/scripts/qemu-local-test.sh --os all --jobs 3
+.github/workflows/scripts/qemu-local-test.sh --os ubuntu20.04,rocky8 --jobs 2
+```
+
+The script prepares the host once per architecture and generates the portable
+sources once. Keep the checkout stable while the VMs run. Each VM runs integration
+and E2E, and a failure leaves the other VMs running. The script prints the log
+directory and exits nonzero if any selected VM fails to start, test, or clean up.
+Set `VM_IMAGE_PULL=never` to use the pinned images already in local Docker storage.

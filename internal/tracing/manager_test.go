@@ -24,36 +24,64 @@ import (
 )
 
 func TestNewManager(t *testing.T) {
-	resetRegisterState()
-	t.Cleanup(resetRegisterState)
-
-	RegisterEventTracing("trace_only", func() (*EventTracingAttr, error) {
-		return &EventTracingAttr{
-			Flag:     FlagTracing,
-			Interval: 1,
-			TracingData: &starterStub{
-				startFunc: func(context.Context) error {
-					return pkgtypes.ErrNotSupported
-				},
-			},
-		}, nil
-	})
-	RegisterEventTracing("metric_only", func() (*EventTracingAttr, error) {
-		return &EventTracingAttr{
-			Flag:        FlagMetric,
-			TracingData: struct{}{},
-		}, nil
-	})
-
-	manager, err := NewManager(nil)
-	if err != nil {
-		t.Fatalf("NewManager() error = %v, want nil", err)
+	tests := []struct {
+		name        string
+		opts        []Option
+		wantRunners int
+	}{
+		{name: "default", wantRunners: 1},
+		{
+			name:        "both roles selected",
+			opts:        []Option{WithEnabledModules([]string{"trace_only", "metric_only"})},
+			wantRunners: 1,
+		},
+		{
+			name:        "tracing only selected",
+			opts:        []Option{WithEnabledModules([]string{"trace_only"})},
+			wantRunners: 1,
+		},
+		{
+			name: "metric only selected",
+			opts: []Option{WithEnabledModules([]string{"metric_only"})},
+		},
 	}
-	if got := len(manager.runners); got != 1 {
-		t.Fatalf("len(Manager.runners) = %d, want 1", got)
-	}
-	if _, ok := manager.runners["trace_only"]; !ok {
-		t.Error(`Manager.runners["trace_only"] is missing`)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resetRegisterState()
+			t.Cleanup(resetRegisterState)
+
+			RegisterEventTracing("trace_only", func() (*EventTracingAttr, error) {
+				return &EventTracingAttr{
+					Flag:     FlagTracing,
+					Interval: 1,
+					TracingData: &starterStub{
+						startFunc: func(context.Context) error {
+							return pkgtypes.ErrNotSupported
+						},
+					},
+				}, nil
+			})
+			RegisterEventTracing("metric_only", func() (*EventTracingAttr, error) {
+				return &EventTracingAttr{
+					Flag:        FlagMetric,
+					TracingData: struct{}{},
+				}, nil
+			})
+
+			manager, err := NewManager(tt.opts...)
+			if err != nil {
+				t.Fatalf("NewManager() error = %v, want nil", err)
+			}
+			if got := len(manager.runners); got != tt.wantRunners {
+				t.Fatalf("len(Manager.runners) = %d, want %d", got, tt.wantRunners)
+			}
+			if _, ok := manager.runners["metric_only"]; ok {
+				t.Error(`Manager.runners["metric_only"] must be absent`)
+			}
+			if _, ok := manager.runners["trace_only"]; ok != (tt.wantRunners == 1) {
+				t.Errorf(`Manager.runners["trace_only"] present = %t, want %t`, ok, tt.wantRunners == 1)
+			}
+		})
 	}
 }
 
@@ -90,7 +118,7 @@ func TestNewManagerRejectsInvalidTracer(t *testing.T) {
 				}, nil
 			})
 
-			_, err := NewManager(nil)
+			_, err := NewManager()
 			if !errors.Is(err, ErrInvalidTracer) {
 				t.Errorf("NewManager() error = %v, want ErrInvalidTracer", err)
 			}

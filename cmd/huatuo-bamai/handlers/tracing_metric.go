@@ -55,7 +55,7 @@ func (c *tracingHitCollector) Update() ([]*metric.Data, error) {
 		metrics = append(metrics, metric.NewGaugeData(
 			"hitcount",
 			float64(snapshot.RunCount),
-			"tracing hit count",
+			"cumulative tracer runs by tracer name.",
 			map[string]string{"tracing": snapshot.Name},
 		))
 		if snapshot.IsRunning {
@@ -63,6 +63,6 @@ func (c *tracingHitCollector) Update() ([]*metric.Data, error) {
 		}
 	}
 
-	metrics = append(metrics, metric.NewGaugeData("running", float64(runningTracers), "running tracing number", nil))
+	metrics = append(metrics, metric.NewGaugeData("running", float64(runningTracers), "current number of running tracers.", nil))
 	return metrics, nil
 }

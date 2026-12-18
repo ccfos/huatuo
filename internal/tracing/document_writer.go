@@ -24,6 +24,7 @@ import (
 	"github.com/rs/xid"
 
 	"github.com/ccfos/huatuo/internal/document"
+	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -33,6 +34,7 @@ type WriteRequest struct {
 	TracerName              string
 	TracerID                string
 	ContainerID             string
+	ContainerMetadata       *observation.Metadata // Use the captured metadata without looking up ContainerID.
 	StartedTimestamp        timeutil.Timestamp
 	ObservedTimestamp       timeutil.Timestamp
 	KernelObservedTimestamp timeutil.Timestamp
@@ -90,6 +92,7 @@ func SaveContext(ctx context.Context, request *WriteRequest) error {
 		TracerName:              request.TracerName,
 		TracerID:                tracerID,
 		ContainerID:             request.ContainerID,
+		ContainerMetadata:       request.ContainerMetadata,
 		StartedTimestamp:        request.StartedTimestamp,
 		ObservedTimestamp:       request.ObservedTimestamp,
 		KernelObservedTimestamp: request.KernelObservedTimestamp,

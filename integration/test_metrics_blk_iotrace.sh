@@ -76,7 +76,9 @@ run_host_latency() {
 		"${blk_iotrace_device}" "${io_test_scsi_owned}" "${io_test_disk_writable}" "${io_test_scsi_owner}" > "${BLK_IOTRACE_WORK}/resources.txt"
 
 	write_config_bamai_blk_iotrace_metrics() {
-		write_config_bamai_sched_tick | sed 's/"blk_iotrace"/"sched_tick"/'
+		write_config_enabled_modules blk_iotrace
+		write_config_bamai_auth
+		write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	}
 
 	scrape_blk_iotrace() {

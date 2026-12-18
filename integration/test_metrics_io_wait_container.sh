@@ -241,7 +241,9 @@ container_wait_refresh_groups() {
 container_wait_refresh_groups
 
 write_config_bamai_io_container_wait() {
-	write_config_bamai_sched_tick | sed "s/\"${container_wait_collector}\"/\"sched_tick\"/"
+	write_config_enabled_modules "${container_wait_collector}"
+	write_config_bamai_auth
+	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 	write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}"
 }
 

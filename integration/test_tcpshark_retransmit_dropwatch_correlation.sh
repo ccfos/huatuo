@@ -125,7 +125,8 @@ ip netns exec "${NETNS_SERVER}" timeout 15 python3 \
 	--payload-bytes "${CORR_PAYLOAD_BYTES}" \
 	> "${CORR_SERVER_LOG}" 2>&1 &
 corr_server_pid=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${CORR_PORT}" \
+	|| fatal "TCP server did not listen on ${CORR_SERVER_ADDR}:${CORR_PORT}; see ${CORR_SERVER_LOG}"
 
 ip netns exec "${NETNS_CLIENT}" timeout 12 bash -c \
 	"exec 3<>/dev/tcp/${CORR_SERVER_ADDR}/${CORR_PORT}; cat <&3 >/dev/null" \

@@ -16,6 +16,7 @@ package tracing
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -28,7 +29,7 @@ func resetRegisterState() {
 	tracingStatusCache = make(map[string]string)
 	registrationOnce = sync.Once{}
 	errRegistration = nil
-	registrationBlacklist = nil
+	registrationSelection = registerOptions{}
 }
 
 func TestNewRegister(t *testing.T) {
@@ -162,7 +163,7 @@ func TestNewRegister(t *testing.T) {
 			resetRegisterState()
 			tests[i].setup()
 
-			got, err := NewRegister(tests[i].blackListed)
+			got, err := NewRegister(WithBlacklist(tests[i].blackListed))
 			tests[i].validate(t, got, err)
 		})
 	}
@@ -175,7 +176,7 @@ func TestNewRegisterSyncOnce(t *testing.T) {
 	RegisterEventTracing("trace-2026", func() (*EventTracingAttr, error) {
 		return &EventTracingAttr{Flag: FlagTracing, Interval: 1, TracingData: nil}, nil
 	})
-	first, err := NewRegister(nil)
+	first, err := NewRegister()
 	if err != nil {
 		t.Errorf("first NewRegister() error=%v", err)
 	}
@@ -186,7 +187,7 @@ func TestNewRegisterSyncOnce(t *testing.T) {
 	RegisterEventTracing("trace-2027", func() (*EventTracingAttr, error) {
 		return &EventTracingAttr{Flag: FlagTracing, Interval: 1, TracingData: nil}, nil
 	})
-	second, err := NewRegister(nil)
+	second, err := NewRegister()
 	if err != nil {
 		t.Errorf("second NewRegister() error=%v", err)
 	}
@@ -208,8 +209,8 @@ func TestNewRegisterCachesInitializationError(t *testing.T) {
 		return nil, errors.New("factory failed")
 	})
 
-	_, firstErr := NewRegister(nil)
-	_, secondErr := NewRegister(nil)
+	_, firstErr := NewRegister(WithEnabledModules([]string{"failed"}))
+	_, secondErr := NewRegister(WithEnabledModules([]string{"failed"}))
 	if firstErr == nil || secondErr == nil {
 		t.Fatalf(
 			"NewRegister() errors = (%v, %v), want both non-nil",
@@ -240,10 +241,116 @@ func TestNewRegisterRejectsDifferentBlacklist(t *testing.T) {
 		}, nil
 	})
 
-	if _, err := NewRegister(nil); err != nil {
+	if _, err := NewRegister(); err != nil {
 		t.Fatalf("first NewRegister() error = %v, want nil", err)
 	}
-	if _, err := NewRegister([]string{"trace-2026"}); !errors.Is(err, ErrInvalidTracer) {
+	if _, err := NewRegister(WithBlacklist([]string{"trace-2026"})); !errors.Is(err, ErrInvalidTracer) {
 		t.Errorf("second NewRegister() error = %v, want ErrInvalidTracer", err)
+	}
+}
+
+func TestEnabledModuleSelection(t *testing.T) {
+	for _, enabled := range [][]string{nil, {}, {"first"}, {"first", "first"}} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			resetRegisterState()
+			t.Cleanup(resetRegisterState)
+			calls := map[string]int{}
+			for _, name := range []string{"first", "second"} {
+				RegisterEventTracing(name, func() (*EventTracingAttr, error) {
+					calls[name]++
+					return &EventTracingAttr{Flag: FlagMetric | FlagTracing}, nil
+				})
+			}
+			got, err := NewRegister(WithBlacklist([]string{"first"}), WithEnabledModules(enabled))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "second"
+			if len(enabled) > 0 {
+				want = "first"
+			}
+			if len(got) != 1 || got[want] == nil || calls[want] != 1 || len(calls) != 1 {
+				t.Fatalf("registrations = %v, calls = %v, want only %s", got, calls, want)
+			}
+			for name, status := range EventTracingStatus() {
+				if (status == statusActive) != (name == want) {
+					t.Errorf("status[%s] = %s", name, status)
+				}
+			}
+		})
+	}
+}
+
+func TestEnabledModulesRejectUnknownBeforeInitialization(t *testing.T) {
+	for _, unknown := range []string{"", "missing", "FIRST", "first ", "*"} {
+		t.Run(unknown, func(t *testing.T) {
+			resetRegisterState()
+			t.Cleanup(resetRegisterState)
+			calls := 0
+			RegisterEventTracing("first", func() (*EventTracingAttr, error) {
+				calls++
+				return &EventTracingAttr{Flag: FlagMetric}, nil
+			})
+			_, err := NewRegister(WithEnabledModules([]string{"first", unknown}))
+			if !errors.Is(err, ErrInvalidTracer) || calls != 0 {
+				t.Fatalf("error = %v, factory calls = %d, want invalid selection before initialization", err, calls)
+			}
+			if _, err := NewRegister(WithEnabledModules([]string{"first"})); err != nil || calls != 1 {
+				t.Fatalf("corrected selection: error = %v, calls = %d", err, calls)
+			}
+		})
+	}
+}
+
+func TestEnabledModulesReuseImmutableSelection(t *testing.T) {
+	resetRegisterState()
+	t.Cleanup(resetRegisterState)
+	calls := 0
+	for _, name := range []string{"first", "second"} {
+		RegisterEventTracing(name, func() (*EventTracingAttr, error) {
+			calls++
+			return &EventTracingAttr{
+				Flag:        FlagMetric,
+				TracingData: new(int),
+			}, nil
+		})
+	}
+	names := []string{"second", "first", "first"}
+	option := WithEnabledModules(names)
+	names[0] = "missing"
+	first, err := NewRegister(option, WithBlacklist([]string{"first"}))
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first registration = %v, error = %v", first, err)
+	}
+	instance := first["first"].TracingData
+	first["first"].Flag = 0
+	for _, opts := range [][]Option{
+		{option},
+		{WithBlacklist([]string{"second"}), WithEnabledModules([]string{"first", "second"})},
+		{WithEnabledModules([]string{"second"}), WithEnabledModules([]string{"second", "first"})},
+	} {
+		got, err := NewRegister(opts...)
+		if err != nil || len(got) != 2 || got["first"].Flag != FlagMetric || got["first"].TracingData != instance || calls != 2 {
+			t.Fatalf("cached registration = %v, error = %v, factory calls = %d", got, err, calls)
+		}
+	}
+	if _, err := NewRegister(WithEnabledModules([]string{"first"})); !errors.Is(err, ErrInvalidTracer) {
+		t.Fatalf("different selection error = %v", err)
+	}
+	if _, err := NewRegister(); !errors.Is(err, ErrInvalidTracer) {
+		t.Fatalf("different mode error = %v", err)
+	}
+}
+
+func TestBlacklistOptionCopiesAndOverrides(t *testing.T) {
+	resetRegisterState()
+	t.Cleanup(resetRegisterState)
+	RegisterEventTracing("first", nil)
+	names := []string{"first"}
+	option := WithBlacklist(names)
+	names[0] = "missing"
+	got, err := NewRegister(WithBlacklist([]string{"missing"}), option)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("registration = %v, error = %v, want first factory excluded", got, err)
 	}
 }

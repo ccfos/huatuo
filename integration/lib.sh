@@ -56,6 +56,11 @@ log_error() {
 		"$(TZ=UTC-8 date '+%Y-%m-%dT%H:%M:%S+08:00')" "${TEST_LOG_TAG}" "$*" >&2
 }
 
+# Some versions of date print all nine fractional digits even for %3N.
+unix_time_millis() {
+	jq -n 'now * 1000 | floor'
+}
+
 # Keep phase timings separate so the runner can show them on successful cases.
 record_test_timing() {
 	printf '[TIMING] case=%s subject=%s phase=%s duration=%ss\n' \
@@ -245,6 +250,32 @@ assert_process_alive() {
 		return 1
 	fi
 	return 0
+}
+
+# Keep startup-warning filtering and occurrence assertions on the same predicate.
+scan_bamai_test_warnings() {
+	local mode=$1
+	shift
+	case ${mode} in
+	filter | count) ;;
+	*)
+		printf 'scan_bamai_test_warnings: expected filter or count, got %s\n' "${mode}" >&2
+		return 1
+		;;
+	esac
+	awk -v mode="${mode}" '
+		{
+			line = $0
+			gsub(/\033\[[0-9;]*m/, "", line)
+			if (line ~ /(^|[[:space:]])level="?(warn|warning)"?([[:space:]]|$)/ &&
+				index(line, "msg=\"EnabledModules is for functional testing only; BlackList and --disable-tracing are ignored; not recommended for production\"")) {
+				count++
+				next
+			}
+			if (mode == "filter") print
+		}
+		END { if (mode == "count") print count + 0 }
+	' "$@"
 }
 
 assert_log_has_no_failure() {
@@ -982,6 +1013,23 @@ assert_metrics_response() {
 	local prefix=$1
 	fetch_metrics_response "$prefix" || return 1
 	grep -Eqi '^Content-Type:[[:blank:]]*text/plain([;[:space:]]|$)' "${prefix}.headers" || return 1
+}
+
+assert_metric_help() {
+	local file=$1 name=$2 expected=$3
+	awk -v name="${name}" -v expected="${expected}" '
+		$1 == "#" && $2 == "HELP" && $3 == name {
+			count++
+			line=$0; sub(/^# HELP [^ ]+ /, "", line)
+			if (line != expected) bad=1
+		}
+		END {
+			if (count != 1 || bad) {
+				printf "%s: expected one HELP declaration matching %s; found %d\n", name, expected, count > "/dev/stderr"
+				exit 1
+			}
+		}
+	' "${file}"
 }
 
 # assert_metrics <desc> <present_pattern>... [-- <absent_pattern>...]

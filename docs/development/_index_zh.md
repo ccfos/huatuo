@@ -16,5 +16,6 @@ weight: 8
 | 统一字段语义和时间格式 | [字段规范](/docs/development/event-field-naming_zh.md) |
 | 联调组件、输出 BPF 日志或在虚拟机中排查问题 | [开发调试](/docs/development/debugging_zh.md) |
 | 验证跨组件行为 | [集成测试](/docs/development/integration_zh.md) |
+| 联调 MCP 查询、查看请求与响应 | [MCP 请求与响应示例](/docs/development/mcp-examples_zh.md) |
 | 理解 TCP 重传与丢包关联设计 | [重传与丢包关联设计](/docs/development/tcp_retransmit_dropwatch_correlation_zh.md) |
 | 理解存储写入和查询契约 | [存储接口](/docs/development/storage_zh.md) |

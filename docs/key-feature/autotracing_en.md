@@ -57,7 +57,7 @@ For the full record structure, see [Automatic Tracing Fields](/docs/reference/au
 
 ### Host system CPU
 
-Tracer: `cpusys`. Select the tool with `AutoTracing.CPUSys.Tool` (default: `perf`).
+Tracer: `cpusys`. Select the tool with `AutoTracing.CPUSys.ToolName` (default: `perf`).
 
 Host CPU sampling starts when both system CPU utilization and its increase between consecutive samples exceed their thresholds. The default thresholds are 45% and 20 percentage points, respectively, with a 30-minute cooldown.
 
@@ -67,7 +67,7 @@ For fields and examples, see [Automatic Tracing Fields](/docs/reference/autotrac
 
 ### Container CPU
 
-Tracer: `cpuidle`. Select the tool with `AutoTracing.CPUIdle.Tool` (default: `perf`).
+Tracer: `cpuidle`. Select the tool with `AutoTracing.CPUIdle.ToolName` (default: `perf`).
 
 Container-level CPU sampling starts when any one of user, system, or total CPU utilization exceeds both its utilization threshold and its increase threshold. The default cooldown is 30 minutes. `AutoTracing.CPUIdle.Filter` controls the target scope.
 

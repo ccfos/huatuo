@@ -188,7 +188,7 @@ func (c *CgroupV1) CpuQuotaAndPeriod(path string) (*stats.CpuQuota, error) {
 }
 
 func readEffectiveCPUCount(path string) (uint64, error) {
-	return cpuutil.ReadListCount(paths.Path(subsystem.SubsystemCPUSet, path, "cpuset.cpus"))
+	return cpuutil.CPUCountFromFile(paths.Path(subsystem.SubsystemCPUSet, path, "cpuset.cpus"))
 }
 
 func (c *CgroupV1) MemoryStatRaw(path string) (map[string]uint64, error) {

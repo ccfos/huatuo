@@ -21,20 +21,22 @@
 # - VM_ENV_FILE: Required qemu-1 environment file containing VM connection state.
 # - INTEGRATION_JOBS: Integration workers (1..8); defaults to 1.
 # - TEST_IO_DISK: Guest scratch disk; defaults to the CI virtio disk.
+# - APISERVER_TEST_NATIVE_IMAGE: Optional GCC image override for guest tests.
 # - VM_PROXY_HOST: Optional host proxy address; requires VM_PROXY_PORT.
 # - VM_PROXY_PORT: Optional host proxy port; requires VM_PROXY_HOST.
 # Parameters:
-# - Optional --prepare-only or --test-only; omitted runs both phases.
+# - Optional --prepare-only, --test-only, or --integration-e2e. The last option
+#   runs the integration and E2E targets in an already prepared guest.
 # Examples:
 # - VM_ENV_FILE=/tmp/run/vm.env qemu-2-run-in-vm.sh
 
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-source "$ROOT_DIR/.github/workflows/scripts/vm-test/logging.sh"
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_logging.sh"
 trap 'vm_phase_result qemu-2 "$?"' EXIT
-(($# == 0)) || [[ $# == 1 && ($1 == --prepare-only || $1 == --test-only) ]] || {
-	vm_log_error 'usage: qemu-2-run-in-vm.sh [--prepare-only|--test-only]'
+(($# == 0)) || [[ $# == 1 && ($1 == --prepare-only || $1 == --test-only || $1 == --integration-e2e) ]] || {
+	vm_log_error 'usage: qemu-2-run-in-vm.sh [--prepare-only|--test-only|--integration-e2e]'
 	exit 2
 }
 : "${VM_ENV_FILE:?VM_ENV_FILE is required; run qemu-1-start-vm.sh first}"
@@ -89,9 +91,13 @@ if [[ -n "$proxy_port" ]]; then
 	ssh_opts+=(-R "${proxy_guest_port}:${proxy_host}:${proxy_port}")
 fi
 
-# The streamed script owns all guest setup and test commands; qemu-2 only provides transport.
+# Keep guest setup and test commands in the same script for both callers.
 vm_log "running guest tests on $VM_IP"
 printf -v test_disk '%q' "${TEST_IO_DISK-/dev/disk/by-id/virtio-huatuo-ci-io}"
-ssh "${ssh_opts[@]}" "root@$VM_IP" env "INTEGRATION_JOBS=${integration_jobs}" \
-	"TEST_IO_DISK=${test_disk}" bash -s -- "$@" \
-	< "$ROOT_DIR/.github/workflows/scripts/vm-test/run-in-vm.sh"
+guest_env=("INTEGRATION_JOBS=${integration_jobs}" "TEST_IO_DISK=${test_disk}")
+if [[ -n ${APISERVER_TEST_NATIVE_IMAGE:-} ]]; then
+	printf -v native_image '%q' "${APISERVER_TEST_NATIVE_IMAGE}"
+	guest_env+=("APISERVER_TEST_NATIVE_IMAGE=${native_image}")
+fi
+ssh "${ssh_opts[@]}" "root@$VM_IP" env "${guest_env[@]}" bash -s -- "$@" \
+	< "$ROOT_DIR/.github/workflows/scripts/vm-test/run-guest-tests.sh"

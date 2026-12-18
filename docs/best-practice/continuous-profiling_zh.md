@@ -166,13 +166,12 @@ curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
 表示最初切出时的 CPU。off-CPU 还可按 `offcpu_reason` 过滤，具体语义见
 [样本标签说明](/docs/reference/profiling-api_zh.md#统一火焰图查询)。
 
-- 点击 `+` 选择标签和取值，立即刷新火焰图；多条条件按 AND 组合。
-- 点击已有条件可编辑，点击 `×` 删除。
-- 切换目标、任务或 Profile type 时清空标签条件；调整全局时间范围时保留条件并刷新候选值，
-  无匹配的已选值会标记警告。
+- 当前类型有默认分组标签时，Labels 栏显示对应控件。点击控件打开下拉列表，直接选择标签值。选择 **all** 清除该标签的条件。
+- 点击 `+` 添加其他标签。点击已添加的条件可编辑，点击 `×` 删除。多条条件按 AND 组合。
+- 切换目标、任务或 Profile type 时清空标签条件。调整全局时间范围时保留条件，打开控件时检查已选值是否仍匹配。
 - 候选值受当前任务、类型、时间和其他条件约束，编辑时排除该条件自身。
 
-标签过滤只影响火焰图，窗口曲线不变。容器选择 All 时，任务仍限定到一个目标；
+标签过滤只影响火焰图，窗口曲线不变。将 **Container ID** 设为 **all** 时，任务仍限定到一个目标。
 `physical_usage` 始终要求单个任务并只取最新快照。
 
 本地试用结束后，可在仓库根目录运行 `docker compose --project-directory ./build/docker down` 停止并移除本次 Compose 服务。
@@ -237,7 +236,7 @@ sudo _output/bin/profiler \
 
 原生 on-CPU 采集优先使用硬件 CPU cycle event；硬件 PMU 不可用时回退软件
 CPU clock。两种采样源下 `--freq` 均表示每秒采样次数。若软件时钟回退会掩盖
-IRQ 关闭期间的 CPU 时间，可指定 `--require-hardware-pmu`。
+IRQ 关闭期间的 CPU 时间，可指定 `--with-hardware-pmu`。
 
 ```bash
 # 采集指定容器
@@ -380,6 +379,7 @@ _output/bin/profiler \
 | `collapsed` | `perf_<Unix 时间戳>.folded`；每行是以分号分隔的调用栈及末尾计数 | 用于脚本检索、结果比较，或交给其他火焰图工具二次渲染 |
 | `flamegraph` | `flamegraph_<Unix 时间戳>.svg`；内嵌交互脚本的 SVG | 推荐用于人工分析，可在浏览器中搜索、缩放和查看栈帧数值 |
 | `svg` | 与 `flamegraph` 相同的交互式 SVG | 兼容显式要求 SVG 的调用方；当前实现与 `flamegraph` 等价 |
+| `tui` | 交互式终端火焰图，可选保存 gob 报告 | [在终端查看采样并回看已保存的报告](../reference/profiler-cli_zh.md#终端火焰图和回看) |
 | `json` | 每个采集窗口一行 JSON，流式采集可输出多行 | 保留窗口、样本标签和有符号值 |
 | `speedscope` | Speedscope 格式的 profile JSON | 在 speedscope.app 或任意 Speedscope 查看器中交互分析 |
 | `chrometrace` | Chrome tracing 格式 JSON | 导入 `chrome://tracing` 或 Perfetto 查看；时间轴由样本单位合成，不代表真实事件顺序或并发关系 |

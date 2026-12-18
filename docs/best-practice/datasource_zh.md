@@ -49,13 +49,14 @@ Grafana 默认账号为 `admin/admin`。首次登录后应立即修改密码。
 
 仪表盘由 `build/docker/grafana/dashboards/` 自动加载：
 
-- Metric 大盘（宿主机）
-- Metric 大盘（容器）
-- Disk IO 大盘（持续监控）
-- HuaTuo 根因定位 AutoTracing
+- **v2.3.0 Metric Dashboard - Host View**，**IO** 分组包含磁盘 I/O 持续监控
+- **v2.3.0 Metric Dashboard - Container View**
+- **v2.3.0 HuaTuo AutoTracing Event**
 - Continuous Profiling（宿主机）
 - Continuous Profiling（容器）
 - AutoTracing Flame Redirect
+
+在 **Metric Dashboard - Host View** 中，磁盘趋势和 `blk_iotrace` 共用顶部的 **region** 和 **hostname** 筛选项。**blk_iotrace** 分组将区间、延时、大小三张图及其共用筛选栏放在一起。磁盘列表随区域、主机和时间范围更新。
 
 使用 Docker Compose 时不需要手动配置数据源或导入仪表盘。
 

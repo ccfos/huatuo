@@ -57,7 +57,7 @@ sudo env INTEGRATION_JOBS=2 make integration
 
 部分用例需要独占运行，实际并发数可能低于设置值。每台主机同时只运行一个测试套件。E2E 始终串行运行，不支持 `-j` 大于 1。
 
-E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑名单或配置的用例，可在 `integration/lib_runner.sh` 的 `runner_test_bamai_startup` 中添加 `["e2e/test_example.sh"]=case`（默认值为 `runner`）。runner 仍初始化服务地址，用例负责使用自己的配置启动 bamai，并在每次替换前检查该 daemon 的日志，包括子目录中的 daemon。清理时仍严格检查用例工作目录中的日志/PID 文件；启动前提前跳过无需提供 daemon 日志。集成测试继续自行管理服务。
+E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑名单或配置的用例，可在 `integration/lib_runner.sh` 的 `runner_test_bamai_startup` 中添加 `["e2e/test_example.sh"]=script-self-managed`（默认值为 `runner`）。runner 仍初始化服务地址，用例负责使用自己的配置启动 bamai，并在每次替换前检查该 daemon 的日志，包括子目录中的 daemon。清理时仍严格检查用例工作目录中的日志/PID 文件；启动前提前跳过无需提供 daemon 日志。集成测试继续自行管理服务。
 
 ## 环境要求
 
@@ -73,10 +73,12 @@ E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑�
 | `KUBELET_CERT`、`KUBELET_KEY` | 本机 kubelet 的客户端证书和私钥路径 |
 | `PROFILER_TOOL_DIR` | Java/Python 采集工具目录，默认 `_output/tools` |
 | `APISERVER_TEST_NODE` | apiserver 矩阵测试使用的本机 Kubernetes 节点名 |
-| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像 |
+| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像。C/C++ 默认使用与 CI 相同的固定 GCC 镜像摘要。 |
 | `TEST_IO_DISK` | IO 专用测试盘，内容可被覆盖 |
 
 通过 `sudo env NAME=value ...` 传入需要覆盖的环境变量，避免被 sudo 的环境过滤规则丢弃。
+
+在 Kubernetes 测试节点上，用 `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` 验证 ServiceAccount 同步。用例需要能创建 Pod 和 RBAC 的 kubeconfig、启用 Webhook 认证和授权的本机 kubelet、可校验的 kubelet 服务端证书，以及已导入 CRI 的 `busybox:1.36.1` 镜像。默认使用 kubeconfig 中的集群 CA，可通过 `HUATUO_KUBELET_SYNC_TEST_CA` 指定其他 CA 文件。
 
 ## 结果与日志
 
@@ -142,11 +144,21 @@ sudo bash e2e/run.sh test_metrics_cpu_stat.sh
 sudo bash e2e/run.sh test_metrics_cpu_runqlat_tracing.sh
 sudo bash e2e/run.sh test_autotracing_cpuidle.sh
 sudo bash e2e/run.sh test_autotracing_dload.sh
+sudo bash e2e/run.sh test_autotracing_dload_debug.sh
+sudo bash e2e/run.sh test_autotracing_dload_profiling.sh
+sudo bash e2e/run.sh test_autotracing_dload_recovery.sh
 ```
 
-这些用例需要本机 Kubernetes/kubelet 访问权限；基准环境为 4 核、8 GB 内存的 VM。安装 `stress-ng`，CPU util/stat 还需要 `sysstat`。容器运行时需能获取负载镜像，CPU 参考采集、cpuidle 和 dload 还需要 Docker。
+这些用例需要本机 Kubernetes/kubelet 访问权限；基准环境为 4 核、8 GB 内存的 VM。安装 `stress-ng`，CPU util/stat 还需要 `sysstat`。容器运行时需能获取负载镜像，CPU 参考采集和 cpuidle 还需要 Docker。
 
-CPU 指标支持 cgroup v1/v2；runqlat 和 cpuidle 需要相应内核采样能力。dload 功能检查需要 Legacy cgroup、taskstats、dm-delay、`dmsetup`、`losetup`、`mkfs.ext4`、`modprobe`、`nsenter`、挂载权限和可用 loop 设备。其他 cgroup 模式报告不支持及跳过原因。
+CPU 指标支持 cgroup v1/v2；runqlat 和 cpuidle 需要相应内核采样能力。Dload 功能、profiling 和 recovery 用例需要 Legacy cgroup、taskstats、dm-delay、`dmsetup`、`losetup`、`mkfs.ext4`、`modprobe`、`nsenter`、挂载权限和可用 loop 设备。Dload Debug 用例需要 cgroup v2 和 kubelet 中可见的运行中容器。Debug、profiling 和 recovery 用例用 Docker 启动 Elasticsearch。profiling 还需要 Python 3，并自行启动 apiserver 检查火焰图和 Grafana 链接配置。
+
+启动参数和非 Legacy cgroup 行为可独立验证，无需 Kubernetes 或块设备。
+
+```bash
+sudo bash integration/run.sh test_autotracing_dload_config.sh
+sudo bash integration/run.sh test_autotracing_dload_cgroup.sh
+```
 
 ### Apiserver
 

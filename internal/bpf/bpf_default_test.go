@@ -57,9 +57,8 @@ func TestInitAndShutdown(t *testing.T) {
 	Shutdown()
 }
 
-// TestLoad* tests the basic logic of LoadBPFFromBytes and LoadBPF.
-func TestLoadBPFFromBytes_InvalidELF(t *testing.T) {
-	_, err := LoadBPFFromBytes("invalid", []byte("not-an-elf"), nil)
+func TestLoadWithOptions_Reader_InvalidELF(t *testing.T) {
+	_, err := LoadWithOptions(LoadOptions{ObjectSource: FromReader("invalid", strings.NewReader("not-an-elf"))})
 	require.Error(t, err)
 }
 
@@ -106,18 +105,18 @@ func TestValidateName(t *testing.T) {
 	}
 }
 
-func TestLoadBPFFromBytes_InvalidName(t *testing.T) {
+func TestLoadWithOptions_Reader_InvalidName(t *testing.T) {
 	for _, name := range rejectedNames {
 		t.Run(name, func(t *testing.T) {
-			_, err := LoadBPFFromBytes(name, []byte("x"), nil)
+			_, err := LoadWithOptions(LoadOptions{ObjectSource: FromReader(name, strings.NewReader("x"))})
 			if !errors.Is(err, errInvalidName) {
-				t.Errorf("LoadBPFFromBytes(%q) = %v, want %v", name, err, errInvalidName)
+				t.Errorf("LoadWithOptions with object name %q = %v, want %v", name, err, errInvalidName)
 			}
 		})
 	}
 }
 
-func TestLoadBPFFromCollectionSpec_Constants(t *testing.T) {
+func TestLoadWithOptions_Spec_Constants(t *testing.T) {
 	tests := []struct {
 		name      string
 		constants map[string]any
@@ -159,7 +158,10 @@ func TestLoadBPFFromCollectionSpec_Constants(t *testing.T) {
 				requireBPFPermission(t)
 			}
 
-			object, err := LoadBPFFromCollectionSpec("test_minimal.elf", spec, tt.constants)
+			object, err := LoadWithOptions(LoadOptions{
+				ObjectSource: FromSpec("test_minimal.elf", spec),
+				Constants:    tt.constants,
+			})
 			if tt.wantError != "" {
 				require.ErrorContains(t, err, tt.wantError)
 				if tt.wantErr != nil {
@@ -828,7 +830,7 @@ func loadMinimalBpfFromBytes(t *testing.T) *defaultBPF {
 	requireBPFPermission(t)
 
 	objBytes := loadMinimalObjBytes(t)
-	obj, err := LoadBPFFromBytes("test_minimal.elf", objBytes, nil)
+	obj, err := LoadWithOptions(LoadOptions{ObjectSource: FromReader("test_minimal.elf", bytes.NewReader(objBytes))})
 	if errors.Is(err, ebpf.ErrNotSupported) {
 		t.Skipf("skipping: ebpf not supported: %v", err)
 	}

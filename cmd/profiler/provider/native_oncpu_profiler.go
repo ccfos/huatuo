@@ -146,14 +146,14 @@ func (p *cpuNativeProfiler) Start(ctx context.Context) error {
 
 	var ringCtx *ringBufferContext
 	if offCPU {
-		ringCtx, err = newSingleRingBufferContext(b, ctx, 4096*257, cfg)
+		ringCtx, err = newSingleRingBufferContext(b, ctx, 4096*257, cfg.LineMode)
 	} else {
 		ringCtx, err = newRingBufferContext(
 			b,
 			ctx,
 			4096*257,
 			cfg.Mode,
-			cfg,
+			cfg.LineMode,
 		)
 	}
 

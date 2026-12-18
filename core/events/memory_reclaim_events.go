@@ -28,6 +28,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type memoryReclaimTracing struct{}
@@ -146,7 +147,7 @@ func (c *memoryReclaimTracing) Start(ctx context.Context) (retErr error) {
 
 			log.Infof("memory_reclaim saves storage: %+v", tracingData)
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "memory_reclaim",
+				TracerName:        types.TracerNameMemoryReclaim,
 				ContainerID:       containerID,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        tracingData,

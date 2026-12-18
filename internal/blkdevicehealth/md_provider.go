@@ -87,7 +87,12 @@ const (
 	mdMemberState  = "state"
 	mdMaxReadBytes = 4096
 	mdStatMaxBytes = 1 << 20
+
+	mdMemberStateRetryInterval = 25 * time.Millisecond
+	mdMemberStateRetries       = 10
 )
+
+var errMDMemberStatePending = errors.New("MD member state is missing while its directory exists")
 
 type mdPollFunc func([]unix.PollFd, int) (int, error)
 
@@ -289,7 +294,7 @@ func (w *MDWatcher) handleEvent(target *mdWatchFile, events int16) error {
 
 	switch target.field {
 	case mdStatField, mdLevel:
-		if err := w.rebuild(true); err != nil {
+		if err := w.rebuildAfterNotification(); err != nil {
 			return fmt.Errorf(
 				"md watcher: rebuild after %s notification: %w",
 				target.field,
@@ -394,10 +399,33 @@ func (w *MDWatcher) rebuildAfterError(target *mdWatchFile, err error) error {
 	log.WithError(err).WithField("array", target.array).
 		WithField("member", target.member).WithField("field", target.field).
 		Warn("md watcher: read attribute")
-	if rebuildErr := w.rebuild(true); rebuildErr != nil {
+	if rebuildErr := w.rebuildAfterNotification(); rebuildErr != nil {
 		return fmt.Errorf("md watcher: rebuild watches: %w", rebuildErr)
 	}
 	return nil
+}
+
+func (w *MDWatcher) rebuildAfterNotification() error {
+	err := w.rebuild(true)
+	if !errors.Is(err, errMDMemberStatePending) {
+		return err
+	}
+
+	// Keep the previous watches so a completed detach still has an old state.
+	retry := time.NewTicker(mdMemberStateRetryInterval)
+	defer retry.Stop()
+	for range mdMemberStateRetries {
+		select {
+		case <-w.ctx.Done():
+			return nil
+		case <-retry.C:
+			err = w.rebuild(true)
+			if !errors.Is(err, errMDMemberStatePending) {
+				return err
+			}
+		}
+	}
+	return err
 }
 
 func (w *MDWatcher) rebuild(emitChanges bool) error {
@@ -480,10 +508,10 @@ func (w *MDWatcher) rebuild(emitChanges bool) error {
 			if member == "" {
 				continue
 			}
-			statePath := filepath.Join(mdDir, entryName, mdMemberState)
+			memberDir := filepath.Join(mdDir, entryName)
 			if err := addMDPathWatch(
 				nextFiles,
-				statePath,
+				filepath.Join(memberDir, mdMemberState),
 				device,
 				member,
 				mdMemberState,
@@ -497,10 +525,14 @@ func (w *MDWatcher) rebuild(emitChanges bool) error {
 					continue
 				}
 				if errors.Is(err, os.ErrNotExist) {
-					if _, memberErr := os.Stat(filepath.Join(mdDir, entryName)); errors.Is(memberErr, os.ErrNotExist) {
+					_, memberErr := os.Stat(memberDir)
+					if errors.Is(memberErr, os.ErrNotExist) {
 						// Confirm detachment after enumeration so the old snapshot
 						// still produces removed instead of losing its baseline.
 						continue
+					}
+					if memberErr == nil {
+						err = fmt.Errorf("%w: %w", errMDMemberStatePending, err)
 					}
 				}
 				return fmt.Errorf(

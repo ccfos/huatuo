@@ -25,9 +25,9 @@ worker_finalize() {
 	trap - EXIT
 	trap '' INT TERM
 	RUNNER_CLEANUP_REASON=""
-	# A case-managed daemon still gets strict log checks if startup was attempted.
+	# A script-self-managed daemon still gets strict log checks if startup was attempted.
 	# An early skip has no daemon log and only needs resource cleanup.
-	if [[ $e2e_service_ready == true || ($suite == e2e && $bamai_startup == case &&
+	if [[ $e2e_service_ready == true || ($suite == e2e && $bamai_startup == script-self-managed &&
 		(-e $HUATUO_BAMAI_TEST_TMPDIR/huatuo.log || -e $HUATUO_BAMAI_TEST_TMPDIR/huatuo-bamai.pid)) ]]; then
 		e2e_test_teardown || cleanup_status=$?
 	else

@@ -82,17 +82,17 @@ func newXFSCollector() (*tracing.EventTracingAttr, error) {
 		label := map[string]string{"device": device}
 
 		metricMetas := []struct {
-			name        string
-			description string
+			name string
+			help string
 		}{
-			{"log_free_bytes", "Available space in XFS log space"},
-			{"log_space_sleep_total", "Total sleep times in XFS log space"},
-			{"alloc_blocks_total", "Blocks allocated on XFS filesystem"},
-			{"alloc_extents_total", "Extents allocated on XFS filesystem"},
-			{"inode_missed_total", "Missed times in XFS inode cache"},
-			{"inode_attempts_total", "Attempt times in XFS inode cache"},
-			{"buf_busy_locked_total", "Busy locked times in XFS buffer"},
-			{"buf_locked_waited_total", "Waited times in XFS locked buffer"},
+			{"log_free_bytes", "current free XFS log space in bytes."},
+			{"log_space_sleep_total", "cumulative sleeps waiting for XFS log space."},
+			{"alloc_blocks_total", "cumulative filesystem blocks allocated by XFS."},
+			{"alloc_extents_total", "cumulative extents allocated by XFS."},
+			{"inode_missed_total", "cumulative XFS inode-cache lookup misses."},
+			{"inode_attempts_total", "cumulative XFS inode-cache lookup attempts."},
+			{"buf_busy_locked_total", "cumulative XFS buffer lookups encountering a busy locked buffer."},
+			{"buf_locked_waited_total", "cumulative waits for an XFS buffer lock."},
 		}
 
 		for _, meta := range metricMetas {
@@ -103,7 +103,7 @@ func newXFSCollector() (*tracing.EventTracingAttr, error) {
 			metrics = append(metrics, newData(
 				meta.name,
 				0,
-				meta.description,
+				meta.help,
 				label,
 			))
 		}

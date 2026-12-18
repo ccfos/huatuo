@@ -63,13 +63,15 @@ and Grafana data sources configured:
 make compose-dev-up
 ```
 
+In the development stack, `cpuidle` and `cpusys` autotracing use `profiler` for CPU captures.
+
 Fixed credentials are for development only. When changing the ES password in `build/docker/.env`,
 update both service configurations under `build/docker/devconf/` and the Grafana ES data source.
 
-The collection script requires Bash, `curl`, and `jq`. Container modes also require `kubectl`,
-`ip`, `crictl`, an available Kubernetes node on the local host, and access to the `gcc:14` image.
-IRQ requires `python3`, `taskset`, and `timeout`, without Kubernetes. After startup,
-select modes from another terminal at the repository root. Each task runs for 20 seconds:
+The collection script requires Bash, `curl`, `jq`, `kubectl`, `ip`, `crictl`, and a local Kubernetes node.
+Container modes require the `gcc:14` image and profile for 20 seconds per task. IRQ mode uses the
+PostgreSQL and pgbench images listed below and profiles for 60 seconds.
+After startup, select modes from another terminal at the repository root.
 
 ```bash
 # Default: profile on-CPU execution in a temporary container
@@ -88,9 +90,9 @@ IRQ profiles the host; the other five modes profile containers. The script does 
 Mode flags can be combined in any order; repeated flags have no additional effect. The default is on-CPU.
 `--virtual-alloc` and `--physical-alloc` observe virtual address space and physical page allocation,
 respectively. `--physical-usage` observes live physical pages tracked during capture, not total process RSS.
-Container modes use separate workload Pods. IRQ generates loopback UDP traffic on one allowed CPU
-and profiles that CPU, producing one count window with `irq_context`, `irq_type`, `irq_vector`, and
-other labels. Node-side sampling limits apply: `dropped_samples` in `raw.json` records discarded
+Container modes use separate workload Pods. IRQ profiles the CPU running pgbench and verifies that
+pgbench raised `NET_RX`. It produces one count window with `irq_context`, `irq_type`, `irq_vector`,
+and other labels. Node-side sampling limits apply. The `dropped_samples` field in `raw.json` records discarded
 samples, so flame graph counts do not represent the total number of interrupts.
 Both paths validate raw results and the Grafana flame graph.
 
@@ -98,7 +100,7 @@ Grafana lists the two allocation modes separately under **Profile type** as
 `memory:virtual_alloc:bytes:space:bytes` and `memory:physical_alloc:bytes:space:bytes`.
 
 After completion, open the Grafana URL in the output to view the flame graph. The initial login is `admin / admin`.
-Results and diagnostics are saved to the reported `output_dir` under `_output/profiling/run.XXXXXX/`.
+Each task saves its results and diagnostics in the `output_dir` reported for that task in `results`.
 The temporary container workload is removed on exit; collected results remain queryable.
 For label filtering, see [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph).
 
@@ -127,15 +129,25 @@ Redis runs mixed reads and writes with a 30-second profile. Each PostgreSQL mode
 60 seconds. CPU modes initialize temporary data and run read-only queries; memory modes reconnect
 and materialize queries to allocate, touch, and briefly retain memory. Tasks are created through the apiserver;
 the scripts stop the benchmark after task completion, then generate the flame graph link.
-Success exits with code 0; the JSON output contains the flame graph link in `grafana_url` and the
-results and benchmark log directory in `output_dir`. Failure exits with a nonzero code and
+Successful profiling exits with code 0. The JSON output contains the flame graph link in `grafana_url`
+and the results and benchmark log directory in `output_dir`. Failure exits with a nonzero code and
 `grafana_url: null`. Temporary services, data, and benchmark containers are removed on exit;
 the development stack and collected results remain available.
 Selecting multiple PostgreSQL modes returns a `results` array with a separate `output_dir` and
 `grafana_url` for each trial; any mode failing produces a nonzero exit code.
-PostgreSQL `--irq` keeps pgbench running and generates loopback UDP traffic while profiling host
-softirq activity. It requires `python3`, `taskset`, and `timeout`; results include host activity
-beyond PostgreSQL on the selected CPU.
+PostgreSQL `--irq` pins pgbench to one allowed CPU and collects host softirq activity on that CPU
+during the TCP benchmark. Results also include other host activity on the same CPU.
 Off-CPU uses the same read-only pgbench workload and does not guarantee a particular wait reason.
+
+PostgreSQL can wait for sustained low container CPU usage before starting pgbench. This command
+waits for a 30-second idle baseline and then runs a 60-second read-only benchmark.
+
+```bash
+./build/docker/run_test_postgres_profiling.sh --load-only --with-idle-time 30
+```
+
+`--load-only` runs just the benchmark and returns `grafana_url: null`. The successful result
+includes `region`, `hostname`, `container_id`, and `window` for MCP queries. You can also use
+`--with-idle-time` with profiling modes. Each trial waits for its own baseline.
 
 After the trial, run `make compose-dev-down` to stop and remove the development stack.

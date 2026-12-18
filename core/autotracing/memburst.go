@@ -25,10 +25,11 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func init() {
-	tracing.RegisterEventTracing("memburst", newMemBurst)
+	tracing.RegisterEventTracing(types.TracerNameMemBurst, newMemBurst)
 }
 
 func newMemBurst() (*tracing.EventTracingAttr, error) {
@@ -118,7 +119,7 @@ func checkAndRecordMemoryUsage(currentIndex *int, isHistoryFull *bool,
 // Core function
 func (c *memBurstTracing) Start(ctx context.Context) error {
 	cfg := configSnapshot()
-	if err := validateMemBurst(&cfg.MemoryBurst); err != nil {
+	if err := cfg.MemoryBurst.validate(); err != nil {
 		return err
 	}
 

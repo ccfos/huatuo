@@ -99,9 +99,9 @@ func TestNoContent(t *testing.T) {
 
 func TestErrorWithAPIError(t *testing.T) {
 	w := &testResponseWriter{}
-	apiErr := ErrNotFound
+	apiErr := NewAPIError(serverapi.ErrorCodeResultNotFound, "profiles not found")
 
-	Error(w, apiErr, LegacyHTTPStatusForErrorCode)
+	Error(w, apiErr, serverapi.HTTPStatusForErrorCode)
 
 	if w.statusCode != http.StatusNotFound {
 		t.Errorf("statusCode = %d, want %d", w.statusCode, http.StatusNotFound)
@@ -110,11 +110,11 @@ func TestErrorWithAPIError(t *testing.T) {
 	if !ok {
 		t.Fatalf("body type = %T, want v1.ErrorResponse", w.body)
 	}
-	if resp.Error.Code != v1.ErrorCodeNotFound {
-		t.Errorf("error code = %q, want %q", resp.Error.Code, v1.ErrorCodeNotFound)
+	if resp.Error.Code != serverapi.ErrorCodeResultNotFound {
+		t.Errorf("error code = %q, want %q", resp.Error.Code, serverapi.ErrorCodeResultNotFound)
 	}
-	if resp.Error.Message != "not found" {
-		t.Errorf("error message = %q, want %q", resp.Error.Message, "not found")
+	if resp.Error.Message != "profiles not found" {
+		t.Errorf("error message = %q, want %q", resp.Error.Message, "profiles not found")
 	}
 }
 
@@ -122,7 +122,7 @@ func TestErrorWithPlainError(t *testing.T) {
 	w := &testResponseWriter{}
 	plainErr := errors.New("something went wrong")
 
-	Error(w, plainErr, LegacyHTTPStatusForErrorCode)
+	Error(w, plainErr, v1.HTTPStatusForErrorCode)
 
 	if w.statusCode != http.StatusInternalServerError {
 		t.Errorf("statusCode = %d, want %d", w.statusCode, http.StatusInternalServerError)
@@ -144,7 +144,7 @@ func TestErrorWithCode(t *testing.T) {
 
 	ErrorWithCode(
 		w,
-		LegacyHTTPStatusForErrorCode,
+		v1.HTTPStatusForErrorCode,
 		v1.ErrorCodeInvalidRequest,
 		"missing required field",
 	)
@@ -167,7 +167,7 @@ func TestErrorWithCode(t *testing.T) {
 func TestErrorWithUnknownCodeFallsBackToInternal(t *testing.T) {
 	w := &testResponseWriter{}
 
-	Error(w, NewAPIError("unknown_code", "sensitive details"), LegacyHTTPStatusForErrorCode)
+	Error(w, NewAPIError("unknown_code", "sensitive details"), v1.HTTPStatusForErrorCode)
 
 	if w.statusCode != http.StatusInternalServerError {
 		t.Errorf("statusCode = %d, want %d", w.statusCode, http.StatusInternalServerError)
@@ -194,7 +194,7 @@ func TestInjectedHTTPStatusMapper(t *testing.T) {
 	}{
 		{
 			name:       "shared",
-			mapper:     LegacyHTTPStatusForErrorCode,
+			mapper:     v1.HTTPStatusForErrorCode,
 			code:       v1.ErrorCodeUnauthenticated,
 			wantStatus: http.StatusUnauthorized,
 			wantOK:     true,
@@ -221,14 +221,21 @@ func TestInjectedHTTPStatusMapper(t *testing.T) {
 			wantOK:     true,
 		},
 		{
-			name:       "legacy",
-			mapper:     LegacyHTTPStatusForErrorCode,
+			name:       "shared rate limit",
+			mapper:     v1.HTTPStatusForErrorCode,
 			code:       v1.ErrorCodeRateLimited,
 			wantStatus: http.StatusTooManyRequests,
 			wantOK:     true,
 		},
-		{name: "unknown", mapper: serverapi.HTTPStatusForErrorCode, code: "unknown_code"},
-		{name: "nil mapper", code: v1.ErrorCodeInvalidRequest},
+		{
+			name:   "unknown",
+			mapper: serverapi.HTTPStatusForErrorCode,
+			code:   "unknown_code",
+		},
+		{
+			name: "nil mapper",
+			code: v1.ErrorCodeInvalidRequest,
+		},
 	}
 
 	for _, tt := range tests {
@@ -241,25 +248,5 @@ func TestInjectedHTTPStatusMapper(t *testing.T) {
 				t.Errorf("HTTPStatusForErrorCode(%q) ok = %v, want %v", tt.code, gotOK, tt.wantOK)
 			}
 		})
-	}
-}
-
-func TestChainHTTPStatusMappers(t *testing.T) {
-	mapper := ChainHTTPStatusMappers(
-		serverapi.HTTPStatusForErrorCode,
-		LegacyHTTPStatusForErrorCode,
-	)
-
-	status, ok := mapper(serverapi.ErrorCodeJobNotFound)
-	if !ok || status != http.StatusNotFound {
-		t.Errorf("server status = %d/%v, want %d/true", status, ok, http.StatusNotFound)
-	}
-	status, ok = mapper(v1.ErrorCodeRateLimited)
-	if !ok || status != http.StatusTooManyRequests {
-		t.Errorf("legacy status = %d/%v, want %d/true", status, ok, http.StatusTooManyRequests)
-	}
-	status, ok = mapper("unknown_code")
-	if ok || status != 0 {
-		t.Errorf("unknown status = %d/%v, want 0/false", status, ok)
 	}
 }

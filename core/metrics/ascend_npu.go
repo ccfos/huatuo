@@ -181,7 +181,7 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 			} else {
 				ch <- metricResult{[]*metric.Data{
 					metric.NewGaugeData("npu_device_health", float64(h),
-						"NPU device health status.", npuLabels),
+						"NPU health code: 0 normal, 1 minor, 2 major, 3 critical, 4294967295 absent or not started.", npuLabels),
 				}}
 			}
 		}()
@@ -240,13 +240,34 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 			defer wg.Done()
 			utilTypes := []struct {
 				metricName string
+				help       string
 				devType    dcmi.DeviceType
 			}{
-				{"npu_util_rate_hbm", dcmi.DeviceTypeHBM},
-				{"npu_util_rate_ai_core", dcmi.DeviceTypeAICore},
-				{"npu_util_rate_vector_core", dcmi.DeviceTypeVectorCore},
-				{"npu_util_rate_ai_cpu", dcmi.DeviceTypeAICPU},
-				{"npu_util_rate_ctrl_cpu", dcmi.DeviceTypeCtrlCPU},
+				{
+					metricName: "npu_util_rate_hbm",
+					help:       "NPU HBM memory utilization reported by DCMI; percent (0-100).",
+					devType:    dcmi.DeviceTypeHBM,
+				},
+				{
+					metricName: "npu_util_rate_ai_core",
+					help:       "NPU AI core utilization reported by DCMI; percent (0-100).",
+					devType:    dcmi.DeviceTypeAICore,
+				},
+				{
+					metricName: "npu_util_rate_vector_core",
+					help:       "NPU vector core utilization reported by DCMI; percent (0-100).",
+					devType:    dcmi.DeviceTypeVectorCore,
+				},
+				{
+					metricName: "npu_util_rate_ai_cpu",
+					help:       "NPU AI CPU utilization reported by DCMI; percent (0-100).",
+					devType:    dcmi.DeviceTypeAICPU,
+				},
+				{
+					metricName: "npu_util_rate_ctrl_cpu",
+					help:       "NPU control CPU utilization reported by DCMI; percent (0-100).",
+					devType:    dcmi.DeviceTypeCtrlCPU,
+				},
 			}
 			var data []*metric.Data
 			for _, ut := range utilTypes {
@@ -260,7 +281,7 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 				data = append(
 					data,
 					metric.NewGaugeData(ut.metricName, float64(rate),
-						"NPU device utilization rate (0-100%).", npuLabels),
+						ut.help, npuLabels),
 				)
 			}
 			ch <- metricResult{data}
@@ -272,11 +293,24 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 			defer wg.Done()
 			freqTypes := []struct {
 				metricName string
+				help       string
 				devType    dcmi.DeviceType
 			}{
-				{"npu_freq_ai_core", dcmi.FreqTypeAICore},
-				{"npu_freq_ctrl_cpu", dcmi.FreqTypeCtrlCPU},
-				{"npu_freq_ai_core_rated", dcmi.FreqTypeAICoreRated},
+				{
+					metricName: "npu_freq_ai_core",
+					help:       "NPU AI-core clock frequency in megahertz.",
+					devType:    dcmi.FreqTypeAICore,
+				},
+				{
+					metricName: "npu_freq_ctrl_cpu",
+					help:       "NPU control-CPU clock frequency in megahertz.",
+					devType:    dcmi.FreqTypeCtrlCPU,
+				},
+				{
+					metricName: "npu_freq_ai_core_rated",
+					help:       "NPU rated AI-core clock frequency in megahertz.",
+					devType:    dcmi.FreqTypeAICoreRated,
+				},
 			}
 			var data []*metric.Data
 			for _, ft := range freqTypes {
@@ -290,7 +324,7 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 				data = append(
 					data,
 					metric.NewGaugeData(ft.metricName, float64(freq),
-						"NPU device frequency in MHz.", npuLabels),
+						ft.help, npuLabels),
 				)
 			}
 			ch <- metricResult{data}
@@ -307,7 +341,7 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 			} else {
 				ch <- metricResult{[]*metric.Data{
 					metric.NewGaugeData("npu_device_network_health", float64(netHealth),
-						"NPU device network health.", npuLabels),
+						"NPU RoCE connectivity: 0 OK, 1 socket failure, 2 receive timeout, 3 unreachable, 4 probe timeout, 5 send failure, 6 initializing, 7 thread failure, 8 setting IP.", npuLabels),
 				}}
 			}
 		}()
@@ -322,13 +356,13 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 				}
 			} else {
 				ch <- metricResult{[]*metric.Data{
-					metric.NewGaugeData("npu_hbm_mem_capacity", float64(hbmInfo.MemorySize), "NPU HBM memory capacity in MB.", npuLabels),
+					metric.NewGaugeData("npu_hbm_mem_capacity", float64(hbmInfo.MemorySize), "total NPU HBM capacity in MB as reported by DCMI.", npuLabels),
 					metric.NewGaugeData("npu_hbm_freq", float64(hbmInfo.Frequency), "NPU HBM frequency in MHz.", npuLabels),
 					metric.NewGaugeData("npu_freq_hbm", float64(hbmInfo.Frequency), "NPU HBM frequency in MHz.", npuLabels),
-					metric.NewGaugeData("npu_hbm_usage", float64(hbmInfo.Usage), "NPU HBM memory usage in MB.", npuLabels),
+					metric.NewGaugeData("npu_hbm_usage", float64(hbmInfo.Usage), "current NPU HBM memory usage in MB as reported by DCMI.", npuLabels),
 					metric.NewGaugeData("npu_hbm_temperature", float64(hbmInfo.Temp), "NPU HBM temperature in degrees Celsius.", npuLabels),
-					metric.NewGaugeData("npu_hbm_bandwidth_util", float64(hbmInfo.BandWidthUtilRate), "NPU HBM bandwidth utilization (%).", npuLabels),
-					metric.NewGaugeData("npu_util_rate_hbm_bw", float64(hbmInfo.BandWidthUtilRate), "NPU HBM bandwidth utilization (%).", npuLabels),
+					metric.NewGaugeData("npu_hbm_bandwidth_util", float64(hbmInfo.BandWidthUtilRate), "NPU HBM bandwidth utilization reported by DCMI; percent (0-100).", npuLabels),
+					metric.NewGaugeData("npu_util_rate_hbm_bw", float64(hbmInfo.BandWidthUtilRate), "NPU HBM bandwidth utilization reported by DCMI; percent (0-100).", npuLabels),
 				}}
 			}
 		}()
@@ -343,13 +377,13 @@ func ascendCollectNpuMetrics(ctx context.Context, cardId, deviceId uint32) ([]*m
 				}
 			} else {
 				ch <- metricResult{[]*metric.Data{
-					metric.NewGaugeData("npu_hbm_ecc_enable", float64(eccInfo.EnableFlag), "NPU HBM ECC enable flag.", npuLabels),
-					metric.NewCounterData("npu_hbm_single_bit_error_cnt", float64(eccInfo.SingleBitErrorCnt), "NPU HBM current single-bit error count.", npuLabels),
-					metric.NewCounterData("npu_hbm_double_bit_error_cnt", float64(eccInfo.DoubleBitErrorCnt), "NPU HBM current double-bit error count.", npuLabels),
-					metric.NewCounterData("npu_hbm_total_single_bit_error_cnt", float64(eccInfo.TotalSingleBitErrorCnt), "NPU HBM lifetime single-bit error count.", npuLabels),
-					metric.NewCounterData("npu_hbm_total_double_bit_error_cnt", float64(eccInfo.TotalDoubleBitErrorCnt), "NPU HBM lifetime double-bit error count.", npuLabels),
-					metric.NewCounterData("npu_hbm_single_bit_isolated_pages_cnt", float64(eccInfo.SingleBitIsolatedPagesCnt), "NPU HBM single-bit error isolated pages count.", npuLabels),
-					metric.NewCounterData("npu_hbm_double_bit_isolated_pages_cnt", float64(eccInfo.DoubleBitIsolatedPagesCnt), "NPU HBM double-bit error isolated pages count.", npuLabels),
+					metric.NewGaugeData("npu_hbm_ecc_enable", float64(eccInfo.EnableFlag), "NPU HBM ECC status reported by DCMI: 0 disabled, 1 enabled.", npuLabels),
+					metric.NewCounterData("npu_hbm_single_bit_error_cnt", float64(eccInfo.SingleBitErrorCnt), "cumulative NPU HBM single-bit ECC errors since system restart.", npuLabels),
+					metric.NewCounterData("npu_hbm_double_bit_error_cnt", float64(eccInfo.DoubleBitErrorCnt), "cumulative NPU HBM double-bit ECC errors since system restart.", npuLabels),
+					metric.NewCounterData("npu_hbm_total_single_bit_error_cnt", float64(eccInfo.TotalSingleBitErrorCnt), "lifetime HBM single-bit ECC errors reported by DCMI.", npuLabels),
+					metric.NewCounterData("npu_hbm_total_double_bit_error_cnt", float64(eccInfo.TotalDoubleBitErrorCnt), "lifetime HBM double-bit ECC errors reported by DCMI.", npuLabels),
+					metric.NewCounterData("npu_hbm_single_bit_isolated_pages_cnt", float64(eccInfo.SingleBitIsolatedPagesCnt), "HBM pages isolated because of single-bit ECC errors reported by DCMI.", npuLabels),
+					metric.NewCounterData("npu_hbm_double_bit_isolated_pages_cnt", float64(eccInfo.DoubleBitIsolatedPagesCnt), "HBM pages isolated because of double-bit ECC errors reported by DCMI.", npuLabels),
 				}}
 			}
 		}()
@@ -417,49 +451,169 @@ func collectPCIeMetrics(ctx context.Context, cardId, deviceId uint32) []*metric.
 }
 
 // hccnStatMetrics maps hccn_tool stat keys to Prometheus metric names.
-var hccnStatMetrics = map[string]string{
-	"mac_tx_mac_pause_num":  "npu_mac_tx_mac_pause_num",
-	"mac_rx_mac_pause_num":  "npu_mac_rx_mac_pause_num",
-	"mac_tx_pfc_pkt_num":    "npu_mac_tx_pfc_pkt_num",
-	"mac_rx_pfc_pkt_num":    "npu_mac_rx_pfc_pkt_num",
-	"mac_tx_bad_pkt_num":    "npu_mac_tx_bad_pkt_num",
-	"mac_rx_bad_pkt_num":    "npu_mac_rx_bad_pkt_num",
-	"roce_tx_err_pkt_num":   "npu_roce_tx_err_pkt_num",
-	"roce_rx_err_pkt_num":   "npu_roce_rx_err_pkt_num",
-	"roce_tx_all_pkt_num":   "npu_roce_tx_all_pkt_num",
-	"roce_rx_all_pkt_num":   "npu_roce_rx_all_pkt_num",
-	"roce_new_pkt_rty_num":  "npu_roce_new_pkt_rty_num",
-	"roce_out_of_order_num": "npu_roce_out_of_order_num",
-	"roce_rx_cnp_pkt_num":   "npu_roce_rx_cnp_pkt_num",
-	"roce_tx_cnp_pkt_num":   "npu_roce_tx_cnp_pkt_num",
+var hccnStatMetrics = map[string]struct {
+	name string
+	help string
+}{
+	"mac_tx_mac_pause_num": {
+		name: "npu_mac_tx_mac_pause_num",
+		help: "cumulative NPU MAC pause frames transmitted, as reported by hccn_tool.",
+	},
+	"mac_rx_mac_pause_num": {
+		name: "npu_mac_rx_mac_pause_num",
+		help: "cumulative NPU MAC pause frames received, as reported by hccn_tool.",
+	},
+	"mac_tx_pfc_pkt_num": {
+		name: "npu_mac_tx_pfc_pkt_num",
+		help: "cumulative NPU priority flow-control frames transmitted, as reported by hccn_tool.",
+	},
+	"mac_rx_pfc_pkt_num": {
+		name: "npu_mac_rx_pfc_pkt_num",
+		help: "cumulative NPU priority flow-control frames received, as reported by hccn_tool.",
+	},
+	"mac_tx_bad_pkt_num": {
+		name: "npu_mac_tx_bad_pkt_num",
+		help: "cumulative NPU bad MAC packets transmitted, as reported by hccn_tool.",
+	},
+	"mac_rx_bad_pkt_num": {
+		name: "npu_mac_rx_bad_pkt_num",
+		help: "cumulative NPU bad MAC packets received, as reported by hccn_tool.",
+	},
+	"roce_tx_err_pkt_num": {
+		name: "npu_roce_tx_err_pkt_num",
+		help: "cumulative NPU erroneous RoCE packets transmitted, as reported by hccn_tool.",
+	},
+	"roce_rx_err_pkt_num": {
+		name: "npu_roce_rx_err_pkt_num",
+		help: "cumulative NPU erroneous RoCE packets received, as reported by hccn_tool.",
+	},
+	"roce_tx_all_pkt_num": {
+		name: "npu_roce_tx_all_pkt_num",
+		help: "cumulative NPU RoCE packets transmitted, as reported by hccn_tool.",
+	},
+	"roce_rx_all_pkt_num": {
+		name: "npu_roce_rx_all_pkt_num",
+		help: "cumulative NPU RoCE packets received, as reported by hccn_tool.",
+	},
+	"roce_new_pkt_rty_num": {
+		name: "npu_roce_new_pkt_rty_num",
+		help: "cumulative NPU RoCE packet retries reported by hccn_tool.",
+	},
+	"roce_out_of_order_num": {
+		name: "npu_roce_out_of_order_num",
+		help: "cumulative NPU out-of-order RoCE packets reported by hccn_tool.",
+	},
+	"roce_rx_cnp_pkt_num": {
+		name: "npu_roce_rx_cnp_pkt_num",
+		help: "cumulative NPU RoCE congestion-notification packets received, as reported by hccn_tool.",
+	},
+	"roce_tx_cnp_pkt_num": {
+		name: "npu_roce_tx_cnp_pkt_num",
+		help: "cumulative NPU RoCE congestion-notification packets transmitted, as reported by hccn_tool.",
+	},
 }
 
 // hccnOptMetrics maps hccn_tool optical keys to Prometheus metric names.
-var hccnOptMetrics = map[string]string{
-	"Temperature":     "npu_opt_temperature",
-	"Temp_High_Thres": "npu_opt_temperature_high_thres",
-	"Temp_Low_Thres":  "npu_opt_temperature_low_thres",
-	"Vcc":             "npu_opt_voltage",
-	"Vcc_High_Thres":  "npu_opt_voltage_high_thres",
-	"Vcc_Low_Thres":   "npu_opt_voltage_low_thres",
-	"Tx_Power0":       "npu_opt_tx_power_lane0",
-	"Tx_Power1":       "npu_opt_tx_power_lane1",
-	"Tx_Power2":       "npu_opt_tx_power_lane2",
-	"Tx_Power3":       "npu_opt_tx_power_lane3",
-	"Rx_Power0":       "npu_opt_rx_power_lane0",
-	"Rx_Power1":       "npu_opt_rx_power_lane1",
-	"Rx_Power2":       "npu_opt_rx_power_lane2",
-	"Rx_Power3":       "npu_opt_rx_power_lane3",
-	"Tx_Bias0":        "npu_opt_tx_bias_lane0",
-	"Tx_Bias1":        "npu_opt_tx_bias_lane1",
-	"Tx_Bias2":        "npu_opt_tx_bias_lane2",
-	"Tx_Bias3":        "npu_opt_tx_bias_lane3",
-	"Tx_Los_Flag":     "npu_opt_tx_los",
-	"Rx_Los_Flag":     "npu_opt_rx_los",
-	"Media_SNR_Lane0": "npu_opt_media_snr_lane0",
-	"Media_SNR_Lane1": "npu_opt_media_snr_lane1",
-	"Media_SNR_Lane2": "npu_opt_media_snr_lane2",
-	"Media_SNR_Lane3": "npu_opt_media_snr_lane3",
+var hccnOptMetrics = map[string]struct {
+	name string
+	help string
+}{
+	"Temperature": {
+		name: "npu_opt_temperature",
+		help: "NPU optical-module temperature; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Temp_High_Thres": {
+		name: "npu_opt_temperature_high_thres",
+		help: "NPU optical-module high temperature threshold; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Temp_Low_Thres": {
+		name: "npu_opt_temperature_low_thres",
+		help: "NPU optical-module low temperature threshold; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Vcc": {
+		name: "npu_opt_voltage",
+		help: "NPU optical-module supply voltage; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Vcc_High_Thres": {
+		name: "npu_opt_voltage_high_thres",
+		help: "NPU optical-module high supply-voltage threshold; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Vcc_Low_Thres": {
+		name: "npu_opt_voltage_low_thres",
+		help: "NPU optical-module low supply-voltage threshold; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Power0": {
+		name: "npu_opt_tx_power_lane0",
+		help: "NPU transmit optical power on lane 0; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Power1": {
+		name: "npu_opt_tx_power_lane1",
+		help: "NPU transmit optical power on lane 1; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Power2": {
+		name: "npu_opt_tx_power_lane2",
+		help: "NPU transmit optical power on lane 2; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Power3": {
+		name: "npu_opt_tx_power_lane3",
+		help: "NPU transmit optical power on lane 3; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Rx_Power0": {
+		name: "npu_opt_rx_power_lane0",
+		help: "NPU receive optical power on lane 0; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Rx_Power1": {
+		name: "npu_opt_rx_power_lane1",
+		help: "NPU receive optical power on lane 1; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Rx_Power2": {
+		name: "npu_opt_rx_power_lane2",
+		help: "NPU receive optical power on lane 2; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Rx_Power3": {
+		name: "npu_opt_rx_power_lane3",
+		help: "NPU receive optical power on lane 3; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Bias0": {
+		name: "npu_opt_tx_bias_lane0",
+		help: "NPU laser bias current on lane 0; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Bias1": {
+		name: "npu_opt_tx_bias_lane1",
+		help: "NPU laser bias current on lane 1; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Bias2": {
+		name: "npu_opt_tx_bias_lane2",
+		help: "NPU laser bias current on lane 2; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Bias3": {
+		name: "npu_opt_tx_bias_lane3",
+		help: "NPU laser bias current on lane 3; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Tx_Los_Flag": {
+		name: "npu_opt_tx_los",
+		help: "NPU optical-module transmit loss-of-signal code; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Rx_Los_Flag": {
+		name: "npu_opt_rx_los",
+		help: "NPU optical-module receive loss-of-signal code; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Media_SNR_Lane0": {
+		name: "npu_opt_media_snr_lane0",
+		help: "NPU media signal-to-noise ratio on lane 0; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Media_SNR_Lane1": {
+		name: "npu_opt_media_snr_lane1",
+		help: "NPU media signal-to-noise ratio on lane 1; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Media_SNR_Lane2": {
+		name: "npu_opt_media_snr_lane2",
+		help: "NPU media signal-to-noise ratio on lane 2; raw hccn_tool value, device-defined units or encoding.",
+	},
+	"Media_SNR_Lane3": {
+		name: "npu_opt_media_snr_lane3",
+		help: "NPU media signal-to-noise ratio on lane 3; raw hccn_tool value, device-defined units or encoding.",
+	},
 }
 
 func collectHccnMetrics(cardId, deviceId int32, npuLabels map[string]string) []*metric.Data {
@@ -497,7 +651,7 @@ func collectHccnMetrics(cardId, deviceId int32, npuLabels map[string]string) []*
 		}
 		ch <- hccnResult{[]*metric.Data{
 			metric.NewGaugeData("npu_network_port_link_status", linkVal,
-				"NPU network port link status. 0: DOWN, 1: UP.", npuLabels),
+				"NPU network-port link flag: 1 when hccn_tool reports UP, otherwise 0.", npuLabels),
 		}}
 	}()
 
@@ -526,11 +680,11 @@ func collectHccnMetrics(cardId, deviceId int32, npuLabels map[string]string) []*
 			return
 		}
 		var data []*metric.Data
-		for key, metricName := range hccnStatMetrics {
+		for key, definition := range hccnStatMetrics {
 			if val, ok := statInfo[key]; ok {
 				data = append(
 					data,
-					metric.NewCounterData(metricName, float64(val), "NPU network stat counter.", npuLabels),
+					metric.NewCounterData(definition.name, float64(val), definition.help, npuLabels),
 				)
 			}
 		}
@@ -547,11 +701,11 @@ func collectHccnMetrics(cardId, deviceId int32, npuLabels map[string]string) []*
 			return
 		}
 		var data []*metric.Data
-		for key, metricName := range hccnOptMetrics {
+		for key, definition := range hccnOptMetrics {
 			if val, ok := optInfo[key]; ok {
 				data = append(
 					data,
-					metric.NewGaugeData(metricName, val, "NPU optical module info.", npuLabels),
+					metric.NewGaugeData(definition.name, val, definition.help, npuLabels),
 				)
 			}
 		}

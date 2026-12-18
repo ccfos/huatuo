@@ -107,12 +107,12 @@ func containerMemoryStalls(items []bpf.MapItem, containers map[uint64]*pod.Conta
 		hostFound = hostFound || css == 0
 		if container == nil {
 			data = append(data,
-				metric.NewGaugeData("compaction_stall", float64(mm.CompactionStat)/1e6, "cumulative milliseconds stalled in memory compaction", nil),
-				metric.NewGaugeData("allocpages_stall", float64(mm.AllocstallStat)/1e6, "cumulative milliseconds stalled in global direct reclaim", nil))
+				metric.NewGaugeData("compaction_stall", float64(mm.CompactionStat)/1e6, "cumulative host memory compaction stall time in milliseconds since tracing started.", nil),
+				metric.NewGaugeData("allocpages_stall", float64(mm.AllocstallStat)/1e6, "cumulative host global direct-reclaim stall time in milliseconds since tracing started.", nil))
 		} else {
 			data = append(data,
-				metric.NewContainerGaugeData(container, "compaction_stall", float64(mm.CompactionStat)/1e6, "cumulative milliseconds stalled in memory compaction", nil),
-				metric.NewContainerGaugeData(container, "allocpages_stall", float64(mm.AllocstallStat)/1e6, "cumulative milliseconds stalled in global direct reclaim", nil))
+				metric.NewContainerGaugeData(container, "compaction_stall", float64(mm.CompactionStat)/1e6, "cumulative container memory compaction stall time in milliseconds since tracing started.", nil),
+				metric.NewContainerGaugeData(container, "allocpages_stall", float64(mm.AllocstallStat)/1e6, "cumulative container global direct-reclaim stall time in milliseconds since tracing started.", nil))
 		}
 	}
 	if !hostFound {

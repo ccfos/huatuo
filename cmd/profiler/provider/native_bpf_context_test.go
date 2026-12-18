@@ -803,7 +803,7 @@ func TestNativeReadersFollowTaskLifetime(t *testing.T) {
 			var err error
 			var rings *ringBufferContext
 			if single {
-				rings, err = newSingleRingBufferContext(obj, taskCtx, 4096, &Config{})
+				rings, err = newSingleRingBufferContext(obj, taskCtx, 4096, symbol.UserLinesOnly)
 			} else {
 				rings, err = newRingBufferContextWithSynchronization(
 					obj,
@@ -811,7 +811,7 @@ func TestNativeReadersFollowTaskLifetime(t *testing.T) {
 					4096,
 					profiling.ModeOnCPU,
 					func() error { return nil },
-					&Config{},
+					symbol.UserLinesOnly,
 				)
 			}
 
@@ -997,7 +997,7 @@ func TestNativeReaderCreationPreservesCleanupFailure(t *testing.T) {
 		reader: first,
 		err:    createErr,
 	}
-	_, err := newRingBufferContextWithSynchronization(obj, t.Context(), 4096, profiling.ModeOnCPU, func() error { return nil }, &Config{})
+	_, err := newRingBufferContextWithSynchronization(obj, t.Context(), 4096, profiling.ModeOnCPU, func() error { return nil }, symbol.UserLinesOnly)
 	if !errors.Is(err, createErr) || !errors.Is(err, closeErr) || !first.closed {
 		t.Fatalf("creation error=%v cleanup attempted=%t", err, first.closed)
 	}

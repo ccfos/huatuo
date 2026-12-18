@@ -15,6 +15,7 @@
 package symbol
 
 import (
+	"debug/elf"
 	"errors"
 	"fmt"
 
@@ -22,7 +23,7 @@ import (
 )
 
 type kernelSymbolizer struct {
-	session       *lineSession
+	lineState     *lineResolverState
 	lines         *cachedLineResolver
 	runtimeText   KsymbolRange
 	linkTextStart uint64
@@ -54,7 +55,7 @@ func (k *kernelSymbolizer) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame,
 			f.SymbolErr = errKernelSymbolNotFound
 		}
 
-		if !k.session.mode.KernelLinesEnabled() {
+		if !k.lineState.mode.KernelLinesEnabled() {
 			f.LineErr = ErrLinesDisabled
 			continue
 		}
@@ -75,18 +76,13 @@ func (k *kernelSymbolizer) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame,
 				f.LineInfo, f.LineErr = lines.resolve(queryPC)
 			}
 		}
-		k.session.report(0, target, pc, f, nil)
+		k.lineState.report(0, target, pc, f, nil)
 	}
 	return frames, nil
 }
 
-// The x86-64 kernel linker script places _text and _stext at the start of
-// .text. Require the runtime span to match before using the section address.
-func (k *kernelSymbolizer) initKernelTextMapping(r *dwarf.Reader, table symbols) error {
-	linkTextStart, size, err := r.KernelText()
-	if err != nil {
-		return err
-	}
+// The x86-64 kernel linker script places _text and _stext at the start of .text.
+func kernelTextRange(table symbols) (KsymbolRange, error) {
 	// Both start symbols precede _etext in the address-sorted table.
 	var text, start, end *symbol
 	for _, sym := range table {
@@ -105,44 +101,86 @@ func (k *kernelSymbolizer) initKernelTextMapping(r *dwarf.Reader, table symbols)
 		}
 	}
 	if text == nil || start == nil || end == nil {
-		return errors.New("runtime main kernel requires _text, _stext and _etext in kallsyms")
+		return KsymbolRange{}, errors.New("runtime main kernel requires _text, _stext and _etext in kallsyms")
 	}
-	if text.Addr == 0 || text.Addr != start.Addr || end.Addr <= start.Addr || end.Addr-start.Addr != size {
-		return fmt.Errorf("runtime _text %#x, _stext %#x and _etext %#x incompatible with vmlinux .text size %#x",
-			text.Addr, start.Addr, end.Addr, size)
+	if text.Addr == 0 || text.Addr != start.Addr || end.Addr <= start.Addr {
+		return KsymbolRange{}, fmt.Errorf("invalid runtime _text %#x, _stext %#x and _etext %#x", text.Addr, start.Addr, end.Addr)
 	}
-	k.runtimeText = KsymbolRange{Start: start.Addr, End: end.Addr}
-	k.linkTextStart = linkTextStart
-	return nil
+
+	return KsymbolRange{
+		Start: start.Addr,
+		End:   end.Addr,
+	}, nil
 }
 
-// Publish a queryable reader only after the verified file and its runtime
-// layout have both been prepared. Retain the reader if releasing it failed.
 func (k *kernelSymbolizer) openKernelLines(table symbols) *cachedLineResolver {
-	return k.session.open("vmlinux", func() (LineResolver, error) {
-		fd, err := openKernelDebugFile()
+	return k.lineState.open("vmlinux", func() (LineResolver, error) {
+		id, paths, err := kernelDebugCandidates()
 		if err != nil {
 			return nil, err
 		}
-		reader, openErr := dwarf.Open(fd, &k.session.mappings, k.session.mode == LinesWithInline)
-		err = errors.Join(openErr, fd.Close())
-		if reader == nil {
-			return nil, err
+
+		return k.selectKernelLines(table, id, paths)
+	})
+}
+
+func (k *kernelSymbolizer) initKernelTextMapping(reader *dwarf.Reader, runtimeText KsymbolRange) error {
+	start, size, err := reader.KernelText()
+	if err != nil {
+		return err
+	}
+	if size != runtimeText.End-runtimeText.Start {
+		return fmt.Errorf("vmlinux .text size %#x differs from runtime span %#x", size, runtimeText.End-runtimeText.Start)
+	}
+
+	k.runtimeText = runtimeText
+	k.linkTextStart = start
+	return nil
+}
+
+// A stripped image can share the running build ID with a usable vmlinux.
+// Try the next candidate only after releasing the previous reader.
+func (k *kernelSymbolizer) selectKernelLines(table symbols, id []byte, paths []string) (LineResolver, error) {
+	runtimeText, err := kernelTextRange(table)
+	if err != nil {
+		return nil, err
+	}
+
+	var failures []error
+	for _, path := range paths {
+		fd, err := openMatchingDebugFile(path, id, elf.ET_NONE)
+		if err != nil {
+			failures = append(failures, err)
+			continue
 		}
-		if openErr != nil {
-			return reader, err
-		}
+
+		reader, openErr := dwarf.Open(fd, &k.lineState.mappings, k.lineState.mode == LinesWithInline)
+		closeErr := fd.Close()
+		err = errors.Join(openErr, closeErr)
 		if err == nil {
-			err = k.initKernelTextMapping(reader, table)
+			err = k.initKernelTextMapping(reader, runtimeText)
 		}
 		if err == nil {
 			return reader, nil
 		}
-		if closeErr := reader.Close(); closeErr != nil {
-			return reader, errors.Join(err, closeErr)
+
+		failures = append(failures, fmt.Errorf("prepare vmlinux %q: %w", path, err))
+		if reader != nil {
+			// Open returns a reader with an error only when cleanup is pending.
+			if openErr != nil {
+				return reader, errors.Join(failures...)
+			}
+			if err := reader.Close(); err != nil {
+				failures = append(failures, fmt.Errorf("close vmlinux %q: %w", path, err))
+				return reader, errors.Join(failures...)
+			}
 		}
-		return nil, err
-	})
+		if closeErr != nil {
+			break
+		}
+	}
+
+	return nil, fmt.Errorf("find usable vmlinux with running build ID %x: %w", id, errors.Join(failures...))
 }
 
 func (k *kernelSymbolizer) Close() error {

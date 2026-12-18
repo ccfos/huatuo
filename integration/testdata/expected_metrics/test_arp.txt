@@ -1,6 +1,6 @@
-# HELP huatuo_bamai_arp_entries host init namespace
+# HELP huatuo_bamai_arp_entries current ARP entries in the host network namespace.
 # TYPE huatuo_bamai_arp_entries gauge
 huatuo_bamai_arp_entries{hostname="huatuo-dev",region="dev"} 5
-# HELP huatuo_bamai_arp_total all entries in arp_cache for containers and host netns
+# HELP huatuo_bamai_arp_total current ARP cache entries across host and container network namespaces.
 # TYPE huatuo_bamai_arp_total gauge
 huatuo_bamai_arp_total{hostname="huatuo-dev",region="dev"} 15

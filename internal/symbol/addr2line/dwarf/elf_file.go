@@ -83,12 +83,25 @@ func (r *Reader) rawSectionBytes(section *elf.Section) ([]byte, error) {
 	return r.elfMapping[section.Offset:end:end], nil
 }
 
-// KernelText returns the link address and size of the executable .text section.
+// KernelText checks the required line sections and returns the link address and size of .text.
 // A separate debug ELF may retain the section header without its code bytes.
 func (r *Reader) KernelText() (addr, size uint64, err error) {
 	if r.closedErr != nil {
 		return 0, 0, r.closedErr
 	}
+
+	// These sections are decoded lazily. Reject incomplete candidates before
+	// they can hide a usable vmlinux with the same build ID.
+	for _, name := range []string{".debug_abbrev", ".debug_line"} {
+		_, length, _, err := r.sectionLayout(name)
+		if err != nil {
+			return 0, 0, err
+		}
+		if length == 0 {
+			return 0, 0, fmt.Errorf("addr2line: section %q has no data in %q", name, r.path)
+		}
+	}
+
 	const flags = elf.SHF_ALLOC | elf.SHF_EXECINSTR
 	for _, sec := range r.file.Sections {
 		if sec.Name != ".text" {

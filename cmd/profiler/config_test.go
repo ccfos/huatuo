@@ -84,7 +84,7 @@ func TestLoadConfig(t *testing.T) {
 	set.Int("duration", 30, "")
 	set.Int("aggr-interval", 10, "")
 	set.Bool("offcpu-stats", true, "")
-	set.Bool("require-hardware-pmu", true, "")
+	set.Bool("with-hardware-pmu", true, "")
 	cfg, err := loadConfig(cli.NewContext(nil, set, nil))
 	if err != nil {
 		t.Fatal(err)

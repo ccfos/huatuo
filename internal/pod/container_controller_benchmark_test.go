@@ -36,7 +36,7 @@ func BenchmarkContainerControllerRefresh(b *testing.B) {
 			}
 			list := runningPodListForTest(ids...)
 			store := newTestContainerStore()
-			c := newContainerController(store)
+			c := newContainerController(store, nil)
 			c.fetch = func(context.Context) (corev1.PodList, error) { return list, nil }
 			resolves := 0
 			c.resolve = func(id string, _ *corev1.Container, _ *corev1.ContainerStatus, _ *corev1.Pod) (*containerRecord, error) {

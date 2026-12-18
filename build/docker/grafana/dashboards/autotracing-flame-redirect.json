@@ -54,11 +54,11 @@
           "root_selector": "$.hits.hits[0]._source.tracer_data.flamedata",
           "source": "url",
           "type": "json",
-          "url": "http://elastic:huatuo-bamai@localhost:9200/huatuo_bamai/_search?pretty&filter_path=hits.hits",
+          "url": "/huatuo_bamai*/_search?filter_path=hits.hits._source.tracer_data.flamedata",
           "url_options": {
             "body_content_type": "application/json",
             "body_type": "raw",
-            "data": "{\n  \"query\": {\n    \"ids\": {\n      \"values\": [\n        \"$id\"\n      ]\n    }\n  }\n}",
+            "data": "{\n  \"query\": {\n    \"ids\": {\n      \"values\": [\n        ${id:doublequote}\n      ]\n    }\n  }\n}",
             "method": "POST"
           }
         }

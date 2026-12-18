@@ -24,52 +24,21 @@ type cpuTracingConfig struct {
 	systemDeltaThreshold    int64
 }
 
-func validateCPUConfig(config cpuTracingConfig) error {
-	if err := validateTimerSeconds(config.intervalSeconds); err != nil {
+func (c cpuTracingConfig) validate() error {
+	if err := validateTimerSeconds(c.intervalSeconds); err != nil {
 		return fmt.Errorf("sampling interval: %w", err)
 	}
-	if err := validateTimerSeconds(config.minTraceIntervalSeconds); err != nil {
+	if err := validateTimerSeconds(c.minTraceIntervalSeconds); err != nil {
 		return fmt.Errorf("minimum trace interval: %w", err)
 	}
-	if err := validateProfileDurationSeconds(config.traceDurationSeconds); err != nil {
+	if err := validateProfileDurationSeconds(c.traceDurationSeconds); err != nil {
 		return err
 	}
-	if err := validateCPUPercentage(config.systemThreshold); err != nil {
+	if err := validateCPUPercentage(c.systemThreshold); err != nil {
 		return fmt.Errorf("system threshold: %w", err)
 	}
-	if err := validateCPUPercentage(config.systemDeltaThreshold); err != nil {
+	if err := validateCPUPercentage(c.systemDeltaThreshold); err != nil {
 		return fmt.Errorf("system delta threshold: %w", err)
-	}
-
-	return nil
-}
-
-func validateCPUIdleConfig(
-	intervalSeconds int64,
-	minTraceIntervalSeconds int64,
-	traceDurationSeconds int64,
-	threshold cpuIdleThreshold,
-) error {
-	if err := validateCPUConfig(cpuTracingConfig{
-		intervalSeconds:         intervalSeconds,
-		minTraceIntervalSeconds: minTraceIntervalSeconds,
-		traceDurationSeconds:    traceDurationSeconds,
-		systemThreshold:         threshold.percent.system,
-		systemDeltaThreshold:    threshold.delta.system,
-	}); err != nil {
-		return err
-	}
-	if err := validateCPUPercentage(threshold.percent.user); err != nil {
-		return fmt.Errorf("user threshold: %w", err)
-	}
-	if err := validateCPUPercentage(threshold.percent.total); err != nil {
-		return fmt.Errorf("total threshold: %w", err)
-	}
-	if err := validateCPUPercentage(threshold.delta.user); err != nil {
-		return fmt.Errorf("user delta threshold: %w", err)
-	}
-	if err := validateCPUPercentage(threshold.delta.total); err != nil {
-		return fmt.Errorf("total delta threshold: %w", err)
 	}
 
 	return nil
@@ -108,6 +77,15 @@ func validateProfileDurationSeconds(value int64) error {
 func validateCPUPercentage(value int64) error {
 	if value < 0 || value > 100 {
 		return fmt.Errorf("cpu percentage must be between 0 and 100, got %d", value)
+	}
+
+	return nil
+}
+
+func validateCPUProfileTool(section, tool string) error {
+	if tool != cpuToolPerf && tool != cpuToolProfiler {
+		return fmt.Errorf("AutoTracing.%s.ToolName must be %q or %q, got %q",
+			section, cpuToolPerf, cpuToolProfiler, tool)
 	}
 
 	return nil

@@ -63,14 +63,14 @@ func newRingBufferContext(
 	ctx context.Context,
 	bufferSize int,
 	mode profiling.Mode,
-	cfg *Config,
+	lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
-	return newRingBufferContextWithSynchronization(b, ctx, bufferSize, mode, detectNativeWriterSynchronization(), cfg)
+	return newRingBufferContextWithSynchronization(b, ctx, bufferSize, mode, detectNativeWriterSynchronization(), lineMode)
 }
 
 func newRingBufferContextWithSynchronization(
 	b bpf.BPF, ctx context.Context, bufferSize int, mode profiling.Mode,
-	synchronize func() error, cfg *Config,
+	synchronize func() error, lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
 	// Start supplies the task context, so failure and timeout interrupt reads.
 	readerA, err := b.EventPipeByName(ctx, "profiler_output_a", uint32(bufferSize))
@@ -95,7 +95,7 @@ func newRingBufferContextWithSynchronization(
 		stackMapBID:        b.MapIDByName("stack_map_b"),
 		mode:               mode,
 		synchronizeWriters: synchronize,
-		symbols:            symbol.New(cfg.LineMode),
+		symbols:            symbol.New(lineMode),
 	}, nil
 }
 
@@ -103,7 +103,7 @@ func newSingleRingBufferContext(
 	b bpf.BPF,
 	ctx context.Context,
 	bufferSize int,
-	cfg *Config,
+	lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
 	stackMapID := b.MapIDByName("stack_map_a")
 	if stackMapID == 0 {
@@ -120,7 +120,7 @@ func newSingleRingBufferContext(
 		bpf:         b,
 		readerA:     reader,
 		stackMapAID: stackMapID,
-		symbols:     symbol.New(cfg.LineMode),
+		symbols:     symbol.New(lineMode),
 	}, nil
 }
 

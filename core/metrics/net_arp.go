@@ -60,8 +60,8 @@ func nodeArpCacheEntries() ([]*metric.Data, error) {
 	}
 
 	return []*metric.Data{
-		metric.NewGaugeData("entries", float64(count-1), "host init namespace", nil),
-		metric.NewGaugeData("total", float64(cache.Stats["entries"]), "all entries in arp_cache for containers and host netns", nil),
+		metric.NewGaugeData("entries", float64(count-1), "current ARP entries in the host network namespace.", nil),
+		metric.NewGaugeData("total", float64(cache.Stats["entries"]), "current ARP cache entries across host and container network namespaces.", nil),
 	}, nil
 }
 
@@ -81,7 +81,7 @@ func (c *arpCollector) Update() ([]*metric.Data, error) {
 			continue
 		}
 
-		data = append(data, metric.NewContainerGaugeData(container, "entries", float64(count-1), "arp entries in container netns", nil))
+		data = append(data, metric.NewContainerGaugeData(container, "entries", float64(count-1), "current ARP entries in the container network namespace.", nil))
 	}
 
 	entries, err := nodeArpCacheEntries()

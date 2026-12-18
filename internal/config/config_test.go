@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type sampleConfig struct {
@@ -253,5 +254,60 @@ func TestSyncPreservesOriginalOnEncodeFailure(t *testing.T) {
 	}
 	if len(temps) != 0 {
 		t.Fatalf("temporary config files remain: %v", temps)
+	}
+}
+
+func TestLoadDuration(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		valid bool
+	}{
+		{
+			name:  "with units",
+			input: `Wait = "1m30s"`,
+			valid: true,
+		},
+		{
+			name:  "integer",
+			input: `Wait = 90`,
+		},
+		{
+			name:  "float",
+			input: `Wait = 90.5`,
+		},
+		{
+			name:  "boolean",
+			input: `Wait = true`,
+		},
+		{
+			name:  "without units",
+			input: `Wait = "90"`,
+		},
+		{
+			name:  "overflow",
+			input: `Wait = "9223372036854775807h"`,
+		},
+		{
+			name:  "table",
+			input: `[Wait]`,
+		},
+		{
+			name: "unknown field",
+			input: `Wait = "90s"
+Unknown = true`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := struct{ Wait Duration }{}
+			err := Load(writeConfigFile(t, t.TempDir(), "duration.toml", tc.input), &cfg)
+			if tc.valid {
+				if err != nil || time.Duration(cfg.Wait) != 90*time.Second {
+					t.Fatalf("Load duration=%v error=%v", cfg.Wait, err)
+				}
+			} else if err == nil {
+				t.Fatal("Load accepted invalid duration configuration")
+			}
+		})
 	}
 }

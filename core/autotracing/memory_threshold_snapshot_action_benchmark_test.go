@@ -27,7 +27,6 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/memsnapshot"
 	"github.com/ccfos/huatuo/internal/memsnapshot/collector"
-	"github.com/ccfos/huatuo/internal/tracing"
 )
 
 // An empty batch isolates submission, context lifetime and completion from I/O.
@@ -87,7 +86,6 @@ func BenchmarkMemorySnapshotActionBatch(b *testing.B) {
 			batch.ops = &actionBatchOps{
 				validateContainer: validateActionContainerForTest,
 				validateProcess:   validateActionProcessForTest,
-				save:              func(*tracing.WriteRequest) error { return nil },
 				selectProcess: func(context.Context, cgroupRef, uint64) (selectedProcess, error) {
 					return selectedProcess{instance: memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}}, nil
 				},

@@ -19,7 +19,7 @@ This document quotes `huatuo-bamai.conf` from the repository and describes its f
 
 You do not need to uncomment a field to use its built-in default. Restart after editing the configuration file manually. For updates through the Node API, see Section 5.1 for when changes take effect.
 
-### 2. Global blacklist
+### 2. Global module selection
 
 ```toml
 # Global tracing and metrics configuration.
@@ -27,16 +27,21 @@ You do not need to uncomment a field to use its built-in default. Restart after 
 # Uncommented assignments override those values; commented assignments are
 # inactive examples and may differ from the built-in defaults.
 #
+EnabledModules = []
+
 # - BlackList
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "blk_iostat", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | Field | Description |
 | --- | --- |
-| `BlackList` | Array of tracer and metric collector names to disable. The built-in default is `[]`. To enable a module, remove its name, satisfy its dependencies and enablement conditions, and restart to register it. |
+| `EnabledModules` | For functional testing only. Default: `[]` (use `BlackList`). A nonempty list enables only the named modules and ignores `BlackList` and `--disable-tracing`. Restart required; not recommended for production. |
+| `BlackList` | Module names to disable. Default: `[]`. Applies only when `EnabledModules` is empty. Restart required. |
+
+`EnabledModules` covers autotracing, event tracing, and metric collection. Use current, case-sensitive registration names; unknown names and empty strings fail validation. Module switches and dependencies still apply.
 
 `BlackList` and `--disable-tracing` accept the legacy names `io_health`, `iolatency`, `iocost`, and `diskio`, mapping them to `blk_device_health`, `blk_iotrace`, `blk_iocost`, and `blk_iostat`, respectively. Existing configurations continue to disable the same collectors; use the new names in new configurations.
 
@@ -49,7 +54,6 @@ The configuration file explicitly disables these modules:
 | `net_conntrack` | Connection tracking statistics |
 | `metax_gpu` | Metax GPU metrics |
 | `ascend_npu` | Ascend NPU metrics |
-| `blk_iostat` | Disk I/O metrics |
 | `tcp_retransmit` | TCP retransmission tracing |
 | `mthreads_gpu` | Moore Threads GPU metrics |
 | `mthreads_xid` | Moore Threads GPU XID events |
@@ -314,16 +318,17 @@ The tool caches the process mappings for each PID on first lookup and does not r
 
 If your development configuration contains `SourceLines`, remove that field. Use `EnableLine = 2` for the previous `true` setting. Use `EnableLine = 0` for `false`, keeping in mind that IRQTracing now looks up user-space lines even in this mode.
 
-For main-kernel source lookup, the tool reads the running kernel’s GNU Build ID from `/sys/kernel/notes`. It checks `/usr/lib/debug/.build-id/xx/rest.debug` (the first two hex digits of the ID and the remaining digits), `/usr/lib/debug/boot/vmlinux-<release>`, then `/usr/lib/debug/lib/modules/<release>/vmlinux`. It uses the first matching image. If no image matches, the stack retains the available kernel symbols or raw addresses.
+For main-kernel source lookup, the tool reads the running kernel’s GNU Build ID from `/sys/kernel/notes`. It checks `/usr/lib/debug/.build-id/xx/rest.debug` (the first two hex digits of the ID and the remaining digits), `/usr/lib/debug/boot/vmlinux-<release>`, then `/usr/lib/debug/lib/modules/<release>/vmlinux`. It uses the first image that matches the Build ID and passes checks for the DWARF index, required debug sections, and `.text` range. If no image is usable, the stack retains the available kernel symbols or raw addresses.
 
-`AutoTracing.CPUIdle.Tool` and `AutoTracing.CPUSys.Tool` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
+`AutoTracing.CPUIdle.ToolName` and `AutoTracing.CPUSys.ToolName` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
 
-- `perf`: preserves inline event `flamedata`; visualization does not require huatuo-apiserver.
+- With `perf`, Grafana uses the `huatuo-bamai-infinity-auto-flamegraph` data source to load the event's inline `flamedata` by document ID. Grafana and MCP link to events with `profile_tool=perf` and a nonempty `flamedata` array. The Grafana view works without huatuo-apiserver. Update this data source when the Elasticsearch address or credentials change.
 - `profiler`: uses native CPU on-CPU collection, stores profiles separately in Elasticsearch, and displays them through the huatuo-apiserver Pyroscope-compatible interface. Enable bamai Elasticsearch storage and do not use `--disable-storage`. Events retain trigger metrics with `flamedata: null`.
 
 Both tools use `RunTracingToolTimeout` as the collection duration in seconds. Failures do not switch tools.
 
-To view profiler results, open the Continuous Profiling host or container dashboard for the target. Set Task ID to the event `tracer_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a time range covering collection. See [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph) for dashboard access and interactions.
+Open a flame graph from the CPU event list in Grafana. For both tools, the dashboard range comes from the event's `started_timestamp` and `uploaded_timestamp`.
+You can also find `profiler` results in the Continuous Profiling host or container dashboard. Set Task ID to the event's `tracer_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a range covering collection. [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph)
 
 #### 7.1 Container CPU spikes
 
@@ -379,8 +384,8 @@ To view profiler results, open the Continuous Profiling host or container dashbo
 # 3. UsageThreshold and DeltaUsageThreshold
 #
 [AutoTracing.CPUIdle]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # SysThreshold = 45
     # UsageThreshold = 90
@@ -490,8 +495,8 @@ To view profiler results, open the Continuous Profiling host or container dashbo
 # SysThreshold and DeltaSysThreshold are true.
 #
 [AutoTracing.CPUSys]
-    # Tool: perf (default) or profiler. Both use RunTracingToolTimeout.
-    # Tool = "perf"
+    # ToolName: perf (default) or profiler. Both use RunTracingToolTimeout.
+    # ToolName = "perf"
     # UserThreshold = 75
     # DeltaUserThreshold = 45
     # UsageThreshold = 90
@@ -524,7 +529,9 @@ All three host conditions share the CPUSys capture cooldown.
 
 #### 7.3 Container D-state load
 
-This tracer requires the cgroup v1 load statistics interface and is skipped on cgroup v2.
+Threshold-based tracing requires the Legacy cgroup v1 load statistics interface. Set `EnableDebug = true` to collect stacks on cgroup v2.
+
+Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` and configure Elasticsearch for dload to publish usable task stacks. With LocalFile only, the text event is saved locally with `profile_status` set to `disabled`. The `--disable-storage` flag disables persistence. See the [dload reference](../reference/autotracing_en.md#container-d-state-load) for status values and dashboard use.
 
 ```toml
 # dload
@@ -555,6 +562,7 @@ This tracer requires the cgroup v1 load statistics interface and is skipped on c
     # Interval = 10
     # IntervalTracing = 1800
     # EnableDebug = false
+    # EnableProfiling = false
 ```
 
 | Field | Description |
@@ -562,7 +570,8 @@ This tracer requires the cgroup v1 load statistics interface and is skipped on c
 | `ThresholdLoad` | Load average threshold for container tasks in D state (uninterruptible sleep). Default: `5`. Tracing starts when D-state load strictly exceeds this value and `IntervalTracing` has elapsed. The decision does not use total load, which includes runnable tasks. |
 | `Interval` | Container load sampling interval in seconds. Default: `10`. |
 | `IntervalTracing` | Minimum interval between automatic traces, in seconds. Default: `1800` (30 minutes). |
-| `EnableDebug` | Debug switch. Default: `false`. Bypasses load threshold and minimum tracing interval checks and attempts to collect stacks for tasks in all states in the container and on the host. May increase overhead; use only for debugging. |
+| `EnableDebug` | Debug switch. Default: `false`. Supports Legacy cgroup v1 and cgroup v2. Bypasses the load threshold and minimum tracing interval and attempts to collect stacks for tasks in all states in the container and on the host. Use for debugging because it can increase overhead. Debug events on cgroup v2 omit load statistics. |
+| `EnableProfiling` | Publish Dload flame graph snapshots. Default: `false`. Requires Elasticsearch. Restart huatuo-bamai to apply changes. |
 
 #### 7.4 Container I/O performance
 
@@ -712,7 +721,7 @@ Monitoring covers running regular containers and restartable init sidecars. Each
 
 #### 7.7 Interrupt utilization anomalies
 
-This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. IRQ results use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
+This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. Automatic IRQ triggers write an Autotracing event with the trigger rule, CPU and publication status. The event shares its `tracer_id` with the profile. IRQ profiles use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
 
 ```toml
 # irqtracing
@@ -722,7 +731,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # RunTracingToolTimeout seconds to capture the softirq source/victim stacks
 # and a flame graph.
 #
-# - Interval
+# - SampleInterval
 # The sample interval of /proc/stat per-cpu irq+softirq utilization.
 # Default: 2s
 #
@@ -743,34 +752,34 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # - Rules
 # Trigger conditions. Evaluated in order; the first match wins.
 #
-# Spike rule: fires when >= MinCPUs cpus simultaneously rise by >=
-# DeltaUsageThreshold percentage points and >= RelativeIncreaseThreshold%
+# Spike rule: fires when >= CPUsThreshold cpus simultaneously rise by >=
+# PercentDeltaThreshold percentage points and >= RelativeIncreaseThreshold%
 # relative to the previous sample.
 #
 # Sustained rule: fires when a single CPU's irq+softirq util stays >=
-# UsageThreshold for SustainedIntervals consecutive samples.
+# PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
     # EnableLine = 0
-    # Interval = 2
+    # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
     # MaxEventsPerSecond = 1000
-    # MinCPUs = 3
-    # DeltaUsageThreshold = 20
+    # CPUsThreshold = 3
+    # PercentDeltaThreshold = 20
     # RelativeIncreaseThreshold = 30
-    # SustainedIntervals = 10
-    # UsageThreshold = 80
+    # SampleThreshold = 10
+    # PercentThreshold = 80
 ```
 
 | Field | Description |
 | --- | --- |
-| `Interval` | Per-CPU irq+softirq utilization sampling interval in seconds, using `/proc/stat`. Default: `2`. |
+| `SampleInterval` | Per-CPU irq+softirq utilization sampling interval in seconds, using `/proc/stat`. Default: `2`. |
 | `RunTracingToolTimeout` | Duration of one `irqtracing` capture in seconds. Default: `3`. |
 | `IntervalTracing` | Minimum interval between triggers, in seconds. Default: `300`. |
 | `MaxEventsPerSecond` | Combined limit on source and victim stack samples per second across the traced CPUs. Default: `1000`; range: `2–8589934590`. The quota is divided as evenly as possible between `softirq_raise` and `softirq_entry`, with `500` samples per second each by default. |
-| `MinCPUs`, `DeltaUsageThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
-| `SustainedIntervals` and `UsageThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
+| `CPUsThreshold`, `PercentDeltaThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
+| `SampleThreshold` and `PercentThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
 | `EnableLine` | The default (`0`) looks up files and lines in user space and resolves only symbols in the kernel. Mode `1` adds main-kernel files and lines. Mode `2` also expands available DWARF inline frames. |
 
 #### 7.8 SchedBlame CPU Contention Attribution
@@ -778,6 +787,10 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 SchedBlame estimates external CPU contention for selected container CPU
 cgroups and emits `sched-blame-external` events when the current one-second
 ratio exceeds the target's adaptive historical threshold.
+
+To disable both event tracing and metric collection, add `sched_blame` to
+`BlackList` and restart `huatuo-bamai`, or pass `--disable-tracing sched_blame`
+at startup.
 
 ```toml
 [AutoTracing.SchedBlame]
@@ -1298,44 +1311,21 @@ These switches read the latest configuration on each collection. Changes made th
 
 ### 10. Pod and container information
 
-This section configures the ports and credentials used to retrieve Pod information from kubelet and associate container and Pod labels.
+Use this section to select how HuaTuo retrieves Pod metadata from kubelet and associates it with containers.
 
 ```toml
-# Pod Configuration
-#
-# Configure these parameters for fetching pods from kubelet.
-#
-# - KubeletReadOnlyPort
-# The KubeletReadOnlyPort is kubelet read-only port for the Kubelet to serve on with
-# no authentication/authorization. The port number must be between 1 and 65535, inclusive.
-# Setting this field to 0 disables fetching pods from kubelet read-only service.
-# Default: 10255
-#
-# - KubeletAuthorizedPort
-# The port is the HTTPs port of the kubelet. The port number must be between 1 and 65535,
-# inclusive. Setting this field to 0 disables fetching pods from kubelet HTTPS port.
-# Default: 10250
-#
-# - KubeletClientCertPath
-# https://kubernetes.io/docs/setup/best-practices/certificates/
-#
-# Client certificate and private key file name. One file or two files:
-# "/path/to/xxx-kubelet-client.crt,/path/to/xxx-kubelet-client.key",
-# "/path/to/kubelet-client-current.pem"
-# Default: "". The assignment below supplies explicit deployment paths.
-#
-# You can disable this kubelet fetching pods, for bare metal service, by
-# KubeletReadOnlyPort = 0, and KubeletAuthorizedPort = 0.
-#
-[Pod]
-    KubeletClientCertPath = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
+[Pod.KubeletSync]
+    Mode = "ClientCertificate"
+    CredentialFile = "/etc/kubernetes/pki/apiserver-kubelet-client.crt,/etc/kubernetes/pki/apiserver-kubelet-client.key"
 ```
 
-| Field | Description |
+| Field | Meaning |
 | --- | --- |
-| `KubeletReadOnlyPort` | Kubelet read-only port for retrieving the Pod list without authentication. Default: `10255`; port range: `1–65535`. Set to `0` to disable this method. |
-| `KubeletAuthorizedPort` | Kubelet HTTPS port for retrieving Pod information using certificate authentication. Default: `10250`; port range: `1–65535`. Set to `0` to disable this method. Recommended for production. |
-| `KubeletClientCertPath` | Kubelet client certificate and private key paths. The built-in default is `""`. Accepts two comma-separated paths or one PEM file containing both. The configuration file explicitly uses the paths under `/etc/kubernetes/pki/` shown above; verify them for your deployment. In non-Kubernetes environments, set both kubelet ports to `0` to disable Pod discovery. |
+| `Mode` | `ReadOnly` reads the kubelet HTTP Pod list and loads kubelet configuration from the node. `ClientCertificate` and `ServiceAccount` use HTTPS. `Disabled` turns off synchronization and is the built-in default. The shipped configuration explicitly selects `ClientCertificate`. |
+| `KubeletAddress` | Kubelet address in `host:port` format. Use a hostname or IP address, brackets around IPv6 addresses, and a port from `1–65535`. An explicit address takes precedence over `KUBELET_HOST` and the defaults. When omitted, `ReadOnly` uses `127.0.0.1:10255`, `ClientCertificate` uses `127.0.0.1:10250`, and `ServiceAccount` uses `KUBELET_HOST` or `127.0.0.1` on port `10250`. |
+| `CredentialFile` | For `ClientCertificate`, specify a combined PEM or comma-separated certificate and key paths. This mode skips serving certificate verification. For `ServiceAccount`, specify the kubelet serving CA file. The default is the mounted `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt`. The token is read from `/var/run/secrets/kubernetes.io/serviceaccount/token` for every request. Leave this field empty for `ReadOnly` and `Disabled`. |
+
+Set `DockerAPIVersion` under `[Pod]` to configure Docker runtime access. The default is `1.24`. Restart the agent after changing kubelet synchronization settings.
 
 ### 11. Command-line options
 

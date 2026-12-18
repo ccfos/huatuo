@@ -101,7 +101,10 @@ func TestNewGaugeData(t *testing.T) {
 		{
 			name: "valid gauge with sorted labels",
 			build: func() *Data {
-				return NewGaugeData("cpu_usage", 1.25, "cpu usage", map[string]string{"z": "2", "a": "1"})
+				return NewGaugeData("cpu_usage", 1.25, "cpu usage", map[string]string{
+					"z": "2",
+					"a": "1",
+				})
 			},
 			validate: func(t *testing.T, d *Data) {
 				if d == nil {
@@ -237,7 +240,10 @@ func TestDataLabelsKeepTargetMetadata(t *testing.T) {
 					observation.FieldHostname:      "custom-host",
 				})
 			},
-			want: map[string]string{observation.FieldContainerName: "container", observation.FieldHostname: "huatuo-dev"},
+			want: map[string]string{
+				observation.FieldContainerName: "container",
+				observation.FieldHostname:      "huatuo-dev",
+			},
 		},
 	}
 
@@ -276,7 +282,10 @@ func TestNewContainerGaugeData(t *testing.T) {
 		},
 	}
 
-	d := NewContainerGaugeData(container, "latency", 5, "latency help", map[string]string{"k2": "v2", "k1": "v1"})
+	d := NewContainerGaugeData(container, "latency", 5, "latency help", map[string]string{
+		"k2": "v2",
+		"k1": "v1",
+	})
 	if d == nil {
 		t.Errorf("NewContainerGaugeData() = nil, want non-nil")
 		return
@@ -426,7 +435,10 @@ func BenchmarkDataMetadata(b *testing.B) {
 		Type:     pod.ContainerTypeNormal,
 		Labels:   map[string]any{observation.FieldContainerNamespace: "production"},
 	}
-	labels := map[string]string{"device": "sda", "operation": "read"}
+	labels := map[string]string{
+		"device":    "sda",
+		"operation": "read",
+	}
 	b.Run("host", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -496,8 +508,40 @@ func TestHostMetricOmitsContainerMetadata(t *testing.T) {
 		observation.FieldContainerName: "unrelated-name",
 		"device":                       "sda",
 	})
-	expected := map[string]string{"region": "region-a", "hostname": "node-a", "device": "sda"}
+	expected := map[string]string{
+		"region":   "region-a",
+		"hostname": "node-a",
+		"device":   "sda",
+	}
 	if !maps.Equal(data.Labels(), expected) {
 		t.Fatalf("host metadata = %v, want %v", data.Labels(), expected)
+	}
+}
+
+func TestQueryLabelsMatchProducedMetadata(t *testing.T) {
+	metadata := observation.Metadata{
+		Region:      "test",
+		Hostname:    "node-a",
+		ContainerID: "container-a",
+	}
+	for _, scope := range []observation.Scope{observation.ScopeTypeHost, observation.ScopeTypeContainer} {
+		definitions, err := QueryLabels(scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := newMetadataData("value", 1, MetricTypeGauge, "value", &metadata, scope, nil)
+		produced := data.Labels()
+		if len(produced) != len(definitions) {
+			t.Fatalf("scope %s: labels=%v declarations=%v", scope, produced, definitions)
+		}
+		for i := range definitions {
+			definition := &definitions[i]
+			if _, ok := produced[definition.Name]; !ok {
+				t.Fatalf("scope %s advertises absent metadata key %q", scope, definition.Name)
+			}
+			if definition.ValueKind != "string" || len(definition.Operators) == 0 {
+				t.Fatalf("invalid selector declaration: %+v", definition)
+			}
+		}
 	}
 }

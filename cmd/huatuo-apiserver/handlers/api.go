@@ -184,6 +184,25 @@ func (h *APIHandler) GetProfilingCapabilities(
 	), nil
 }
 
+// GetFlameGraphMetadata describes the default grouping for a profile type.
+func (h *APIHandler) GetFlameGraphMetadata(
+	ctx context.Context,
+	request serverapi.GetFlameGraphMetadataRequestObject,
+) (serverapi.GetFlameGraphMetadataResponseObject, error) {
+	if err := h.authorizeProfileQuery(ctx); err != nil {
+		return nil, err
+	}
+
+	keys, err := profilequery.DefaultFlameGraphGroupingLabelKeys(request.Params.ProfileType)
+	if err != nil {
+		return nil, profileQueryError(err)
+	}
+
+	return serverapi.GetFlameGraphMetadata200JSONResponse{
+		DefaultGroupingLabelKeys: keys,
+	}, nil
+}
+
 // SelectMergeStacktraces serves the Pyroscope-compatible flamegraph query.
 func (h *APIHandler) SelectMergeStacktraces(
 	ctx context.Context,
@@ -643,10 +662,16 @@ func invokeProfileQuery[Request, Result proto.Message](
 
 func profileQueryError(err error) error {
 	switch {
+	case errors.Is(err, profilequery.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, profilequery.ErrInvalidQuery):
 		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilequery.ErrProfilesAbsent):
-		return response.ErrNotFound.WithMessage("profiles not found")
+		return response.NewAPIError(serverapi.ErrorCodeResultNotFound, "profiles not found")
+	case errors.Is(err, profilequery.ErrQueryTimeout), errors.Is(err, profilequery.ErrShardFailure),
+		errors.Is(err, profilequery.ErrBackendAccessDenied), errors.Is(err, profilequery.ErrUnsupported),
+		errors.Is(err, profilequery.ErrBackendUnavailable):
+		return response.NewAPIError(apiv1.ErrorCodeServiceUnavailable, "Profile query is unavailable; retry or check server diagnostics")
 	default:
 		return err
 	}
@@ -666,6 +691,8 @@ func requestPrincipal(ctx context.Context) auth.Principal {
 
 func serverAPIError(err error) error {
 	switch {
+	case errors.Is(err, profilinghandler.ErrResultWindowExceeded):
+		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
 		return response.NewAPIError(serverapi.ErrorCodeJobNotFound, "Job not found")
 	case errors.Is(err, auth.ErrPermissionDenied):

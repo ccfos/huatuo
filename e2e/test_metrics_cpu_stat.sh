@@ -493,10 +493,10 @@ cpu_stat_single_phase pod-recreated 100 0
 
 cpu_stat_disabled=true
 cpu_stat_restart_daemon
-assert_cpu_collector_disabled cpu_stat || fatal "blacklisted cpu_stat still exports metrics"
+assert_cpu_collector_disabled cpu_stat || fatal "unselected cpu_stat still exports metrics"
 cpu_stat_disabled=false
 cpu_stat_restart_daemon
-cpu_stat_single_phase blacklist-reenabled 100 0
+cpu_stat_single_phase selection-reenabled 100 0
 
 # Keep concurrent scrapes outside numeric windows: they advance the baseline.
 (cpu_reference_concurrent stat "${CPU_STAT_DIR}/targets.json" "${CPU_STAT_DIR}/concurrent-responses" 8) > "${CPU_STAT_DIR}/concurrent-samples.json" 2> "${CPU_STAT_DIR}/concurrent.log"

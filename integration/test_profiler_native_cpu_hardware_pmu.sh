@@ -78,7 +78,7 @@ if ! "${TOOL_BIN}" \
 	--pid "${TARGET_PID}" \
 	--duration "${PROFILER_DURATION}" \
 	--freq "${PROFILER_FREQ}" \
-	--require-hardware-pmu \
+	--with-hardware-pmu \
 	--output-format collapsed \
 	--output-path "${WORK_DIR}" \
 	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \

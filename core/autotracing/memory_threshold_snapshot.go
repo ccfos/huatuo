@@ -23,12 +23,10 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const (
-	memoryThresholdSnapshotTracer = "memory_threshold_snapshot"
-	arbitrationDelay              = 20 * time.Millisecond
-)
+const arbitrationDelay = 20 * time.Millisecond
 
 type memoryThresholdSnapshot struct {
 	snapshotOps *actionBatchOps
@@ -36,7 +34,7 @@ type memoryThresholdSnapshot struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing(memoryThresholdSnapshotTracer, newMemoryThresholdSnapshot)
+	tracing.RegisterEventTracing(types.TracerNameMemoryThresholdSnapshot, newMemoryThresholdSnapshot)
 }
 
 func newMemoryThresholdSnapshot() (*tracing.EventTracingAttr, error) {
@@ -63,7 +61,7 @@ func (s *memoryThresholdSnapshot) Start(ctx context.Context) (retErr error) {
 			WithField("context_error", ctx.Err()).
 			Info("memory threshold snapshot watcher stopped")
 	}()
-	if err := validateMemoryThresholdSnapshotConfig(config); err != nil {
+	if err := cfg.validate(); err != nil {
 		return fmt.Errorf("invalid memory threshold snapshot config: %w", err)
 	}
 	source, err := newCgroupSource()

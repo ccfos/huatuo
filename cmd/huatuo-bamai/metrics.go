@@ -25,7 +25,12 @@ import (
 )
 
 func setupMetrics(d *Daemon) (func(context.Context) error, error) {
-	nc, err := metric.NewCollectorManager(config.Get().BlackList, &d.metadata)
+	cfg := config.Get()
+	nc, err := metric.NewCollectorManager(
+		&d.metadata,
+		metric.WithBlacklist(cfg.BlackList),
+		metric.WithEnabledModules(cfg.EnabledModules),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +43,7 @@ func setupMetrics(d *Daemon) (func(context.Context) error, error) {
 		metric.DefaultNamespace,
 		runtime.BuildInOpts{
 			Name:   "build_info",
-			Help:   "Build information for the application.",
+			Help:   "bamai build information in labels; always 1.",
 			Labels: d.opts.VersionInfo.Labels(),
 		},
 	)

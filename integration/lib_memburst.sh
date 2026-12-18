@@ -38,7 +38,6 @@ burst_setup() {
 	burst_workloads=()
 	burst_fds=()
 	GO_SNAPSHOT_KUBELET_PORT=10250
-	go_snapshot_top_k=100
 	KUBELET_CERT=${KUBELET_CERT:-unused}
 	KUBELET_KEY=${KUBELET_KEY:-unused}
 	burst_top=10

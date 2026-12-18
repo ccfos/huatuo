@@ -142,7 +142,7 @@ func (netdev *netdevHw) Update() ([]*metric.Data, error) {
 
 		data = append(data, metric.NewCounterData(
 			"rx_dropped_total", float64(count),
-			"count of packets dropped at hardware level",
+			"cumulative receive packets dropped by network hardware, by device.",
 			map[string]string{"device": iface, "driver": drv.Driver},
 		))
 	}

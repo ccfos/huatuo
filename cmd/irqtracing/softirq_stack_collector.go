@@ -15,10 +15,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -37,9 +40,13 @@ const (
 
 // The CLI validates collection settings before constructing a collector.
 type collector struct {
-	cfg     irqTracingConfig
-	symbols *symbol.Resolver
-	bpfObj  bpf.BPF
+	bpfPath                  string
+	lineMode                 symbol.LineMode
+	cpuID                    int32
+	maxEventsPerSecondPerCPU uint64
+	requireProfile           bool
+	symbols                  *symbol.Resolver
+	bpfObj                   bpf.BPF
 }
 
 // newIRQProfiler binds one IRQ collection to the common runner.
@@ -53,16 +60,48 @@ func newIRQProfiler(c *collector) *profile.ProfilerMeta {
 	}
 }
 
-func (c *collector) Start(_ context.Context) error {
-	data, err := os.ReadFile(c.cfg.bpfPath)
+func readBPFObjectFile(path string) (_ []byte, returnErr error) {
+	// Open without waiting for a writer if the path resolves to a FIFO.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q must be a regular file", path)
+	}
+	return io.ReadAll(file)
+}
+
+func (c *collector) Start(ctx context.Context) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+
+	data, err := readBPFObjectFile(c.bpfPath)
 	if err != nil {
 		return fmt.Errorf("read IRQ BPF object: %w", err)
 	}
 
-	object, err := bpf.LoadBPFFromBytes(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), data,
-		irqTracingBPFConstants(c.cfg.cpuID, c.cfg.maxEventsPerSecondPerCPU))
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+
+	object, err := bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromReader(fmt.Sprintf("irqtracing_%d.o", time.Now().UnixNano()), bytes.NewReader(data)),
+		Constants:    irqTracingBPFConstants(c.cpuID, c.maxEventsPerSecondPerCPU),
+	})
 	if err != nil {
 		return fmt.Errorf("load IRQ BPF: %w", err)
+	}
+
+	if err := context.Cause(ctx); err != nil {
+		return errors.Join(err, object.Close())
 	}
 
 	if err := object.AttachWithOptions([]bpf.AttachOption{
@@ -78,7 +117,7 @@ func (c *collector) Start(_ context.Context) error {
 		return errors.Join(fmt.Errorf("attach IRQ probes: %w", err), object.Close())
 	}
 
-	c.symbols = symbol.New(c.cfg.lineMode)
+	c.symbols = symbol.New(c.lineMode)
 	c.bpfObj = object
 
 	return nil
@@ -98,10 +137,12 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 		return err
 	}
 
+	hasSamples := false
 	deliver := func(batch *pipeline.SampleBatch) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		hasSamples = hasSamples || len(batch.Samples) > 0
 		return enqueue(batch)
 	}
 
@@ -112,6 +153,9 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 
 	if err := enqueueIRQStacks(c.bpfObj, c.symbols, deliver); err != nil {
 		return fmt.Errorf("decode IRQ stacks: %w", err)
+	}
+	if c.requireProfile && !hasSamples && dropped == 0 {
+		return errors.New("no IRQ profile window to publish")
 	}
 
 	return deliver(&pipeline.SampleBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: dropped}})

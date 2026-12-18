@@ -661,7 +661,10 @@ func loadIOControlBPFSpec(name string, spec *ebpf.CollectionSpec, constants map[
 	if err := prepareIOControlMaps(spec, kernel); err != nil {
 		return nil, err
 	}
-	return bpf.LoadBPFFromCollectionSpec(name, spec, constants)
+	return bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromSpec(name, spec),
+		Constants:    constants,
+	})
 }
 
 func prepareIOControlMaps(spec *ebpf.CollectionSpec, kernel *btf.Spec) error {

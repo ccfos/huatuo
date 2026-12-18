@@ -116,6 +116,9 @@ func (r *Reader) sectionLayout(name string) (section *elf.Section, size uint64, 
 
 	section = r.file.Section(name)
 	if section != nil {
+		if section.Type == elf.SHT_NOBITS {
+			return nil, 0, false, fmt.Errorf("addr2line: section %q has no file data in %q", name, r.path)
+		}
 		size = section.Size
 		compressed = section.Flags&elf.SHF_COMPRESSED != 0
 	} else {

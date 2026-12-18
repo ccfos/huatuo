@@ -90,41 +90,6 @@ func ErrorWithCode(
 	Error(w, NewAPIError(code, message), statusForCode)
 }
 
-// LegacyHTTPStatusForErrorCode resolves shared codes and compatibility codes.
-func LegacyHTTPStatusForErrorCode(code v1.ErrorCode) (int, bool) {
-	if status, ok := v1.HTTPStatusForErrorCode(code); ok {
-		return status, true
-	}
-
-	switch code {
-	case v1.ErrorCodeNotFound:
-		return http.StatusNotFound, true
-	case v1.ErrorCodeConflict:
-		return http.StatusConflict, true
-	case v1.ErrorCodeRateLimited:
-		return http.StatusTooManyRequests, true
-	case v1.ErrorCodeProfilingDisabled:
-		return http.StatusServiceUnavailable, true
-	default:
-		return 0, false
-	}
-}
-
-// ChainHTTPStatusMappers returns the first successful mapper result.
-func ChainHTTPStatusMappers(mappers ...HTTPStatusMapper) HTTPStatusMapper {
-	return func(code v1.ErrorCode) (int, bool) {
-		for _, mapper := range mappers {
-			if mapper == nil {
-				continue
-			}
-			if status, ok := mapper(code); ok {
-				return status, true
-			}
-		}
-		return 0, false
-	}
-}
-
 func statusForErrorCode(mapper HTTPStatusMapper, code v1.ErrorCode) (int, bool) {
 	if mapper == nil {
 		return 0, false

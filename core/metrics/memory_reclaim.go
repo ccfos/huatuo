@@ -80,7 +80,7 @@ func (c *memoryCgroupReclaim) Update() ([]*metric.Data, error) {
 	if zeroSnapshot {
 		for _, container := range cssContainers {
 			data = append(data, metric.NewContainerGaugeData(container, "directstall", 0,
-				"cumulative memcg reclaim events, excluding kswapd", nil))
+				"cumulative container memory-cgroup reclaim invocations since tracing started, excluding kswapd.", nil))
 		}
 	} else {
 		data, decodeErr = memcgReclaimMetrics(items, cssContainers)
@@ -112,10 +112,10 @@ func memcgReclaimMetrics(items []bpf.MapItem, containers map[uint64]*pod.Contain
 		hostFound = hostFound || css == 0
 		if container == nil {
 			data = append(data, metric.NewGaugeData("directstall", float64(count),
-				"cumulative memcg reclaim events, excluding kswapd", nil))
+				"cumulative host memory-cgroup reclaim invocations since tracing started, excluding kswapd.", nil))
 		} else {
 			data = append(data, metric.NewContainerGaugeData(container, "directstall", float64(count),
-				"cumulative memcg reclaim events, excluding kswapd", nil))
+				"cumulative container memory-cgroup reclaim invocations since tracing started, excluding kswapd.", nil))
 		}
 	}
 	if !hostFound {

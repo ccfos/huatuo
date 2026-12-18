@@ -77,6 +77,10 @@ func TestNodeHTTPStatusForErrorCode(t *testing.T) {
 	if status != http.StatusTooManyRequests || !ok {
 		t.Errorf("HTTPStatusForErrorCode(event_stream_limit_exceeded) = (%d, %t), want (429, true)", status, ok)
 	}
+	status, ok = HTTPStatusForErrorCode(apiv1.ErrorCodeRateLimited)
+	if status != http.StatusTooManyRequests || !ok {
+		t.Errorf("HTTPStatusForErrorCode(rate_limited) = (%d, %t), want (429, true)", status, ok)
+	}
 }
 
 func TestRemovedNodeRoutesAreNotRegistered(t *testing.T) {

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package flamegraph writes an interactive SVG flame graph via the JS-enhanced renderer.
+// Package flamegraph renders profiling windows as SVG flamegraphs.
 package flamegraph
 
 import (
@@ -24,9 +24,8 @@ import (
 	"strings"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
-
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -63,27 +62,7 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 		return err
 	}
 
-	var frames []types.ProfileFrame
-	a := &w.Aggregated
-	for i := range a.Samples {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		sample := &a.Samples[i]
-		var kernelStart int
-		frames, kernelStart = profilewindow.AppendFrames(frames[:0], a, sample)
-		if err := f.aggregator.Add(&aggregation.Sample{
-			UserFrames:   frames[:kernelStart],
-			KernelFrames: frames[kernelStart:],
-			Labels:       profilewindow.Labels(a, sample),
-			Value:        sample.Value,
-		}); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return f.aggregator.AddProfile(ctx, &w.Aggregated)
 }
 
 func (f *formatter) Complete(ctx context.Context) error {
@@ -120,13 +99,13 @@ func (f *formatter) Complete(ctx context.Context) error {
 		total += sample.Value
 
 		// Keep the full frame identity until signed weights have been combined.
-		labels = output.DisplayLabels(labels[:0], profilewindow.Labels(&aggregate, sample))
+		labels = output.DisplayLabels(labels[:0], window.Labels(&aggregate, sample))
 		stack = stack[:0]
 		for _, label := range labels {
 			stack = append(stack, frameKey{ProfileFrame: types.ProfileFrame{Name: label}})
 		}
 		var kernelStart int
-		frames, kernelStart = profilewindow.AppendFrames(frames[:0], &aggregate, sample)
+		frames, kernelStart = window.AppendFrames(frames[:0], &aggregate, sample)
 		for j, frame := range frames {
 			stack = append(stack, frameKey{ProfileFrame: frame, kernel: j >= kernelStart})
 		}

@@ -25,10 +25,8 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	nodecloudevents "github.com/ccfos/huatuo/internal/nodeagent/cloudevents"
 	"github.com/ccfos/huatuo/internal/profiling"
-	"github.com/ccfos/huatuo/internal/strutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
-	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
 const defaultHTTPDrainTimeout = 5 * time.Second
@@ -50,14 +48,8 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 		return nil, fmt.Errorf("start: %w", err)
 	}
 	cleanup := func(context.Context) error { return nil }
-	cfg := config.Get().Storage.Elasticsearch
-	if !d.opts.DisableStorage && cfg.Enabled() {
-		cleanup, err = profiling.Register(context.Background(), srv, profilingstore.Config{
-			Addresses: strutil.SplitCommaList(cfg.Address),
-			Username:  cfg.Username,
-			Password:  cfg.Password,
-			Index:     cfg.Index,
-		}, &d.metadata)
+	if cfg := config.Get().ProfilingStoreConfig(); cfg != nil {
+		cleanup, err = profiling.Register(context.Background(), srv, *cfg, &d.metadata)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +63,11 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 }
 
 func startTracing(d *Daemon) (func(context.Context) error, error) {
-	mgr, err := tracing.NewManager(config.Get().BlackList)
+	cfg := config.Get()
+	mgr, err := tracing.NewManager(
+		tracing.WithBlacklist(cfg.BlackList),
+		tracing.WithEnabledModules(cfg.EnabledModules),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("new tracing manager: %w", err)
 	}

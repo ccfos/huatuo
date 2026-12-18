@@ -17,3 +17,4 @@ weight: 11
 | [硬件事件字段](/docs/reference/hardware-events_zh.md) | RAS 计数、严重级别、寄存器和错误编码 |
 | [Profiling API](/docs/reference/profiling-api_zh.md) | 任务创建、状态、结果查询及停止规则 |
 | [profiler 命令行参数](/docs/reference/profiler-cli_zh.md) | 参数默认值、范围和适用模式 |
+| [iotracing 性能影响测试报告](/docs/reference/performance-impact-iotracing_zh.md) | 400 个 fio I/O 组合下，启用 iotracing 前后的吞吐量、IOPS 和 P99 延迟 |

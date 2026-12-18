@@ -29,8 +29,8 @@ e2e_huatuo_bamai_start() {
 		"--disable-storage"
 	)
 	if ! kernel_version_le 6 5; then
-		log_info "disabling sched-blame on unsupported kernel $(uname -r)"
-		runtime_args+=("--disable-tracing" "sched-blame")
+		log_info "disabling sched_blame on unsupported kernel $(uname -r)"
+		runtime_args+=("--disable-tracing" "sched_blame")
 	fi
 	huatuo_bamai_start "${runtime_args[@]}"
 }

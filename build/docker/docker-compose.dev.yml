@@ -21,5 +21,8 @@ services:
       - ../../_output/tools:/opt/huatuo/tools:ro
 
   grafana:
+    environment:
+      # Match the grafana-mcp user in devconf/huatuo-apiserver.conf.
+      HUATUO_GRAFANA_MCP_TOKEN: huatuo-dev-grafana-mcp-token
     volumes:
       - ./devconf/pyroscope.yaml:/etc/grafana/provisioning/datasources/pyroscope.yaml:ro

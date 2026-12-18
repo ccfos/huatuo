@@ -17,6 +17,8 @@ package flamegraph
 import (
 	"strconv"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestLevelsToTreeBasic(t *testing.T) {
@@ -113,43 +115,62 @@ func TestLevelsToTreeMultiLevel(t *testing.T) {
 	}
 }
 
-func TestTreeToNestedSetDataFrame(t *testing.T) {
+func TestTreeToFrameData(t *testing.T) {
+	leaf := &ProfileTree{
+		Name:  "leaf",
+		Level: 2,
+		Value: 40,
+		Self:  40,
+	}
+	child := &ProfileTree{
+		Name:  "child",
+		Level: 1,
+		Value: 70,
+		Self:  30,
+		Nodes: []*ProfileTree{leaf},
+	}
+	sibling := &ProfileTree{
+		Name:  "sibling",
+		Level: 1,
+		Value: 10,
+		Self:  10,
+	}
 	tree := &ProfileTree{
-		Start: 0,
+		Name:  "root",
 		Value: 100,
 		Self:  20,
-		Level: 0,
-		Name:  "root",
-		Nodes: []*ProfileTree{
-			{Start: 0, Value: 80, Self: 30, Level: 1, Name: "child"},
+		Nodes: []*ProfileTree{child, sibling},
+	}
+	want := []FrameData{
+		{
+			Label: "root",
+			Value: 100,
+			Self:  20,
+		},
+		{
+			Label: "child",
+			Level: 1,
+			Value: 70,
+			Self:  30,
+		},
+		{
+			Label: "leaf",
+			Level: 2,
+			Value: 40,
+			Self:  40,
+		},
+		{
+			Label: "sibling",
+			Level: 1,
+			Value: 10,
+			Self:  10,
 		},
 	}
-
-	frame := TreeToNestedSetDataFrame(tree, "bytes")
-	if frame == nil {
-		t.Fatal("TreeToNestedSetDataFrame() returned nil frame")
+	if diff := cmp.Diff(want, TreeToFrameData(tree)); diff != "" {
+		t.Errorf("TreeToFrameData mismatch (-want +got): %s", diff)
 	}
-
-	// frame should have 4 fields: level, value, self, label
-	if len(frame.Fields) != 4 {
-		t.Fatalf("len(frame.Fields) = %d, want 4", len(frame.Fields))
-	}
-
-	// Each field should have 2 rows (root + child)
-	for i, f := range frame.Fields {
-		if f.Len() != 2 {
-			t.Errorf("field[%d] (%s).Len() = %d, want 2", i, f.Name, f.Len())
-		}
-	}
-}
-
-func TestTreeToNestedSetDataFrameNilTree(t *testing.T) {
-	frame := TreeToNestedSetDataFrame(nil, "bytes")
-	if frame == nil {
-		t.Fatal("TreeToNestedSetDataFrame(nil) = nil, want non-nil frame")
-	}
-	if len(frame.Fields) < 3 {
-		t.Errorf("len(frame.Fields) = %d, want at least 3", len(frame.Fields))
+	if diff := cmp.Diff([]FrameData{}, TreeToFrameData(nil)); diff != "" {
+		t.Errorf("empty TreeToFrameData mismatch (-want +got): %s", diff)
 	}
 }
 
@@ -161,12 +182,12 @@ func TestSourceLabelsBeyondEnumRange(t *testing.T) {
 	}
 	tree.Nodes = append(tree.Nodes, tree.Nodes[0])
 
-	labels := TreeToNestedSetDataFrame(tree, "").Fields[3]
-	if labels.Len() != count+2 {
-		t.Fatalf("got %d rows, want %d", labels.Len(), count+2)
+	labels := TreeToFrameData(tree)
+	if len(labels) != count+2 {
+		t.Fatalf("got %d rows, want %d", len(labels), count+2)
 	}
 	for i, want := range map[int]string{0: "root", 1: "foo file.c:1", count: "foo file.c:65536", count + 1: "foo file.c:1"} {
-		if got := labels.At(i); got != want {
+		if got := labels[i].Label; got != want {
 			t.Errorf("label[%d] = %q, want %q", i, got, want)
 		}
 	}

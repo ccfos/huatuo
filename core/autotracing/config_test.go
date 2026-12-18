@@ -38,6 +38,22 @@ func TestConfigValidate(t *testing.T) {
 			name: "valid config",
 		},
 		{
+			name: "CPUIdle threshold checked before CPUSys threshold",
+			configure: func(cfg *Config) {
+				cfg.CPUIdle.UserThreshold = 101
+				cfg.CPUSys.UserThreshold = 101
+			},
+			wantError: "CPUIdle.UserThreshold",
+		},
+		{
+			name: "CPUSys threshold checked before CPUIdle tool",
+			configure: func(cfg *Config) {
+				cfg.CPUSys.UserThreshold = 101
+				cfg.CPUIdle.ToolName = "invalid"
+			},
+			wantError: "CPUSys.UserThreshold",
+		},
+		{
 			name: "invalid issues list",
 			configure: func(cfg *Config) {
 				cfg.IssuesList = [][]string{{"missing-expression"}}
@@ -94,8 +110,8 @@ func TestConfigValidate(t *testing.T) {
 					DumpProcessMaxNum:   10,
 				},
 			}
-			cfg.CPUIdle.Tool = cpuToolPerf
-			cfg.CPUSys.Tool = cpuToolPerf
+			cfg.CPUIdle.ToolName = cpuToolPerf
+			cfg.CPUSys.ToolName = cpuToolPerf
 			cfg.MemoryThresholdSnapshot.ThresholdPercent = 90
 			cfg.MemoryThresholdSnapshot.IntervalTracing = 300
 			cfg.MemoryThresholdSnapshot.RunTracingToolTimeout = 2
@@ -121,13 +137,13 @@ func TestConfigValidate(t *testing.T) {
 func TestMemoryThresholdSnapshotConfigRejectsOverflowAndUnboundedEntries(t *testing.T) {
 	for _, field := range []string{"interval", "tracing timeout", "entries"} {
 		t.Run(field, func(t *testing.T) {
-			config := &Config{}
-			cfg := &config.MemoryThresholdSnapshot
-			cfg.ThresholdPercent = 90
-			cfg.IntervalTracing = 300
-			cfg.RunTracingToolTimeout = 2
-			cfg.MaxMemoryObjectEntries = 10
-			if err := validateMemoryThresholdSnapshotConfig(config); err != nil {
+			cfg := MemoryThresholdSnapshotConfig{
+				ThresholdPercent:       90,
+				IntervalTracing:        300,
+				RunTracingToolTimeout:  2,
+				MaxMemoryObjectEntries: 10,
+			}
+			if err := cfg.validate(); err != nil {
 				t.Fatal(err)
 			}
 			if field != "entries" && strconv.IntSize != 64 {
@@ -143,7 +159,7 @@ func TestMemoryThresholdSnapshotConfigRejectsOverflowAndUnboundedEntries(t *test
 			case "entries":
 				cfg.MaxMemoryObjectEntries = memsnapshot.MaxMemoryObjectEntries + 1
 			}
-			if err := validateMemoryThresholdSnapshotConfig(config); err == nil {
+			if err := cfg.validate(); err == nil {
 				t.Fatalf("unbounded %s accepted", field)
 			}
 		})
@@ -159,11 +175,19 @@ func TestConfigCloneDoesNotShareMutableReferences(t *testing.T) {
 
 func TestSetPublishesIndependentConfig(t *testing.T) {
 	src := &Config{IssuesList: [][]string{{"dload", "jbd2"}}}
+	if src.Dload.EnableProfiling {
+		t.Fatal("dload profiling is enabled without a startup capability")
+	}
+	src.Dload.EnableProfiling = true
 	Set(src)
 	src.IssuesList[0][0] = "cpuidle"
+	src.Dload.EnableProfiling = false
 
 	if got := configSnapshot().IssuesList[0][0]; got != "dload" {
 		t.Fatalf("IssuesList[0][0] = %q, want detached value", got)
+	}
+	if !configSnapshot().Dload.EnableProfiling {
+		t.Fatal("changing the source config disabled profiling in the published snapshot")
 	}
 }
 

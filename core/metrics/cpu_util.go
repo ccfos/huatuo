@@ -15,7 +15,6 @@
 package collector
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -57,12 +56,9 @@ func newCpuCollector() (*tracing.EventTracingAttr, error) {
 		return nil, err
 	}
 
-	numCores, err := cpuutil.ReadListCount(cpuutil.SystemCPUOnlinePath)
+	numCores, err := cpuutil.OnlineCPU()
 	if err != nil {
 		return nil, fmt.Errorf("read online cpu: %w", err)
-	}
-	if numCores == 0 {
-		return nil, errors.New("no online cpu")
 	}
 
 	return &tracing.EventTracingAttr{
@@ -133,9 +129,9 @@ func (c *cpuUtilCollector) updateHostDataCache() ([]*metric.Data, error) {
 	}
 
 	return []*metric.Data{
-		metric.NewGaugeData("usr", c.cpuDataCache.usrUtil, "cpu usr for the host", nil),
-		metric.NewGaugeData("sys", c.cpuDataCache.sysUtil, "cpu sys for the host", nil),
-		metric.NewGaugeData("total", c.cpuDataCache.totalUtil, "cpu total for the host", nil),
+		metric.NewGaugeData("usr", c.cpuDataCache.usrUtil, "host user-mode CPU utilization over the sampling interval, normalized by host CPU capacity; percent (0-100).", nil),
+		metric.NewGaugeData("sys", c.cpuDataCache.sysUtil, "host kernel-mode CPU utilization over the sampling interval, normalized by host CPU capacity; percent (0-100).", nil),
+		metric.NewGaugeData("total", c.cpuDataCache.totalUtil, "host total CPU utilization over the sampling interval, normalized by host CPU capacity; percent (0-100).", nil),
 	}, nil
 }
 
@@ -175,10 +171,10 @@ func (c *cpuUtilCollector) Update() ([]*metric.Data, error) {
 
 		metrics = append(
 			metrics,
-			metric.NewContainerGaugeData(container, "cores", numCores, "cpu core number for the containers", nil),
-			metric.NewContainerGaugeData(container, "usr", dataCache.usrUtil, "cpu usr for the containers", nil),
-			metric.NewContainerGaugeData(container, "sys", dataCache.sysUtil, "cpu sys for the containers", nil),
-			metric.NewContainerGaugeData(container, "total", dataCache.totalUtil, "cpu total for the containers", nil),
+			metric.NewContainerGaugeData(container, "cores", numCores, "container CPU capacity in cores, bounded by CPU quota, cpuset and host CPU count.", nil),
+			metric.NewContainerGaugeData(container, "usr", dataCache.usrUtil, "container user-mode CPU utilization over the sampling interval, normalized by CPU quota and available CPUs; percent (0-100).", nil),
+			metric.NewContainerGaugeData(container, "sys", dataCache.sysUtil, "container kernel-mode CPU utilization over the sampling interval, normalized by CPU quota and available CPUs; percent (0-100).", nil),
+			metric.NewContainerGaugeData(container, "total", dataCache.totalUtil, "container total CPU utilization over the sampling interval, normalized by CPU quota and available CPUs; percent (0-100).", nil),
 		)
 	}
 

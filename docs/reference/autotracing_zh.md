@@ -37,7 +37,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 ### 宿主机 CPU
 
-追踪器：`cpusys`。通过 `AutoTracing.CPUSys.Tool` 选择 `perf`（默认）或 `profiler`。
+追踪器：`cpusys`。通过 `AutoTracing.CPUSys.ToolName` 选择 `perf`（默认）或 `profiler`。
 
 周期性读取 `/proc/stat`，检测宿主机 system、user（`user + nice`）和总执行 CPU（`user + nice + system + irq + softirq`）突增，包含容器工作。任一组使用率及其增量同时严格超过阈值时触发采样。默认使用率／增量阈值分别为 system 45%／20 个百分点、user 75%／45 个百分点、total 90%／55 个百分点。
 
@@ -67,6 +67,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `system_percent_threshold` | 系统态占用率触发阈值（%） |
 | `system_percent_delta` | 相邻两次采样的系统态占用率增量（百分点） |
 | `system_percent_delta_threshold` | 系统态增量触发阈值（百分点） |
+| `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
 | `flamedata` | `perf`：火焰图帧列表，帧字段见下文；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
 | `flamedata.level` | 调用栈层级深度 |
 | `flamedata.value` | 该帧（含子帧）的采样计数 |
@@ -75,7 +76,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 
 ### 容器 CPU
 
-追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.Tool` 选择 `perf`（默认）或 `profiler`。
+追踪器：`cpuidle`。通过 `AutoTracing.CPUIdle.ToolName` 选择 `perf`（默认）或 `profiler`。
 
 周期性读取容器 cgroup CPU 统计。用户态、系统态或总占用率中的任一项同时超过占用率阈值和相邻采样增量阈值时，触发容器级 CPU 采样。
 
@@ -121,21 +122,26 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `system_percent_delta` / `system_percent_delta_threshold` | 系统态占用率增量（百分点）及其阈值 |
 | `total_percent` / `total_percent_threshold` | 触发时容器 CPU 总占用率（%）及其阈值 |
 | `total_percent_delta` / `total_percent_delta_threshold` | 总占用率增量（百分点）及其阈值 |
+| `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
 | `flamedata` | `perf`：容器火焰图帧列表，帧字段同 `cpusys`；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
 
 ### 容器 D 状态负载
 
 追踪器：`dload`。
 
-通过 netlink 及 cgroup 读取容器内进程状态，计算不可中断（D 状态）进程负载的指数加权移动平均值（EMA）。EMA 超过阈值（默认 5）时触发，同一容器默认冷却 30 分钟。
+常规模式通过 cgroup v1 的 netlink 接口读取容器内进程状态，计算不可中断（D 状态）进程负载的指数加权移动平均值（EMA）。EMA 超过阈值（默认 5）时触发，同一容器默认冷却 30 分钟。
 
 结果包含容器及宿主机 D 状态进程的内核栈，通过 `AutoTracing.IssuesList` 标记已知问题。
 
-示例（省略部分公共字段）：
+在 cgroup v2 上开启 `EnableDebug` 后，dload 按 `Interval` 尝试采集一个容器及宿主机各状态任务的栈。调试事件省略 `nr_sleeping`、`nr_running`、`nr_stopped`、`nr_uninterruptible`、`nr_iowait`、`load_avg` 和 `dload_avg`。
+
+cgroup v1 事件示例（省略部分公共字段）：
 
 ```json
 {
     "tracer_name": "dload",
+    "tracer_type": "autotracing",
+    "tracer_id": "dload-task-id",
     "tracer_data": {
         "threshold": 5,
         "nr_sleeping": 120,
@@ -146,7 +152,9 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
         "load_avg": 7.23,
         "dload_avg": 6.81,
         "known_issue": "",
-        "stack": "task:java            state:D stack:    0 pid: 12345 tgid: 12345 ...\n  io_schedule+0x18/0x40\n  ext4_file_write_iter+0x..."
+        "profile_type": "dload:tasks:count:tasks:count",
+        "profile_status": "ready",
+        "stack": "\nstacktrace of D task in cgroup:\nComm: java\tPid: 12345\n[<0>] io_schedule+0x18/0x40\n[<0>] ext4_file_write_iter+0x22/0x90\n\n"
     }
 }
 ```
@@ -163,6 +171,45 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `dload_avg` | 触发时容器 D 状态负载 EMA 值 |
 | `known_issue` | 命中的已知问题描述（为空表示未命中） |
 | `stack` | D 状态进程的内核调用栈（多进程多行文本） |
+
+dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。分组中的 `container` 使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器显示为 `host (container)`。
+
+设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → loadavg → details**，点击第一列 **Flame graph** 的链接可打开 **Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
+
+| 字段 | 说明 |
+| --- | --- |
+| `profile_type` | `dload:tasks:count:tasks:count` |
+| `profile_status` | `ready` 已确认发布，`empty` 无可用栈，`disabled` 未开启快照发布或未启用 profiling 存储，`failed` 未确认发布 |
+| `profile_error` | `failed` 时提供失败阶段和排查方向 |
+
+火焰图在 `total` 下按采集范围分组，例如 `[stack_scope=container,container=redis-cache-0]` 和
+`[stack_scope=host]`。各范围下的 `[comm=worker,pid=1234]` 表示采样任务的名称和宿主机进程 ID（TGID）。
+标签 `comm` 取自 `/proc/<tid>/comm`，同一进程的线程可以有不同的名称。事件详情中的 `Pid` 表示读取栈时使用的任务 ID，`Comm` 可能显示更长的可执行文件名。
+
+顶部 **Scope** 保持为 `container`，在 **Labels** 中可单独或组合筛选 `stack_scope`、`comm` 和 `pid`。
+`stack_scope` 选 **all** 可同时查看两个采集范围。升级后采集的 profile 才有进程标签。
+未筛选 `pid` 时，缺少 `pid` 的样本也可计入总数。选择具体 PID 后，总数仅包含匹配的样本。`comm` 同理。
+仅有 `stack_scope` 的历史样本保留采集范围分支，缺少该标签的样本保留原始路径。
+
+火焰图宽度按有效栈记录计数。容器侧从 cgroup 的任务列表读取，宿主机侧遍历进程，可能遗漏非主线程。宿主机侧也可能采到目标容器的进程，因此合并计数是两组栈记录数之和。
+
+### 宿主机 IRQ
+
+追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → irqtracing → IRQ autotracing details**，查看触发 CPU 的占用率。采集结果发布后可点击火焰图链接。
+
+| `tracer_data` 字段 | 说明 |
+| --- | --- |
+| `mode` | 本次触发类型。`spike` 表示突增，`sustained` 表示持续高位 |
+| `profile_cpu` | 选中剖析的 CPU 编号。突增取占用率增量最大的 CPU，持续高位取当前占用率最高的 CPU |
+| `profile_should_cpus` | 命中规则的 CPU 及其占用率。`previous_usage` 在突增模式下取上一次采样，在持续高位模式下取窗口首个采样。`current_usage` 取当前采样，两者单位均为百分比。`delta_usage` 为两者的差值，单位为百分点 |
+| `irq_percent` | 触发时选中 CPU 的硬中断与软中断占用率，单位为百分比 |
+| `irq_sample_interval_secs` | 配置的占用率采样间隔，单位为秒 |
+| `irq_percent_delta`、`irq_percent_delta_threshold` | 突增规则的实际增量和增量阈值，单位为百分点 |
+| `irq_cpus_threshold` | 突增规则要求同时达标的最少 CPU 数 |
+| `irq_percent_threshold`、`irq_sample_threshold` | 持续高位规则的占用率阈值（百分比）及连续达标的最少样本数 |
+| `profile_status` | `ready` 表示已确认发布，`failed` 表示采集未确认发布 |
+
+规则专属字段仅在该规则命中时写入。
 
 ### 磁盘 I/O
 

@@ -15,6 +15,7 @@
 package memsnapshot
 
 import (
+	"debug/elf"
 	"errors"
 	"os"
 	"path/filepath"
@@ -109,29 +110,6 @@ func TestReadProcMapsSkipsMalformedLines(t *testing.T) {
 	}
 }
 
-func TestFindLoadBiasMappingIdentity(t *testing.T) {
-	target := ProcMap{Inode: 42, DevMajor: 8, DevMinor: 3}
-	maps := []ProcMap{
-		{Inode: 42, DevMajor: 9, DevMinor: 3, Start: 0x100000},
-		{Inode: 42, DevMajor: 8, DevMinor: 2, Start: 0x200000},
-		{Inode: 41, DevMajor: 8, DevMinor: 3, Start: 0x300000},
-		{Inode: 42, DevMajor: 8, DevMinor: 3, Start: 0x80000000},
-	}
-	bias, err := FindLoadBias(maps, &target, 0, 0x1000)
-	if err != nil || bias != 0x7ffff000 {
-		t.Fatalf("bias = %#x, %v; want %#x", bias, err, uint64(0x7ffff000))
-	}
-	if _, err := FindLoadBias(maps[:3], &target, 0, 0); err == nil {
-		t.Fatal("accepted an unrelated mapping with a colliding inode")
-	}
-	if _, err := FindLoadBias(maps, &target, 0x1000, 0); err == nil {
-		t.Fatal("accepted a mapping with the wrong offset")
-	}
-	if _, err := FindLoadBias(maps, &target, 0, 0x90000000); err == nil {
-		t.Fatal("accepted an underflowing relocation")
-	}
-}
-
 func TestReadProcessInstanceIDStat(t *testing.T) {
 	// Include the complete stat record because procfs parses more than starttime.
 	fields := strings.Fields("S " + strings.Repeat("0 ", 49))
@@ -211,4 +189,137 @@ func identityProcRootForTest(t *testing.T) string {
 	procfs.RootPrefix(root)
 	t.Cleanup(func() { procfs.RootPrefix(previous) })
 	return procRoot
+}
+
+func TestFindELFLoadBiasMappingIdentity(t *testing.T) {
+	pageSize := uint64(os.Getpagesize())
+	file := &elf.File{Progs: []*elf.Prog{
+		{ProgHeader: elf.ProgHeader{
+			Type:   elf.PT_LOAD,
+			Vaddr:  pageSize,
+			Filesz: pageSize,
+		}},
+	}}
+	imageMapping := ProcMap{
+		Inode:    42,
+		DevMajor: 8,
+		DevMinor: 3,
+	}
+	maps := []ProcMap{
+		{
+			Inode:    42,
+			DevMajor: 9,
+			DevMinor: 3,
+			Start:    0x100000,
+		},
+		{
+			Inode:    42,
+			DevMajor: 8,
+			DevMinor: 2,
+			Start:    0x200000,
+		},
+		{
+			Inode:    41,
+			DevMajor: 8,
+			DevMinor: 3,
+			Start:    0x300000,
+		},
+		{
+			Inode:    42,
+			DevMajor: 8,
+			DevMinor: 3,
+			Start:    0x80000000,
+		},
+	}
+	bias, err := FindELFLoadBias(file, maps, &imageMapping)
+	want := uint64(0x80000000) - pageSize
+	if err != nil || bias != want {
+		t.Fatalf("bias = %#x, %v; want %#x", bias, err, want)
+	}
+	if _, err := FindELFLoadBias(file, maps[:3], &imageMapping); err == nil {
+		t.Fatal("accepted an unrelated mapping with a colliding inode")
+	}
+	file.Progs[0].Off = pageSize
+	if _, err := FindELFLoadBias(file, maps, &imageMapping); err == nil {
+		t.Fatal("accepted a mapping outside the load segment")
+	}
+	file.Progs[0].Off = 0
+	file.Progs[0].Vaddr = 0x90000000
+	if _, err := FindELFLoadBias(file, maps, &imageMapping); err == nil {
+		t.Fatal("accepted an underflowing relocation")
+	}
+}
+
+func TestFindELFLoadBiasSplitMapping(t *testing.T) {
+	pageSize := uint64(os.Getpagesize())
+	file := &elf.File{Progs: []*elf.Prog{
+		{ProgHeader: elf.ProgHeader{
+			Type:   elf.PT_LOAD,
+			Off:    pageSize,
+			Vaddr:  pageSize,
+			Filesz: 6*pageSize + pageSize/2,
+			Flags:  elf.PF_R,
+		}},
+		{ProgHeader: elf.ProgHeader{
+			Type:   elf.PT_LOAD,
+			Off:    pageSize,
+			Vaddr:  0x400000 + pageSize,
+			Filesz: 6*pageSize + pageSize/2,
+			Flags:  elf.PF_R | elf.PF_X,
+		}},
+	}}
+	for _, tc := range []struct {
+		name    string
+		offset  uint64
+		start   uint64
+		wantErr bool
+	}{
+		{
+			name:   "segment start",
+			offset: pageSize,
+			start:  0x80000000,
+		},
+		{
+			name:   "split segment",
+			offset: 3 * pageSize,
+			start:  0x80000000 + 2*pageSize,
+		},
+		{
+			name:   "last partial page",
+			offset: 7 * pageSize,
+			start:  0x80000000 + 6*pageSize,
+		},
+		{
+			name:    "before segment",
+			offset:  0,
+			start:   0x80000000 - pageSize,
+			wantErr: true,
+		},
+		{
+			name:    "after segment",
+			offset:  8 * pageSize,
+			start:   0x80000000 + 7*pageSize,
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := ProcMap{
+				Inode:  42,
+				Start:  tc.start,
+				Offset: tc.offset,
+				Perms:  "r-xp",
+			}
+			bias, err := FindELFLoadBias(file, []ProcMap{mapping}, &mapping)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("accepted a mapping outside the segment")
+				}
+				return
+			}
+			want := uint64(0x80000000) - (0x400000 + pageSize)
+			if err != nil || bias != want {
+				t.Fatalf("bias=%#x, error=%v; want %#x", bias, err, want)
+			}
+		})
+	}
 }
