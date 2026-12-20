@@ -820,6 +820,30 @@ The repository configuration disables `metax_gpu` through `BlackList` by default
 | `metax_gpu_ecc_memory_errors_total` | cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML. | Count | gpu, die, memory_type, error_type |
 | `metax_gpu_ecc_memory_retired_pages_total` | cumulative MetaX GPU memory pages retired because of ECC errors, as reported by SML. | Count | gpu, die |
 
+### Iluvatar
+
+Iluvatar CoreX GPU collection requires the IXML management library. Startup loads `libixml.so` from the CoreX installation (default `/usr/local/corex/lib64/libixml.so`).
+
+Remove `iluvatar_gpu` from `BlackList` and restart `huatuo-bamai` to enable it. Meet the device and SDK dependencies before enabling it.
+
+| Metric | Description | Unit | Additional Labels |
+| --- | --- | --- | --- |
+| `iluvatar_gpu_sdk_info` | Iluvatar IXML SDK version in labels; always 1. | 1 | version |
+| `iluvatar_gpu_driver_info` | Iluvatar GPU driver version in labels; always 1. | 1 | version |
+| `iluvatar_gpu_info` | Iluvatar GPU identity in labels; always 1. | 1 | gpu, model, uuid, serial, bdf |
+| `iluvatar_gpu_board_power_watts` | current Iluvatar GPU board power consumption in watts. | W | gpu |
+| `iluvatar_gpu_pcie_link_generation` | current Iluvatar GPU PCIe link generation. | — | gpu |
+| `iluvatar_gpu_pcie_link_width_lanes` | current Iluvatar GPU PCIe link width in lanes. | lanes | gpu |
+| `iluvatar_gpu_pcie_receive_bytes_per_second` | Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML. | bytes/second | gpu |
+| `iluvatar_gpu_pcie_transmit_bytes_per_second` | Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML. | bytes/second | gpu |
+| `iluvatar_gpu_temperature_celsius` | current Iluvatar GPU temperature in degrees Celsius. | celsius | gpu |
+| `iluvatar_gpu_fan_speed_percent` | current Iluvatar GPU fan speed as a percentage of the maximum. | percent | gpu |
+| `iluvatar_gpu_utilization_percent` | Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block. | percent | gpu, ip |
+| `iluvatar_gpu_memory_total_bytes` | total Iluvatar GPU memory capacity in bytes. | bytes | gpu |
+| `iluvatar_gpu_memory_used_bytes` | current allocated Iluvatar GPU memory in bytes. | bytes | gpu |
+| `iluvatar_gpu_clock_mhz` | current Iluvatar GPU clock frequency in megahertz, by IP block. | MHz | gpu, ip |
+| `iluvatar_gpu_ecc_memory_errors_total` | cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML. | Count | gpu, error_type |
+
 ### MThreads
 
 MThreads GPU collection requires the MTML management library. Startup searches for `libmtml.so.2`, then `libmtml.so`.

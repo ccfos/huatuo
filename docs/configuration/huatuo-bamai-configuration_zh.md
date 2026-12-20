@@ -33,7 +33,7 @@ EnabledModules = []
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "iluvatar_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | 字段 | 说明 |
@@ -53,6 +53,7 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 | `netdev_qdisc` | 队列统计 |
 | `net_conntrack` | 连接跟踪统计 |
 | `metax_gpu` | Metax GPU 指标 |
+| `iluvatar_gpu` | 天数智芯 CoreX GPU 指标 |
 | `ascend_npu` | Ascend NPU 指标 |
 | `tcp_retransmit` | TCP 重传追踪 |
 | `mthreads_gpu` | 摩尔线程 GPU 指标 |

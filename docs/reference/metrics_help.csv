@@ -300,6 +300,21 @@ huatuo_bamai_memory_vmstat_thp_swpout,known-dynamic,gauge,host,events,cumulative
 huatuo_bamai_memory_vmstat_thp_swpout_fallback,known-dynamic,gauge,host,events,cumulative host transparent huge pages split before swap-out.,换出前被拆分的透明大页累计数。,/proc/vmstat,https://github.com/torvalds/linux/blob/v6.6/mm/vmstat.c
 huatuo_bamai_memory_vmstat_thp_zero_page_alloc,known-dynamic,gauge,host,events,cumulative host huge zero-page allocations.,透明大零页分配成功累计次数。,/proc/vmstat,https://github.com/torvalds/linux/blob/v6.6/mm/vmstat.c
 huatuo_bamai_memory_vmstat_thp_zero_page_alloc_failed,known-dynamic,gauge,host,events,cumulative host failed huge zero-page allocations.,透明大零页分配失败累计次数。,/proc/vmstat,https://github.com/torvalds/linux/blob/v6.6/mm/vmstat.c
+huatuo_bamai_iluvatar_gpu_board_power_watts,fixed,gauge,host,W,current Iluvatar GPU board power consumption in watts.,GPU 板级功耗,,
+huatuo_bamai_iluvatar_gpu_clock_mhz,fixed,gauge,host,MHz,"current Iluvatar GPU clock frequency in megahertz, by IP block.",GPU 时钟频率,,
+huatuo_bamai_iluvatar_gpu_driver_info,fixed,gauge,host,1,Iluvatar GPU driver version in labels; always 1.,GPU 驱动信息,,
+huatuo_bamai_iluvatar_gpu_ecc_memory_errors_total,fixed,counter,host,Count,"cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML.",GPU 聚合 ECC 内存错误次数,,
+huatuo_bamai_iluvatar_gpu_fan_speed_percent,fixed,gauge,host,percent,current Iluvatar GPU fan speed as a percentage of the maximum.,GPU 风扇转速,,
+huatuo_bamai_iluvatar_gpu_info,fixed,gauge,host,1,Iluvatar GPU identity in labels; always 1.,GPU 基本信息,,
+huatuo_bamai_iluvatar_gpu_memory_total_bytes,fixed,gauge,host,bytes,total Iluvatar GPU memory capacity in bytes.,显存总容量,,
+huatuo_bamai_iluvatar_gpu_memory_used_bytes,fixed,gauge,host,bytes,current allocated Iluvatar GPU memory in bytes.,已使用显存容量,,
+huatuo_bamai_iluvatar_gpu_pcie_link_generation,fixed,gauge,host,—,current Iluvatar GPU PCIe link generation.,GPU PCIe 当前链路代数,,
+huatuo_bamai_iluvatar_gpu_pcie_link_width_lanes,fixed,gauge,host,lanes,current Iluvatar GPU PCIe link width in lanes.,GPU PCIe 当前链路宽度,,
+huatuo_bamai_iluvatar_gpu_pcie_receive_bytes_per_second,fixed,gauge,host,bytes/second,"Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML.",GPU PCIe 接收吞吐率,,
+huatuo_bamai_iluvatar_gpu_pcie_transmit_bytes_per_second,fixed,gauge,host,bytes/second,"Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML.",GPU PCIe 发送吞吐率,,
+huatuo_bamai_iluvatar_gpu_sdk_info,fixed,gauge,host,1,Iluvatar IXML SDK version in labels; always 1.,GPU SDK 信息,,
+huatuo_bamai_iluvatar_gpu_temperature_celsius,fixed,gauge,host,celsius,current Iluvatar GPU temperature in degrees Celsius.,GPU 温度,,
+huatuo_bamai_iluvatar_gpu_utilization_percent,fixed,gauge,host,percent,"Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.",GPU 利用率（0–100）,,
 huatuo_bamai_metax_gpu_board_power_watts,fixed,gauge,host,W,current MetaX GPU board power consumption in watts.,GPU 板级功耗,,
 huatuo_bamai_metax_gpu_clock_mhz,fixed,gauge,host,MHz,"current MetaX GPU die clock frequency in megahertz, by IP block.",GPU 时钟频率,,
 huatuo_bamai_metax_gpu_clocks_throttling,fixed,gauge,host,—,"active MetaX GPU clock-throttling reason in labels; 1 while reported, omitted when inactive.",当前生效的 GPU 降频原因，原因在标签中；生效时为 1，未生效时不输出。,,

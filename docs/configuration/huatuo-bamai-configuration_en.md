@@ -33,7 +33,7 @@ EnabledModules = []
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "iluvatar_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | Field | Description |
@@ -53,6 +53,7 @@ The configuration file explicitly disables these modules:
 | `netdev_qdisc` | Queue statistics |
 | `net_conntrack` | Connection tracking statistics |
 | `metax_gpu` | Metax GPU metrics |
+| `iluvatar_gpu` | Iluvatar CoreX GPU metrics |
 | `ascend_npu` | Ascend NPU metrics |
 | `tcp_retransmit` | TCP retransmission tracing |
 | `mthreads_gpu` | Moore Threads GPU metrics |

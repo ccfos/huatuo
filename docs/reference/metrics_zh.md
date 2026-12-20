@@ -791,6 +791,30 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 | `metax_gpu_ecc_memory_errors_total` | GPU ECC 内存错误次数 | Count | gpu, die, memory_type, error_type |
 | `metax_gpu_ecc_memory_retired_pages_total` | GPU ECC 内存退役页数 | Count | gpu, die |
 
+### Iluvatar
+
+天数智芯（Iluvatar CoreX）GPU 采集依赖 IXML 管理库，启动时从 CoreX 安装路径加载 `libixml.so`（默认 `/usr/local/corex/lib64/libixml.so`）。
+
+从 `BlackList` 中移除 `iluvatar_gpu` 并重启 `huatuo-bamai` 即可启用，启用前需满足对应设备和 SDK 依赖。
+
+| 指标 | 说明 | 单位 | 附加标签 |
+| --- | --- | --- | --- |
+| `iluvatar_gpu_sdk_info` | GPU SDK 信息 | 1 | version |
+| `iluvatar_gpu_driver_info` | GPU 驱动信息 | 1 | version |
+| `iluvatar_gpu_info` | GPU 基本信息 | 1 | gpu, model, uuid, serial, bdf |
+| `iluvatar_gpu_board_power_watts` | GPU 板级功耗 | W | gpu |
+| `iluvatar_gpu_pcie_link_generation` | GPU PCIe 当前链路代数 | — | gpu |
+| `iluvatar_gpu_pcie_link_width_lanes` | GPU PCIe 当前链路宽度 | lanes | gpu |
+| `iluvatar_gpu_pcie_receive_bytes_per_second` | GPU PCIe 接收吞吐率 | bytes/second | gpu |
+| `iluvatar_gpu_pcie_transmit_bytes_per_second` | GPU PCIe 发送吞吐率 | bytes/second | gpu |
+| `iluvatar_gpu_temperature_celsius` | GPU 温度 | celsius | gpu |
+| `iluvatar_gpu_fan_speed_percent` | GPU 风扇转速（占最大值百分比） | percent | gpu |
+| `iluvatar_gpu_utilization_percent` | GPU 利用率（0–100），按 IP 模块 | percent | gpu, ip |
+| `iluvatar_gpu_memory_total_bytes` | 显存总容量 | bytes | gpu |
+| `iluvatar_gpu_memory_used_bytes` | 已使用显存容量 | bytes | gpu |
+| `iluvatar_gpu_clock_mhz` | GPU 时钟频率，按 IP 模块 | MHz | gpu, ip |
+| `iluvatar_gpu_ecc_memory_errors_total` | GPU 聚合 ECC 内存错误次数，按错误类型 | Count | gpu, error_type |
+
 ### MThreads
 
 摩尔线程 GPU 采集依赖 MTML 管理库，启动时依次查找 `libmtml.so.2`、`libmtml.so`。
