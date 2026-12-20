@@ -107,6 +107,7 @@ var (
 	ixmlDeviceGetUUID          func(Device, *byte, uint32) Return
 	ixmlDeviceGetSerial        func(Device, *byte, uint32) Return
 	ixmlDeviceGetPciInfo       func(Device, *PciInfo) Return
+	pciInfoSymbol              string
 
 	// Telemetry symbols.
 	ixmlDeviceGetPowerUsage             func(Device, *uint32) Return

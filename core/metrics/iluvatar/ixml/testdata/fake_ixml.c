@@ -1,16 +1,41 @@
 /* Minimal IXML stand-in used by unit tests. */
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef int ret_t;
 typedef void *fake_dev_t;
 
+struct fake_pci {
+	char busIdLegacy[16];
+	unsigned int domain;
+	unsigned int bus;
+	unsigned int device;
+	unsigned int pciDeviceId;
+	unsigned int pciSubSystemId;
+	char busId[32];
+};
+
 static int g_init_fail;
 static int g_inited;
 static int g_init_calls;
 static int g_shutdown_calls;
+static int g_power_calls;
+
+static unsigned int fake_device_count(void)
+{
+	const char *value = getenv("IXML_FAKE_COUNT");
+	if (value == NULL || value[0] == '\0')
+		return 2;
+	return (unsigned int)atoi(value);
+}
+
+static unsigned int fake_index(fake_dev_t device)
+{
+	return (unsigned int)(uintptr_t)device - 1;
+}
 
 static void refresh_flags(void)
 {
@@ -28,7 +53,11 @@ static void refresh_flags(void)
 #define NAME_SYM nvmlDeviceGetName
 #define UUID_SYM nvmlDeviceGetUUID
 #define SERIAL_SYM nvmlDeviceGetSerial
+#ifdef IXML_FAKE_PCI_LEGACY
 #define PCI_SYM nvmlDeviceGetPciInfo
+#else
+#define PCI_SYM nvmlDeviceGetPciInfo_v3
+#endif
 #define POWER_SYM nvmlDeviceGetPowerUsage
 #define PCIE_GEN_SYM nvmlDeviceGetCurrPcieLinkGeneration
 #define PCIE_WIDTH_SYM nvmlDeviceGetCurrPcieLinkWidth
@@ -50,7 +79,11 @@ static void refresh_flags(void)
 #define NAME_SYM ixmlDeviceGetName
 #define UUID_SYM ixmlDeviceGetUUID
 #define SERIAL_SYM ixmlDeviceGetSerial
+#ifdef IXML_FAKE_PCI_LEGACY
 #define PCI_SYM ixmlDeviceGetPciInfo
+#else
+#define PCI_SYM ixmlDeviceGetPciInfo_v3
+#endif
 #define POWER_SYM ixmlDeviceGetPowerUsage
 #define PCIE_GEN_SYM ixmlDeviceGetCurrPcieLinkGeneration
 #define PCIE_WIDTH_SYM ixmlDeviceGetCurrPcieLinkWidth
@@ -106,7 +139,7 @@ ret_t COUNT_SYM(unsigned int *count)
 {
 	if (!g_inited)
 		return 1;
-	*count = 2;
+	*count = fake_device_count();
 	return 0;
 }
 
@@ -114,7 +147,7 @@ ret_t HANDLE_SYM(unsigned int index, fake_dev_t *device)
 {
 	if (!g_inited)
 		return 1;
-	if (index > 1)
+	if (index >= fake_device_count())
 		return 2;
 	*device = (fake_dev_t)(uintptr_t)(index + 1);
 	return 0;
@@ -129,13 +162,18 @@ ret_t NAME_SYM(fake_dev_t device, char *name, unsigned int length)
 
 ret_t UUID_SYM(fake_dev_t device, char *uuid, unsigned int length)
 {
-	(void)device;
-	strncpy(uuid, "GPU-fake", length);
+	unsigned int index = fake_index(device);
+	const char *swap = getenv("IXML_FAKE_SWAP_UUID");
+	if (swap != NULL)
+		index = fake_device_count() - 1 - index;
+	snprintf(uuid, length, "GPU-fake-%u", index);
 	return 0;
 }
 
 ret_t SERIAL_SYM(fake_dev_t device, char *serial, unsigned int length)
 {
+	if (getenv("IXML_FAKE_SERIAL_PERM") != NULL)
+		return 4;
 	(void)device;
 	strncpy(serial, "serial-fake", length);
 	return 0;
@@ -143,15 +181,43 @@ ret_t SERIAL_SYM(fake_dev_t device, char *serial, unsigned int length)
 
 ret_t PCI_SYM(fake_dev_t device, void *pci)
 {
-	(void)device;
-	(void)pci;
-	return 3; /* not supported */
+	struct fake_pci *info = pci;
+	unsigned int index = fake_index(device);
+
+	if (getenv("IXML_FAKE_PCI_PERM") != NULL)
+		return 4;
+
+	memset(info, 0, sizeof(*info));
+	info->domain = 0;
+	info->bus = 1 + index;
+	info->device = 0;
+#ifdef IXML_FAKE_PCI_LEGACY
+	snprintf(info->busIdLegacy, sizeof(info->busIdLegacy), "0000:%02X:00.0", info->bus);
+#else
+	snprintf(info->busId, sizeof(info->busId), "00000000:%02X:00.0", info->bus);
+	snprintf(info->busIdLegacy, sizeof(info->busIdLegacy), "0000:%02X:00.0", info->bus);
+#endif
+	return 0;
 }
 
 ret_t POWER_SYM(fake_dev_t device, unsigned int *power)
 {
-	(void)device;
-	*power = 40;
+	unsigned int index = fake_index(device);
+
+	g_power_calls++;
+	if (getenv("IXML_FAKE_POWER_PERM") != NULL && index == 0)
+		return 4;
+	if (getenv("IXML_FAKE_POWER_UNINIT_ONCE") != NULL && g_power_calls == 1)
+		return 1;
+	if (getenv("IXML_FAKE_POWER_FAIL_UUID") != NULL) {
+		const char *swap = getenv("IXML_FAKE_SWAP_UUID");
+		unsigned int uuid_index = index;
+		if (swap != NULL)
+			uuid_index = fake_device_count() - 1 - index;
+		if (uuid_index == 0)
+			return 4;
+	}
+	*power = 40 + index;
 	return 0;
 }
 

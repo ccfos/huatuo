@@ -70,6 +70,9 @@ func (l *library) loadLocked() error {
 	}
 
 	candidates := l.candidates
+	if override := strings.TrimSpace(os.Getenv(libraryPathEnv)); override != "" {
+		candidates = append([]string{override}, candidates...)
+	}
 	if len(candidates) == 0 {
 		candidates = defaultIxmlLibraryCandidates()
 	}
@@ -131,6 +134,7 @@ func clearSymbols() {
 	ixmlDeviceGetUUID = nil
 	ixmlDeviceGetSerial = nil
 	ixmlDeviceGetPciInfo = nil
+	pciInfoSymbol = ""
 	ixmlDeviceGetPowerUsage = nil
 	ixmlDeviceGetCurrPcieLinkGeneration = nil
 	ixmlDeviceGetCurrPcieLinkWidth = nil
@@ -179,14 +183,19 @@ func bindSymbol[T any](dst *T, handle uintptr, names ...string) error {
 	return nil
 }
 
-func bindOptionalSymbol[T any](dst *T, handle uintptr, names ...string) {
-	sym, _, err := lookupSymbol(handle, names...)
+func bindOptionalSymbol[T any](dst *T, handle uintptr, names ...string) string {
+	sym, name, err := lookupSymbol(handle, names...)
 	if err != nil {
 		var zero T
 		*dst = zero
-		return
+		return ""
 	}
 	purego.RegisterFunc(dst, sym)
+	return name
+}
+
+func pciInfoUsesLegacyBusID(symbol string) bool {
+	return symbol == "ixmlDeviceGetPciInfo" || symbol == "nvmlDeviceGetPciInfo"
 }
 
 // registerIxmlLibSymbols resolves required IXML symbols. CoreX libraries
@@ -222,7 +231,7 @@ func registerIxmlLibSymbols(handle uintptr) error {
 	bindOptionalSymbol(&ixmlSystemGetDriverVersion, handle, "ixmlSystemGetDriverVersion", "nvmlSystemGetDriverVersion")
 	bindOptionalSymbol(&ixmlSystemGetIXMLVersion, handle, "ixmlSystemGetIXMLVersion", "nvmlSystemGetNVMLVersion")
 	bindOptionalSymbol(&ixmlDeviceGetSerial, handle, "ixmlDeviceGetSerial", "nvmlDeviceGetSerial")
-	bindOptionalSymbol(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo", "ixmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo")
+	pciInfoSymbol = bindOptionalSymbol(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v3", "ixmlDeviceGetPciInfo_v2", "nvmlDeviceGetPciInfo_v2", "ixmlDeviceGetPciInfo", "nvmlDeviceGetPciInfo")
 	bindOptionalSymbol(&ixmlDeviceGetPowerUsage, handle, "ixmlDeviceGetPowerUsage", "nvmlDeviceGetPowerUsage")
 	bindOptionalSymbol(&ixmlDeviceGetCurrPcieLinkGeneration, handle, "ixmlDeviceGetCurrPcieLinkGeneration", "nvmlDeviceGetCurrPcieLinkGeneration")
 	bindOptionalSymbol(&ixmlDeviceGetCurrPcieLinkWidth, handle, "ixmlDeviceGetCurrPcieLinkWidth", "nvmlDeviceGetCurrPcieLinkWidth")

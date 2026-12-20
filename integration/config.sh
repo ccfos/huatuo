@@ -178,6 +178,11 @@ write_config_bamai_default() {
 	write_config_bamai_auth
 }
 
+write_config_bamai_iluvatar_gpu() {
+	write_config_enabled_modules iluvatar_gpu
+	write_config_bamai_auth
+}
+
 # The case supplies its port and device selection before startup.
 write_config_bamai_netdev_hw() {
 	write_config_enabled_modules netdev_hw

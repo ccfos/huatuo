@@ -22,8 +22,17 @@ type Return int32
 
 //nolint:errname
 const (
-	Success           Return = 0 // IXML_SUCCESS.
-	ErrorNotSupported Return = 3 // IXML_ERROR_NOT_SUPPORTED.
+	Success              Return = 0   // IXML_SUCCESS.
+	ErrorUninitialized   Return = 1   // IXML_ERROR_UNINITIALIZED.
+	ErrorInvalidArgument Return = 2   // IXML_ERROR_INVALID_ARGUMENT.
+	ErrorNotSupported    Return = 3   // IXML_ERROR_NOT_SUPPORTED.
+	ErrorNoPermission    Return = 4   // IXML_ERROR_NO_PERMISSION.
+	ErrorNotFound        Return = 6   // IXML_ERROR_NOT_FOUND.
+	ErrorDriverNotLoaded Return = 9   // IXML_ERROR_DRIVER_NOT_LOADED.
+	ErrorTimeout         Return = 10  // IXML_ERROR_TIMEOUT.
+	ErrorGPULost         Return = 15  // IXML_ERROR_GPU_IS_LOST.
+	ErrorResetRequired   Return = 16  // IXML_ERROR_RESET_REQUIRED.
+	ErrorUnknown         Return = 999 // IXML_ERROR_UNKNOWN.
 )
 
 // String returns the string representation of a Return.

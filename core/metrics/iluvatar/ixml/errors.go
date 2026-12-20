@@ -46,11 +46,48 @@ func IsNotSupported(err error) bool {
 		ixmlErr.code == ErrorNotSupported
 }
 
-// IsRecoverable reports whether err is an IXML failure that may succeed
-// after a paired Shutdown and Init.
+// IsRecoverable reports whether err, or any error in an errors.Join tree,
+// is a session-level IXML failure that a Shutdown and Init cycle may fix.
+// Per-device permission, argument, and unsupported-query errors stay isolated.
 func IsRecoverable(err error) bool {
+	return hasRecoverableCode(err)
+}
+
+func hasRecoverableCode(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrNotReady) {
+		return true
+	}
+	if joiner, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, child := range joiner.Unwrap() {
+			if hasRecoverableCode(child) {
+				return true
+			}
+		}
+		return false
+	}
 	var ixmlErr *Error
-	return errors.As(err, &ixmlErr) && ixmlErr.code != ErrorNotSupported
+	if !errors.As(err, &ixmlErr) {
+		return false
+	}
+	switch ixmlErr.code {
+	case ErrorUninitialized, ErrorDriverNotLoaded, ErrorTimeout,
+		ErrorGPULost, ErrorResetRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// MakeError constructs an *Error for tests that need a recognizable IXML code.
+func MakeError(symbol string, code Return) error {
+	return &Error{
+		symbol:  symbol,
+		code:    code,
+		message: "injected",
+	}
 }
 
 // checkReturnCode converts a return code to an error.

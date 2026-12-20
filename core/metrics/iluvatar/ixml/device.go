@@ -15,7 +15,10 @@
 
 package ixml
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 const stringBufferSize = 96
 
@@ -151,14 +154,15 @@ func (l *library) getDeviceInfo(ctx context.Context, device Device) (DeviceInfo,
 		UUID:  cString(uuid),
 	}
 
-	// Serial and PCI info are best-effort: some boards do not expose them.
+	// Serial and PCI info are best-effort: keep name and UUID if they fail.
+	var optionalErrs []error
 	if ixmlDeviceGetSerial != nil {
 		serial := make([]byte, stringBufferSize)
 		if err := checkReturnCode("ixmlDeviceGetSerial",
 			ixmlDeviceGetSerial(device, &serial[0], uint32(len(serial)))); err == nil {
 			info.Serial = cString(serial)
 		} else if !IsNotSupported(err) {
-			return DeviceInfo{}, err
+			optionalErrs = append(optionalErrs, err)
 		}
 	}
 
@@ -166,13 +170,28 @@ func (l *library) getDeviceInfo(ctx context.Context, device Device) (DeviceInfo,
 		var pci PciInfo
 		if err := checkReturnCode("ixmlDeviceGetPciInfo",
 			ixmlDeviceGetPciInfo(device, &pci)); err == nil {
-			info.BDF = cString(pci.BusID[:])
+			info.BDF = pciBusID(pci)
 		} else if !IsNotSupported(err) {
-			return DeviceInfo{}, err
+			optionalErrs = append(optionalErrs, err)
 		}
 	}
 
-	return info, nil
+	return info, errors.Join(optionalErrs...)
+}
+
+func pciBusID(pci PciInfo) string {
+	busID := cString(pci.BusID[:])
+	legacy := cString(pci.BusIDLegacy[:])
+	if pciInfoUsesLegacyBusID(pciInfoSymbol) {
+		if legacy != "" {
+			return legacy
+		}
+		return busID
+	}
+	if busID != "" {
+		return busID
+	}
+	return legacy
 }
 
 // getPowerUsage returns the current GPU power draw in watts.

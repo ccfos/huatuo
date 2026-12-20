@@ -307,4 +307,118 @@ func TestLiveLibrarySmoke(t *testing.T) {
 	if power < 1 || power > 1000 {
 		t.Fatalf("GetPowerUsage() = %v, want live board power in watts", power)
 	}
+
+	info, err := GetDeviceInfo(t.Context(), device)
+	if err != nil {
+		t.Fatalf("GetDeviceInfo() error = %v", err)
+	}
+	if info.UUID == "" || info.BDF == "" {
+		t.Fatalf("GetDeviceInfo() = %+v, want UUID and BDF", info)
+	}
+}
+
+func TestIsRecoverable(t *testing.T) {
+	if IsRecoverable(nil) {
+		t.Fatal("IsRecoverable(nil) = true, want false")
+	}
+	if IsRecoverable(MakeError("ixmlDeviceGetPowerUsage", ErrorNoPermission)) {
+		t.Fatal("permission errors must stay isolated")
+	}
+	if IsRecoverable(MakeError("ixmlDeviceGetPowerUsage", ErrorInvalidArgument)) {
+		t.Fatal("invalid argument errors must stay isolated")
+	}
+	if !IsRecoverable(MakeError("ixmlDeviceGetCount", ErrorUninitialized)) {
+		t.Fatal("uninitialized session should be recoverable")
+	}
+	if !IsRecoverable(MakeError("ixmlDeviceGetCount", ErrorDriverNotLoaded)) {
+		t.Fatal("driver-not-loaded should be recoverable")
+	}
+	joined := errors.Join(
+		MakeError("ixmlDeviceGetPowerUsage", ErrorNoPermission),
+		MakeError("ixmlDeviceGetCount", ErrorGPULost),
+	)
+	if !IsRecoverable(joined) {
+		t.Fatal("joined GPU-lost error should be recoverable")
+	}
+}
+
+func TestDeviceInfoKeepsIdentityWhenOptionalFieldsFail(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	defer Shutdown()
+
+	device, err := GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() error = %v", err)
+	}
+
+	t.Setenv("IXML_FAKE_SERIAL_PERM", "1")
+	info, err := GetDeviceInfo(t.Context(), device)
+	if err == nil {
+		t.Fatal("GetDeviceInfo() succeeded when serial returned permission error")
+	}
+	if info.Model == "" || info.UUID == "" {
+		t.Fatalf("GetDeviceInfo() = %+v, want name and UUID preserved", info)
+	}
+	if info.Serial != "" {
+		t.Fatalf("serial = %q, want empty after permission error", info.Serial)
+	}
+
+	if err := os.Unsetenv("IXML_FAKE_SERIAL_PERM"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IXML_FAKE_PCI_PERM", "1")
+	info, err = GetDeviceInfo(t.Context(), device)
+	if err == nil {
+		t.Fatal("GetDeviceInfo() succeeded when PCI returned permission error")
+	}
+	if info.Model == "" || info.UUID == "" {
+		t.Fatalf("GetDeviceInfo() = %+v, want name and UUID preserved", info)
+	}
+	if info.BDF != "" {
+		t.Fatalf("bdf = %q, want empty after permission error", info.BDF)
+	}
+}
+
+func TestPciBusIDFromV3AndLegacySymbols(t *testing.T) {
+	v3Path := compileFakeLibrary(t)
+	useFakeLibrary(t, v3Path)
+	if err := Init(); err != nil {
+		t.Fatalf("Init() v3 error = %v", err)
+	}
+	device, err := GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() error = %v", err)
+	}
+	info, err := GetDeviceInfo(t.Context(), device)
+	if err != nil {
+		t.Fatalf("GetDeviceInfo() v3 error = %v", err)
+	}
+	if info.BDF != "00000000:01:00.0" {
+		t.Fatalf("v3 BDF = %q, want 00000000:01:00.0", info.BDF)
+	}
+	if err := Shutdown(); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+
+	legacyPath := compileFakeLibrary(t, "-DIXML_FAKE_NVML_ONLY", "-DIXML_FAKE_PCI_LEGACY")
+	useFakeLibrary(t, legacyPath)
+	if err := Init(); err != nil {
+		t.Fatalf("Init() legacy error = %v", err)
+	}
+	defer Shutdown()
+	device, err = GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() legacy error = %v", err)
+	}
+	info, err = GetDeviceInfo(t.Context(), device)
+	if err != nil {
+		t.Fatalf("GetDeviceInfo() legacy error = %v", err)
+	}
+	if info.BDF != "0000:01:00.0" {
+		t.Fatalf("legacy BDF = %q, want 0000:01:00.0", info.BDF)
+	}
 }
