@@ -37,6 +37,13 @@ func IsNotSupported(err error) bool {
 		ixmlErr.code == ErrorNotSupported
 }
 
+// IsRecoverable reports whether err is an IXML failure that may succeed
+// after a paired Shutdown and Init.
+func IsRecoverable(err error) bool {
+	var ixmlErr *Error
+	return errors.As(err, &ixmlErr) && ixmlErr.code != ErrorNotSupported
+}
+
 // checkReturnCode converts a return code to an error.
 func checkReturnCode(symbol string, code Return) error {
 	if code == Success {

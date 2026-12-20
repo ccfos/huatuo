@@ -17,7 +17,9 @@ package ixml
 
 import (
 	"fmt"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/ccfos/huatuo/core/metrics/iluvatar/dl"
@@ -25,111 +27,200 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// dynamicLibrary abstracts a dynamically loaded shared library.
-// It is responsible only for managing the dlopen/dlclose lifecycle.
-type dynamicLibrary interface {
-	Open() error
-	Close() error
-	Handle() uintptr
-}
+const libraryPathEnv = "HUATUO_ILUVATAR_IXML_LIB"
 
-// library represents the IXML shared library. It coordinates reference
-// counting and symbol registration, while delegating loading/unloading
-// to dynamicLibrary.
+// library tracks the loaded IXML shared library and whether the SDK
+// session is ready for native calls.
 type library struct {
 	sync.Mutex
-	refcount refcount
-	dl       dynamicLibrary
+	handle     uintptr
+	loadedAs   string
+	ready      bool
+	candidates []string
 }
 
 // global singleton instance
 var libixml = newLibrary()
 
 func newLibrary() *library {
-	path := defaultIxmlLibraryPath()
-	return &library{
-		dl: dl.New(path, purego.RTLD_NOW|purego.RTLD_GLOBAL),
-	}
+	return &library{candidates: defaultIxmlLibraryCandidates()}
 }
 
-func defaultIxmlLibraryPath() string {
-	switch runtime.GOOS {
-	case "linux":
-		return "/usr/local/corex/lib64/libixml.so"
-	default:
-		return ""
-	}
-}
-
-// load initializes the shared library and registers all required symbols.
-// Multiple calls are reference-counted and idempotent.
-func (l *library) load() (rerr error) {
-	l.Lock()
-	defer l.Unlock()
-	defer func() { l.refcount.IncOnNoError(rerr) }()
-
-	if l.refcount > 0 {
+func defaultIxmlLibraryCandidates() []string {
+	if runtime.GOOS != "linux" {
 		return nil
 	}
 
-	if err := l.dl.Open(); err != nil {
-		return err
+	var candidates []string
+	if override := strings.TrimSpace(os.Getenv(libraryPathEnv)); override != "" {
+		candidates = append(candidates, override)
+	}
+	return append(candidates,
+		"/usr/local/corex/lib64/libixml.so",
+		"/usr/local/corex/lib/libixml.so",
+		"libixml.so",
+	)
+}
+
+// loadLocked opens the first usable IXML library and registers symbols.
+// Caller must hold l.Mutex.
+func (l *library) loadLocked() error {
+	if l.loadedAs != "" {
+		return nil
 	}
 
-	if err := l.registerIxmlLibSymbols(l.dl.Handle()); err != nil {
-		// Roll back the dlopen so a partially bound library is not retained.
-		_ = l.dl.Close()
-		return err
+	candidates := l.candidates
+	if len(candidates) == 0 {
+		candidates = defaultIxmlLibraryCandidates()
+	}
+	if len(candidates) == 0 {
+		return fmt.Errorf("no IXML library candidates configured for %s", runtime.GOOS)
 	}
 
+	var errs []string
+	for _, name := range candidates {
+		d := dl.New(name, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err := d.Open(); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		if err := registerIxmlLibSymbols(d.Handle()); err != nil {
+			_ = d.Close()
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			continue
+		}
+		l.handle = d.Handle()
+		l.loadedAs = name
+		return nil
+	}
+
+	return fmt.Errorf("failed to load IXML library (tried %s):\n  %s",
+		strings.Join(candidates, ", "),
+		strings.Join(errs, "\n  "))
+}
+
+// unloadLocked closes the shared library mapping.
+// Caller must hold l.Mutex.
+func (l *library) unloadLocked() error {
+	if l.handle == 0 {
+		l.loadedAs = ""
+		l.ready = false
+		return nil
+	}
+
+	closer := &loadedLibrary{handle: l.handle, path: l.loadedAs}
+	err := closer.Close()
+	l.handle = 0
+	l.loadedAs = ""
+	l.ready = false
+	return err
+}
+
+// loadedLibrary closes an already opened handle without reopening it.
+type loadedLibrary struct {
+	path   string
+	handle uintptr
+}
+
+func (l *loadedLibrary) Close() error {
+	if l.handle == 0 {
+		return nil
+	}
+	if err := purego.Dlclose(l.handle); err != nil {
+		return fmt.Errorf("dlclose %s failed: %w", l.path, err)
+	}
+	l.handle = 0
 	return nil
 }
 
-// close decrements the reference count and unloads the library
-// when the last reference is released.
-func (l *library) close() (rerr error) {
-	l.Lock()
-	defer l.Unlock()
-	defer func() { l.refcount.DecOnNoError(rerr) }()
-
-	if l.refcount != 1 {
-		return nil
+func lookupSymbol(handle uintptr, names ...string) (uintptr, string, error) {
+	for _, name := range names {
+		sym, err := purego.Dlsym(handle, name)
+		if err == nil {
+			return sym, name, nil
+		}
 	}
-
-	return l.dl.Close()
+	return 0, "", fmt.Errorf("required symbol not found (tried %s)", strings.Join(names, ", "))
 }
 
-// registerIxmlLibSymbols resolves and registers all required IXML symbols
-// from the loaded shared library. A missing symbol disables the collector
-// instead of panicking the agent.
-func (l *library) registerIxmlLibSymbols(handle uintptr) (rerr error) {
-	defer func() {
-		if r := recover(); r != nil {
-			rerr = fmt.Errorf("register ixml symbols: %v", r)
+func bindSymbol[T any](dst *T, handle uintptr, names ...string) error {
+	sym, _, err := lookupSymbol(handle, names...)
+	if err != nil {
+		return err
+	}
+	purego.RegisterFunc(dst, sym)
+	return nil
+}
+
+// registerIxmlLibSymbols resolves required IXML symbols. CoreX libraries
+// export either the native ixml* names, the NVML-compatible nvml* aliases,
+// or both.
+func registerIxmlLibSymbols(handle uintptr) error {
+	bindings := []struct {
+		bind  func() error
+		names []string
+	}{
+		{func() error {
+			return bindSymbol(&ixmlInit, handle, "ixmlInit", "ixmlInit_v2", "nvmlInit_v2", "nvmlInit")
+		}, nil},
+		{func() error { return bindSymbol(&ixmlShutdown, handle, "ixmlShutdown", "nvmlShutdown") }, nil},
+		{func() error { return bindSymbol(&ixmlErrorString, handle, "ixmlErrorString", "nvmlErrorString") }, nil},
+		{func() error {
+			return bindSymbol(&ixmlSystemGetDriverVersion, handle, "ixmlSystemGetDriverVersion", "nvmlSystemGetDriverVersion")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlSystemGetIXMLVersion, handle, "ixmlSystemGetIXMLVersion", "nvmlSystemGetNVMLVersion")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetCount, handle, "ixmlDeviceGetCount", "ixmlDeviceGetCount_v2", "nvmlDeviceGetCount_v2", "nvmlDeviceGetCount")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetHandleByIndex, handle, "ixmlDeviceGetHandleByIndex", "ixmlDeviceGetHandleByIndex_v2", "nvmlDeviceGetHandleByIndex_v2", "nvmlDeviceGetHandleByIndex")
+		}, nil},
+		{func() error { return bindSymbol(&ixmlDeviceGetName, handle, "ixmlDeviceGetName", "nvmlDeviceGetName") }, nil},
+		{func() error { return bindSymbol(&ixmlDeviceGetUUID, handle, "ixmlDeviceGetUUID", "nvmlDeviceGetUUID") }, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetSerial, handle, "ixmlDeviceGetSerial", "nvmlDeviceGetSerial")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo", "ixmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetPowerUsage, handle, "ixmlDeviceGetPowerUsage", "nvmlDeviceGetPowerUsage")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetCurrPcieLinkGeneration, handle, "ixmlDeviceGetCurrPcieLinkGeneration", "nvmlDeviceGetCurrPcieLinkGeneration")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetCurrPcieLinkWidth, handle, "ixmlDeviceGetCurrPcieLinkWidth", "nvmlDeviceGetCurrPcieLinkWidth")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetPcieThroughput, handle, "ixmlDeviceGetPcieThroughput", "nvmlDeviceGetPcieThroughput")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetTemperature, handle, "ixmlDeviceGetTemperature", "nvmlDeviceGetTemperature")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetFanSpeed, handle, "ixmlDeviceGetFanSpeed", "nvmlDeviceGetFanSpeed")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetUtilizationRates, handle, "ixmlDeviceGetUtilizationRates", "nvmlDeviceGetUtilizationRates")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetMemoryInfo, handle, "ixmlDeviceGetMemoryInfo", "nvmlDeviceGetMemoryInfo")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetClockInfo, handle, "ixmlDeviceGetClockInfo", "nvmlDeviceGetClockInfo")
+		}, nil},
+		{func() error {
+			return bindSymbol(&ixmlDeviceGetTotalEccErrors, handle, "ixmlDeviceGetTotalEccErrors", "nvmlDeviceGetTotalEccErrors")
+		}, nil},
+	}
+
+	for _, binding := range bindings {
+		if err := binding.bind(); err != nil {
+			return err
 		}
-	}()
-
-	purego.RegisterLibFunc(&ixmlInit, handle, "ixmlInit")
-	purego.RegisterLibFunc(&ixmlShutdown, handle, "ixmlShutdown")
-	purego.RegisterLibFunc(&ixmlErrorString, handle, "ixmlErrorString")
-	purego.RegisterLibFunc(&ixmlSystemGetDriverVersion, handle, "ixmlSystemGetDriverVersion")
-	purego.RegisterLibFunc(&ixmlSystemGetIXMLVersion, handle, "ixmlSystemGetIXMLVersion")
-	purego.RegisterLibFunc(&ixmlDeviceGetCount, handle, "ixmlDeviceGetCount")
-	purego.RegisterLibFunc(&ixmlDeviceGetHandleByIndex, handle, "ixmlDeviceGetHandleByIndex")
-	purego.RegisterLibFunc(&ixmlDeviceGetName, handle, "ixmlDeviceGetName")
-	purego.RegisterLibFunc(&ixmlDeviceGetUUID, handle, "ixmlDeviceGetUUID")
-	purego.RegisterLibFunc(&ixmlDeviceGetSerial, handle, "ixmlDeviceGetSerial")
-	purego.RegisterLibFunc(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo")
-	purego.RegisterLibFunc(&ixmlDeviceGetPowerUsage, handle, "ixmlDeviceGetPowerUsage")
-	purego.RegisterLibFunc(&ixmlDeviceGetCurrPcieLinkGeneration, handle, "ixmlDeviceGetCurrPcieLinkGeneration")
-	purego.RegisterLibFunc(&ixmlDeviceGetCurrPcieLinkWidth, handle, "ixmlDeviceGetCurrPcieLinkWidth")
-	purego.RegisterLibFunc(&ixmlDeviceGetPcieThroughput, handle, "ixmlDeviceGetPcieThroughput")
-	purego.RegisterLibFunc(&ixmlDeviceGetTemperature, handle, "ixmlDeviceGetTemperature")
-	purego.RegisterLibFunc(&ixmlDeviceGetFanSpeed, handle, "ixmlDeviceGetFanSpeed")
-	purego.RegisterLibFunc(&ixmlDeviceGetUtilizationRates, handle, "ixmlDeviceGetUtilizationRates")
-	purego.RegisterLibFunc(&ixmlDeviceGetMemoryInfo, handle, "ixmlDeviceGetMemoryInfo")
-	purego.RegisterLibFunc(&ixmlDeviceGetClockInfo, handle, "ixmlDeviceGetClockInfo")
-	purego.RegisterLibFunc(&ixmlDeviceGetTotalEccErrors, handle, "ixmlDeviceGetTotalEccErrors")
-
+	}
 	return nil
 }

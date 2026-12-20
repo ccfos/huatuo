@@ -1259,7 +1259,11 @@ This section configures system, network, and device metrics. `Included` and `Exc
 
 **Configuration updates**: All three switches read the latest configuration on each collection. Changes made through the Node API take effect on the next collection.
 
-#### 9.10 Ascend NPU
+#### 9.10 Iluvatar GPU
+
+Remove `iluvatar_gpu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. The node needs an Iluvatar GPU and a visible `libixml.so`. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. A missing library or symbol disables the collector and logs the load error. In a container, mount the host CoreX directory and GPU device nodes. Restart `huatuo-bamai` after installing the library or changing the library path.
+
+#### 9.11 Ascend NPU
 
 Remove `ascend_npu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. The node requires an available Ascend NPU and `/usr/local/dcmi/libdcmi.so`. Device discovery still requires DCMI initialization when `EnableDCMI` is disabled.
 

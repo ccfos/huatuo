@@ -59,7 +59,7 @@ write_config_blacklist_except() {
 		hungtask blk_device_health blk_iocost blk_iotrace iotracing \
 		irqtracing loadavg memburst memory_buddyinfo memory_events \
 		memory_free memory_oom_kill memory_others memory_reclaim memory_reclaim_events \
-		memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
+		iluvatar_gpu memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
 		mthreads_xid net_conntrack net_rx_latency netdev netdev_bonding_lacp \
 		netdev_dcb netdev_events netdev_hw netdev_qdisc netdev_rdma_link \
 		netdev_txqueue_timeout netstat ras runqlat sched_blame \

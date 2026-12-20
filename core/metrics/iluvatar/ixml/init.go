@@ -16,17 +16,62 @@
 package ixml
 
 // Init loads and initializes the Iluvatar IXML library.
+// Repeated calls are idempotent while the SDK session is ready.
 func Init() error {
-	if err := libixml.load(); err != nil {
+	libixml.Lock()
+	defer libixml.Unlock()
+
+	if libixml.ready {
+		return nil
+	}
+
+	if err := libixml.loadLocked(); err != nil {
 		return err
 	}
-	return checkReturnCode("ixmlInit", ixmlInit())
+
+	if err := checkReturnCode("ixmlInit", ixmlInit()); err != nil {
+		_ = libixml.unloadLocked()
+		return err
+	}
+
+	libixml.ready = true
+	return nil
 }
 
-// Shutdown shuts down the Iluvatar IXML library.
+// Shutdown shuts down the Iluvatar IXML library and releases the mapping.
 func Shutdown() error {
-	if code := ixmlShutdown(); code != Success {
-		return checkReturnCode("ixmlShutdown", code)
+	libixml.Lock()
+	defer libixml.Unlock()
+
+	if libixml.loadedAs == "" && !libixml.ready {
+		return nil
 	}
-	return libixml.close()
+
+	var shutdownErr error
+	if libixml.ready {
+		shutdownErr = checkReturnCode("ixmlShutdown", ixmlShutdown())
+		libixml.ready = false
+	}
+
+	if err := libixml.unloadLocked(); err != nil {
+		if shutdownErr != nil {
+			return shutdownErr
+		}
+		return err
+	}
+	return shutdownErr
+}
+
+// IsReady reports whether IXML is initialized and safe to call.
+func IsReady() bool {
+	libixml.Lock()
+	defer libixml.Unlock()
+	return libixml.ready
+}
+
+// LoadedPath returns the shared-library path or name that was loaded.
+func LoadedPath() string {
+	libixml.Lock()
+	defer libixml.Unlock()
+	return libixml.loadedAs
 }

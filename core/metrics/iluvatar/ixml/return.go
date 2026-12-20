@@ -15,6 +15,8 @@
 
 package ixml
 
+import "fmt"
+
 // Return represents an IXML return code (ixmlReturn_t).
 type Return int32
 
@@ -34,5 +36,8 @@ var errorStringFunc = defaultErrorStringFunc
 
 // defaultErrorStringFunc delegates to the loaded IXML library.
 var defaultErrorStringFunc = func(r Return) string {
+	if ixmlErrorString == nil {
+		return fmt.Sprintf("ixml return code %d", r)
+	}
 	return ixmlErrorString(r)
 }

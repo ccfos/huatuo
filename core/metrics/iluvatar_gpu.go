@@ -22,8 +22,6 @@ import (
 	"strconv"
 	"sync"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/ccfos/huatuo/core/metrics/iluvatar/ixml"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/tracing"
@@ -38,8 +36,8 @@ func init() {
 type iluvatarGpuCollector struct{}
 
 func newIluvatarGpuCollector() (*tracing.EventTracingAttr, error) {
-	// Init Iluvatar IXML lib.
 	if err := ixml.Init(); err != nil {
+		log.Warnf("iluvatar: GPU collector disabled (ixml init failed: %v)", err)
 		return nil, types.ErrNotSupported
 	}
 
@@ -52,21 +50,23 @@ func newIluvatarGpuCollector() (*tracing.EventTracingAttr, error) {
 func (m *iluvatarGpuCollector) Update() ([]*metric.Data, error) {
 	ctx := context.Background()
 	metrics, err := iluvatarCollectMetrics(ctx)
-	if err != nil {
-		var ixmlError *ixml.Error
-		if errors.As(err, &ixmlError) {
-			log.Errorf("re-initing ixml and retrying because ixml error: %v", err)
-
-			if err := ixml.Init(); err != nil {
-				return nil, fmt.Errorf("failed to re-init ixml: %w", err)
-			}
-			return iluvatarCollectMetrics(ctx)
-		}
-
-		return nil, err
+	if err == nil || !ixml.IsRecoverable(err) {
+		return metrics, err
 	}
 
-	return metrics, nil
+	log.Warnf("iluvatar: recoverable IXML error, re-initing library: %v", err)
+	if serr := ixml.Shutdown(); serr != nil {
+		return metrics, fmt.Errorf("recoverable error %w; shutdown failed: %w", err, serr)
+	}
+	if ierr := ixml.Init(); ierr != nil {
+		return metrics, fmt.Errorf("recoverable error %w; re-init failed: %w", err, ierr)
+	}
+
+	retryMetrics, retryErr := iluvatarCollectMetrics(ctx)
+	if retryErr != nil {
+		return retryMetrics, retryErr
+	}
+	return retryMetrics, nil
 }
 
 // iluvatarClockIpMap maps a logical clock name to its IXML clock domain.
@@ -84,16 +84,19 @@ var iluvatarEccErrorTypeMap = map[string]ixml.MemoryErrorType{
 }
 
 func iluvatarCollectMetrics(ctx context.Context) ([]*metric.Data, error) {
-	var metrics []*metric.Data
+	var (
+		metrics []*metric.Data
+		errs    []error
+	)
 
-	// SDK version.
-	operationGetSdkVersion := "get sdk version"
 	sdkVersion, err := ixml.GetSDKVersion(ctx)
 	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetSdkVersion, err)
+		if ixml.IsNotSupported(err) {
+			log.Debugf("operation get sdk version not supported")
+		} else {
+			log.Warnf("iluvatar: get sdk version failed: %v", err)
+			errs = append(errs, fmt.Errorf("get sdk version: %w", err))
 		}
-		log.Debugf("operation %s not supported", operationGetSdkVersion)
 	} else {
 		metrics = append(
 			metrics,
@@ -103,14 +106,14 @@ func iluvatarCollectMetrics(ctx context.Context) ([]*metric.Data, error) {
 		)
 	}
 
-	// Driver version.
-	operationGetDriverVersion := "get driver version"
 	driverVersion, err := ixml.GetDriverVersion(ctx)
 	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetDriverVersion, err)
+		if ixml.IsNotSupported(err) {
+			log.Debugf("operation get driver version not supported")
+		} else {
+			log.Warnf("iluvatar: get driver version failed: %v", err)
+			errs = append(errs, fmt.Errorf("get driver version: %w", err))
 		}
-		log.Debugf("operation %s not supported", operationGetDriverVersion)
 	} else {
 		metrics = append(
 			metrics,
@@ -122,163 +125,149 @@ func iluvatarCollectMetrics(ctx context.Context) ([]*metric.Data, error) {
 
 	count, err := ixml.GetDeviceCount()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get device count: %w", err)
+		errs = append(errs, fmt.Errorf("get device count: %w", err))
+		return metrics, errors.Join(errs...)
 	}
 
-	eg, subCtx := errgroup.WithContext(ctx)
 	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for i := uint32(0); i < count; i++ {
-		// Since Go 1.22, loop variables are scoped per iteration,
-		// so closures capture the correct index without rebinding.
 		gpuId := i
-		eg.Go(func() error {
-			gpuMetrics, err := iluvatarCollectGpuMetrics(subCtx, gpuId)
-			if err != nil {
-				return fmt.Errorf("failed to collect gpu %d metrics: %w", gpuId, err)
-			}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gpuMetrics, gpuErr := iluvatarCollectGpuMetrics(ctx, gpuId)
 			mu.Lock()
+			defer mu.Unlock()
 			metrics = append(metrics, gpuMetrics...)
-			mu.Unlock()
-			return nil
-		})
+			if gpuErr != nil {
+				log.Warnf("iluvatar: collect gpu %d metrics failed: %v", gpuId, gpuErr)
+				errs = append(errs, fmt.Errorf("gpu %d: %w", gpuId, gpuErr))
+			}
+		}()
 	}
+	wg.Wait()
 
-	if err := eg.Wait(); err != nil {
-		return nil, err
+	return metrics, errors.Join(errs...)
+}
+
+func appendOptionalMetric(metrics []*metric.Data, err error, gpuId uint32, operation string, build func() []*metric.Data) ([]*metric.Data, error) {
+	if err == nil {
+		return append(metrics, build()...), nil
 	}
-
-	return metrics, nil
+	if ixml.IsNotSupported(err) {
+		log.Debugf("operation %s not supported on gpu %d", operation, gpuId)
+		return metrics, nil
+	}
+	log.Warnf("iluvatar: %s failed on gpu %d: %v", operation, gpuId, err)
+	return metrics, fmt.Errorf("%s: %w", operation, err)
 }
 
 // iluvatarCollectGpuMetrics gathers raw metrics for a single GPU.
+// Optional metric failures are isolated so later queries still run.
 func iluvatarCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Data, error) {
-	var metrics []*metric.Data
+	var (
+		metrics []*metric.Data
+		errs    []error
+	)
 
 	device, err := ixml.GetHandleByIndex(ctx, gpuId)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get device handle: %w", err)
+		return nil, fmt.Errorf("get device handle: %w", err)
 	}
 
 	gpuLabel := strconv.Itoa(int(gpuId))
 
-	// GPU info.
 	info, err := ixml.GetDeviceInfo(ctx, device)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get gpu info: %w", err)
-	}
-	metrics = append(
-		metrics,
-		metric.NewGaugeData("info", 1, "Iluvatar GPU identity in labels; always 1.", map[string]string{
-			"gpu":    gpuLabel,
-			"model":  info.Model,
-			"uuid":   info.UUID,
-			"serial": info.Serial,
-			"bdf":    info.BDF,
-		}),
-	)
-
-	// Board power.
-	operationGetPowerUsage := "get power usage"
-	power, err := ixml.GetPowerUsage(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetPowerUsage, err)
+		if ixml.IsNotSupported(err) {
+			log.Debugf("operation get gpu info not supported on gpu %d", gpuId)
+		} else {
+			log.Warnf("iluvatar: get gpu info failed on gpu %d: %v", gpuId, err)
+			errs = append(errs, fmt.Errorf("get gpu info: %w", err))
 		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetPowerUsage, gpuId)
 	} else {
 		metrics = append(
 			metrics,
-			metric.NewGaugeData("board_power_watts", power, "current Iluvatar GPU board power consumption in watts.", map[string]string{
-				"gpu": gpuLabel,
+			metric.NewGaugeData("info", 1, "Iluvatar GPU identity in labels; always 1.", map[string]string{
+				"gpu":    gpuLabel,
+				"model":  info.Model,
+				"uuid":   info.UUID,
+				"serial": info.Serial,
+				"bdf":    info.BDF,
 			}),
 		)
 	}
 
-	// PCIe link.
-	operationGetPcieLink := "get pcie link"
-	pcieLink, err := ixml.GetPcieLink(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetPcieLink, err)
+	power, err := ixml.GetPowerUsage(ctx, device)
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get power usage", func() []*metric.Data {
+		return []*metric.Data{
+			metric.NewGaugeData("board_power_watts", power, "current Iluvatar GPU board power consumption in watts.", map[string]string{
+				"gpu": gpuLabel,
+			}),
 		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetPcieLink, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	})
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	pcieLink, err := ixml.GetPcieLink(ctx, device)
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get pcie link", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("pcie_link_generation", float64(pcieLink.Generation), "current Iluvatar GPU PCIe link generation.", map[string]string{
 				"gpu": gpuLabel,
 			}),
 			metric.NewGaugeData("pcie_link_width_lanes", float64(pcieLink.Width), "current Iluvatar GPU PCIe link width in lanes.", map[string]string{
 				"gpu": gpuLabel,
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// PCIe throughput.
-	operationGetPcieThroughput := "get pcie throughput"
 	pcieThroughput, err := ixml.GetPcieThroughput(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetPcieThroughput, err)
-		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetPcieThroughput, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get pcie throughput", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("pcie_receive_bytes_per_second", pcieThroughput.ReceiveBytesPerSecond, "Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML.", map[string]string{
 				"gpu": gpuLabel,
 			}),
 			metric.NewGaugeData("pcie_transmit_bytes_per_second", pcieThroughput.TransmitBytesPerSecond, "Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML.", map[string]string{
 				"gpu": gpuLabel,
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// Temperature.
-	operationGetTemperature := "get temperature"
 	temperature, err := ixml.GetTemperature(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetTemperature, err)
-		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetTemperature, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get temperature", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("temperature_celsius", temperature, "current Iluvatar GPU temperature in degrees Celsius.", map[string]string{
 				"gpu": gpuLabel,
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// Fan speed.
-	operationGetFanSpeed := "get fan speed"
 	fanSpeed, err := ixml.GetFanSpeed(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetFanSpeed, err)
-		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetFanSpeed, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get fan speed", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("fan_speed_percent", float64(fanSpeed), "current Iluvatar GPU fan speed as a percentage of the maximum.", map[string]string{
 				"gpu": gpuLabel,
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// Utilization.
-	operationGetUtilization := "get utilization"
 	utilization, err := ixml.GetUtilization(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetUtilization, err)
-		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetUtilization, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get utilization", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("utilization_percent", float64(utilization.GPU), "Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.", map[string]string{
 				"gpu": gpuLabel,
 				"ip":  "gpu",
@@ -287,68 +276,58 @@ func iluvatarCollectGpuMetrics(ctx context.Context, gpuId uint32) ([]*metric.Dat
 				"gpu": gpuLabel,
 				"ip":  "memory",
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// Memory.
-	operationGetMemoryInfo := "get memory info"
 	memoryInfo, err := ixml.GetMemoryInfo(ctx, device)
-	if err != nil {
-		if !ixml.IsNotSupported(err) {
-			return nil, fmt.Errorf("failed to %s: %w", operationGetMemoryInfo, err)
-		}
-		log.Debugf("operation %s not supported on gpu %d", operationGetMemoryInfo, gpuId)
-	} else {
-		metrics = append(
-			metrics,
+	metrics, err = appendOptionalMetric(metrics, err, gpuId, "get memory info", func() []*metric.Data {
+		return []*metric.Data{
 			metric.NewGaugeData("memory_total_bytes", float64(memoryInfo.Total), "total Iluvatar GPU memory capacity in bytes.", map[string]string{
 				"gpu": gpuLabel,
 			}),
 			metric.NewGaugeData("memory_used_bytes", float64(memoryInfo.Used), "current allocated Iluvatar GPU memory in bytes.", map[string]string{
 				"gpu": gpuLabel,
 			}),
-		)
+		}
+	})
+	if err != nil {
+		errs = append(errs, err)
 	}
 
-	// Clock.
 	for ip, clockType := range iluvatarClockIpMap {
-		operationGetClock := fmt.Sprintf("get %s clock", ip)
-		value, err := ixml.GetClock(ctx, device, clockType)
-		if err != nil {
-			if !ixml.IsNotSupported(err) {
-				return nil, fmt.Errorf("failed to %s: %w", operationGetClock, err)
-			}
-			log.Debugf("operation %s not supported on gpu %d", operationGetClock, gpuId)
-		} else {
-			metrics = append(
-				metrics,
+		value, clockErr := ixml.GetClock(ctx, device, clockType)
+		operation := fmt.Sprintf("get %s clock", ip)
+		metrics, clockErr = appendOptionalMetric(metrics, clockErr, gpuId, operation, func() []*metric.Data {
+			return []*metric.Data{
 				metric.NewGaugeData("clock_mhz", float64(value), "current Iluvatar GPU clock frequency in megahertz, by IP block.", map[string]string{
 					"gpu": gpuLabel,
 					"ip":  ip,
 				}),
-			)
+			}
+		})
+		if clockErr != nil {
+			errs = append(errs, clockErr)
 		}
 	}
 
-	// Ecc memory.
 	for errorTypeLabel, errorType := range iluvatarEccErrorTypeMap {
-		operationGetEccErrors := fmt.Sprintf("get %s ecc errors", errorTypeLabel)
-		value, err := ixml.GetTotalEccErrors(ctx, device, errorType)
-		if err != nil {
-			if !ixml.IsNotSupported(err) {
-				return nil, fmt.Errorf("failed to %s: %w", operationGetEccErrors, err)
-			}
-			log.Debugf("operation %s not supported on gpu %d", operationGetEccErrors, gpuId)
-		} else {
-			metrics = append(
-				metrics,
+		value, eccErr := ixml.GetTotalEccErrors(ctx, device, errorType)
+		operation := fmt.Sprintf("get %s ecc errors", errorTypeLabel)
+		metrics, eccErr = appendOptionalMetric(metrics, eccErr, gpuId, operation, func() []*metric.Data {
+			return []*metric.Data{
 				metric.NewCounterData("ecc_memory_errors_total", float64(value), "cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML.", map[string]string{
 					"gpu":        gpuLabel,
 					"error_type": errorTypeLabel,
 				}),
-			)
+			}
+		})
+		if eccErr != nil {
+			errs = append(errs, eccErr)
 		}
 	}
 
-	return metrics, nil
+	return metrics, errors.Join(errs...)
 }
