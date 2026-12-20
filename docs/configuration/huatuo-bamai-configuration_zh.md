@@ -1260,7 +1260,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 
 #### 9.10 天数智芯 GPU
 
-从全局 `BlackList` 移除 `iluvatar_gpu` 并重启 `huatuo-bamai` 服务后启用采集器。节点需有天数 GPU，并且进程能找到 `libixml.so`。启动时若设置了 `HUATUO_ILUVATAR_IXML_LIB` 则优先使用该路径，否则依次尝试 `/usr/local/corex/lib64/libixml.so`、`/usr/local/corex/lib/libixml.so`，以及动态链接器搜索路径中的 `libixml.so`。启动时缺少库或符号会禁用采集器并记录加载错误。在容器中运行时，需要挂载宿主机 CoreX 目录和 GPU 设备节点。补装库或修改库路径后需重启 `huatuo-bamai` 服务。
+从全局 `BlackList` 移除 `iluvatar_gpu` 并重启 `huatuo-bamai` 服务后启用采集器。节点需有天数 GPU，并且进程能找到 `libixml.so`。启动时若设置了 `HUATUO_ILUVATAR_IXML_LIB` 则优先使用该路径，否则依次尝试 `/usr/local/corex/lib64/libixml.so`、`/usr/local/corex/lib/libixml.so`，以及动态链接器搜索路径中的 `libixml.so`。启动时缺少库或必需符号会禁用采集器并记录加载错误。缺失的可选遥测符号按不支持处理，不会禁用整个采集器。在 CoreX 上，NVML 兼容功耗别名返回瓦特，与 `ixsmi` 一致。在容器中运行时，需要挂载宿主机 CoreX 目录和 GPU 设备节点。补装库或修改库路径后需重启 `huatuo-bamai` 服务。
 
 #### 9.11 Ascend NPU
 

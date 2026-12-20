@@ -20,14 +20,23 @@ import (
 	"fmt"
 )
 
+// ErrNotReady reports that IXML is not initialized and native calls are unsafe.
+var ErrNotReady = errors.New("ixml library is not initialized")
+
 // Error wraps a failing IXML symbol together with its return code.
+// The message is snapshotted while the library is still loaded so later
+// formatting cannot call into an unloaded shared object.
 type Error struct {
-	symbol string
-	code   Return
+	symbol  string
+	code    Return
+	message string
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s failed: %s", e.symbol, e.code.String())
+	if e.message != "" {
+		return fmt.Sprintf("%s failed: %s", e.symbol, e.message)
+	}
+	return fmt.Sprintf("%s failed: ixml return code %d", e.symbol, e.code)
 }
 
 // IsNotSupported reports whether err represents an unsupported operation.
@@ -51,7 +60,16 @@ func checkReturnCode(symbol string, code Return) error {
 	}
 
 	return &Error{
-		symbol: symbol,
-		code:   code,
+		symbol:  symbol,
+		code:    code,
+		message: code.String(),
+	}
+}
+
+func notSupportedError(symbol string) error {
+	return &Error{
+		symbol:  symbol,
+		code:    ErrorNotSupported,
+		message: "operation not supported",
 	}
 }

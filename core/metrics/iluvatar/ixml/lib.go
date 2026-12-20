@@ -86,6 +86,7 @@ func (l *library) loadLocked() error {
 		}
 		if err := registerIxmlLibSymbols(d.Handle()); err != nil {
 			_ = d.Close()
+			clearSymbols()
 			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
 			continue
 		}
@@ -105,6 +106,7 @@ func (l *library) unloadLocked() error {
 	if l.handle == 0 {
 		l.loadedAs = ""
 		l.ready = false
+		clearSymbols()
 		return nil
 	}
 
@@ -113,7 +115,32 @@ func (l *library) unloadLocked() error {
 	l.handle = 0
 	l.loadedAs = ""
 	l.ready = false
+	clearSymbols()
 	return err
+}
+
+func clearSymbols() {
+	ixmlInit = nil
+	ixmlShutdown = nil
+	ixmlErrorString = nil
+	ixmlSystemGetDriverVersion = nil
+	ixmlSystemGetIXMLVersion = nil
+	ixmlDeviceGetCount = nil
+	ixmlDeviceGetHandleByIndex = nil
+	ixmlDeviceGetName = nil
+	ixmlDeviceGetUUID = nil
+	ixmlDeviceGetSerial = nil
+	ixmlDeviceGetPciInfo = nil
+	ixmlDeviceGetPowerUsage = nil
+	ixmlDeviceGetCurrPcieLinkGeneration = nil
+	ixmlDeviceGetCurrPcieLinkWidth = nil
+	ixmlDeviceGetPcieThroughput = nil
+	ixmlDeviceGetTemperature = nil
+	ixmlDeviceGetFanSpeed = nil
+	ixmlDeviceGetUtilizationRates = nil
+	ixmlDeviceGetMemoryInfo = nil
+	ixmlDeviceGetClockInfo = nil
+	ixmlDeviceGetTotalEccErrors = nil
 }
 
 // loadedLibrary closes an already opened handle without reopening it.
@@ -152,6 +179,16 @@ func bindSymbol[T any](dst *T, handle uintptr, names ...string) error {
 	return nil
 }
 
+func bindOptionalSymbol[T any](dst *T, handle uintptr, names ...string) {
+	sym, _, err := lookupSymbol(handle, names...)
+	if err != nil {
+		var zero T
+		*dst = zero
+		return
+	}
+	purego.RegisterFunc(dst, sym)
+}
+
 // registerIxmlLibSymbols resolves required IXML symbols. CoreX libraries
 // export either the native ixml* names, the NVML-compatible nvml* aliases,
 // or both.
@@ -166,12 +203,6 @@ func registerIxmlLibSymbols(handle uintptr) error {
 		{func() error { return bindSymbol(&ixmlShutdown, handle, "ixmlShutdown", "nvmlShutdown") }, nil},
 		{func() error { return bindSymbol(&ixmlErrorString, handle, "ixmlErrorString", "nvmlErrorString") }, nil},
 		{func() error {
-			return bindSymbol(&ixmlSystemGetDriverVersion, handle, "ixmlSystemGetDriverVersion", "nvmlSystemGetDriverVersion")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlSystemGetIXMLVersion, handle, "ixmlSystemGetIXMLVersion", "nvmlSystemGetNVMLVersion")
-		}, nil},
-		{func() error {
 			return bindSymbol(&ixmlDeviceGetCount, handle, "ixmlDeviceGetCount", "ixmlDeviceGetCount_v2", "nvmlDeviceGetCount_v2", "nvmlDeviceGetCount")
 		}, nil},
 		{func() error {
@@ -179,48 +210,28 @@ func registerIxmlLibSymbols(handle uintptr) error {
 		}, nil},
 		{func() error { return bindSymbol(&ixmlDeviceGetName, handle, "ixmlDeviceGetName", "nvmlDeviceGetName") }, nil},
 		{func() error { return bindSymbol(&ixmlDeviceGetUUID, handle, "ixmlDeviceGetUUID", "nvmlDeviceGetUUID") }, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetSerial, handle, "ixmlDeviceGetSerial", "nvmlDeviceGetSerial")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo", "ixmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetPowerUsage, handle, "ixmlDeviceGetPowerUsage", "nvmlDeviceGetPowerUsage")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetCurrPcieLinkGeneration, handle, "ixmlDeviceGetCurrPcieLinkGeneration", "nvmlDeviceGetCurrPcieLinkGeneration")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetCurrPcieLinkWidth, handle, "ixmlDeviceGetCurrPcieLinkWidth", "nvmlDeviceGetCurrPcieLinkWidth")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetPcieThroughput, handle, "ixmlDeviceGetPcieThroughput", "nvmlDeviceGetPcieThroughput")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetTemperature, handle, "ixmlDeviceGetTemperature", "nvmlDeviceGetTemperature")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetFanSpeed, handle, "ixmlDeviceGetFanSpeed", "nvmlDeviceGetFanSpeed")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetUtilizationRates, handle, "ixmlDeviceGetUtilizationRates", "nvmlDeviceGetUtilizationRates")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetMemoryInfo, handle, "ixmlDeviceGetMemoryInfo", "nvmlDeviceGetMemoryInfo")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetClockInfo, handle, "ixmlDeviceGetClockInfo", "nvmlDeviceGetClockInfo")
-		}, nil},
-		{func() error {
-			return bindSymbol(&ixmlDeviceGetTotalEccErrors, handle, "ixmlDeviceGetTotalEccErrors", "nvmlDeviceGetTotalEccErrors")
-		}, nil},
 	}
 
 	for _, binding := range bindings {
 		if err := binding.bind(); err != nil {
+			clearSymbols()
 			return err
 		}
 	}
+
+	bindOptionalSymbol(&ixmlSystemGetDriverVersion, handle, "ixmlSystemGetDriverVersion", "nvmlSystemGetDriverVersion")
+	bindOptionalSymbol(&ixmlSystemGetIXMLVersion, handle, "ixmlSystemGetIXMLVersion", "nvmlSystemGetNVMLVersion")
+	bindOptionalSymbol(&ixmlDeviceGetSerial, handle, "ixmlDeviceGetSerial", "nvmlDeviceGetSerial")
+	bindOptionalSymbol(&ixmlDeviceGetPciInfo, handle, "ixmlDeviceGetPciInfo", "ixmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo")
+	bindOptionalSymbol(&ixmlDeviceGetPowerUsage, handle, "ixmlDeviceGetPowerUsage", "nvmlDeviceGetPowerUsage")
+	bindOptionalSymbol(&ixmlDeviceGetCurrPcieLinkGeneration, handle, "ixmlDeviceGetCurrPcieLinkGeneration", "nvmlDeviceGetCurrPcieLinkGeneration")
+	bindOptionalSymbol(&ixmlDeviceGetCurrPcieLinkWidth, handle, "ixmlDeviceGetCurrPcieLinkWidth", "nvmlDeviceGetCurrPcieLinkWidth")
+	bindOptionalSymbol(&ixmlDeviceGetPcieThroughput, handle, "ixmlDeviceGetPcieThroughput", "nvmlDeviceGetPcieThroughput")
+	bindOptionalSymbol(&ixmlDeviceGetTemperature, handle, "ixmlDeviceGetTemperature", "nvmlDeviceGetTemperature")
+	bindOptionalSymbol(&ixmlDeviceGetFanSpeed, handle, "ixmlDeviceGetFanSpeed", "nvmlDeviceGetFanSpeed")
+	bindOptionalSymbol(&ixmlDeviceGetUtilizationRates, handle, "ixmlDeviceGetUtilizationRates", "nvmlDeviceGetUtilizationRates")
+	bindOptionalSymbol(&ixmlDeviceGetMemoryInfo, handle, "ixmlDeviceGetMemoryInfo", "nvmlDeviceGetMemoryInfo")
+	bindOptionalSymbol(&ixmlDeviceGetClockInfo, handle, "ixmlDeviceGetClockInfo", "nvmlDeviceGetClockInfo")
+	bindOptionalSymbol(&ixmlDeviceGetTotalEccErrors, handle, "ixmlDeviceGetTotalEccErrors", "nvmlDeviceGetTotalEccErrors")
 	return nil
 }

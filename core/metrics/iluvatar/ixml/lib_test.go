@@ -16,6 +16,7 @@
 package ixml
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,7 @@ func resetLibrary(t *testing.T) {
 	t.Helper()
 	_ = Shutdown()
 	libixml.Lock()
+	_ = libixml.unloadLocked()
 	libixml.candidates = nil
 	libixml.Unlock()
 }
@@ -113,8 +115,14 @@ func TestInitFailureRollsBack(t *testing.T) {
 	if err == nil {
 		t.Fatal("Init() succeeded when fake init failed")
 	}
-	if IsReady() || LoadedPath() != "" {
-		t.Fatal("failed Init left the library loaded")
+	if got := err.Error(); got == "" {
+		t.Fatal("Init() error formatted to an empty string")
+	}
+	if IsReady() {
+		t.Fatal("failed Init left the SDK session ready")
+	}
+	if _, countErr := GetDeviceCount(); !errors.Is(countErr, ErrNotReady) {
+		t.Fatalf("GetDeviceCount() after failed Init = %v, want ErrNotReady", countErr)
 	}
 }
 
@@ -146,8 +154,14 @@ func TestInitIdempotentAndShutdown(t *testing.T) {
 	if err := Shutdown(); err != nil {
 		t.Fatalf("Shutdown() error = %v", err)
 	}
-	if IsReady() || LoadedPath() != "" {
-		t.Fatal("library still loaded after Shutdown")
+	if IsReady() {
+		t.Fatal("SDK session still ready after Shutdown")
+	}
+	if LoadedPath() != path {
+		t.Fatalf("LoadedPath() after Shutdown = %q, want mapping retained at %q", LoadedPath(), path)
+	}
+	if _, err := GetDeviceCount(); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("GetDeviceCount() after Shutdown = %v, want ErrNotReady", err)
 	}
 
 	if err := Init(); err != nil {
@@ -174,6 +188,97 @@ func TestInitNVMLAliases(t *testing.T) {
 	if version != "fake-sdk" {
 		t.Fatalf("GetSDKVersion() = %q, want fake-sdk", version)
 	}
+
+	assertFakePowerWatts(t)
+}
+
+func TestFailedReinitDoesNotCallNative(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+
+	if err := Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	if err := Shutdown(); err != nil {
+		t.Fatalf("Shutdown() error = %v", err)
+	}
+
+	t.Setenv("IXML_FAKE_INIT_FAIL", "1")
+	if err := Init(); err == nil {
+		t.Fatal("re-Init() succeeded when fake init failed")
+	}
+	if IsReady() {
+		t.Fatal("failed re-Init left the SDK session ready")
+	}
+	if _, err := GetDeviceCount(); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("GetDeviceCount() after failed re-Init = %v, want ErrNotReady", err)
+	}
+
+	if err := os.Unsetenv("IXML_FAKE_INIT_FAIL"); err != nil {
+		t.Fatalf("unset IXML_FAKE_INIT_FAIL: %v", err)
+	}
+	if err := Init(); err != nil {
+		t.Fatalf("recovery Init() error = %v", err)
+	}
+	count, err := GetDeviceCount()
+	if err != nil {
+		t.Fatalf("GetDeviceCount() after recovery error = %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("GetDeviceCount() after recovery = %d, want 2", count)
+	}
+}
+
+func TestMissingOptionalFanSymbol(t *testing.T) {
+	path := compileFakeLibrary(t, "-DIXML_FAKE_OMIT_FAN")
+	useFakeLibrary(t, path)
+
+	if err := Init(); err != nil {
+		t.Fatalf("Init() with missing fan symbol error = %v", err)
+	}
+	defer Shutdown()
+
+	count, err := GetDeviceCount()
+	if err != nil {
+		t.Fatalf("GetDeviceCount() error = %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("GetDeviceCount() = %d, want 2", count)
+	}
+
+	device, err := GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() error = %v", err)
+	}
+	if _, err := GetFanSpeed(t.Context(), device); !IsNotSupported(err) {
+		t.Fatalf("GetFanSpeed() error = %v, want not supported", err)
+	}
+	assertFakePowerWatts(t)
+}
+
+func TestPowerUsageWatts(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	defer Shutdown()
+	assertFakePowerWatts(t)
+}
+
+func assertFakePowerWatts(t *testing.T) {
+	t.Helper()
+	device, err := GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() error = %v", err)
+	}
+	power, err := GetPowerUsage(t.Context(), device)
+	if err != nil {
+		t.Fatalf("GetPowerUsage() error = %v", err)
+	}
+	if power != 40 {
+		t.Fatalf("GetPowerUsage() = %v, want 40 watts", power)
+	}
 }
 
 func TestLiveLibrarySmoke(t *testing.T) {
@@ -189,5 +294,17 @@ func TestLiveLibrarySmoke(t *testing.T) {
 	}
 	if count == 0 {
 		t.Fatal("live IXML library reported zero devices")
+	}
+
+	device, err := GetHandleByIndex(t.Context(), 0)
+	if err != nil {
+		t.Fatalf("GetHandleByIndex() error = %v", err)
+	}
+	power, err := GetPowerUsage(t.Context(), device)
+	if err != nil {
+		t.Fatalf("GetPowerUsage() error = %v", err)
+	}
+	if power < 1 || power > 1000 {
+		t.Fatalf("GetPowerUsage() = %v, want live board power in watts", power)
 	}
 }

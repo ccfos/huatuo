@@ -822,7 +822,7 @@ The repository configuration disables `metax_gpu` through `BlackList` by default
 
 ### Iluvatar
 
-Iluvatar CoreX GPU collection requires the IXML management library. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. The library may export native `ixml*` symbols, NVML-compatible `nvml*` aliases, or both.
+Iluvatar CoreX GPU collection requires the IXML management library. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. The library may export native `ixml*` symbols, NVML-compatible `nvml*` aliases, or both. Required symbols cover initialization, device enumeration, name, and UUID; optional telemetry symbols that are absent are treated as unsupported and do not disable the collector. On CoreX, `nvmlDeviceGetPowerUsage` is an alias of `ixmlDeviceGetPowerUsage` and reports watts, matching `ixsmi`.
 
 Remove `iluvatar_gpu` from `BlackList` and restart `huatuo-bamai` to enable it. The process must be able to open the library and the GPU device nodes. In a container, mount the host CoreX installation, for example `/usr/local/corex`, expose the Iluvatar device nodes, and set `LD_LIBRARY_PATH` or `HUATUO_ILUVATAR_IXML_LIB` if the library is not on a searched path. Confirm the collector is active and that `huatuo_bamai_iluvatar_gpu_*` metrics appear after enabling it.
 

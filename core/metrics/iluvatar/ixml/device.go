@@ -45,6 +45,15 @@ func (l *library) getSdkVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return "", err
+	}
+	if ixmlSystemGetIXMLVersion == nil {
+		return "", notSupportedError("ixmlSystemGetIXMLVersion")
+	}
+
 	buf := make([]byte, stringBufferSize)
 	if err := checkReturnCode("ixmlSystemGetIXMLVersion",
 		ixmlSystemGetIXMLVersion(&buf[0], uint32(len(buf)))); err != nil {
@@ -60,6 +69,15 @@ func (l *library) getDriverVersion(ctx context.Context) (string, error) {
 		return "", err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return "", err
+	}
+	if ixmlSystemGetDriverVersion == nil {
+		return "", notSupportedError("ixmlSystemGetDriverVersion")
+	}
+
 	buf := make([]byte, stringBufferSize)
 	if err := checkReturnCode("ixmlSystemGetDriverVersion",
 		ixmlSystemGetDriverVersion(&buf[0], uint32(len(buf)))); err != nil {
@@ -71,6 +89,12 @@ func (l *library) getDriverVersion(ctx context.Context) (string, error) {
 
 // getDeviceCount returns the number of IXML-visible devices.
 func (l *library) getDeviceCount() (uint32, error) {
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+
 	var count uint32
 	if err := checkReturnCode("ixmlDeviceGetCount", ixmlDeviceGetCount(&count)); err != nil {
 		return 0, err
@@ -81,6 +105,12 @@ func (l *library) getDeviceCount() (uint32, error) {
 // getHandleByIndex resolves a device handle for the given index.
 func (l *library) getHandleByIndex(ctx context.Context, index uint32) (Device, error) {
 	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
 		return 0, err
 	}
 
@@ -95,6 +125,12 @@ func (l *library) getHandleByIndex(ctx context.Context, index uint32) (Device, e
 // getDeviceInfo returns device identity information.
 func (l *library) getDeviceInfo(ctx context.Context, device Device) (DeviceInfo, error) {
 	if err := ctx.Err(); err != nil {
+		return DeviceInfo{}, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
 		return DeviceInfo{}, err
 	}
 
@@ -116,20 +152,24 @@ func (l *library) getDeviceInfo(ctx context.Context, device Device) (DeviceInfo,
 	}
 
 	// Serial and PCI info are best-effort: some boards do not expose them.
-	serial := make([]byte, stringBufferSize)
-	if err := checkReturnCode("ixmlDeviceGetSerial",
-		ixmlDeviceGetSerial(device, &serial[0], uint32(len(serial)))); err == nil {
-		info.Serial = cString(serial)
-	} else if !IsNotSupported(err) {
-		return DeviceInfo{}, err
+	if ixmlDeviceGetSerial != nil {
+		serial := make([]byte, stringBufferSize)
+		if err := checkReturnCode("ixmlDeviceGetSerial",
+			ixmlDeviceGetSerial(device, &serial[0], uint32(len(serial)))); err == nil {
+			info.Serial = cString(serial)
+		} else if !IsNotSupported(err) {
+			return DeviceInfo{}, err
+		}
 	}
 
-	var pci PciInfo
-	if err := checkReturnCode("ixmlDeviceGetPciInfo",
-		ixmlDeviceGetPciInfo(device, &pci)); err == nil {
-		info.BDF = cString(pci.BusID[:])
-	} else if !IsNotSupported(err) {
-		return DeviceInfo{}, err
+	if ixmlDeviceGetPciInfo != nil {
+		var pci PciInfo
+		if err := checkReturnCode("ixmlDeviceGetPciInfo",
+			ixmlDeviceGetPciInfo(device, &pci)); err == nil {
+			info.BDF = cString(pci.BusID[:])
+		} else if !IsNotSupported(err) {
+			return DeviceInfo{}, err
+		}
 	}
 
 	return info, nil
@@ -142,11 +182,21 @@ func (l *library) getPowerUsage(ctx context.Context, device Device) (float64, er
 		return 0, err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+	if ixmlDeviceGetPowerUsage == nil {
+		return 0, notSupportedError("ixmlDeviceGetPowerUsage")
+	}
+
 	var watts uint32
 	if err := checkReturnCode("ixmlDeviceGetPowerUsage",
 		ixmlDeviceGetPowerUsage(device, &watts)); err != nil {
 		return 0, err
 	}
+	// CoreX IXML and its nvml* aliases report watts, matching ixsmi.
 	return float64(watts), nil
 }
 
@@ -154,6 +204,15 @@ func (l *library) getPowerUsage(ctx context.Context, device Device) (float64, er
 func (l *library) getPcieLink(ctx context.Context, device Device) (PcieLink, error) {
 	if err := ctx.Err(); err != nil {
 		return PcieLink{}, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return PcieLink{}, err
+	}
+	if ixmlDeviceGetCurrPcieLinkGeneration == nil || ixmlDeviceGetCurrPcieLinkWidth == nil {
+		return PcieLink{}, notSupportedError("ixmlDeviceGetCurrPcieLink")
 	}
 
 	var generation uint32
@@ -175,6 +234,15 @@ func (l *library) getPcieLink(ctx context.Context, device Device) (PcieLink, err
 func (l *library) getPcieThroughput(ctx context.Context, device Device) (PcieThroughput, error) {
 	if err := ctx.Err(); err != nil {
 		return PcieThroughput{}, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return PcieThroughput{}, err
+	}
+	if ixmlDeviceGetPcieThroughput == nil {
+		return PcieThroughput{}, notSupportedError("ixmlDeviceGetPcieThroughput")
 	}
 
 	// IXML reports PCIe throughput counters in KB/s.
@@ -204,6 +272,15 @@ func (l *library) getTemperature(ctx context.Context, device Device) (float64, e
 		return 0, err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+	if ixmlDeviceGetTemperature == nil {
+		return 0, notSupportedError("ixmlDeviceGetTemperature")
+	}
+
 	var temp uint32
 	if err := checkReturnCode("ixmlDeviceGetTemperature",
 		ixmlDeviceGetTemperature(device, TemperatureGPU, &temp)); err != nil {
@@ -216,6 +293,15 @@ func (l *library) getTemperature(ctx context.Context, device Device) (float64, e
 func (l *library) getFanSpeed(ctx context.Context, device Device) (uint32, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+	if ixmlDeviceGetFanSpeed == nil {
+		return 0, notSupportedError("ixmlDeviceGetFanSpeed")
 	}
 
 	var speed uint32
@@ -232,6 +318,15 @@ func (l *library) getUtilization(ctx context.Context, device Device) (Utilizatio
 		return Utilization{}, err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return Utilization{}, err
+	}
+	if ixmlDeviceGetUtilizationRates == nil {
+		return Utilization{}, notSupportedError("ixmlDeviceGetUtilizationRates")
+	}
+
 	var util Utilization
 	if err := checkReturnCode("ixmlDeviceGetUtilizationRates",
 		ixmlDeviceGetUtilizationRates(device, &util)); err != nil {
@@ -244,6 +339,15 @@ func (l *library) getUtilization(ctx context.Context, device Device) (Utilizatio
 func (l *library) getMemoryInfo(ctx context.Context, device Device) (Memory, error) {
 	if err := ctx.Err(); err != nil {
 		return Memory{}, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return Memory{}, err
+	}
+	if ixmlDeviceGetMemoryInfo == nil {
+		return Memory{}, notSupportedError("ixmlDeviceGetMemoryInfo")
 	}
 
 	var mem Memory
@@ -260,6 +364,15 @@ func (l *library) getClock(ctx context.Context, device Device, clock ClockType) 
 		return 0, err
 	}
 
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+	if ixmlDeviceGetClockInfo == nil {
+		return 0, notSupportedError("ixmlDeviceGetClockInfo")
+	}
+
 	var mhz uint32
 	if err := checkReturnCode("ixmlDeviceGetClockInfo",
 		ixmlDeviceGetClockInfo(device, clock, &mhz)); err != nil {
@@ -272,6 +385,15 @@ func (l *library) getClock(ctx context.Context, device Device, clock ClockType) 
 func (l *library) getTotalEccErrors(ctx context.Context, device Device, errorType MemoryErrorType) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+
+	l.Lock()
+	defer l.Unlock()
+	if err := requireReady(); err != nil {
+		return 0, err
+	}
+	if ixmlDeviceGetTotalEccErrors == nil {
+		return 0, notSupportedError("ixmlDeviceGetTotalEccErrors")
 	}
 
 	var count uint64

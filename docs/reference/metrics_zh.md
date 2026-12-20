@@ -793,7 +793,7 @@ NVMe 证据包括 `critical_warning`、`media_errors_total`，以及最多八条
 
 ### Iluvatar
 
-天数智芯（Iluvatar CoreX）GPU 采集依赖 IXML 管理库。启动时若设置了 `HUATUO_ILUVATAR_IXML_LIB` 则优先使用该路径，否则依次尝试 `/usr/local/corex/lib64/libixml.so`、`/usr/local/corex/lib/libixml.so`，以及动态链接器搜索路径中的 `libixml.so`。库可以导出原生 `ixml*` 符号、NVML 兼容的 `nvml*` 别名，或两者同时导出。
+天数智芯（Iluvatar CoreX）GPU 采集依赖 IXML 管理库。启动时若设置了 `HUATUO_ILUVATAR_IXML_LIB` 则优先使用该路径，否则依次尝试 `/usr/local/corex/lib64/libixml.so`、`/usr/local/corex/lib/libixml.so`，以及动态链接器搜索路径中的 `libixml.so`。库可以导出原生 `ixml*` 符号、NVML 兼容的 `nvml*` 别名，或两者同时导出。初始化、设备枚举、名称和 UUID 为必需符号；缺失的可选遥测符号按不支持处理，不会禁用整个采集器。在 CoreX 上，`nvmlDeviceGetPowerUsage` 是 `ixmlDeviceGetPowerUsage` 的别名，返回瓦特，与 `ixsmi` 一致。
 
 从 `BlackList` 中移除 `iluvatar_gpu` 并重启 `huatuo-bamai` 即可启用。进程必须能打开该库和 GPU 设备节点。在容器中运行时，需要挂载宿主机 CoreX 安装目录（例如 `/usr/local/corex`）和天数 GPU 设备节点；若库不在上述搜索路径中，还需设置 `LD_LIBRARY_PATH` 或 `HUATUO_ILUVATAR_IXML_LIB`。启用后应确认采集器处于 active，并能看到 `huatuo_bamai_iluvatar_gpu_*` 指标。
 

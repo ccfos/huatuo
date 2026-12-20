@@ -185,12 +185,14 @@ ret_t TEMP_SYM(fake_dev_t device, unsigned int sensor, unsigned int *temp)
 	return 0;
 }
 
+#ifndef IXML_FAKE_OMIT_FAN
 ret_t FAN_SYM(fake_dev_t device, unsigned int *speed)
 {
 	(void)device;
 	(void)speed;
 	return 3;
 }
+#endif
 
 ret_t UTIL_SYM(fake_dev_t device, void *util)
 {

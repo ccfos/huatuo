@@ -19,7 +19,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ccfos/huatuo/core/metrics/iluvatar/ixml"
@@ -49,6 +51,12 @@ func newIluvatarGpuCollector() (*tracing.EventTracingAttr, error) {
 
 func (m *iluvatarGpuCollector) Update() ([]*metric.Data, error) {
 	ctx := context.Background()
+	if !ixml.IsReady() {
+		if err := ixml.Init(); err != nil {
+			return nil, fmt.Errorf("ixml not ready and re-init failed: %w", err)
+		}
+	}
+
 	metrics, err := iluvatarCollectMetrics(ctx)
 	if err == nil || !ixml.IsRecoverable(err) {
 		return metrics, err
@@ -63,10 +71,48 @@ func (m *iluvatarGpuCollector) Update() ([]*metric.Data, error) {
 	}
 
 	retryMetrics, retryErr := iluvatarCollectMetrics(ctx)
-	if retryErr != nil {
-		return retryMetrics, retryErr
+	return mergeIluvatarMetrics(metrics, retryMetrics), retryErr
+}
+
+func mergeIluvatarMetrics(first, retry []*metric.Data) []*metric.Data {
+	merged := make([]*metric.Data, 0, len(first)+len(retry))
+	index := make(map[string]int, len(first)+len(retry))
+	add := func(items []*metric.Data) {
+		for _, item := range items {
+			if item == nil {
+				continue
+			}
+			key := iluvatarMetricKey(item)
+			if i, ok := index[key]; ok {
+				merged[i] = item
+				continue
+			}
+			index[key] = len(merged)
+			merged = append(merged, item)
+		}
 	}
-	return retryMetrics, nil
+	add(first)
+	add(retry)
+	return merged
+}
+
+func iluvatarMetricKey(item *metric.Data) string {
+	labels := item.Labels()
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString(item.Name())
+	for _, key := range keys {
+		b.WriteByte('|')
+		b.WriteString(key)
+		b.WriteByte('=')
+		b.WriteString(labels[key])
+	}
+	return b.String()
 }
 
 // iluvatarClockIpMap maps a logical clock name to its IXML clock domain.
