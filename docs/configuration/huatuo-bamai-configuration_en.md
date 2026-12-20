@@ -1261,7 +1261,7 @@ This section configures system, network, and device metrics. `Included` and `Exc
 
 #### 9.10 Iluvatar GPU
 
-Remove `iluvatar_gpu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. The node needs an Iluvatar GPU and a visible `libixml.so`. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. A missing library or required symbol disables the collector and logs the load error. Missing optional telemetry symbols are treated as unsupported and do not disable the collector. On CoreX, the NVML-compatible power alias reports watts, matching `ixsmi`. In a container, mount the host CoreX directory and GPU device nodes. Restart `huatuo-bamai` after installing the library or changing the library path.
+Remove `iluvatar_gpu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. The node needs an Iluvatar GPU and a visible `libixml.so`. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. A missing library or required symbol disables the collector and logs the load error. Missing optional telemetry symbols are treated as unsupported and do not disable the collector. On CoreX 5.1.0 with driver 5.0.0, the NVML-compatible power alias returns the same watt value as `ixsmi`. In a container, mount the host CoreX directory and GPU device nodes. Restart `huatuo-bamai` after installing the library or changing the library path.
 
 #### 9.11 Ascend NPU
 

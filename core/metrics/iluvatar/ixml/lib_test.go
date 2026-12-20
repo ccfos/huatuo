@@ -17,10 +17,12 @@ package ixml
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -34,6 +36,15 @@ func resetLibrary(t *testing.T) {
 	libixml.Unlock()
 }
 
+func fakeLibrarySource(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve fake IXML source path")
+	}
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", "..", "integration", "testdata", "test_iluvatar_ixml.c")
+}
+
 func compileFakeLibrary(t *testing.T, extraCFlags ...string) string {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -45,7 +56,7 @@ func compileFakeLibrary(t *testing.T, extraCFlags ...string) string {
 
 	dir := t.TempDir()
 	out := filepath.Join(dir, "libixml.so")
-	args := []string{"-shared", "-fPIC", "-o", out, filepath.Join("testdata", "fake_ixml.c")}
+	args := []string{"-shared", "-fPIC", "-o", out, fakeLibrarySource(t)}
 	args = append(args, extraCFlags...)
 	cmd := exec.Command("gcc", args...)
 	cmd.Dir = "."
@@ -315,6 +326,39 @@ func TestLiveLibrarySmoke(t *testing.T) {
 	if info.UUID == "" || info.BDF == "" {
 		t.Fatalf("GetDeviceInfo() = %+v, want UUID and BDF", info)
 	}
+
+	ixsmiPower, err := liveIXSMIPowerWatts()
+	if err != nil {
+		t.Fatalf("read ixsmi power: %v", err)
+	}
+	if power != ixsmiPower {
+		t.Fatalf("GetPowerUsage() = %v, ixsmi = %v watts", power, ixsmiPower)
+	}
+}
+
+func liveIXSMIPowerWatts() (float64, error) {
+	if _, err := exec.LookPath("ixsmi"); err != nil {
+		return 0, err
+	}
+	output, err := exec.Command("ixsmi", "-q", "-d", "POWER").CombinedOutput()
+	if err != nil {
+		return 0, fmt.Errorf("ixsmi: %w\n%s", err, output)
+	}
+	for _, line := range strings.Split(string(output), "\n") {
+		if !strings.Contains(line, "GPU Power Draw") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		value := strings.TrimSuffix(fields[len(fields)-2], "W")
+		if fields[len(fields)-1] == "W" {
+			return strconv.ParseFloat(fields[len(fields)-2], 64)
+		}
+		return strconv.ParseFloat(value, 64)
+	}
+	return 0, fmt.Errorf("ixsmi output did not contain GPU Power Draw")
 }
 
 func TestIsRecoverable(t *testing.T) {
@@ -339,6 +383,28 @@ func TestIsRecoverable(t *testing.T) {
 	)
 	if !IsRecoverable(joined) {
 		t.Fatal("joined GPU-lost error should be recoverable")
+	}
+
+	wrappedPermThenUninit := fmt.Errorf("gpu 0: %w", errors.Join(
+		MakeError("ixmlDeviceGetSerial", ErrorNoPermission),
+		MakeError("ixmlDeviceGetPowerUsage", ErrorUninitialized),
+	))
+	if !IsRecoverable(wrappedPermThenUninit) {
+		t.Fatal("wrapped permission-then-uninitialized join should be recoverable")
+	}
+	wrappedUninitThenPerm := fmt.Errorf("gpu 0: %w", errors.Join(
+		MakeError("ixmlDeviceGetPowerUsage", ErrorUninitialized),
+		MakeError("ixmlDeviceGetSerial", ErrorNoPermission),
+	))
+	if !IsRecoverable(wrappedUninitThenPerm) {
+		t.Fatal("wrapped uninitialized-then-permission join should be recoverable")
+	}
+	wrappedPerm := fmt.Errorf("gpu 0: %w", errors.Join(
+		MakeError("ixmlDeviceGetSerial", ErrorNoPermission),
+		MakeError("ixmlDeviceGetPowerUsage", ErrorNoPermission),
+	))
+	if IsRecoverable(wrappedPerm) {
+		t.Fatal("wrapped permission-only join must stay isolated")
 	}
 }
 

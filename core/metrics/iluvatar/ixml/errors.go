@@ -39,46 +39,55 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s failed: ixml return code %d", e.symbol, e.code)
 }
 
-// IsNotSupported reports whether err represents an unsupported operation.
+// IsNotSupported reports whether every IXML error in err is unsupported.
 func IsNotSupported(err error) bool {
-	var ixmlErr *Error
-	return errors.As(err, &ixmlErr) &&
-		ixmlErr.code == ErrorNotSupported
+	saw := false
+	allUnsupported := true
+	walkIXMLErrors(err, func(ixmlErr *Error) {
+		saw = true
+		if ixmlErr.code != ErrorNotSupported {
+			allUnsupported = false
+		}
+	})
+	return saw && allUnsupported
 }
 
-// IsRecoverable reports whether err, or any error in an errors.Join tree,
-// is a session-level IXML failure that a Shutdown and Init cycle may fix.
-// Per-device permission, argument, and unsupported-query errors stay isolated.
+// IsRecoverable reports whether err, or any nested error, is a session-level
+// IXML failure that a Shutdown and Init cycle may fix. Per-device permission,
+// argument, and unsupported-query errors stay isolated.
 func IsRecoverable(err error) bool {
-	return hasRecoverableCode(err)
-}
-
-func hasRecoverableCode(err error) bool {
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, ErrNotReady) {
 		return true
 	}
+	found := false
+	walkIXMLErrors(err, func(ixmlErr *Error) {
+		switch ixmlErr.code {
+		case ErrorUninitialized, ErrorDriverNotLoaded, ErrorTimeout,
+			ErrorGPULost, ErrorResetRequired:
+			found = true
+		}
+	})
+	return found
+}
+
+func walkIXMLErrors(err error, visit func(*Error)) {
+	if err == nil {
+		return
+	}
+	if ixmlErr, ok := err.(*Error); ok {
+		visit(ixmlErr)
+		return
+	}
 	if joiner, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, child := range joiner.Unwrap() {
-			if hasRecoverableCode(child) {
-				return true
-			}
+			walkIXMLErrors(child, visit)
 		}
-		return false
+		return
 	}
-	var ixmlErr *Error
-	if !errors.As(err, &ixmlErr) {
-		return false
-	}
-	switch ixmlErr.code {
-	case ErrorUninitialized, ErrorDriverNotLoaded, ErrorTimeout,
-		ErrorGPULost, ErrorResetRequired:
-		return true
-	default:
-		return false
-	}
+	walkIXMLErrors(errors.Unwrap(err), visit)
 }
 
 // MakeError constructs an *Error for tests that need a recognizable IXML code.

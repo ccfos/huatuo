@@ -17,6 +17,8 @@ package iluvatar
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +27,15 @@ import (
 
 	"github.com/ccfos/huatuo/core/metrics/iluvatar/ixml"
 )
+
+func fakeLibrarySource(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot resolve fake IXML source path")
+	}
+	return filepath.Join(filepath.Dir(file), "..", "..", "..", "integration", "testdata", "test_iluvatar_ixml.c")
+}
 
 func compileFakeLibrary(t *testing.T, extraCFlags ...string) string {
 	t.Helper()
@@ -37,7 +48,7 @@ func compileFakeLibrary(t *testing.T, extraCFlags ...string) string {
 
 	dir := t.TempDir()
 	out := filepath.Join(dir, "libixml.so")
-	src := filepath.Join("ixml", "testdata", "fake_ixml.c")
+	src := fakeLibrarySource(t)
 	args := []string{"-shared", "-fPIC", "-o", out, src}
 	args = append(args, extraCFlags...)
 	cmd := exec.Command("gcc", args...)
@@ -135,6 +146,64 @@ func TestUpdateRecoversFromUninitializedSession(t *testing.T) {
 	}
 	if sampleByNameGPU(metrics, "board_power_watts", "0") == nil {
 		t.Fatal("expected power metric after session recovery")
+	}
+}
+
+func TestUpdateRecoversWrappedPermissionAndUninitialized(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := ixml.Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	t.Cleanup(func() { _ = ixml.Close() })
+
+	t.Setenv("IXML_FAKE_SERIAL_PERM", "1")
+	t.Setenv("IXML_FAKE_POWER_UNINIT_ONCE", "1")
+	metrics, err := Update()
+	if err == nil {
+		t.Fatal("Update() succeeded with remaining serial permission errors")
+	}
+	if sampleByNameGPU(metrics, "board_power_watts", "0") == nil {
+		t.Fatal("expected power metric after recovering the uninitialized session")
+	}
+	if sampleByNameGPU(metrics, "info", "0") == nil || sampleByNameGPU(metrics, "info", "0").Labels["uuid"] == "" {
+		t.Fatal("expected UUID identity after mixed permission and session errors")
+	}
+
+	wrapped := fmt.Errorf("gpu 0: %w", errors.Join(
+		ixml.MakeError("ixmlDeviceGetSerial", ixml.ErrorNoPermission),
+		ixml.MakeError("ixmlDeviceGetPowerUsage", ixml.ErrorUninitialized),
+	))
+	if !ixml.IsRecoverable(wrapped) {
+		t.Fatal("collector error wrapping must still see the uninitialized leaf")
+	}
+}
+
+func TestMergeKeepsSingleInfoWhenSerialAppearsOnRetry(t *testing.T) {
+	first := []*Sample{
+		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-A", "model": "A", "serial": "", "bdf": ""}),
+		gauge("board_power_watts", 40, "power", map[string]string{"gpu": "0"}),
+	}
+	retry := []*Sample{
+		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-A", "model": "A", "serial": "serial-a", "bdf": "00000000:01:00.0"}),
+		gauge("temperature_celsius", 44, "temp", map[string]string{"gpu": "0"}),
+	}
+
+	merged := mergeMetricsByUUID(first, retry)
+	var infos []*Sample
+	for _, item := range merged {
+		if item.Name == "info" {
+			infos = append(infos, item)
+		}
+	}
+	if len(infos) != 1 {
+		t.Fatalf("info samples = %d, want 1", len(infos))
+	}
+	if infos[0].Labels["serial"] != "serial-a" {
+		t.Fatalf("info serial = %q, want retry identity", infos[0].Labels["serial"])
+	}
+	if sampleByNameGPU(merged, "board_power_watts", "0") == nil {
+		t.Fatal("expected first-scrape power to fill the retry gap")
 	}
 }
 

@@ -154,6 +154,12 @@ func metricIdentityKey(item *Sample, uuidByGPU map[string]string) string {
 }
 
 func metricSampleKey(item *Sample) string {
+	// Device identity is the UUID. Serial, BDF, and model can change
+	// between the first scrape and a retry without creating a second series.
+	if item.Name == "info" {
+		return "info"
+	}
+
 	keys := make([]string, 0, len(item.Labels))
 	for key := range item.Labels {
 		if key == "gpu" {
