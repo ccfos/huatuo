@@ -135,18 +135,19 @@ func (l *library) getDeviceInfo(ctx context.Context, device Device) (DeviceInfo,
 	return info, nil
 }
 
-// getPowerUsage returns the current board power draw in watts.
+// getPowerUsage returns the current GPU power draw in watts.
+// On this CoreX IXML build, ixmlDeviceGetPowerUsage reports watts, matching ixsmi.
 func (l *library) getPowerUsage(ctx context.Context, device Device) (float64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 
-	var milliWatts uint32
+	var watts uint32
 	if err := checkReturnCode("ixmlDeviceGetPowerUsage",
-		ixmlDeviceGetPowerUsage(device, &milliWatts)); err != nil {
+		ixmlDeviceGetPowerUsage(device, &watts)); err != nil {
 		return 0, err
 	}
-	return float64(milliWatts) / 1000, nil
+	return float64(watts), nil
 }
 
 // getPcieLink returns the current PCIe link generation and width.
