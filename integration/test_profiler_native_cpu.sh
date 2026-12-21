@@ -14,8 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Check folded symbols, then compare the same native code with and without
-# DWARF. JSON stores each sampled stack as leaf-first location IDs.
+# Check folded symbols, C code with and without DWARF, and stripped Go code.
+# JSON stores each sampled stack as leaf-first location IDs.
 
 set -euo pipefail
 
@@ -30,6 +30,7 @@ require_readable /sys/kernel/btf/vmlinux
 
 bpf_tool_setup profiler native_oncpu_profiler profiler-callchain
 readonly CALLCHAIN_SOURCE="${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c"
+readonly CALLCHAIN_GO_SOURCE="${ROOT_DIR}/integration/testdata/test_profiling_workload.go"
 
 require_readable /proc/sys/kernel/perf_event_paranoid
 CALLCHAIN_PARANOID=$(< /proc/sys/kernel/perf_event_paranoid)
@@ -50,6 +51,7 @@ readonly CALLCHAIN_DIR="${TOOL_WORK_DIR}"
 readonly CALLCHAIN_FOLDED="${CALLCHAIN_DIR}/callchain"
 readonly CALLCHAIN_INLINE="${CALLCHAIN_DIR}/inline"
 readonly CALLCHAIN_STRIPPED="${CALLCHAIN_DIR}/no-debug"
+readonly CALLCHAIN_GO="${CALLCHAIN_DIR}/go-stripped"
 
 callchain_pid=""
 cleanup() {
@@ -62,14 +64,14 @@ cleanup() {
 trap cleanup EXIT
 
 profile_callchain() {
-	local binary=$1 format=$2 path=$3
-	shift 3
+	local language=$1 binary=$2 format=$3 path=$4
+	shift 4
 	"${binary}" > "${binary}.out" 2> "${binary}.err" &
 	callchain_pid=$!
 	kill -0 "${callchain_pid}" 2> /dev/null || fatal "fixture exited: $(< "${binary}.err")"
 
 	log_info "profiling ${binary} pid=${callchain_pid} for 10s at 99 Hz"
-	if ! "${TOOL_BIN}" --type cpu --language c --pid "${callchain_pid}" \
+	if ! "${TOOL_BIN}" --type cpu --language "${language}" --pid "${callchain_pid}" \
 		--duration 10 --freq 99 --aggr-interval 5 \
 		--output-format "${format}" --output-path "${path}" "$@" \
 		> "${binary}.profiler.out" 2> "${binary}.profiler.err"; then
@@ -119,7 +121,7 @@ assert_callchain_locations() {
 }
 
 compile_user_fixture "${CALLCHAIN_SOURCE}" "${CALLCHAIN_FOLDED}"
-profile_callchain "${CALLCHAIN_FOLDED}" collapsed "${CALLCHAIN_DIR}"
+profile_callchain c "${CALLCHAIN_FOLDED}" collapsed "${CALLCHAIN_DIR}"
 assert_folded_stack present ';f1;f2;f3 [0-9]+$' "${CALLCHAIN_DIR}"/perf_*.folded \
 	|| fatal "expected f1->f2->f3 chain in ${CALLCHAIN_DIR}/perf_*.folded"
 cleanup
@@ -145,9 +147,25 @@ if [[ $(uname -m) != x86_64 ]]; then
 	log_info "native DWARF requires x86_64; checking symbol fallback for both binaries"
 	callchain_expected=${CALLCHAIN_FALLBACK}
 fi
-profile_callchain "${CALLCHAIN_INLINE}" json "${CALLCHAIN_INLINE}.json" --enable-line 2
+profile_callchain c "${CALLCHAIN_INLINE}" json "${CALLCHAIN_INLINE}.json" --enable-line 2
 assert_callchain_locations "${CALLCHAIN_INLINE}.json" "${callchain_expected}"
 cleanup
 
-profile_callchain "${CALLCHAIN_STRIPPED}" json "${CALLCHAIN_STRIPPED}.json" --enable-line 2
+profile_callchain c "${CALLCHAIN_STRIPPED}" json "${CALLCHAIN_STRIPPED}.json" --enable-line 2
 assert_callchain_locations "${CALLCHAIN_STRIPPED}.json" "${CALLCHAIN_FALLBACK}"
+cleanup
+
+# Go 1.26 omits the text anchor from pclntab. Strip the ELF symbols and
+# keep a frame pointer in the leaf so BPF can also capture its caller.
+require_commands go
+CGO_ENABLED=0 GOTOOLCHAIN=go1.26.3 go build -mod=vendor -gcflags=-N -ldflags='-s -w' \
+	-o "${CALLCHAIN_GO}" "${CALLCHAIN_GO_SOURCE}"
+callchain_go_expected=$(jq -Rn --arg file "${CALLCHAIN_GO_SOURCE##*/}" '
+	[inputs | sub("^[[:space:]]+"; "")] as $source
+	| ($source | index(["sink += i * 2654435761"]) // error("missing hot loop")) as $leaf
+	| ($source | index(["if !*cpuWorker {", "hotLoop()"]) // error("missing main call")) as $caller
+	| [["main.hotLoop", $file, $leaf + 1], ["main.main", $file, $caller + 2]]
+' < "${CALLCHAIN_GO_SOURCE}")
+# The Go runtime can move main.main between OS threads.
+profile_callchain go "${CALLCHAIN_GO}" json "${CALLCHAIN_GO}.json" --thread-group
+assert_callchain_locations "${CALLCHAIN_GO}.json" "${callchain_go_expected}"

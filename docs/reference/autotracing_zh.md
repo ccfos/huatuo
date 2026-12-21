@@ -219,7 +219,7 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 
 直接运行 `iotracing` 时，可通过 `--enable-pprof`（默认关闭）在 `http://127.0.0.1:6000/debug/pprof/` 提供 profile；若地址已被占用，命令启动失败。这些 profile 仅反映 `iotracing` 进程自身的 Go runtime，不包含 `huatuo-bamai` 或执行磁盘 I/O 的业务进程。自动追踪不会开启此选项。
 
-内核栈默认使用 `--enable-line 0`，保留符号名。使用 `--enable-line 1` 查询主内核的源码文件和行号，使用 `--enable-line 2` 同时展开可用的内联帧。自动采集时将 `AutoTracing.IOTracing.EnableLine` 设置为对应数值。查不到源码位置时保留原始栈帧。
+内核栈默认使用 `--enable-line 0`，保留符号名。使用 `--enable-line 1` 查询主内核的源码文件和行号，使用 `--enable-line 2` 同时展开可用的内联帧。自动采集时将 `AutoTracing.IOTracing.EnableLine` 设置为对应数值。主内核源码查询仅支持 x86-64 内核，且需要 GNU Build ID 匹配的本地 `vmlinux`。其他架构或查不到源码时保留符号名或原始地址。
 
 示例（省略部分公共字段）：
 

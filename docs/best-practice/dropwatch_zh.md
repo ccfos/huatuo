@@ -139,7 +139,7 @@ dropwatch [flags]
 | `--filter <expr>`             | （无） | tcpdump 风格过滤表达式                                       |
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |
-| `--enable-line <n>` | `0` | 主内核栈。`0` 只查符号，`1` 补充文件和行号，`2` 再展开可用的内联帧。工具按运行内核的 GNU Build ID 查找本地 `vmlinux`。 |
+| `--enable-line <n>` | `0` | 主内核栈。`0` 只查符号，`1` 补充文件和行号，`2` 再展开可用的内联帧。源码查询仅支持 x86-64 内核，且需要 GNU Build ID 匹配的本地 `vmlinux`。其他架构保留符号名或原始地址。 |
 | `--duration <n>`              | 0      | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）                 |
 | `--output <json\|text>`       | `text` | 输出格式；设置 `--output-storage` 时会被忽略                 |
 | `--output-storage <path>`     | （无） | 通过 Unix socket 将事件发送给 huatuo-bamai                   |

@@ -319,6 +319,8 @@ CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。G
 
 使用过开发版 `SourceLines` 的配置需要删除旧字段。原来的 `true` 对应 `EnableLine = 2`。原来的 `false` 可改为 `EnableLine = 0`，但此时 IRQTracing 仍会查询用户态行号。
 
+主内核和原生用户程序的 DWARF 解析仅支持 x86-64 ELF。其他架构保留符号名或原始地址。通过 `pclntab` 查询 Go 源码不受此限制。
+
 查询主内核源码时，工具从 `/sys/kernel/notes` 读取运行内核的 GNU Build ID。工具依次检查 `/usr/lib/debug/.build-id/xx/rest.debug`（`xx` 为 ID 的前两位十六进制数字，`rest` 为剩余部分）、`/usr/lib/debug/boot/vmlinux-<release>` 和 `/usr/lib/debug/lib/modules/<release>/vmlinux`。工具使用首个 Build ID 匹配且 DWARF 索引、必要调试节和 `.text` 范围均通过检查的文件。找不到可用文件时，栈中保留可用的内核符号或原始地址。
 
 `AutoTracing.CPUIdle.ToolName` 和 `AutoTracing.CPUSys.ToolName` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。

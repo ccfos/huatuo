@@ -140,7 +140,7 @@ dropwatch [flags]
 | `--filter <expr>` | None | tcpdump-style filter expression |
 | `--device <names>` | None | Device allowlist: collect drops only on these comma-separated devices, such as `eth0,eth1` |
 | `--device-excluded <names>` | None | Device denylist; mutually exclusive with `--device` |
-| `--enable-line <n>` | `0` | For the main kernel, `0` resolves symbols only, `1` adds file names and line numbers, and `2` also expands available inline frames. The tool finds a local `vmlinux` by GNU Build ID. |
+| `--enable-line <n>` | `0` | For the main kernel, `0` resolves symbols only, `1` adds file names and line numbers, and `2` also expands available inline frames. Source lookup requires an x86-64 kernel and a local `vmlinux` with the same GNU Build ID. Other architectures retain symbols or raw addresses. |
 | `--duration <n>` | 0 | Exit after N seconds; 0 runs until Ctrl-C |
 | `--output <json\|text>` | `text` | Output format; ignored when `--output-storage` is set |
 | `--output-storage <path>` | None | Send events to huatuo-bamai through a Unix socket |
