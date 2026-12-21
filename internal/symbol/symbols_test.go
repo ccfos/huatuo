@@ -772,10 +772,19 @@ func TestELFPCResultCacheIsBoundedAcrossBatches(t *testing.T) {
 		symbolsByELFPC: make(map[uint64]*symbol),
 	}
 	const miss = 0x10000
-	group := []mappedFrame{{index: 0}, {index: 1}}
 	for _, pc := range []uint64{0x1001, 0x1002, 0x1003} {
+		group := []mappedFrame{
+			{
+				index:   0,
+				queryPC: pc,
+			},
+			{
+				index:   1,
+				queryPC: miss,
+			},
+		}
 		frames := []ResolvedFrame{{LineErr: ErrLinesDisabled}, {LineErr: ErrLinesDisabled}}
-		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", "", group, []uint64{pc, miss}, frames)
+		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", "", group, frames)
 		hit := frames[0]
 		want := symbol{Addr: 0x1000, Size: 16, Name: "target"}
 		if hit.SymbolErr != nil || hit.Symbol == nil || *hit.Symbol != want || hit.Offset != pc-want.Addr {
@@ -922,8 +931,18 @@ func TestLineCacheResultByteBudgets(t *testing.T) {
 	large := addr2line.Result{Frames: []types.ProfileFrame{{File: strings.Repeat("x", maxFileResultBytes-1024)}}, FullChain: true}
 	var entries []*cachedLineResolver
 	for range maxTaskResultBytes/maxFileResultBytes + 1 {
-		e := lineState.open("image", func() (LineResolver, error) { return &testLineReader{result: large}, nil })
+		reader := &testLineReader{result: large}
+		e := lineState.open("image", func() (LineResolver, error) { return reader, nil })
 		entries = append(entries, e)
+		if len(entries) > maxTaskResultBytes/maxFileResultBytes {
+			// A smaller result fits in the remaining task budget.
+			reader.result = addr2line.Result{Frames: []types.ProfileFrame{{File: "hot.c"}}}
+			if _, err := e.resolve(3); err != nil {
+				t.Fatal(err)
+			}
+			reader.result = large
+		}
+
 		for _, pc := range []uint64{1, 2, 1} {
 			r, err := e.resolve(pc)
 			if err != nil || !r.FullChain || len(r.Frames) != 1 {
@@ -937,8 +956,11 @@ func TestLineCacheResultByteBudgets(t *testing.T) {
 			if e.results.Len() != 1 || !e.results.Contains(uint64(1)) {
 				t.Fatalf("file %d did not evict its oldest PC", len(entries))
 			}
-		} else if e.results.Len() != 0 {
-			t.Fatal("retained a result after the shared budget was exhausted")
+		} else {
+			got, err := e.resolve(3)
+			if err != nil || len(got.Frames) != 1 || got.Frames[0].File != "hot.c" || reader.queries != 4 || e.results.Len() != 1 {
+				t.Fatalf("rejected entry displaced a cached PC: queries=%d entries=%d err=%v", reader.queries, e.results.Len(), err)
+			}
 		}
 	}
 	for _, e := range entries {

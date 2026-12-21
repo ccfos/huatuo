@@ -33,7 +33,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
@@ -219,6 +221,139 @@ func TestUsymResolverLoadELFCaches(t *testing.T) {
 			t.Fatalf("files=%d processes=%d", len(user.files), len(user.processes))
 		}
 	})
+}
+
+func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
+	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
+	openEntry := func(reader *testLineReader) *elfCache {
+		t.Helper()
+		file, err := os.Open("testdata/symbols64.elf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &elfCache{
+			file:  file,
+			lines: r.lineState.open(file.Name(), func() (LineResolver, error) { return reader, nil }),
+		}
+	}
+
+	// Two frames at file offset zero should leave one charge after release.
+	id := elfIdentity{size: testPageSize}
+	hit := userPC{image: id}
+	first := []mappedFrame{{index: 0}, {index: 1}}
+	resolved := ResolvedFrame{
+		Symbol:   &symbol{Name: "hit"},
+		Offset:   7,
+		LineInfo: addr2line.Result{Frames: []types.ProfileFrame{{File: "hit.go"}}},
+	}
+	previous := &testLineReader{}
+	r.releaseTemporaryELF(openEntry(previous), id, first, first, []ResolvedFrame{resolved, resolved})
+	if cached, ok := r.temporaryCache.lookup(hit); !ok || previous.closes != 1 || cached.bytes == 0 || r.lineState.resultBytes != cached.bytes {
+		t.Fatalf("first release: hit=%t closes=%d charged=%d want=%d", ok, previous.closes, r.lineState.resultBytes, cached.bytes)
+	}
+	resolved.LineInfo.Frames[0].File = "caller edit"
+
+	// A miss between the hits must not overwrite either index when partitioning.
+	pcs := []uint64{testCodeStart, testCodeStart + 1, testCodeStart, testCodeStart + 2}
+	m := &procfs.ProcMap{StartAddr: testCodeStart}
+	group := make([]mappedFrame, len(pcs))
+	frames := make([]ResolvedFrame, len(pcs))
+	for i := range group {
+		group[i] = mappedFrame{
+			index:   i,
+			mapping: m,
+		}
+	}
+	misses := r.uncachedFrames(id, group, pcs, frames, "elf-no-sym", "")
+	if len(misses) != 2 || misses[0].index != 1 || misses[1].index != 3 {
+		t.Fatalf("unexpected misses: %+v", misses)
+	}
+
+	frames[1].LineInfo.Frames = []types.ProfileFrame{{File: "new.go"}}
+	frames[3].LineErr = addr2line.ErrSourceLineNotFound
+	closeErr := errors.New("unmap failed")
+	reader := &testLineReader{closeErr: closeErr}
+	entry := openEntry(reader)
+	r.releaseTemporaryELF(entry, id, group, misses, frames)
+	for i := range frames {
+		if !errors.Is(frames[i].LineErr, closeErr) {
+			t.Errorf("frame %d lost the close error: %v", i, frames[i].LineErr)
+		}
+	}
+	if !errors.Is(frames[3].LineErr, addr2line.ErrSourceLineNotFound) || len(frames[1].LineInfo.Frames) != 1 || frames[1].LineInfo.Frames[0].File != "new.go" {
+		t.Fatalf("close lost lookup results: %+v", frames)
+	}
+	for _, i := range []int{0, 2} {
+		f := &frames[i]
+		if matchedName(f.Symbol) != "hit" || f.Offset != 7 || f.SymbolErr != nil || len(f.LineInfo.Frames) != 1 || f.LineInfo.Frames[0].File != "hit.go" {
+			t.Fatalf("cached frame %d: %+v", i, f)
+		}
+	}
+	frames[0].LineInfo.Frames[0].File = "caller edit"
+	cached, ok := r.temporaryCache.lookup(hit)
+	if !ok || cached.result.Frames[0].File != "hit.go" || frames[2].LineInfo.Frames[0].File != "hit.go" || r.temporaryCache.results.Len() != 1 {
+		t.Fatal("close failure changed the cache or duplicate frames shared storage")
+	}
+	if _, err := entry.file.Stat(); !errors.Is(err, os.ErrClosed) || reader.closes != 1 || r.lineState.targets != 1 {
+		t.Fatalf("failed release: stat=%v closes=%d targets=%d", err, reader.closes, r.lineState.targets)
+	}
+
+	reader.closeErr = nil
+	if err := r.Close(); err != nil || reader.closes != 2 || r.lineState.targets != 0 || r.lineState.resultBytes != 0 {
+		t.Fatalf("close retry: err=%v closes=%d targets=%d bytes=%d", err, reader.closes, r.lineState.targets, r.lineState.resultBytes)
+	}
+}
+
+func TestUsymResolverTemporaryELFTerminalError(t *testing.T) {
+	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
+	reader := &testLineReader{result: addr2line.Result{Frames: []types.ProfileFrame{{File: "first.go"}}}}
+	lines := r.lineState.open("image", func() (LineResolver, error) { return reader, nil })
+	first, err := lines.resolve(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.err = addr2line.ErrClosed
+	if _, err := lines.resolve(2); !errors.Is(err, reader.err) {
+		t.Fatalf("terminal failure: %v", err)
+	}
+
+	file, err := os.Open("testdata/symbols64.elf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &elfCache{
+		file:  file,
+		lines: lines,
+	}
+	group := []mappedFrame{{index: 0}}
+	frames := []ResolvedFrame{{LineInfo: first}}
+	r.releaseTemporaryELF(entry, elfIdentity{}, group, group, frames)
+	if frames[0].LineErr != nil || r.lineState.resultBytes != 0 || reader.closes != 1 {
+		t.Fatalf("terminal reader published a result or failed to close: err=%v bytes=%d closes=%d", frames[0].LineErr, r.lineState.resultBytes, reader.closes)
+	}
+}
+
+func TestUsymResolverTemporaryCacheLimit(t *testing.T) {
+	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
+	cache := &r.temporaryCache
+	line := cachedLine{result: addr2line.Result{Frames: []types.ProfileFrame{{File: "main.go"}}}}
+	for i := range maxFileResultEntries {
+		cache.cache(r.lineState, userPC{fileOffset: uint64(i)}, &line)
+	}
+	charged := r.lineState.resultBytes
+	first := userPC{fileOffset: 0}
+	cache.cache(r.lineState, first, &line)
+	if _, ok := cache.lookup(first); !ok || charged == 0 || r.lineState.resultBytes != charged {
+		t.Fatalf("duplicate key charge: before=%d after=%d", charged, r.lineState.resultBytes)
+	}
+
+	cache.cache(r.lineState, userPC{fileOffset: maxFileResultEntries}, &line)
+	if cache.results.Len() != maxFileResultEntries || cache.results.Contains(userPC{fileOffset: 1}) || !cache.results.Contains(first) || r.lineState.resultBytes != charged {
+		t.Fatalf("temporary eviction: entries=%d bytes=%d want=%d", cache.results.Len(), r.lineState.resultBytes, charged)
+	}
+	if err := r.Close(); err != nil || cache.results != nil || cache.cachedResultBytes != 0 || r.lineState.resultBytes != 0 {
+		t.Fatalf("close: err=%v temporary=%d task=%d", err, cache.cachedResultBytes, r.lineState.resultBytes)
+	}
 }
 
 func TestUsymResolverLoadProcMaps(t *testing.T) {

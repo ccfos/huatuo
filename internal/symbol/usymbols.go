@@ -73,9 +73,11 @@ type elfCache struct {
 // UsymResolver assumes that PIDs, mappings and their files remain stable
 // for one task. Calls are serial. Close releases all task-owned resources.
 type UsymResolver struct {
-	processes       map[uint32]*processMappings
-	mappingCount    int
-	files           map[elfIdentity]*elfCache
+	processes    map[uint32]*processMappings
+	mappingCount int
+	files        map[elfIdentity]*elfCache
+	// All temporary files share one result LRU within the task's byte budget.
+	temporaryCache  lineCache
 	pendingLines    []*cachedLineResolver
 	elfSymbolLimits ELFSymbolLimits
 	lineState       *lineResolverState
@@ -98,9 +100,16 @@ func (e *userSymbolError) Error() string {
 func (e *userSymbolError) Unwrap() error { return e.cause }
 
 type mappedFrame struct {
-	index   int
-	mapping *procfs.ProcMap
-	queryPC uint64
+	index      int
+	mapping    *procfs.ProcMap
+	fileOffset uint64
+	queryPC    uint64
+}
+
+// File offsets are shared across mappings even when ASLR changes the runtime PC.
+type userPC struct {
+	image      elfIdentity
+	fileOffset uint64 //nolint:unused // Part of the cache key for the mapped PC.
 }
 
 // A successful snapshot lasts until Close. Never cache a failed read:
@@ -235,13 +244,7 @@ func setUserFailure(f *ResolvedFrame, reason, path string, cause error) {
 	}
 }
 
-// Each PID verifies its first use of a backing file. The task then owns
-// one descriptor and one ELF view for all processes mapping that image.
-func (r *UsymResolver) mappedELF(p *processMappings, key cacheKey, m *procfs.ProcMap) (*elfCache, error) {
-	if entry := p.files[key]; entry != nil {
-		return entry, nil
-	}
-
+func (p *processMappings) openELF(key cacheKey, m *procfs.ProcMap) (*os.File, elfIdentity, error) {
 	path := filepath.Join(p.dir, "root", m.Pathname)
 	if m.Pathname == p.exePath {
 		path = filepath.Join(p.dir, "exe")
@@ -253,33 +256,15 @@ func (r *UsymResolver) mappedELF(p *processMappings, key cacheKey, m *procfs.Pro
 		var mapErr error
 		file, stat, mapErr = openMappedFile(mapPath, key)
 		if mapErr != nil {
-			return nil, errors.Join(err, mapErr)
+			return nil, elfIdentity{}, errors.Join(err, mapErr)
 		}
 	}
 
-	id := elfIdentity{
+	return file, elfIdentity{
 		cacheKey: key,
 		ctime:    stat.Ctim,
 		size:     stat.Size,
-	}
-	if entry := r.files[id]; entry != nil {
-		if err := file.Close(); err != nil {
-			return nil, err
-		}
-		p.files[id.cacheKey] = entry
-		return entry, nil
-	}
-
-	entry, err := r.prepareELF(file, id.size)
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	if len(r.files) < maxOpenUserELFs {
-		r.files[id] = entry
-		p.files[id.cacheKey] = entry
-	}
-
-	return entry, nil
+	}, nil
 }
 
 func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group []mappedFrame, pcs []uint64, frames []ResolvedFrame) {
@@ -289,25 +274,147 @@ func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group
 		missReason, loadReason, displayPath = "elf-no-sym", "elf-load-fail", ""
 	}
 
-	entry, err := r.mappedELF(p, key, m)
-	if err != nil {
-		for _, q := range group {
-			setUserFailure(&frames[q.index], loadReason, displayPath, err)
+	// Each PID must verify the backing file before sharing another PID's results.
+	entry := p.files[key]
+	work := group
+	var temporaryID *elfIdentity
+	if entry == nil {
+		fail := func(queries []mappedFrame, err error) {
+			for _, q := range queries {
+				setUserFailure(&frames[q.index], loadReason, displayPath, err)
+			}
 		}
-		return
+
+		file, id, err := p.openELF(key, m)
+		if err != nil {
+			fail(group, err)
+			return
+		}
+
+		entry = r.files[id]
+		if entry == nil && len(r.files) >= maxOpenUserELFs {
+			temporaryID = &id
+			work = r.uncachedFrames(id, group, pcs, frames, missReason, displayPath)
+			if len(work) == 0 {
+				joinELFCloseError(group, frames, file.Close())
+				return
+			}
+		}
+
+		if entry == nil {
+			entry, err = r.prepareELF(file, id.size)
+			if err != nil {
+				fail(work, err)
+				joinELFCloseError(group, frames, file.Close())
+				return
+			}
+		} else if err := file.Close(); err != nil {
+			fail(group, err)
+			return
+		}
+
+		if temporaryID == nil {
+			r.files[id] = entry
+			p.files[key] = entry
+		}
 	}
 
-	r.resolveELFGroup(entry, m.Pathname, missReason, displayPath, group, pcs, frames)
-	if p.files[key] != nil {
-		return
+	for i := range work {
+		q := &work[i]
+		pc := pcs[q.index]
+		var err error
+		if temporaryID != nil {
+			q.queryPC, err = entry.linkAddress(q.fileOffset, pc)
+		} else {
+			q.queryPC, err = entry.linkPC(q.mapping, pc)
+		}
+		if err != nil {
+			setUserFailure(&frames[q.index], missReason, displayPath, err)
+		}
 	}
 
-	// Above the descriptor limit, only this stack uses the image.
+	r.resolveELFGroup(entry, m.Pathname, missReason, displayPath, work, frames)
+	if temporaryID != nil {
+		r.releaseTemporaryELF(entry, *temporaryID, group, work, frames)
+	}
+}
+
+func joinELFCloseError(group []mappedFrame, frames []ResolvedFrame, err error) {
+	if err == nil {
+		return
+	}
+	for _, q := range group {
+		f := &frames[q.index]
+		f.LineErr = errors.Join(f.LineErr, err)
+	}
+}
+
+// Keep misses in stack order at the front, preserving every index for close errors.
+func (r *UsymResolver) uncachedFrames(id elfIdentity, group []mappedFrame, pcs []uint64, frames []ResolvedFrame, missReason, displayPath string) []mappedFrame {
+	n := 0
+	for i, q := range group {
+		f := &frames[q.index]
+		offset, err := mappingFileOffset(q.mapping, pcs[q.index])
+		if err != nil {
+			setUserFailure(f, missReason, displayPath, err)
+			continue
+		}
+
+		cached, ok := r.temporaryCache.lookup(userPC{
+			image:      id,
+			fileOffset: offset,
+		})
+		if !ok {
+			q.fileOffset = offset
+			group[i], group[n] = group[n], q
+			n++
+			continue
+		}
+
+		f.Symbol, f.Offset, f.LineInfo = cached.symbol, cached.symbolOffset, cached.result
+		if f.Symbol == nil {
+			f.SymbolErr = &userSymbolError{
+				reason: missReason,
+				path:   displayPath,
+			}
+		}
+	}
+
+	return group[:n]
+}
+
+func (r *UsymResolver) releaseTemporaryELF(entry *elfCache, id elfIdentity, group, misses []mappedFrame, frames []ResolvedFrame) {
 	if err := r.releaseELF(entry); err != nil {
-		for _, q := range group {
-			f := &frames[q.index]
-			f.LineErr = errors.Join(f.LineErr, err)
+		joinELFCloseError(group, frames, err)
+		return
+	}
+	// A terminal reader error invalidates even its earlier hits on this stack.
+	if entry.lines != nil && entry.lines.initErr != nil {
+		return
+	}
+
+	for _, q := range misses {
+		f := &frames[q.index]
+		if f.LineErr != nil || !r.lineState.cacheable(f.LineInfo) {
+			continue
 		}
+		// A stripped Go executable can provide a name and line without an ELF symbol.
+		if f.SymbolErr != nil {
+			var miss *userSymbolError
+			if !errors.As(f.SymbolErr, &miss) || miss.cause != nil {
+				continue
+			}
+		}
+
+		key := userPC{
+			image:      id,
+			fileOffset: q.fileOffset,
+		}
+		r.temporaryCache.cache(r.lineState, key, &cachedLine{
+			result:       f.LineInfo,
+			symbol:       f.Symbol,
+			symbolOffset: f.Offset,
+		})
 	}
 }
 
@@ -335,13 +442,16 @@ func (r *UsymResolver) resolveUnmappedExecutable(pidDir, exePath string, pcs []u
 		for _, load := range entry.loads {
 			if pc >= load.Vaddr && pc-load.Vaddr < load.Filesz {
 				frames[i].SymbolErr = nil
-				group = append(group, mappedFrame{index: i})
+				group = append(group, mappedFrame{
+					index:   i,
+					queryPC: pc,
+				})
 				break
 			}
 		}
 	}
 	if len(group) != 0 {
-		r.resolveELFGroup(entry, exePath, "elf-no-sym", "", group, pcs, frames)
+		r.resolveELFGroup(entry, exePath, "elf-no-sym", "", group, frames)
 	}
 }
 
@@ -367,23 +477,17 @@ func (r *UsymResolver) prepareELF(file *os.File, size int64) (*elfCache, error) 
 	return entry, nil
 }
 
-func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displayPath string, group []mappedFrame, pcs []uint64, frames []ResolvedFrame) {
+func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displayPath string, group []mappedFrame, frames []ResolvedFrame) {
 	var misses []uint64
 	seen := make(map[uint64]bool)
 	linesWanted := false
-	for i := range group {
-		q := &group[i]
+	for _, q := range group {
 		f := &frames[q.index]
-		pc := pcs[q.index]
-		if q.mapping != nil {
-			var err error
-			pc, err = entry.linkPC(q.mapping, pc)
-			if err != nil {
-				setUserFailure(f, missReason, displayPath, err)
-				continue
-			}
+		if f.SymbolErr != nil {
+			continue
 		}
-		q.queryPC = pc
+
+		pc := q.queryPC
 		linesWanted = linesWanted || f.LineErr == nil
 		f.Symbol = entry.symbolsByELFPC[pc]
 		if f.Symbol == nil && !seen[pc] {
@@ -460,6 +564,14 @@ func openMappedFile(path string, key cacheKey) (*os.File, *syscall.Stat_t, error
 }
 
 func (e *elfCache) linkPC(m *procfs.ProcMap, runtimePC uint64) (uint64, error) {
+	offset, err := mappingFileOffset(m, runtimePC)
+	if err != nil {
+		return 0, err
+	}
+	return e.linkAddress(offset, runtimePC)
+}
+
+func mappingFileOffset(m *procfs.ProcMap, runtimePC uint64) (uint64, error) {
 	page := uint64(os.Getpagesize())
 	if m.Offset < 0 || uint64(m.StartAddr)%page != 0 || uint64(m.Offset)%page != 0 {
 		return 0, fmt.Errorf("invalid map offset or alignment for %#x", runtimePC)
@@ -468,7 +580,11 @@ func (e *elfCache) linkPC(m *procfs.ProcMap, runtimePC uint64) (uint64, error) {
 	if delta > math.MaxUint64-uint64(m.Offset) {
 		return 0, fmt.Errorf("map file offset overflows for %#x", runtimePC)
 	}
-	offset := uint64(m.Offset) + delta
+	return uint64(m.Offset) + delta, nil
+}
+
+func (e *elfCache) linkAddress(offset, runtimePC uint64) (uint64, error) {
+	page := uint64(os.Getpagesize())
 	var pc uint64
 	found := false
 	for _, p := range e.loads {
@@ -565,6 +681,9 @@ func (r *UsymResolver) releaseELF(entry *elfCache) error {
 func (r *UsymResolver) Close() error {
 	r.closed = true
 	r.processes = nil
+	if r.temporaryCache.results != nil {
+		r.temporaryCache.dropResults(r.lineState)
+	}
 	var result error
 	pending := r.pendingLines
 	r.pendingLines = nil
