@@ -15,6 +15,7 @@
 package symbol
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -82,8 +83,17 @@ func resolveStack(stack []uint64, resolve func(addr uint64) string, out ...outTy
 	return frames
 }
 
+// A mapped file name can contain folded-stack and line delimiters.
+var stackPathEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	";", `\x3b`,
+	"\r", `\r`,
+	"\n", `\n`,
+)
+
 // PhysicalName preserves the kernel offset and module used by stack filters.
-// Unknown physical instructions remain distinguishable by their runtime PC.
+// Unnamed user frames show the translated ELF address when available,
+// otherwise the original runtime PC. Both include the mapped path when known.
 func (f *ResolvedFrame) PhysicalName(pc uint64) string {
 	if f != nil && f.Symbol != nil {
 		if f.Symbol.Module != "" {
@@ -97,7 +107,27 @@ func (f *ResolvedFrame) PhysicalName(pc uint64) string {
 			return name
 		}
 	}
-	return fmt.Sprintf("0x%x", pc)
+
+	address, path := f.fallbackAddress(pc)
+	if isLibPath(path) {
+		return address + " [" + stackPathEscaper.Replace(path) + "]"
+	}
+	return address
+}
+
+func (f *ResolvedFrame) fallbackAddress(pc uint64) (address, path string) {
+	if f == nil { // A user stack without a PID.
+		return fmt.Sprintf("PC %#x", pc), ""
+	}
+
+	var miss *userSymbolError
+	if !errors.As(f.SymbolErr, &miss) {
+		return fmt.Sprintf("%#x", pc), ""
+	}
+	if miss.hasELFPC {
+		return fmt.Sprintf("ELF %#x", miss.elfPC), miss.path
+	}
+	return fmt.Sprintf("PC %#x", pc), miss.path
 }
 
 // AppendProfileFrames expands one physical PC in leaf-first order. The outer
@@ -116,7 +146,7 @@ func (f *ResolvedFrame) AppendProfileFrames(dst []types.ProfileFrame, pc uint64)
 // space for the fixed native and IRQ labels (comm, PID, CPU and reason or IRQ).
 func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, maxSampleTextBytes int) []types.ProfileFrame {
 	const labelBytes = 256
-	const maxPCBytes = 18 // "0x" plus sixteen hexadecimal digits.
+	const maxPCBytes = len("ELF 0xffffffffffffffff")
 	if end := slices.Index(pcs, uint64(0)); end >= 0 {
 		pcs = pcs[:end]
 	}
@@ -135,11 +165,10 @@ func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, m
 			text += len(f.Name) + len(f.File)
 		}
 
-		// Leave room for at least a raw PC for every remaining instruction.
 		remaining := len(pcs) - i - 1
 		available := textLeft - remaining*maxPCBytes
 		if len(frames)+remaining > maxFrames || text > available {
-			chain[0] = singleProfileFrame(chain, pc, available)
+			chain[0] = frame.singleProfileFrame(chain, pc, available)
 			clear(chain[1:])
 			frames = frames[:start+1]
 			text = len(chain[0].Name) + len(chain[0].File)
@@ -152,10 +181,10 @@ func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, m
 
 // Only the first position describes the sampled instruction. Other locations
 // are call sites and must not be attributed to the physical PC.
-func singleProfileFrame(chain []types.ProfileFrame, pc uint64, available int) types.ProfileFrame {
+func (f *ResolvedFrame) singleProfileFrame(chain []types.ProfileFrame, pc uint64, available int) types.ProfileFrame {
 	frame := types.ProfileFrame{Name: chain[len(chain)-1].Name}
 	if len(frame.Name) > available {
-		frame.Name = fmt.Sprintf("0x%x", pc)
+		frame.Name, _ = f.fallbackAddress(pc)
 	}
 	if leaf := chain[0]; !missingPosition(leaf) && len(frame.Name)+len(leaf.File) <= available {
 		frame.File, frame.Line = leaf.File, leaf.Line

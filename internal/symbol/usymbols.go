@@ -86,6 +86,8 @@ type UsymResolver struct {
 type userSymbolError struct {
 	reason, path string
 	cause        error
+	elfPC        uint64
+	hasELFPC     bool // Zero is a valid ELF address.
 }
 
 func (e *userSymbolError) Error() string {
@@ -103,6 +105,21 @@ type mappedFrame struct {
 	mapping    *procfs.ProcMap
 	fileOffset uint64
 	queryPC    uint64
+}
+
+// Aliases can share the ELF lookup and still have different names in maps.
+func (q mappedFrame) missingSymbol(reason string, cause error) *userSymbolError {
+	miss := &userSymbolError{
+		reason: reason,
+		cause:  cause,
+	}
+	if q.mapping != nil {
+		miss.path = q.mapping.Pathname
+		miss.elfPC = q.queryPC
+		miss.hasELFPC = true
+	}
+
+	return miss
 }
 
 // File offsets are shared across mappings even when ASLR changes the runtime PC.
@@ -268,9 +285,9 @@ func (p *processMappings) openELF(key cacheKey, m *procfs.ProcMap) (*os.File, el
 
 func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group []mappedFrame, pcs []uint64, frames []ResolvedFrame) {
 	m := group[0].mapping
-	missReason, loadReason, displayPath := "lib-no-sym", "lib-load-fail", m.Pathname
+	missReason, loadReason := "lib-no-sym", "lib-load-fail"
 	if m.Pathname == p.exePath {
-		missReason, loadReason, displayPath = "elf-no-sym", "elf-load-fail", ""
+		missReason, loadReason = "elf-no-sym", "elf-load-fail"
 	}
 
 	// Each PID must verify the backing file before sharing another PID's results.
@@ -280,7 +297,7 @@ func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group
 	if entry == nil {
 		fail := func(queries []mappedFrame, err error) {
 			for _, q := range queries {
-				setUserFailure(&frames[q.index], loadReason, displayPath, err)
+				setUserFailure(&frames[q.index], loadReason, q.mapping.Pathname, err)
 			}
 		}
 
@@ -293,7 +310,7 @@ func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group
 		entry = r.files[id]
 		if entry == nil && len(r.files) >= maxOpenUserELFs {
 			temporaryID = &id
-			work = r.uncachedFrames(id, group, pcs, frames, missReason, displayPath)
+			work = r.uncachedFrames(id, group, pcs, frames, missReason)
 			if len(work) == 0 {
 				joinELFCloseError(group, frames, file.Close())
 				return
@@ -328,11 +345,11 @@ func (r *UsymResolver) resolveMappedFile(p *processMappings, key cacheKey, group
 			q.queryPC, err = entry.linkPC(q.mapping, pc)
 		}
 		if err != nil {
-			setUserFailure(&frames[q.index], missReason, displayPath, err)
+			setUserFailure(&frames[q.index], missReason, q.mapping.Pathname, err)
 		}
 	}
 
-	r.resolveELFGroup(entry, m.Pathname, missReason, displayPath, work, frames)
+	r.resolveELFGroup(entry, m.Pathname, missReason, work, frames)
 	if temporaryID != nil {
 		r.releaseTemporaryELF(entry, *temporaryID, group, work, frames)
 	}
@@ -349,13 +366,13 @@ func joinELFCloseError(group []mappedFrame, frames []ResolvedFrame, err error) {
 }
 
 // Keep misses in stack order at the front, preserving every index for close errors.
-func (r *UsymResolver) uncachedFrames(id elfIdentity, group []mappedFrame, pcs []uint64, frames []ResolvedFrame, missReason, displayPath string) []mappedFrame {
+func (r *UsymResolver) uncachedFrames(id elfIdentity, group []mappedFrame, pcs []uint64, frames []ResolvedFrame, missReason string) []mappedFrame {
 	n := 0
 	for i, q := range group {
 		f := &frames[q.index]
 		offset, err := mappingFileOffset(q.mapping, pcs[q.index])
 		if err != nil {
-			setUserFailure(f, missReason, displayPath, err)
+			setUserFailure(f, missReason, q.mapping.Pathname, err)
 			continue
 		}
 
@@ -370,12 +387,12 @@ func (r *UsymResolver) uncachedFrames(id elfIdentity, group []mappedFrame, pcs [
 			continue
 		}
 
-		f.Symbol, f.Offset, f.LineInfo = cached.symbol, cached.symbolOffset, cached.result
+		f.Symbol, f.LineInfo = cached.symbol, cached.result
 		if f.Symbol == nil {
-			f.SymbolErr = &userSymbolError{
-				reason: missReason,
-				path:   displayPath,
-			}
+			q.queryPC = cached.elfPC
+			f.SymbolErr = q.missingSymbol(missReason, nil)
+		} else {
+			f.Offset = cached.elfPC - f.Symbol.Addr
 		}
 	}
 
@@ -410,9 +427,9 @@ func (r *UsymResolver) releaseTemporaryELF(entry *elfCache, id elfIdentity, grou
 			fileOffset: q.fileOffset,
 		}
 		r.temporaryCache.cache(r.lineState, key, &cachedLine{
-			result:       f.LineInfo,
-			symbol:       f.Symbol,
-			symbolOffset: f.Offset,
+			result: f.LineInfo,
+			symbol: f.Symbol,
+			elfPC:  q.queryPC,
 		})
 	}
 }
@@ -450,7 +467,7 @@ func (r *UsymResolver) resolveUnmappedExecutable(pidDir, exePath string, pcs []u
 		}
 	}
 	if len(group) != 0 {
-		r.resolveELFGroup(entry, exePath, "elf-no-sym", "", group, frames)
+		r.resolveELFGroup(entry, exePath, "elf-no-sym", group, frames)
 	}
 }
 
@@ -476,7 +493,7 @@ func (r *UsymResolver) prepareELF(file *os.File, size int64) (*elfCache, error) 
 	return entry, nil
 }
 
-func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displayPath string, group []mappedFrame, frames []ResolvedFrame) {
+func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason string, group []mappedFrame, frames []ResolvedFrame) {
 	var misses []uint64
 	seen := make(map[uint64]bool)
 	linesWanted := false
@@ -522,11 +539,7 @@ func (r *UsymResolver) resolveELFGroup(entry *elfCache, path, missReason, displa
 			cause := elfErrorForPC(err, pc)
 			switch {
 			case f.Symbol == nil:
-				f.SymbolErr = &userSymbolError{
-					reason: missReason,
-					path:   displayPath,
-					cause:  cause,
-				}
+				f.SymbolErr = q.missingSymbol(missReason, cause)
 			case cause != nil:
 				// Keep the dynamic name, but retry the failed symbol table on the next stack.
 				f.SymbolErr = fmt.Errorf("resolve symbol in %q at PC %#x: %w", path, pc, cause)

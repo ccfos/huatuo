@@ -815,7 +815,7 @@ func TestELFPCResultCacheIsBoundedAcrossBatches(t *testing.T) {
 			},
 		}
 		frames := []ResolvedFrame{{LineErr: ErrLinesDisabled}, {LineErr: ErrLinesDisabled}}
-		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", "", group, frames)
+		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", group, frames)
 		hit := frames[0]
 		want := symbol{Addr: 0x1000, Size: 16, Name: "target"}
 		if hit.SymbolErr != nil || hit.Symbol == nil || *hit.Symbol != want || hit.Offset != pc-want.Addr {

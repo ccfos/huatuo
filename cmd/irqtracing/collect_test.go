@@ -503,7 +503,7 @@ func TestIRQUserStackWithoutPIDRetainsPCs(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, samples, 1)
-	assert.Equal(t, []types.ProfileFrame{{Name: "0x22"}, {Name: "0x11"}, {Name: "0x11"}}, samples[0].UserFrames)
+	assert.Equal(t, []types.ProfileFrame{{Name: "PC 0x22"}, {Name: "PC 0x11"}, {Name: "PC 0x11"}}, samples[0].UserFrames)
 	assert.Empty(t, samples[0].KernelFrames)
 	assert.Equal(t, int64(3), samples[0].Value)
 	assert.Contains(t, samples[0].Labels, types.ProfilePIDLabel(0))

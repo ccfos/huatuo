@@ -318,7 +318,7 @@ The tool caches the process mappings for each PID on first lookup and does not r
 
 If your development configuration contains `SourceLines`, remove that field. Use `EnableLine = 2` for the previous `true` setting. Use `EnableLine = 0` for `false`, keeping in mind that IRQTracing now looks up user-space lines even in this mode.
 
-DWARF lookup for the main kernel and native user programs supports only x86-64 ELF files. Other architectures retain symbols or raw addresses. Go source lookup through `pclntab` is independent of this restriction.
+DWARF lookup for the main kernel and native user programs supports only x86-64 ELF files. Other architectures retain symbols or addresses. For unnamed user frames, `ELF` marks a virtual address in the file and `PC` marks a runtime address. Go source lookup through `pclntab` is independent of this restriction.
 
 For main-kernel source lookup, the tool reads the running kernel’s GNU Build ID from `/sys/kernel/notes`. It checks `/usr/lib/debug/.build-id/xx/rest.debug` (the first two hex digits of the ID and the remaining digits), `/usr/lib/debug/boot/vmlinux-<release>`, then `/usr/lib/debug/lib/modules/<release>/vmlinux`. It uses the first image that matches the Build ID and passes checks for the DWARF index, required debug sections, and `.text` range. If no image is usable, the stack retains the available kernel symbols or raw addresses.
 

@@ -285,7 +285,7 @@ func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
 	// Two frames at file offset zero should leave one charge after release.
 	id := elfIdentity{size: int64(testPageSize)}
 	hit := userPC{image: id}
-	first := []mappedFrame{{index: 0}, {index: 1}}
+	first := []mappedFrame{{index: 0, queryPC: 7}, {index: 1, queryPC: 7}}
 	resolved := ResolvedFrame{
 		Symbol:   &symbol{Name: "hit"},
 		Offset:   7,
@@ -309,7 +309,7 @@ func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
 			mapping: m,
 		}
 	}
-	misses := r.uncachedFrames(id, group, pcs, frames, "elf-no-sym", "")
+	misses := r.uncachedFrames(id, group, pcs, frames, "elf-no-sym")
 	if len(misses) != 2 || misses[0].index != 1 || misses[1].index != 3 {
 		t.Fatalf("unexpected misses: %+v", misses)
 	}
@@ -510,8 +510,8 @@ func TestUsymResolverLoadLibCache(t *testing.T) {
 func TestUsymResolveAddrFailFrames(t *testing.T) {
 	const missingLib = "/usr/lib/libhuatuo-missing.so"
 	for _, tc := range []struct {
-		label, path string
-		pc          uint64
+		label, path, want string
+		pc                uint64
 	}{
 		{
 			label: "elf-no-sym",
@@ -519,24 +519,29 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 		},
 		{
 			label: "procmap-fail",
+			want:  "PC 0x90000000",
 			pc:    0x90000000,
 		},
 		{
 			label: "proc-unmapped",
+			want:  "PC 0x90000000",
 			pc:    0x90000000,
 		},
 		{
 			label: "non-lib",
+			want:  "PC 0x80000000",
 			path:  "[heap]",
 			pc:    0x80000000,
 		},
 		{
 			label: "lib-load-fail",
+			want:  "PC 0x70001000 [" + missingLib + "]",
 			path:  missingLib,
 			pc:    testCodeStart,
 		},
 		{
 			label: "lib-no-sym",
+			want:  "ELF 0x1040 [" + testLibrary + "]",
 			path:  testLibrary,
 			pc:    testCodeStart + 0x40,
 		},
@@ -544,7 +549,10 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 		t.Run(tc.label, func(t *testing.T) {
 			p := setupMappedProcess(t)
 			switch tc.label {
-			case "elf-no-sym", "proc-unmapped":
+			case "elf-no-sym":
+				tc.path, tc.want = p.exe, "ELF 0x1040 ["+p.exe+"]"
+				fallthrough
+			case "proc-unmapped":
 				p.mapCode(t, p.exe, p.exe, testCodeVaddr)
 			case "procmap-fail": // Leave the executable present and maps absent.
 			case "non-lib":
@@ -566,10 +574,82 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 			if !errors.As(f[0].SymbolErr, &failure) || failure.reason != tc.label || failure.path != tc.path {
 				t.Errorf("failure = %v, want reason %q, path %q", f[0].SymbolErr, tc.label, tc.path)
 			}
-			if got, want := f[0].PhysicalName(tc.pc), fmt.Sprintf("%#x", tc.pc); got != want {
-				t.Errorf("fallback = %q, want %q", got, want)
+			if got := f[0].PhysicalName(tc.pc); got != tc.want {
+				t.Errorf("fallback = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestUserStackAddressFallback(t *testing.T) {
+	p := setupMappedProcess(t)
+	const path = "/usr/lib/plug;in.so"
+	backing := filepath.Join(p.root, path)
+	writeMappedTestELF(t, backing, elf.ET_DYN)
+	p.mapCode(t, backing, path, testCodeStart)
+
+	// The last caller is still in maps but outside PT_LOAD. Its runtime
+	// fallback keeps the return PC, while the ELF address locates the call.
+	pcs := []uint64{testCodeStart, testCodeStart + 0x41, testCodeStart + 0x101}
+	want := []types.ProfileFrame{
+		{Name: "PC 0x70001101 [/usr/lib/plug\\x3bin.so]"},
+		{Name: "ELF 0x1040 [/usr/lib/plug\\x3bin.so]"},
+		{Name: "target"},
+	}
+	r := newTestResolver(t, UserLinesOnly)
+	for range 2 {
+		frames, err := r.SymbolizeStack(testUserPID, pcs)
+		if err != nil || len(frames) != len(pcs) {
+			t.Fatalf("resolve stack: %+v, %v", frames, err)
+		}
+		if got := RootFirstProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+			t.Errorf("root first: %+v, want %+v", got, want)
+		}
+		if got := frames[1].AppendProfileFrames(nil, pcs[1]); !slices.Equal(got, want[1:2]) {
+			t.Errorf("caller: %+v, want %+v", got, want[1])
+		}
+		if got := RootFirstProfileFrames(pcs[1:2], frames[1:2], 1, 256+2*len("ELF 0x1040")); len(got) != 1 || got[0].Name != "ELF 0x1040" {
+			t.Errorf("limited text: %+v", got)
+		}
+	}
+}
+
+func TestTemporaryELFAddressUsesCurrentMapping(t *testing.T) {
+	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
+	file, err := os.Open("testdata/symbols64.elf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := elfIdentity{}
+	old := &procfs.ProcMap{Pathname: "/old/lib.so", Offset: int64(testMapOffset)}
+	group := []mappedFrame{
+		{index: 0, mapping: old, fileOffset: testMapOffset, queryPC: 0},
+		{index: 1, mapping: old, fileOffset: testMapOffset + 0x40, queryPC: 0x40},
+	}
+	frames := make([]ResolvedFrame, len(group))
+	for i, q := range group {
+		frames[i].SymbolErr = q.missingSymbol("lib-no-sym", nil)
+		frames[i].LineInfo.Frames = []types.ProfileFrame{{File: "main.c", Line: 7}}
+	}
+	r.releaseTemporaryELF(&elfCache{file: file}, id, group, group, frames)
+
+	// A new process can map the same inode at a different base and path.
+	m := &procfs.ProcMap{StartAddr: testLoadBase, Offset: int64(testMapOffset), Pathname: "/new/lib.so"}
+	pcs := []uint64{testLoadBase, testLoadBase + 0x40}
+	hits := make([]ResolvedFrame, len(pcs))
+	group = []mappedFrame{{index: 0, mapping: m}, {index: 1, mapping: m}}
+	if misses := r.uncachedFrames(id, group, pcs, hits, "lib-no-sym"); len(misses) != 0 {
+		t.Fatalf("unexpected misses: %+v", misses)
+	}
+	for i, name := range []string{"ELF 0x0 [/new/lib.so]", "ELF 0x40 [/new/lib.so]"} {
+		want := []types.ProfileFrame{{Name: name, File: "main.c", Line: 7}}
+		if got := hits[i].AppendProfileFrames(nil, pcs[i]); !slices.Equal(got, want) {
+			t.Fatalf("remapped line: %+v, want %+v", got, want)
+		}
+	}
+	hits[0].LineInfo.Frames[0].Name = "source_function"
+	if name := hits[0].PhysicalName(testLoadBase); name != "source_function" {
+		t.Fatalf("lost source name: %q", name)
 	}
 }
 
@@ -649,7 +729,7 @@ func TestUsymResolverUnknownPID(t *testing.T) {
 	}
 
 	f := &frames[0]
-	if f.PhysicalName(0x400100) != "0x400100" || !errors.Is(f.SymbolErr, os.ErrNotExist) || !errors.Is(f.LineErr, ErrSampleIdentityUnavailable) {
+	if f.PhysicalName(0x400100) != "PC 0x400100" || !errors.Is(f.SymbolErr, os.ErrNotExist) || !errors.Is(f.LineErr, ErrSampleIdentityUnavailable) {
 		t.Errorf("missing PID: %+v", f)
 	}
 }
@@ -832,7 +912,7 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 				}
 				name := w.name
 				if name == "" {
-					name = fmt.Sprintf("%#x", w.pc)
+					name = fmt.Sprintf("PC %#x", w.pc)
 				}
 				output := frame.AppendProfileFrames(nil, w.pc)
 				if len(output) != 1 || output[0].Name != name || output[0].File != "" || output[0].Line != 0 {

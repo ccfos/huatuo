@@ -75,11 +75,13 @@ Native ELF and main-kernel lookups support DWARF 2–4 with `.debug_aranges` in 
 
 The main kernel requires a local `vmlinux` matching the running kernel’s GNU Build ID. Kernel modules use symbols only. For Go programs, the tool uses `pclntab` and returns at most one source location per address. Missing lines fall back to a function name or a hexadecimal address. Source lookup warnings go to stderr, independently of `--log-file`.
 
-Native stacks use the sampled address for the first frame and the byte before each return address to locate the call site for subsequent frames. Address fallback always shows the original PC. Stripped Go 1.26 binaries can supply the code base through `.go.module`. Some older externally linked PIE binaries lose the named `pclntab` section and its bounding symbols when stripped, preventing Go source lookup.
+Native stacks use the sampled address for the first frame and the byte before each return address to locate the call site for subsequent frames. For unnamed user frames, `ELF 0x1040 [/usr/lib/libfoo.so]` identifies the virtual address in the ELF file. If translation fails, the tool shows the original runtime address, such as `PC 0x70001040`, followed by the mapped path when known.
+
+Stripped Go 1.26 binaries can supply the code base through `.go.module`. Some older externally linked PIE binaries lose the named `pclntab` section and its bounding symbols when stripped, preventing Go source lookup.
 
 Each collection caches up to 256 PIDs, 32,768 mappings in total, and 14 user-space ELF files. Entries beyond these limits are looked up temporarily for the current stack. Cached mappings and files remain unchanged until the collection ends. PID reuse, a new executable, or a change in shared library mappings can cause missing or stale user-space symbols and lines. Start a new collection to read the updated mappings.
 
-`svg` and `flamegraph` display the file and line after the function name. `speedscope`, `json`, and `remote-store` preserve source fields. `collapsed` and `chrometrace` show only frame names. When inline expansion would exceed 4,096 frames per stack or the sample text budget, the tool falls back per address to one source location, a function name, or the raw address. It preserves stack order and sample weight.
+`svg` and `flamegraph` display the file and line after the function name. `speedscope`, `json`, and `remote-store` preserve source fields. `collapsed` and `chrometrace` show only frame names. When inline expansion would exceed 4,096 frames per stack or the sample text budget, the tool falls back per address to one source location, a function name, or an address. It may omit the mapped path to fit the text budget. Stack order and sample weight stay the same.
 
 When the hardware PMU event or sampling is unsupported, the command exits with code `1` and identifies the error on stderr with `Error: hardware_pmu_unavailable:`. Permission and other startup errors do not use this marker.
 

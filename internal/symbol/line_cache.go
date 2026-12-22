@@ -63,11 +63,11 @@ type lineCache struct {
 }
 
 type cachedLine struct {
-	result       addr2line.Result
-	symbol       *symbol
-	symbolOffset uint64
-	missing      bool
-	bytes        uint64
+	result  addr2line.Result
+	symbol  *symbol
+	elfPC   uint64 // Temporary ELF hits may have a source line but no symbol.
+	missing bool
+	bytes   uint64
 }
 
 // All over-budget opens share this resolver because it owns no resources.

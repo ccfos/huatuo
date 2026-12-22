@@ -108,8 +108,8 @@ func (r *Resolver) Symbolize(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, 
 }
 
 // SymbolizeStack resolves a leaf-first BPF stack captured without skipping frames.
-// The leaf is the sampled PC. Caller return addresses point past the call, so
-// look up its last byte while keeping the original PCs for display fallback.
+// Look up the sampled PC and the last byte of each call. ELF addresses refer
+// to those instructions. Runtime fallback preserves the original return PCs.
 func (r *Resolver) SymbolizeStack(pid uint32, runtimePCs []uint64) ([]ResolvedFrame, error) {
 	if len(runtimePCs) < 2 || len(runtimePCs) > len(r.lookupPCs) {
 		return r.Symbolize(pid, runtimePCs)
