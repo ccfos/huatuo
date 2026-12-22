@@ -36,6 +36,37 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
+func setupTempProcRoot(t *testing.T) string {
+	t.Helper()
+	tmpRoot := t.TempDir()
+	originalPrefix := filepath.Dir(procfs.DefaultPath())
+	procfs.RootPrefix(tmpRoot)
+	t.Cleanup(func() { procfs.RootPrefix(originalPrefix) })
+	return tmpRoot
+}
+
+func mustMkdirAll(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q): %v", path, err)
+	}
+}
+
+func mustWriteFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile(%q): %v", path, err)
+	}
+}
+
+func bytesFramesToStrings(frames [][]byte) []string {
+	result := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		result = append(result, string(frame))
+	}
+	return result
+}
+
 func newTestResolver(t *testing.T, mode LineMode) *Resolver {
 	t.Helper()
 	r := New(mode)

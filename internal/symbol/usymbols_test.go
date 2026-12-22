@@ -86,6 +86,43 @@ func writeMappedTestELF(t *testing.T, path string, typ elf.Type) {
 	}
 }
 
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("Symlink(%q -> %q): %v", link, target, err)
+	}
+}
+
+func setTestXfsMounts(t *testing.T, xfsMounts []string) {
+	t.Helper()
+	originalMounts := mounts
+	originalInited := mountsInited
+
+	mounts = append([]string{}, xfsMounts...)
+	mountsInited = true
+
+	t.Cleanup(func() {
+		mounts = originalMounts
+		mountsInited = originalInited
+	})
+}
+
+// setupHostProcessProcFS keeps symbol tests on the host path while supporting
+// callers that inspect the mount namespace independently.
+func setupHostProcessProcFS(t *testing.T, tmpRoot string, pid uint32) {
+	t.Helper()
+	const sharedMountNS = "mnt:[4026531840]"
+
+	hostNSDir := filepath.Join(tmpRoot, "proc", "1", "ns")
+	pidDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(pid)))
+	pidNSDir := filepath.Join(pidDir, "ns")
+	mustMkdirAll(t, hostNSDir)
+	mustMkdirAll(t, pidNSDir)
+	mustSymlink(t, sharedMountNS, filepath.Join(hostNSDir, "mnt"))
+	mustSymlink(t, sharedMountNS, filepath.Join(pidNSDir, "mnt"))
+	mustWriteFile(t, filepath.Join(pidDir, "cgroup"), "0::/user.slice/user-1000.slice\n")
+}
+
 type mappedTestProcess struct {
 	dir, root, exe string
 }
