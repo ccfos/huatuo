@@ -22,12 +22,37 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
 const (
 	maxGoELFMetadataBytes = 64 << 20
 	maxGoELFSymbols       = 1 << 20
 )
+
+func isGoELF(file *elf.File) bool {
+	// External linking may merge pclntab into another section. ReadGoTable
+	// can still locate it using Go's runtime symbol bounds in that file.
+	for _, section := range file.Sections {
+		switch section.Name {
+		case ".gopclntab", ".data.rel.ro.gopclntab", ".go.buildinfo", ".note.go.buildid":
+			return true
+		}
+	}
+	return false
+}
+
+func openGoLineResolver(file *elf.File) (LineResolver, error) {
+	table, err := readGoTable(context.Background(), file, true)
+	if err != nil {
+		return nil, fmt.Errorf("read Go pclntab: %w", err)
+	}
+	if len(table.Funcs) == 0 {
+		return nil, errors.New("Go pclntab contains no usable functions")
+	}
+	return addr2line.NewGoLineResolver(table), nil
+}
 
 // ReadGoTable reads and validates Go function metadata without taking ownership of file.
 // Returned tables contain link-time PCs; callers own relocation and return-PC handling.

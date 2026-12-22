@@ -15,7 +15,6 @@
 package symbol
 
 import (
-	"context"
 	"debug/elf"
 	"errors"
 	"fmt"
@@ -607,34 +606,11 @@ func (e *elfCache) linkAddress(offset, runtimePC uint64) (uint64, error) {
 	return pc, nil
 }
 
-func isGoELF(file *elf.File) bool {
-	// External linking may merge pclntab into another section. ReadGoTable
-	// can still locate it using Go's runtime symbol bounds in that file.
-	for _, section := range file.Sections {
-		switch section.Name {
-		case ".gopclntab", ".data.rel.ro.gopclntab", ".go.buildinfo", ".note.go.buildid":
-			return true
-		}
-	}
-	return false
-}
-
-func openGoLineResolver(file *elf.File) (LineResolver, error) {
-	table, err := readGoTable(context.Background(), file, true)
-	if err != nil {
-		return nil, fmt.Errorf("read Go pclntab: %w", err)
-	}
-	if len(table.Funcs) == 0 {
-		return nil, errors.New("Go pclntab contains no usable functions")
-	}
-	return addr2line.NewGoLineResolver(table), nil
-}
-
 func (r *UsymResolver) openUserLines(file *os.File, image *elf.File) (LineResolver, error) {
 	if isGoELF(image) {
 		return openGoLineResolver(image)
 	}
-	debugFile, err := selectUserDebugFile(file, image)
+	debugFile, err := addr2line.SelectUserDebugFile(file, image)
 	if err != nil {
 		return nil, err
 	}

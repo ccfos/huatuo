@@ -251,3 +251,42 @@ func ensureKsymsLoaded(isBestEffort bool) (symbols, error) {
 	ksymTable.Store(&table)
 	return table, nil
 }
+
+// scanKallsyms preserves file order until the caller sorts the table.
+func scanKallsyms(path string, capacity int) (symbols, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open %q: %w", path, err)
+	}
+	defer f.Close()
+
+	syms := make(symbols, 0, capacity)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		if sym, ok := parseKallsymsLine(scanner.Text()); ok {
+			syms = append(syms, sym)
+		}
+	}
+	return syms, scanner.Err()
+}
+
+// parseKallsymsLine accepts T, t and R records from /proc/kallsyms.
+func parseKallsymsLine(line string) (*symbol, bool) {
+	words := strings.Fields(line)
+	if len(words) != 3 && len(words) != 4 {
+		return &symbol{}, false
+	}
+	if words[1] != "T" && words[1] != "t" && words[1] != "R" {
+		return &symbol{}, false
+	}
+
+	addr, err := strconv.ParseUint(words[0], 16, 64)
+	if err != nil {
+		return &symbol{}, false
+	}
+	module := "[kernel]"
+	if len(words) == 4 {
+		module = words[3]
+	}
+	return &symbol{Addr: addr, Name: words[2], Module: module}, true
+}

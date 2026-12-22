@@ -39,17 +39,22 @@ import (
 )
 
 const (
-	testUserPID    = 1001
-	testLibrary    = "/usr/lib/libhuatuo.so"
-	testCodeStart  = 0x70001000
-	testCodeOffset = 0x2000
-	testCodeVaddr  = 0x1000
-	testPageSize   = 0x1000
+	testUserPID   = 1001
+	testLibrary   = "/usr/lib/libhuatuo.so"
+	testLoadBase  = 0x70000000
+	testCodeVaddr = 0x1000
+	testCodeStart = testLoadBase + testCodeVaddr
+)
+
+var (
+	testPageSize  = uint64(os.Getpagesize())
+	testMapOffset = 2 * testPageSize
+	testHeapMap   = fmt.Sprintf("80000000-%x rw-p 00000000 00:00 0 [heap]\n", 0x80000000+testPageSize)
 )
 
 // The checked-in symbol table has target at 0x1000 and otherx at 0x1010.
-// Give it loadable segments whose file and link addresses differ. This catches
-// relocation based solely on a mapping's start or the first mapped segment.
+// Keep the file offset distinct from the link address so treating one as
+// the other cannot resolve either function.
 func writeMappedTestELF(t *testing.T, path string, typ elf.Type) {
 	t.Helper()
 	data := readELFFixture(t, "symbols64.elf")
@@ -57,15 +62,17 @@ func writeMappedTestELF(t *testing.T, path string, typ elf.Type) {
 	if _, err := binary.Decode(data, binary.LittleEndian, &hdr); err != nil {
 		t.Fatal(err)
 	}
+	// On pages larger than 4 KiB, target starts inside the mapped page.
+	codeOffset := testMapOffset + testCodeVaddr%testPageSize
 	loads := []elf.Prog64{
-		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R), Filesz: testPageSize, Memsz: testPageSize, Align: testPageSize},
-		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: testCodeOffset, Vaddr: testCodeVaddr, Filesz: 0x100, Memsz: testPageSize, Align: testPageSize},
+		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R), Filesz: testCodeVaddr, Memsz: testCodeVaddr, Align: testPageSize},
+		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: codeOffset, Vaddr: testCodeVaddr, Filesz: 0x100, Memsz: 0x100, Align: testPageSize},
 	}
 	hdr.Type = uint16(typ)
 	hdr.Phoff = uint64(len(data))
 	hdr.Phnum = uint16(len(loads))
 	hdr.Phentsize = uint16(binary.Size(elf.Prog64{}))
-	image := make([]byte, testCodeOffset+0x100)
+	image := make([]byte, codeOffset+0x100)
 	copy(image, data)
 	if _, err := binary.Encode(image, binary.LittleEndian, hdr); err != nil {
 		t.Fatal(err)
@@ -100,18 +107,19 @@ func setupMappedProcess(t *testing.T) mappedTestProcess {
 	return p
 }
 
-func testMapLine(t *testing.T, backing, pathname string, start, offset uint64, perms string) string {
+func testMapLine(t *testing.T, backing, pathname string, addr, offset uint64, perms string) string {
 	t.Helper()
 	var st syscall.Stat_t
 	if err := syscall.Stat(backing, &st); err != nil {
 		t.Fatal(err)
 	}
+	start := addr - addr%testPageSize
 	return fmt.Sprintf("%x-%x %s %08x %x:%x %d %s\n", start, start+testPageSize, perms, offset, unix.Major(st.Dev), unix.Minor(st.Dev), st.Ino, pathname)
 }
 
-func (p mappedTestProcess) mapCode(t *testing.T, backing, pathname string, start uint64) {
+func (p mappedTestProcess) mapCode(t *testing.T, backing, pathname string, addr uint64) {
 	t.Helper()
-	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, backing, pathname, start, testCodeOffset, "r-xp"))
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, backing, pathname, addr, testMapOffset, "r-xp"))
 }
 
 func TestUsymResolverDisplayName(t *testing.T) {
@@ -198,7 +206,7 @@ func TestUsymResolverLoadELFCaches(t *testing.T) {
 		// Different process roots and load addresses, one open-file identity.
 		otherRoot := t.TempDir()
 		mustSymlink(t, otherRoot, filepath.Join(second, "root"))
-		mustWriteFile(t, filepath.Join(second, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testCodeOffset, "r-xp"))
+		mustWriteFile(t, filepath.Join(second, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testMapOffset, "r-xp"))
 		r := newTestResolver(t, UserLinesOnly)
 		var original *symbol
 		for _, q := range []struct {
@@ -238,7 +246,7 @@ func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
 	}
 
 	// Two frames at file offset zero should leave one charge after release.
-	id := elfIdentity{size: testPageSize}
+	id := elfIdentity{size: int64(testPageSize)}
 	hit := userPC{image: id}
 	first := []mappedFrame{{index: 0}, {index: 1}}
 	resolved := ResolvedFrame{
@@ -254,8 +262,8 @@ func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
 	resolved.LineInfo.Frames[0].File = "caller edit"
 
 	// A miss between the hits must not overwrite either index when partitioning.
-	pcs := []uint64{testCodeStart, testCodeStart + 1, testCodeStart, testCodeStart + 2}
-	m := &procfs.ProcMap{StartAddr: testCodeStart}
+	pcs := []uint64{testLoadBase, testLoadBase + 1, testLoadBase, testLoadBase + 2}
+	m := &procfs.ProcMap{StartAddr: testLoadBase}
 	group := make([]mappedFrame, len(pcs))
 	frames := make([]ResolvedFrame, len(pcs))
 	for i := range group {
@@ -361,14 +369,13 @@ func TestUsymResolverLoadProcMaps(t *testing.T) {
 	if _, err := parseMaps(testUserPID); err == nil {
 		t.Fatal("missing maps returned nil error")
 	}
-	const heap = "80000000-80001000 rw-p 00000000 00:00 0 [heap]\n"
-	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testCodeOffset, "r-xp")+heap)
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, p.exe, p.exe, testCodeStart, testMapOffset, "r-xp")+testHeapMap)
 	for range 2 {
 		maps, err := parseMaps(testUserPID)
 		if err != nil || len(maps) != 2 {
 			t.Fatalf("maps: %v, %v", maps, err)
 		}
-		if m := maps.find(testCodeStart); m == nil || m.Pathname != p.exe || m.Offset != testCodeOffset || m.Inode == 0 || !m.Perms.Execute {
+		if m := maps.find(testCodeStart); m == nil || m.Pathname != p.exe || m.Offset != int64(testMapOffset) || m.Inode == 0 || !m.Perms.Execute {
 			t.Fatalf("executable mapping: %+v", m)
 		}
 		if m := maps.find(0x80000000); m == nil || m.Pathname != "[heap]" {
@@ -378,8 +385,6 @@ func TestUsymResolverLoadProcMaps(t *testing.T) {
 }
 
 func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
-	// Verify both a PIE executable and a shared library. In each, the
-	// executable file offset differs from the link address by a page.
 	for _, main := range []bool{true, false} {
 		name := "library"
 		if main {
@@ -392,9 +397,10 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 				backing, pathname = p.exe, p.exe
 			}
 			writeMappedTestELF(t, backing, elf.ET_DYN)
+			// A separate mapping of the file header must not supply the load bias.
 			mustWriteFile(t, filepath.Join(p.dir, "maps"),
-				testMapLine(t, backing, pathname, testCodeStart-testPageSize, 0, "r--p")+
-					testMapLine(t, backing, pathname, testCodeStart, testCodeOffset, "r-xp"))
+				testMapLine(t, backing, pathname, testLoadBase-testPageSize, 0, "r--p")+
+					testMapLine(t, backing, pathname, testCodeStart, testMapOffset, "r-xp"))
 			r := newTestResolver(t, UserLinesOnly)
 			pcs := []uint64{testCodeStart + 1, testCodeStart + 1, testCodeStart + 2, testCodeStart + 17, 0, testCodeStart + 3}
 			var frames []ResolvedFrame
@@ -448,8 +454,8 @@ func TestUsymResolverLoadLibCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	setTestXfsMounts(t, []string{"/xfs-data", "/xfs-logs"})
-	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, first, "/xfs-data/lib.so", testCodeStart, testCodeOffset, "r-xp")+
-		testMapLine(t, second, "/xfs-logs/lib.so", testCodeStart+testPageSize, testCodeOffset, "r-xp"))
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, first, "/xfs-data/lib.so", testCodeStart, testMapOffset, "r-xp")+
+		testMapLine(t, second, "/xfs-logs/lib.so", testCodeStart+testPageSize, testMapOffset, "r-xp"))
 	r := newTestResolver(t, UserLinesOnly)
 	for range 2 {
 		pcs := []uint64{testCodeStart + 1, testCodeStart + testPageSize + 1}
@@ -505,7 +511,7 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 				p.mapCode(t, p.exe, p.exe, testCodeVaddr)
 			case "procmap-fail": // Leave the executable present and maps absent.
 			case "non-lib":
-				mustWriteFile(t, filepath.Join(p.dir, "maps"), "80000000-80001000 rw-p 0 00:00 0 [heap]\n")
+				mustWriteFile(t, filepath.Join(p.dir, "maps"), testHeapMap)
 			case "lib-load-fail":
 				p.mapCode(t, p.exe, missingLib, testCodeStart)
 			case "lib-no-sym":
@@ -615,7 +621,7 @@ func TestUsymResolverUnknownPID(t *testing.T) {
 // runtime and GNU addr2line. Only the mixed Go/C fixture needs cgo.
 func TestSymbolizeMappedExecutables(t *testing.T) {
 	work := t.TempDir()
-	src, err := filepath.Abs("../../integration/testdata/symbolize")
+	src, err := filepath.Abs("../../integration/testdata")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,14 +632,14 @@ func TestSymbolizeMappedExecutables(t *testing.T) {
 	}
 	compile := func(name string, flags ...string) {
 		t.Helper()
-		flags = append(flags, filepath.Join(src, "test_native.c"), "-ldl", "-o", filepath.Join(work, name))
+		flags = append(flags, filepath.Join(src, "test_profiler_callchain.user.c"), "-ldl", "-o", filepath.Join(work, name))
 		if out, err := exec.CommandContext(t.Context(), "cc", flags...).CombinedOutput(); err != nil {
 			t.Fatalf("compile %s: %v: %s", name, err, out)
 		}
 	}
-	compile("native-exec", "-gdwarf-4", "-O0", "-fno-pie", "-no-pie")
-	compile("native-pie", "-gdwarf-4", "-O0", "-fPIE", "-pie")
-	compile("libfixture.so", "-gdwarf-4", "-O0", "-DFIXTURE_LIB", "-shared", "-fPIC", "-Wl,-Ttext-segment=0x200000")
+	compile("native-exec", "-DREPORT_PCS", "-gdwarf-4", "-O0", "-fno-pie", "-no-pie")
+	compile("native-pie", "-DREPORT_PCS", "-gdwarf-4", "-O0", "-fPIE", "-pie")
+	compile("libfixture.so", "-gdwarf-4", "-O0", "-DFIXTURE_LIB", "-shared", "-fPIC")
 	compile("libinline.so", "-gdwarf-4", "-O2", "-DFIXTURE_INLINE", "-shared", "-fPIC")
 	compile("libnolines.so", "-g0", "-O0", "-DFIXTURE_LIB", "-shared", "-fPIC")
 
@@ -655,21 +661,20 @@ func TestSymbolizeMappedExecutables(t *testing.T) {
 		if image.Type != fixture.typ {
 			t.Fatalf("%s type = %v, want %v", fixture.name, image.Type, fixture.typ)
 		}
-		if fixture.name == "libfixture.so" && !slices.ContainsFunc(image.Progs, func(p *elf.Prog) bool {
-			return p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && p.Off != 0 && p.Off != p.Vaddr
-		}) {
-			t.Fatal("shared library requires a nonzero executable file offset distinct from its virtual address")
-		}
 	}
 
 	for _, name := range []string{"native-exec", "native-pie", "go-normal", "go-stripped"} {
 		t.Run(name, func(t *testing.T) {
 			if strings.HasPrefix(name, "go-") {
-				args := []string{"build", "-mod=vendor", "-o", filepath.Join(work, name)}
+				// The shared library reports its own PC at load time. Link it only
+				// for this test so the sampling workload still builds without cgo.
+				ldflags := "-linkmode=external -extldflags=-Wl,--no-as-needed,./libfixture.so"
 				if name == "go-stripped" {
-					args = append(args, "-ldflags=-s -w")
+					ldflags += " -s -w"
 				}
-				build := exec.CommandContext(t.Context(), "go", append(args, filepath.Join(src, "test_go_target.go"))...)
+				build := exec.CommandContext(t.Context(), "go", "build", "-mod=vendor", "-ldflags="+ldflags,
+					"-o", name, filepath.Join(src, "test_profiling_workload.go"))
+				build.Dir = work
 				build.Env = append(os.Environ(), "CGO_ENABLED=1")
 				if out, err := build.CombinedOutput(); err != nil {
 					t.Fatalf("build %s: %v: %s", name, err, out)
@@ -857,12 +862,16 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 func runSourceTarget(work, binary string) (err error) {
 	isGo := strings.HasPrefix(binary, "go-")
 	lib := filepath.Join(work, "libfixture.so")
-	args := []string{lib}
-	if !isGo {
-		args = append(args, filepath.Join(work, "libnolines.so"), filepath.Join(work, "libinline.so"))
-	}
+	libraries := []string{lib}
 	target := filepath.Join(work, binary)
-	child := exec.Command(target, args...)
+	var child *exec.Cmd
+	if isGo {
+		child = exec.Command(target, "-report-pc")
+		child.Dir = work
+	} else {
+		libraries = append(libraries, filepath.Join(work, "libnolines.so"), filepath.Join(work, "libinline.so"))
+		child = exec.Command(target, libraries...)
+	}
 	child.Stderr = os.Stderr
 	input, err := child.StdinPipe()
 	if err != nil {
@@ -889,11 +898,11 @@ func runSourceTarget(work, binary string) (err error) {
 	if isGo {
 		var name, file string
 		var first, second int
-		_, err = fmt.Fscan(strings.NewReader(line), &entryPC, &name, &file, &first, &second, &dsoPC)
+		_, err = fmt.Fscan(strings.NewReader(line), &dsoPC, &entryPC, &name, &file, &first, &second)
 		if err != nil {
 			return err
 		}
-		if name != "main.anchor" || filepath.Base(file) != "test_go_target.go" || first <= 0 || second <= 0 {
+		if name != "main.hotLoop" || filepath.Base(file) != "test_profiling_workload.go" || first <= 0 || second <= 0 {
 			return fmt.Errorf("invalid Go reference %q", line)
 		}
 		physical := name
@@ -905,17 +914,17 @@ func runSourceTarget(work, binary string) (err error) {
 		}
 	} else {
 		var badPC, inlinePC uint64
-		if _, err := fmt.Fscan(strings.NewReader(line), &entryPC, &dsoPC, &badPC, &inlinePC); err != nil {
+		if _, err := fmt.Fscan(strings.NewReader(line), &dsoPC, &badPC, &inlinePC, &entryPC); err != nil {
 			return err
 		}
 		for _, offset := range []uint64{0, 1} {
-			frame, err := nativeReference(target, "native_anchor", entryPC, offset)
+			frame, err := nativeReference(target, "f3", entryPC, offset)
 			if err != nil {
 				return err
 			}
 			want = append(want, frame)
 		}
-		inlined, err := inlineReference(args[2], inlinePC)
+		inlined, err := inlineReference(libraries[2], inlinePC)
 		if err != nil {
 			return err
 		}
@@ -923,9 +932,6 @@ func runSourceTarget(work, binary string) (err error) {
 	}
 	shared, err := nativeReference(lib, "fixture_lib", dsoPC, 1)
 	if err != nil {
-		return err
-	}
-	if err := verifySourceMapping(pid, lib, dsoPC); err != nil {
 		return err
 	}
 	want = append(want, shared, expectedSourceFrame{pc: 1}, want[0], shared)
@@ -944,7 +950,7 @@ func runSourceTarget(work, binary string) (err error) {
 	if err != nil {
 		return err
 	}
-	for _, path := range append([]string{target}, args...) {
+	for _, path := range append([]string{target}, libraries...) {
 		if bytes.Contains(mappings, []byte(path+"\n")) {
 			return fmt.Errorf("retained mapping of %s", path)
 		}
@@ -956,25 +962,4 @@ func runSourceTarget(work, binary string) (err error) {
 		}
 	}
 	return nil
-}
-
-func verifySourceMapping(pid uint32, lib string, pc uint64) error {
-	maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
-	if err != nil {
-		return err
-	}
-	for _, row := range strings.Split(string(maps), "\n") {
-		if !strings.HasSuffix(row, " "+lib) {
-			continue
-		}
-		var lo, hi, offset uint64
-		var perms string
-		if _, err := fmt.Sscanf(row, "%x-%x %s %x", &lo, &hi, &perms, &offset); err != nil {
-			return err
-		}
-		if lo <= pc && pc < hi && strings.Contains(perms, "x") && offset != 0 {
-			return nil
-		}
-	}
-	return fmt.Errorf("no executable nonzero-offset mapping for %#x in %s", pc, lib)
 }

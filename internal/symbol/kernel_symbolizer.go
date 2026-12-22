@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 	"github.com/ccfos/huatuo/internal/symbol/addr2line/dwarf"
 )
 
@@ -115,7 +116,7 @@ func kernelTextRange(table symbols) (KsymbolRange, error) {
 
 func (k *kernelSymbolizer) openKernelLines(table symbols) *cachedLineResolver {
 	return k.lineState.open("vmlinux", func() (LineResolver, error) {
-		id, paths, err := kernelDebugCandidates()
+		id, paths, err := addr2line.KernelDebugCandidates()
 		if err != nil {
 			return nil, err
 		}
@@ -148,7 +149,7 @@ func (k *kernelSymbolizer) selectKernelLines(table symbols, id []byte, paths []s
 
 	var failures []error
 	for _, path := range paths {
-		fd, err := openMatchingDebugFile(path, id, elf.ET_NONE)
+		fd, err := addr2line.OpenMatchingDebugFile(path, id, elf.ET_NONE)
 		if err != nil {
 			failures = append(failures, err)
 			continue

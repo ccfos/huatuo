@@ -488,7 +488,7 @@ func TestKernelResolverDebugCandidates(t *testing.T) {
 
 	dir := t.TempDir()
 	good := filepath.Join(dir, "vmlinux")
-	source := "../../integration/testdata/symbolize/test_native.c"
+	source := "../../integration/testdata/test_profiler_callchain.user.c"
 	id := []byte{0x12, 0x34, 0x56, 0x78}
 	build := exec.CommandContext(t.Context(), "cc", "-DFIXTURE_LIB", "-fPIC", "-shared", "-gdwarf-4", "-O0",
 		fmt.Sprintf("-Wl,--build-id=0x%x", id), source, "-o", good)

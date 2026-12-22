@@ -18,9 +18,69 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/ccfos/huatuo/pkg/types"
 )
+
+type outType uint8
+
+const (
+	outTypeString outType = iota
+	outTypeBytes
+)
+
+type stackFrames struct {
+	strings []string
+	bytes   [][]byte
+}
+
+// failFrame returns a diagnostic frame string for unresolvable addresses.
+func failFrame(reason, path string) string {
+	if reason == "" && path == "" {
+		return "unknown"
+	}
+
+	return "unknown " + reason + path
+}
+
+// resolveStack preserves frame order and stops at the first zero PC.
+func resolveStack(stack []uint64, resolve func(addr uint64) string, out ...outType) stackFrames {
+	mode := outTypeString
+	if len(out) > 0 {
+		mode = out[0]
+	}
+	frames := stackFrames{
+		strings: []string{},
+		bytes:   [][]byte{},
+	}
+	if mode == outTypeBytes {
+		frames.bytes = make([][]byte, 0, len(stack))
+	} else {
+		frames.strings = make([]string, 0, len(stack))
+	}
+	valid := len(stack)
+	for i, addr := range stack {
+		if addr == 0 {
+			valid = i
+			break
+		}
+	}
+
+	for i := 0; i < valid; i++ {
+		addr := stack[i]
+		name := resolve(addr)
+		if name == "" {
+			name = failFrame("", "")
+		}
+		if mode == outTypeBytes {
+			frames.bytes = append(frames.bytes, []byte(name))
+		} else {
+			frames.strings = append(frames.strings, name)
+		}
+	}
+	return frames
+}
 
 // PhysicalName preserves the kernel offset and module used by stack filters.
 // Unknown physical instructions remain distinguishable by their runtime PC.
@@ -134,6 +194,21 @@ func EventStack(pcs []uint64, resolved []ResolvedFrame) ([]string, [][]types.Pro
 		locations[i] = chain
 	}
 	return names, locations
+}
+
+// FormatStackLines numbers nonempty stack lines from zero.
+func FormatStackLines(w io.Writer, stack string) error {
+	i := 0
+	for _, frame := range strings.Split(strings.TrimRight(stack, "\n"), "\n") {
+		if frame == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "\t#%-2d  %s\n", i, frame); err != nil {
+			return err
+		}
+		i++
+	}
+	return nil
 }
 
 // FormatStackLocations prints source chains with their zero-based physical frame index.

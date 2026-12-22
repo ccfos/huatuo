@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package symbol
+package addr2line
 
 import (
 	"bytes"
@@ -171,7 +171,9 @@ func scanNoteHeaders[T elf.Prog64 | elf.Section64](fd *os.File, offset uint64, c
 	return nil
 }
 
-func openMatchingDebugFile(path string, id []byte, typ elf.Type) (*os.File, error) {
+// OpenMatchingDebugFile opens a debug ELF with the expected GNU build ID and type.
+// For vmlinux, elf.ET_NONE accepts both ET_EXEC and ET_DYN. The caller closes the file.
+func OpenMatchingDebugFile(path string, id []byte, typ elf.Type) (*os.File, error) {
 	// O_NONBLOCK lets a malformed local candidate (such as a FIFO) fail promptly.
 	fd, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -191,9 +193,10 @@ func buildIDDebugPath(id []byte) string {
 	return fmt.Sprintf("/usr/lib/debug/.build-id/%02x/%x.debug", id[0], id[1:])
 }
 
-// selectUserDebugFile borrows runFD and its ELF view. The caller owns a returned
-// external FD and may close it after dwarf.Open maps that same object.
-func selectUserDebugFile(runFD *os.File, runELF *elf.File) (*os.File, error) {
+// SelectUserDebugFile uses runELF, the ELF view of runFD, to look for a nonempty
+// .debug_info or .zdebug_info section. If neither is present, it opens a matching
+// debug ELF. The caller validates DWARF and closes only the separately opened file.
+func SelectUserDebugFile(runFD *os.File, runELF *elf.File) (*os.File, error) {
 	for _, name := range []string{".debug_info", ".zdebug_info"} {
 		if s := runELF.Section(name); s != nil && s.Type == elf.SHT_PROGBITS && s.Size != 0 {
 			return runFD, nil
@@ -203,10 +206,12 @@ func selectUserDebugFile(runFD *os.File, runELF *elf.File) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read build ID of running ELF %q: %w", runFD.Name(), err)
 	}
-	return openMatchingDebugFile(buildIDDebugPath(id), id, runELF.Type)
+	return OpenMatchingDebugFile(buildIDDebugPath(id), id, runELF.Type)
 }
 
-func kernelDebugCandidates() ([]byte, []string, error) {
+// KernelDebugCandidates returns the running kernel's GNU build ID and candidate
+// vmlinux paths in lookup order. Each candidate still needs a build ID check.
+func KernelDebugCandidates() ([]byte, []string, error) {
 	id, err := readSysfsBuildID(sysfs.Path("kernel", "notes"))
 	if err != nil {
 		return nil, nil, err

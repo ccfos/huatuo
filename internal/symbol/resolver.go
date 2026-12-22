@@ -17,8 +17,10 @@ package symbol
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
@@ -149,4 +151,64 @@ func (r *Resolver) Close() error {
 		return nil
 	}
 	return errors.Join(closeBackend("kernel", r.kernel), closeBackend("user", r.user))
+}
+
+const maxLineDiagnostics = 4 * maxLineTargets
+
+// Some tools discard their main log or send it to the same stream as profile data.
+var sourceLineLog = log.New(os.Stderr)
+
+// Report each failure kind once per PID and target, regardless of PC.
+type lineDiagnosticKey struct {
+	pid          uint32
+	target, kind string
+}
+
+func (s *lineResolverState) canReport() bool {
+	return len(s.diagnostics) < maxLineDiagnostics
+}
+
+func (s *lineResolverState) report(pid uint32, target string, pc uint64, f *ResolvedFrame, mappings sections) {
+	if !s.canReport() {
+		return
+	}
+	kind := "source lookup failed"
+	reason := f.LineErr
+	switch {
+	case reason == nil:
+		reason = f.LineInfo.Fallback
+		if reason == nil || errors.Is(reason, addr2line.ErrNoInlineInfo) {
+			return
+		}
+		kind = "source lookup degraded"
+		if s.mode == LinesWithInline {
+			kind = "inline lookup degraded"
+		}
+	case errors.Is(reason, ErrSampleIdentityUnavailable):
+		kind = "unverified sample"
+	case errors.Is(reason, addr2line.ErrSourceLineNotFound):
+		kind = "no source position"
+	}
+
+	// Only a reportable failure needs a user mapping lookup.
+	if pid != 0 {
+		if m := mappings.find(pc); m != nil {
+			target = m.Pathname
+		}
+		if target == "" {
+			target = "user mappings"
+		}
+	}
+	key := lineDiagnosticKey{pid: pid, target: target, kind: kind}
+	if _, ok := s.diagnostics[key]; ok {
+		return
+	}
+	if s.diagnostics == nil {
+		s.diagnostics = make(map[lineDiagnosticKey]struct{})
+	}
+	s.diagnostics[key] = struct{}{}
+	sourceLineLog.Warnf("symbol: %s for %q (pid=%d pc=%#x): %v", key.kind, key.target, key.pid, pc, reason)
+	if len(s.diagnostics) == maxLineDiagnostics {
+		sourceLineLog.Warn("symbol: source diagnostic limit reached; further messages suppressed")
+	}
 }

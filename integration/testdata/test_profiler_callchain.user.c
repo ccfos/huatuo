@@ -12,15 +12,44 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Deterministic main->f1->f2->f3 call chain for native CPU profiler testing.
-// The hot loop in f3 ensures 99 Hz sampling captures the full chain.
-// Compile with -O0 -g -fno-inline -fno-omit-frame-pointer; the attributes
-// below are a second line of defense if flags are accidentally changed.
-
+// The profiler runs the hot loop. Symbol tests build the same source as
+// shared libraries or a process that reports exact PCs and waits for EOF.
+#include <dlfcn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
+#if defined(FIXTURE_INLINE)
+static __attribute__((always_inline)) inline int inline_leaf(int value)
+{
+	/* Let nm locate the same instruction independently of the loader. */
+	__asm__ volatile(".globl inline_fixture_pc\ninline_fixture_pc: nop" : "+r"(value));
+	return value + 1;
+}
+
+static __attribute__((always_inline)) inline int inline_middle(int value)
+{
+	return inline_leaf(value) + 2;
+}
+
+__attribute__((noinline)) int inline_outer(int value)
+{
+	return inline_middle(value) + 3;
+}
+#elif defined(FIXTURE_LIB)
+int fixture_lib(int value)
+{
+	return value + 1;
+}
+
+// Reporting at load time also works with the pure Go workload.
+static __attribute__((constructor)) void report_library_pc(void)
+{
+	printf("%p ", (void *)fixture_lib);
+	fflush(stdout);
+}
+#else
 // Prevent merge/specialization so the stack walker sees the source-level chain.
 #define KEEP_FRAME __attribute__((noinline, noclone))
 
@@ -49,6 +78,36 @@ static KEEP_FRAME void f3(unsigned long iters)
 }
 #endif
 
+#ifdef REPORT_PCS
+int main(int argc, char **argv)
+{
+	void *libraries[3];
+	void *inline_pc;
+
+	if (argc != 4)
+		return 1;
+	/* The first two libraries each print their own fixture_lib address. */
+	for (int i = 0; i < 3; i++) {
+		libraries[i] = dlopen(argv[i + 1], RTLD_NOW | RTLD_LOCAL);
+		if (!libraries[i]) {
+			fprintf(stderr, "%s\n", dlerror());
+			return 1;
+		}
+	}
+	inline_pc = dlsym(libraries[2], "inline_fixture_pc");
+	if (!inline_pc) {
+		fprintf(stderr, "%s\n", dlerror());
+		return 1;
+	}
+	printf("%p %p\n", inline_pc, (void *)f3);
+	fflush(stdout);
+	while (getchar() != EOF)
+		;
+	for (int i = 2; i >= 0; i--)
+		dlclose(libraries[i]);
+	return 0;
+}
+#else
 static KEEP_FRAME void f2(unsigned long iters) {
 	f3(iters);
 }
@@ -76,3 +135,5 @@ int main(void) {
 
 	return 0;
 }
+#endif /* REPORT_PCS */
+#endif /* shared library or executable */
