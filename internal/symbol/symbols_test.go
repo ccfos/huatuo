@@ -15,6 +15,7 @@
 package symbol
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"debug/elf"
@@ -30,6 +31,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
@@ -167,6 +170,74 @@ func TestRootFirstProfileFramesReservesPhysicalPCs(t *testing.T) {
 	}
 	if got := RootFirstProfileFrames(pcs, frames, 4, 1<<20); !slices.Equal(got, want) {
 		t.Errorf("expanded frames = %+v, want %+v", got, want)
+	}
+}
+
+func TestRootFirstProfileFramesKernelTextBudget(t *testing.T) {
+	pcs := []uint64{1, math.MaxUint64}
+	frames := make([]ResolvedFrame, len(pcs))
+	frames[0].Symbol = &symbol{
+		Name:   "func",
+		Module: "[kernel]",
+	}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{{
+		File: "a.c",
+		Line: 4,
+	}}
+	frames[1].SymbolErr = errKernelSymbolNotFound
+
+	// The first frame needs 19 bytes and the kernel address needs 18.
+	want := []types.ProfileFrame{
+		{Name: "0xffffffffffffffff"},
+		{
+			Name: "func/+0 [kernel]",
+			File: "a.c",
+			Line: 4,
+		},
+	}
+	if got := RootFirstProfileFrames(pcs, frames, 2, 256+2*40); !slices.Equal(got, want) {
+		t.Errorf("kernel frames = %+v, want %+v", got, want)
+	}
+
+	// A load error also falls back to a bare kernel address. The complete
+	// inline chain fits in the remaining 22 bytes.
+	leaf := types.ProfileFrame{
+		Name: "in",
+		File: "b",
+		Line: 9,
+	}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{leaf, want[1]}
+	frames[1].SymbolErr = os.ErrPermission
+	want = append(want, leaf)
+	if got := RootFirstProfileFrames(pcs, frames, 3, 256+2*40); !slices.Equal(got, want) {
+		t.Errorf("inline kernel frames = %+v, want %+v", got, want)
+	}
+}
+
+func TestRootFirstProfileFramesUserTextBudget(t *testing.T) {
+	pcs := []uint64{1, 2, math.MaxUint64 - 1, math.MaxUint64}
+	frames := make([]ResolvedFrame, 3)
+	frames[0].Symbol = &symbol{Name: strings.Repeat("f", 19)}
+	frames[1].SymbolErr = &userSymbolError{
+		elfPC:    math.MaxUint64,
+		hasELFPC: true,
+	}
+	frames[2].SymbolErr = &userSymbolError{reason: "proc-unmapped"}
+
+	// The last PC has no resolver result. Its label still counts.
+	want := []types.ProfileFrame{
+		{Name: "PC 0xffffffffffffffff"},
+		{Name: "PC 0xfffffffffffffffe"},
+		{Name: "ELF 0xffffffffffffffff"},
+		{Name: frames[0].Symbol.Name},
+	}
+	const budget = 19 + 22 + 21 + 21
+	if got := RootFirstProfileFrames(pcs, frames, 4, 256+2*budget); !slices.Equal(got, want) {
+		t.Errorf("user frames = %+v, want %+v", got, want)
+	}
+	want[3].Name = "0x1"
+	if got := RootFirstProfileFrames(pcs, frames, 4, 256+2*(budget-1)); !slices.Equal(got, want) {
+		t.Errorf("limited user frames = %+v, want %+v", got, want)
 	}
 }
 
@@ -1056,21 +1127,22 @@ func TestParseMaps(t *testing.T) {
 		"7f0000001000-7f0000002000 r-xp 00000000 fd:01 1001 /usr/lib/libc.so",
 		"7f0000003000-7f0000004000 r--p 00000000 fd:01 1002 [heap]",
 		"7f0000005000-7f0000006000 r-xp 00000000 fd:01 1003 /usr/lib/libm.so",
-	}, "\n") + "\n"
+		"7f0000006000-7f0000007000\trwxs+ 0000abcd 123:456 1004    /usr/lib/a  b\tc  ",
+		"7f0000007000-7f0000008000 ---p 00000000 00:00 0",
+	}, "\n")
 	mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
 
 	got, err := parseMaps(uint32(processID))
 	if err != nil {
 		t.Fatalf("parseMaps(%d): %v", processID, err)
 	}
-	if len(got) != 3 {
-		t.Errorf("parseMaps(%d): got %d maps, want 3", processID, len(got))
+	if len(got) != 5 {
+		t.Fatalf("parseMaps(%d): got %d maps, want 5", processID, len(got))
 	}
 	pathnames := make([]string, 0, len(got))
 	for _, procMap := range got {
 		if procMap == nil {
-			t.Errorf("parseMaps(%d): got nil proc map entry", processID)
-			continue
+			t.Fatalf("parseMaps(%d): got nil proc map entry", processID)
 		}
 		if procMap.StartAddr >= procMap.EndAddr {
 			t.Errorf("parseMaps(%d): invalid range [%x,%x)", processID, procMap.StartAddr, procMap.EndAddr)
@@ -1079,6 +1151,44 @@ func TestParseMaps(t *testing.T) {
 	}
 	if !slices.Contains(pathnames, "/usr/lib/libc.so") {
 		t.Errorf("parseMaps(%d): got pathnames %v, want contains /usr/lib/libc.so", processID, pathnames)
+	}
+	m := got[3]
+	if m.Pathname != "/usr/lib/a  b\tc  " || m.Offset != 0xabcd || m.Dev != unix.Mkdev(0x123, 0x456) || m.Inode != 1004 {
+		t.Errorf("file mapping = %+v, path = %q", m, m.Pathname)
+	}
+	if p := m.Perms; p == nil || !p.Read || !p.Write || !p.Execute || !p.Shared || p.Private {
+		t.Errorf("shared mapping permissions = %+v", p)
+	}
+	if m := got[4]; m.Pathname != "" || m.Perms == nil || !m.Perms.Private || m.Perms.Execute {
+		t.Errorf("anonymous mapping = %+v, permissions = %+v", m, m.Perms)
+	}
+}
+
+func TestParseMapsRejectsPartialSnapshot(t *testing.T) {
+	setupTempProcRoot(t)
+	path := procfs.Path("1001", "maps")
+	mustMkdirAll(t, filepath.Dir(path))
+	const first = "1000-2000 r-xp 0 01:02 3 /lib.so\n"
+	for name, line := range map[string]string{
+		"missing inode": "2000-3000 r-xp 0 01:02",
+		"bad start":     "wrong-3000 r-xp 0 01:02 3",
+		"bad end":       "2000-wrong r-xp 0 01:02 3",
+		"empty range":   "2000-2000 r-xp 0 01:02 3",
+		"permissions":   "2000-3000 r-x 0 01:02 3",
+		"offset":        "2000-3000 r-xp 8000000000000000 01:02 3",
+		"device":        "2000-3000 r-xp 0 0102 3",
+		"major":         "2000-3000 r-xp 0 zz:02 3",
+		"minor":         "2000-3000 r-xp 0 01:zz 3",
+		"inode":         "2000-3000 r-xp 0 01:02 3x",
+		"long line":     "2000-3000 r-xp 0 01:02 3 /" + strings.Repeat("x", bufio.MaxScanTokenSize),
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustWriteFile(t, path, first+line+"\n")
+			got, err := parseMaps(1001)
+			if got != nil || err == nil || !strings.Contains(err.Error(), path+" line 2") {
+				t.Fatalf("partial maps = %+v, error = %v, want failure at line 2", got, err)
+			}
+		})
 	}
 }
 

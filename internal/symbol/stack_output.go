@@ -15,10 +15,10 @@
 package symbol
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ccfos/huatuo/pkg/types"
@@ -83,14 +83,6 @@ func resolveStack(stack []uint64, resolve func(addr uint64) string, out ...outTy
 	return frames
 }
 
-// A mapped file name can contain folded-stack and line delimiters.
-var stackPathEscaper = strings.NewReplacer(
-	`\`, `\\`,
-	";", `\x3b`,
-	"\r", `\r`,
-	"\n", `\n`,
-)
-
 // PhysicalName preserves the kernel offset and module used by stack filters.
 // Unnamed user frames show the translated ELF address when available,
 // otherwise the original runtime PC. Both include the mapped path when known.
@@ -101,33 +93,48 @@ func (f *ResolvedFrame) PhysicalName(pc uint64) string {
 		}
 		return f.Symbol.Name
 	}
-	// A stripped ELF may have a name only in pclntab or DWARF.
-	if f != nil && len(f.LineInfo.Frames) != 0 {
-		if name := f.LineInfo.Frames[len(f.LineInfo.Frames)-1].Name; name != "" {
-			return name
-		}
+	if name := f.sourceFunction(); name != "" {
+		return name
 	}
 
 	address, path := f.fallbackAddress(pc)
 	if isLibPath(path) {
-		return address + " [" + stackPathEscaper.Replace(path) + "]"
+		// Keep arbitrary filename bytes distinct in UTF-8 output and escape
+		// the folded-stack delimiter separately.
+		quoted := strconv.Quote(path)
+		path = strings.ReplaceAll(quoted[1:len(quoted)-1], ";", `\x3b`)
+		return address + " [" + path + "]"
 	}
 	return address
 }
 
+// A stripped ELF may have a name only in pclntab or DWARF.
+func (f *ResolvedFrame) sourceFunction() string {
+	if f == nil || len(f.LineInfo.Frames) == 0 {
+		return ""
+	}
+	return f.LineInfo.Frames[len(f.LineInfo.Frames)-1].Name
+}
+
 func (f *ResolvedFrame) fallbackAddress(pc uint64) (address, path string) {
+	label, addr, path := f.addressParts(pc)
+	return label + "0x" + strconv.FormatUint(addr, 16), path
+}
+
+func (f *ResolvedFrame) addressParts(pc uint64) (label string, address uint64, path string) {
 	if f == nil { // A user stack without a PID.
-		return fmt.Sprintf("PC %#x", pc), ""
+		return "PC ", pc, ""
 	}
 
-	var miss *userSymbolError
-	if !errors.As(f.SymbolErr, &miss) {
-		return fmt.Sprintf("%#x", pc), ""
+	//nolint:errorlint // The resolver stores the miss directly, with its cause inside.
+	miss, ok := f.SymbolErr.(*userSymbolError)
+	if !ok {
+		return "", pc, ""
 	}
 	if miss.hasELFPC {
-		return fmt.Sprintf("ELF %#x", miss.elfPC), miss.path
+		return "ELF ", miss.elfPC, miss.path
 	}
-	return fmt.Sprintf("PC %#x", pc), miss.path
+	return "PC ", pc, miss.path
 }
 
 // AppendProfileFrames expands one physical PC in leaf-first order. The outer
@@ -146,17 +153,29 @@ func (f *ResolvedFrame) AppendProfileFrames(dst []types.ProfileFrame, pc uint64)
 // space for the fixed native and IRQ labels (comm, PID, CPU and reason or IRQ).
 func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, maxSampleTextBytes int) []types.ProfileFrame {
 	const labelBytes = 256
-	const maxPCBytes = len("ELF 0xffffffffffffffff")
-	if end := slices.Index(pcs, uint64(0)); end >= 0 {
-		pcs = pcs[:end]
+	frameAt := func(i int) *ResolvedFrame {
+		if i >= len(resolved) {
+			return nil
+		}
+		return &resolved[i]
 	}
+
+	// Reserve each address with its own label. Kernel addresses have none.
+	const maxPCBytes = len("0xffffffffffffffff")
+	reserved := 0
+	for i, pc := range pcs {
+		if pc == 0 {
+			pcs = pcs[:i]
+			break
+		}
+		label, _, _ := frameAt(i).addressParts(pc)
+		reserved += maxPCBytes + len(label)
+	}
+
 	textLeft := (maxSampleTextBytes - labelBytes) / 2
 	frames := make([]types.ProfileFrame, 0, len(pcs))
 	for i, pc := range pcs {
-		var frame *ResolvedFrame
-		if i < len(resolved) {
-			frame = &resolved[i]
-		}
+		frame := frameAt(i)
 		start := len(frames)
 		frames = frame.AppendProfileFrames(frames, pc)
 		chain := frames[start:]
@@ -166,7 +185,9 @@ func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, m
 		}
 
 		remaining := len(pcs) - i - 1
-		available := textLeft - remaining*maxPCBytes
+		label, _, _ := frame.addressParts(pc)
+		reserved -= maxPCBytes + len(label)
+		available := textLeft - reserved
 		if len(frames)+remaining > maxFrames || text > available {
 			chain[0] = frame.singleProfileFrame(chain, pc, available)
 			clear(chain[1:])
@@ -183,10 +204,18 @@ func RootFirstProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, m
 // are call sites and must not be attributed to the physical PC.
 func (f *ResolvedFrame) singleProfileFrame(chain []types.ProfileFrame, pc uint64, available int) types.ProfileFrame {
 	frame := types.ProfileFrame{Name: chain[len(chain)-1].Name}
+	leaf := chain[0]
+	hasPosition := !missingPosition(leaf)
+	needsRoom := hasPosition && len(frame.Name)+len(leaf.File) > available
 	if len(frame.Name) > available {
 		frame.Name, _ = f.fallbackAddress(pc)
+	} else if needsRoom && f.Symbol == nil && f.sourceFunction() == "" {
+		// Prefer the sampled location to an optional path.
+		if address, _ := f.fallbackAddress(pc); len(address)+len(leaf.File) <= available {
+			frame.Name = address
+		}
 	}
-	if leaf := chain[0]; !missingPosition(leaf) && len(frame.Name)+len(leaf.File) <= available {
+	if hasPosition && len(frame.Name)+len(leaf.File) <= available {
 		frame.File, frame.Line = leaf.File, leaf.Line
 	}
 	return frame

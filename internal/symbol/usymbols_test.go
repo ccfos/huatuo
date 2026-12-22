@@ -65,8 +65,22 @@ func writeMappedTestELF(t *testing.T, path string, typ elf.Type) {
 	// On pages larger than 4 KiB, target starts inside the mapped page.
 	codeOffset := testMapOffset + testCodeVaddr%testPageSize
 	loads := []elf.Prog64{
-		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R), Filesz: testCodeVaddr, Memsz: testCodeVaddr, Align: testPageSize},
-		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: codeOffset, Vaddr: testCodeVaddr, Filesz: 0x100, Memsz: 0x100, Align: testPageSize},
+		{
+			Type:   uint32(elf.PT_LOAD),
+			Flags:  uint32(elf.PF_R),
+			Filesz: testCodeVaddr,
+			Memsz:  testCodeVaddr,
+			Align:  testPageSize,
+		},
+		{
+			Type:   uint32(elf.PT_LOAD),
+			Flags:  uint32(elf.PF_R | elf.PF_X),
+			Off:    codeOffset,
+			Vaddr:  testCodeVaddr,
+			Filesz: 0x100,
+			Memsz:  0x100,
+			Align:  testPageSize,
+		},
 	}
 	hdr.Type = uint16(typ)
 	hdr.Phoff = uint64(len(data))
@@ -285,9 +299,21 @@ func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
 	// Two frames at file offset zero should leave one charge after release.
 	id := elfIdentity{size: int64(testPageSize)}
 	hit := userPC{image: id}
-	first := []mappedFrame{{index: 0, queryPC: 7}, {index: 1, queryPC: 7}}
+	first := []mappedFrame{
+		{
+			index:   0,
+			queryPC: 0x1007,
+		},
+		{
+			index:   1,
+			queryPC: 0x1007,
+		},
+	}
 	resolved := ResolvedFrame{
-		Symbol:   &symbol{Name: "hit"},
+		Symbol: &symbol{
+			Name: "hit",
+			Addr: 0x1000,
+		},
 		Offset:   7,
 		LineInfo: addr2line.Result{Frames: []types.ProfileFrame{{File: "hit.go"}}},
 	}
@@ -583,7 +609,8 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 
 func TestUserStackAddressFallback(t *testing.T) {
 	p := setupMappedProcess(t)
-	const path = "/usr/lib/plug;in.so"
+	const path = "/usr/lib/插件  a\tb;\\x3b\x01\xff\xfe.so \r"
+	const printedPath = `[/usr/lib/插件  a\tb\x3b\\x3b\x01\xff\xfe.so \r]`
 	backing := filepath.Join(p.root, path)
 	writeMappedTestELF(t, backing, elf.ET_DYN)
 	p.mapCode(t, backing, path, testCodeStart)
@@ -592,8 +619,8 @@ func TestUserStackAddressFallback(t *testing.T) {
 	// fallback keeps the return PC, while the ELF address locates the call.
 	pcs := []uint64{testCodeStart, testCodeStart + 0x41, testCodeStart + 0x101}
 	want := []types.ProfileFrame{
-		{Name: "PC 0x70001101 [/usr/lib/plug\\x3bin.so]"},
-		{Name: "ELF 0x1040 [/usr/lib/plug\\x3bin.so]"},
+		{Name: "PC 0x70001101 " + printedPath},
+		{Name: "ELF 0x1040 " + printedPath},
 		{Name: "target"},
 	}
 	r := newTestResolver(t, UserLinesOnly)
@@ -621,32 +648,76 @@ func TestTemporaryELFAddressUsesCurrentMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := elfIdentity{}
-	old := &procfs.ProcMap{Pathname: "/old/lib.so", Offset: int64(testMapOffset)}
+	old := &procfs.ProcMap{
+		Pathname: "/old/lib.so",
+		Offset:   int64(testMapOffset),
+	}
 	group := []mappedFrame{
-		{index: 0, mapping: old, fileOffset: testMapOffset, queryPC: 0},
-		{index: 1, mapping: old, fileOffset: testMapOffset + 0x40, queryPC: 0x40},
+		{
+			index:      0,
+			mapping:    old,
+			fileOffset: testMapOffset,
+			queryPC:    0,
+		},
+		{
+			index:      1,
+			mapping:    old,
+			fileOffset: testMapOffset + 0x40,
+			queryPC:    0x40,
+		},
 	}
 	frames := make([]ResolvedFrame, len(group))
 	for i, q := range group {
 		frames[i].SymbolErr = q.missingSymbol("lib-no-sym", nil)
-		frames[i].LineInfo.Frames = []types.ProfileFrame{{File: "main.c", Line: 7}}
+		frames[i].LineInfo.Frames = []types.ProfileFrame{{
+			File: "main.c",
+			Line: 7,
+		}}
 	}
 	r.releaseTemporaryELF(&elfCache{file: file}, id, group, group, frames)
 
 	// A new process can map the same inode at a different base and path.
-	m := &procfs.ProcMap{StartAddr: testLoadBase, Offset: int64(testMapOffset), Pathname: "/new/lib.so"}
+	m := &procfs.ProcMap{
+		StartAddr: testLoadBase,
+		Offset:    int64(testMapOffset),
+		Pathname:  "/new/lib.so",
+	}
 	pcs := []uint64{testLoadBase, testLoadBase + 0x40}
 	hits := make([]ResolvedFrame, len(pcs))
-	group = []mappedFrame{{index: 0, mapping: m}, {index: 1, mapping: m}}
+	group = []mappedFrame{
+		{
+			index:   0,
+			mapping: m,
+		},
+		{
+			index:   1,
+			mapping: m,
+		},
+	}
 	if misses := r.uncachedFrames(id, group, pcs, hits, "lib-no-sym"); len(misses) != 0 {
 		t.Fatalf("unexpected misses: %+v", misses)
 	}
 	for i, name := range []string{"ELF 0x0 [/new/lib.so]", "ELF 0x40 [/new/lib.so]"} {
-		want := []types.ProfileFrame{{Name: name, File: "main.c", Line: 7}}
+		want := []types.ProfileFrame{{
+			Name: name,
+			File: "main.c",
+			Line: 7,
+		}}
 		if got := hits[i].AppendProfileFrames(nil, pcs[i]); !slices.Equal(got, want) {
 			t.Fatalf("remapped line: %+v, want %+v", got, want)
 		}
 	}
+
+	// The path alone fits, but the sampled location takes precedence.
+	want := []types.ProfileFrame{{
+		Name: "ELF 0x40",
+		File: "main.c",
+		Line: 7,
+	}}
+	if got := RootFirstProfileFrames(pcs[1:], hits[1:], 1, 256+2*24); !slices.Equal(got, want) {
+		t.Errorf("limited remapped line: %+v, want %+v", got, want)
+	}
+
 	hits[0].LineInfo.Frames[0].Name = "source_function"
 	if name := hits[0].PhysicalName(testLoadBase); name != "source_function" {
 		t.Fatalf("lost source name: %q", name)

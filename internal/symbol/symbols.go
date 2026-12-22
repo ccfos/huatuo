@@ -15,14 +15,18 @@
 package symbol
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
 	promprocfs "github.com/prometheus/procfs"
+	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/process"
@@ -101,13 +105,116 @@ func isLibPath(path string) bool {
 	return strings.HasPrefix(path, "/")
 }
 
-// parseMaps reads /proc/<pid>/maps and returns raw proc maps.
+// ProcMaps rejoins whitespace-separated fields, which can change the name
+// used to open a mapped file. Keep the pathname from the same snapshot.
 func parseMaps(pid uint32) (sections, error) {
-	proc, err := procfs.NewProc(int(pid))
+	path := procfs.Path(strconv.FormatUint(uint64(pid), 10), "maps")
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	return proc.ProcMaps()
+	defer file.Close()
+
+	var mappings sections
+	scanner := bufio.NewScanner(file)
+	scanner.Split(scanMapsLine)
+	for scanner.Scan() {
+		mapping, err := parseMapsLine(scanner.Text())
+		if err != nil {
+			return nil, fmt.Errorf("parse %s line %d: %w", path, len(mappings)+1, err)
+		}
+		mappings = append(mappings, mapping)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read %s line %d: %w", path, len(mappings)+1, err)
+	}
+
+	return mappings, nil
+}
+
+// A carriage return before the terminating LF belongs to the pathname.
+func scanMapsLine(data []byte, atEOF bool) (int, []byte, error) {
+	if end := bytes.IndexByte(data, '\n'); end >= 0 {
+		return end + 1, data[:end], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+
+	return 0, nil, nil
+}
+
+func parseMapsLine(line string) (*procfs.ProcMap, error) {
+	var fields [5]string
+	for i := range fields {
+		line = strings.TrimLeft(line, " \t")
+		if line == "" {
+			return nil, fmt.Errorf("%w: truncated mapping", promprocfs.ErrFileParse)
+		}
+		end := strings.IndexAny(line, " \t")
+		if end < 0 {
+			end = len(line)
+		}
+		fields[i], line = line[:end], line[end:]
+	}
+
+	lo, hi, ok := strings.Cut(fields[0], "-")
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid address range %q", promprocfs.ErrFileParse, fields[0])
+	}
+	start, err := strconv.ParseUint(lo, 16, strconv.IntSize)
+	if err != nil {
+		return nil, fmt.Errorf("start address: %w", err)
+	}
+	end, err := strconv.ParseUint(hi, 16, strconv.IntSize)
+	if err != nil {
+		return nil, fmt.Errorf("end address: %w", err)
+	}
+	if start >= end {
+		return nil, fmt.Errorf("%w: invalid address range %q", promprocfs.ErrFileParse, fields[0])
+	}
+
+	perms := fields[1]
+	if len(perms) < 4 {
+		return nil, fmt.Errorf("%w: invalid permissions %q", promprocfs.ErrFileParse, perms)
+	}
+	offset, err := strconv.ParseUint(fields[2], 16, 63)
+	if err != nil {
+		return nil, fmt.Errorf("file offset: %w", err)
+	}
+
+	majorText, minorText, ok := strings.Cut(fields[3], ":")
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid device %q", promprocfs.ErrFileParse, fields[3])
+	}
+	major, err := strconv.ParseUint(majorText, 16, 32)
+	if err != nil {
+		return nil, fmt.Errorf("device major: %w", err)
+	}
+	minor, err := strconv.ParseUint(minorText, 16, 32)
+	if err != nil {
+		return nil, fmt.Errorf("device minor: %w", err)
+	}
+	inode, err := strconv.ParseUint(fields[4], 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("inode: %w", err)
+	}
+
+	return &procfs.ProcMap{
+		StartAddr: uintptr(start),
+		EndAddr:   uintptr(end),
+		Perms: &promprocfs.ProcMapPermissions{
+			Read:    strings.Contains(perms, "r"),
+			Write:   strings.Contains(perms, "w"),
+			Execute: strings.Contains(perms, "x"),
+			Private: strings.Contains(perms, "p"),
+			Shared:  strings.Contains(perms, "s"),
+		},
+		Offset:   int64(offset),
+		Dev:      unix.Mkdev(uint32(major), uint32(minor)),
+		Inode:    inode,
+		Pathname: strings.TrimLeft(line, " \t"),
+	}, nil
 }
 
 func xfsMountPoints() ([]string, error) {
