@@ -146,7 +146,7 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 		UserFrames:   user,
 		KernelFrames: kernel,
 		Labels:       labels,
-		Value:        value,
+		Value:        []int64{value},
 	}
 
 	return builder.Append(&sample, enqueue)

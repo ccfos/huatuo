@@ -329,7 +329,7 @@ func TestEnqueueOffCPUBatch(t *testing.T) {
 			}
 		}
 
-		values[key] += sample.Value
+		values[key] += sample.Value[0]
 	}
 
 	require.Equal(t, int64(30), values[sampleKey{
@@ -387,7 +387,7 @@ func TestEnqueueOffCPULabels(t *testing.T) {
 						types.ProfileStringLabel("offcpu_reason", reason),
 						types.ProfilePIDLabel(100),
 					}, samples[0].Labels)
-					require.Equal(t, int64(7), samples[0].Value)
+					require.Equal(t, int64(7), samples[0].Value[0])
 				})
 			}
 		})

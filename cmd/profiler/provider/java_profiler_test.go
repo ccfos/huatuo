@@ -184,7 +184,7 @@ func TestJavaProfilerSampleWeights(t *testing.T) {
 			enqueue := func(batch *pipeline.SampleBatch) error {
 				for i := range batch.Samples {
 					count++
-					if got := batch.Samples[i].Value; got != tc.want {
+					if got := batch.Samples[i].Value[0]; got != tc.want {
 						t.Errorf("sample weight = %d, want %d", got, tc.want)
 					}
 				}
@@ -296,7 +296,7 @@ func TestJavaProfilerStreamsAndDrainsFinalFile(t *testing.T) {
 					if cfg.Type == profiling.TypeCPU {
 						want *= int64(10 * time.Millisecond)
 					}
-					if len(w.Aggregated.Samples) != 1 || w.Aggregated.Samples[0].Value != want {
+					if len(w.Aggregated.Samples) != 1 || w.Aggregated.Samples[0].Value[0] != want {
 						t.Fatalf("samples = %+v, want one sample with weight %d", w.Aggregated.Samples, want)
 					}
 					if len(w.Aggregated.LabelSets) != 1 || len(w.Aggregated.LabelSets[0]) != 1 || w.Aggregated.LabelSets[0][0].StringValue != "123" {

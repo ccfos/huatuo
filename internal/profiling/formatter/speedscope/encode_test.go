@@ -60,8 +60,8 @@ func TestEncoderKeepsGroupsSeparate(t *testing.T) {
 		w.Aggregated.Samples = append(w.Aggregated.Samples, types.AggregatedSample{
 			KernelStack: 1,
 			LabelSet:    1,
-			Value:       3,
-		}, types.AggregatedSample{})
+			Value:       []int64{3},
+		}, types.AggregatedSample{Value: []int64{0}})
 		if err := e.appendProfiles(t.Context(), w); err != nil {
 			t.Fatal(err)
 		}
@@ -115,20 +115,20 @@ func TestEncoderFrameIdentity(t *testing.T) {
 	w.Aggregated.Samples = []types.AggregatedSample{
 		{
 			UserStack: 1,
-			Value:     1,
+			Value:     []int64{1},
 		},
 		{
 			KernelStack: 2,
-			Value:       2,
+			Value:       []int64{2},
 		},
 		{
 			UserStack: 2,
-			Value:     3,
+			Value:     []int64{3},
 		},
 		{
 			UserStack:   1,
 			KernelStack: 2,
-			Value:       4,
+			Value:       []int64{4},
 		},
 	}
 	if err := e.appendProfiles(t.Context(), w); err != nil {
@@ -221,7 +221,7 @@ func TestEncoderWeightAndSourceLimits(t *testing.T) {
 			if tc.addExtra {
 				w.Aggregated.Samples = append(w.Aggregated.Samples, types.AggregatedSample{
 					KernelStack: 1,
-					Value:       1,
+					Value:       []int64{1},
 				})
 			}
 			err := e.appendProfiles(t.Context(), w)

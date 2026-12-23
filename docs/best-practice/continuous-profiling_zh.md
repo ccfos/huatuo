@@ -434,7 +434,7 @@ API 主动停止会中止任务，不发布结果完成标记，结果规则见 
 2. 将 `huatuo-bamai` 与连接其 toolstream socket 的 CLI（包括 `profiler` 和 `irqtracing`）升级到同一发行版本，再启动新版 `huatuo-bamai`。
 3. 使用新的 `--tracer-task-id` 运行一次 `stream` 采集，确认命令成功退出后恢复常规采集。
 
-`profiler` 和 `irqtracing` 在此连接上传输 v5 聚合窗口载荷。每个窗口携带独立的 `tracer_id`，并分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。
+`profiler` 和 `irqtracing` 在此连接上传输 v6 单指标或多指标聚合窗口载荷。每个窗口携带独立的 `tracer_id`，并分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。
 
 ### 丢样
 

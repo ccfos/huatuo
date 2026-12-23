@@ -106,7 +106,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
-	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document) error {
+	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document, _ int) error {
 		profile := document.ProfileData.Profile
 		if len(selector.SampleMatchers) > 0 {
 			// The merger does not distinguish numeric label values. Filter before
@@ -159,28 +159,18 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		profile = profilesMerge.Profile()
 	}
 
-	sampleType := profileTypes[1]
-
-	// Find the index of the sample type we're interested in
-	sampleTypeIndex := -1
-	for i, st := range profile.SampleType {
-		if st == nil {
-			continue
-		}
-
-		name, _ := profileString(profile.StringTable, st.Type)
-		unit, _ := profileString(profile.StringTable, st.Unit)
-		if name == sampleType && unit == profileTypes[2] {
-			sampleTypeIndex = i
-			break
-		}
+	sampleTypes := window.SampleTypes(profile)
+	sampleIndex := window.SampleTypeIndex(filter.ProfileType, sampleTypes)
+	if sampleIndex < 0 {
+		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, profileTypes[1])
 	}
 
-	if sampleTypeIndex == -1 {
-		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, sampleType)
-	}
-
-	graph := buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
+	graph := buildFlameGraph(
+		profile,
+		sampleIndex,
+		req.GetMaxNodes(),
+		grouping,
+	)
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
 }
 

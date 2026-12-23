@@ -74,12 +74,13 @@ func BenchmarkClampNegativeSamples(b *testing.B) {
 					UserStack:   1,
 					KernelStack: 1,
 					LabelSet:    1,
+					Value:       []int64{0},
 				}
 			}
 			b.ReportAllocs()
 			for b.Loop() {
 				for i := range profile.Samples {
-					profile.Samples[i].Value = tc.value
+					profile.Samples[i].Value[0] = tc.value
 				}
 				if err := ClampNegativeSamples(b.Context(), "benchmark", &profile); err != nil {
 					b.Fatal(err)

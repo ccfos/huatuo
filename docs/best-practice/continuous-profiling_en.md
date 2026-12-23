@@ -437,7 +437,7 @@ The node's toolstream receiver accepts only transport protocol v6. It rejects ot
 2. Upgrade `huatuo-bamai` and the CLIs that use its toolstream socket, including `profiler` and `irqtracing`, to the same release. Then start the updated `huatuo-bamai`.
 3. Run a `stream` capture with a new `--tracer-task-id`. Resume regular captures once the command exits successfully.
 
-Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 5. Each window carries its own `tracer_id`, the execution start time, and the pprof window time. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time.
+Over this connection, `profiler` and `irqtracing` send single- and multi-metric aggregation windows using payload version 6. Each window carries its own `tracer_id`, the execution start time, and the pprof window time. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time.
 
 ### Sample Loss
 

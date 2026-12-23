@@ -42,7 +42,10 @@ func TestDocumentJSONTimestampFormat(t *testing.T) {
 			}{
 				{"metadata", &metadata, ""},
 				{"tracing", &tracingstore.Document{Document: metadata, TracerData: map[string]string{"message": "kept"}}, "tracer_data"},
-				{"profiling", &profilingstore.Document{Document: metadata, ProfileData: &profilingstore.ProfileData{ProfileType: "cpu"}}, "profile_data"},
+				{"profiling", &profilingstore.Document{
+					Document:    metadata,
+					ProfileData: &profilingstore.ProfileData{ProfileTypes: profilingstore.ProfileTypes{"cpu"}},
+				}, "profile_data"},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					encoded, err := json.Marshal(test.value)

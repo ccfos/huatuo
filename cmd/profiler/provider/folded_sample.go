@@ -96,7 +96,7 @@ func enqueueFolded(
 
 		sample := aggregation.Sample{
 			Labels: sampleLabels,
-			Value:  value,
+			Value:  []int64{value},
 		}
 		for _, name := range names {
 			frame := types.ProfileFrame{Name: name}

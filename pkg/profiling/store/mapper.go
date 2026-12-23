@@ -70,7 +70,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		types.DocumentFieldTracerTaskID:      document.TracerTaskID,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
-		fieldProfileType:                     document.ProfileData.ProfileType,
+		fieldProfileType:                     document.ProfileData.ProfileTypes.fieldValue(),
 	}
 	document.Metadata.AddFields(fields)
 

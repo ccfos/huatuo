@@ -41,21 +41,21 @@ func TestClampNegativeSamplesBoundsDiagnostics(t *testing.T) {
 	for range 100 {
 		profile.Samples = append(profile.Samples, types.AggregatedSample{
 			UserStack: 1,
-			Value:     -4096,
+			Value:     []int64{-4096},
 		})
 	}
 
-	profile.Samples = append(profile.Samples, types.AggregatedSample{Value: 8192})
+	profile.Samples = append(profile.Samples, types.AggregatedSample{Value: []int64{8192}})
 	if err := ClampNegativeSamples(t.Context(), "task-test", &profile); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 100 {
-		if profile.Samples[i].Value != 0 {
+		if profile.Samples[i].Value[0] != 0 {
 			t.Fatal("negative output retained")
 		}
 	}
 
-	if profile.Samples[100].Value != 8192 {
+	if profile.Samples[100].Value[0] != 8192 {
 		t.Fatal("positive output changed")
 	}
 
@@ -101,11 +101,11 @@ func TestClampNegativeSamplesRejectsCanceledContext(t *testing.T) {
 				want = context.DeadlineExceeded
 			}
 			cancel()
-			profile := types.AggregatedProfile{Samples: []types.AggregatedSample{{Value: -1}}}
+			profile := types.AggregatedProfile{Samples: []types.AggregatedSample{{Value: []int64{-1}}}}
 			if err := ClampNegativeSamples(ctx, "canceled", &profile); !errors.Is(err, want) {
 				t.Fatalf("error = %v, want %v", err, want)
 			}
-			if profile.Samples[0].Value != -1 {
+			if profile.Samples[0].Value[0] != -1 {
 				t.Fatal("canceled call modified samples")
 			}
 			if err := ClampNegativeSamples(ctx, "empty"); !errors.Is(err, want) {
@@ -123,7 +123,7 @@ type clampProgressContext struct {
 }
 
 func (c *clampProgressContext) Err() error {
-	if c.samples[0].Value == 0 {
+	if c.samples[0].Value[0] == 0 {
 		c.cancel()
 	}
 	return c.Context.Err()
@@ -135,7 +135,7 @@ func TestClampNegativeSamplesStopsDuringScan(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stdout) })
 	profile := types.AggregatedProfile{Samples: make([]types.AggregatedSample, 4096)}
 	for i := range profile.Samples {
-		profile.Samples[i].Value = -1
+		profile.Samples[i].Value = []int64{-1}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -147,7 +147,7 @@ func TestClampNegativeSamplesStopsDuringScan(t *testing.T) {
 	if err := ClampNegativeSamples(progress, "canceled", &profile); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if profile.Samples[0].Value != 0 || profile.Samples[len(profile.Samples)-1].Value != -1 {
+	if profile.Samples[0].Value[0] != 0 || profile.Samples[len(profile.Samples)-1].Value[0] != -1 {
 		t.Fatal("scan did not stop after partial progress")
 	}
 	if logs.Len() != 0 {
@@ -184,14 +184,14 @@ func TestFormatNegativeSampleBoundsUnicode(t *testing.T) {
 		UserStack:   1,
 		KernelStack: 1,
 		LabelSet:    1,
-		Value:       -7,
+		Value:       []int64{-7},
 	}
 	want := "value=-7" + strings.Repeat(" frame="+strings.Repeat("界", 128), 6) +
 		" label=" + strings.Repeat("名", 64) + ":" + strings.Repeat("值", 128) + ":0 label=size::42 label=empty::0"
-	if got := formatNegativeSample(&profile, &sample); got != want {
+	if got := formatNegativeSample(&profile, &sample, sample.Value[0]); got != want {
 		t.Fatalf("diagnostic = %q, want %q", got, want)
 	}
-	if sample.Value != -7 {
+	if sample.Value[0] != -7 {
 		t.Fatal("formatting modified the sample")
 	}
 }

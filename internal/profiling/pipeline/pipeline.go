@@ -16,12 +16,14 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -33,6 +35,9 @@ const (
 	// Bound queued bursts to 16 batches; sample data is allocated by providers.
 	pipelineQueueCapacity = 16
 )
+
+// ErrAggregation distinguishes a rejected sample from a failed output.
+var ErrAggregation = errors.New("aggregate sample")
 
 type queuedBatch struct {
 	batch      *SampleBatch
@@ -49,6 +54,7 @@ type Pipeline struct {
 	tracerTaskID          string
 	containerID           string
 	profileType           string
+	sampleTypes           []types.SampleType
 
 	queue chan queuedBatch
 
@@ -68,6 +74,14 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 	if tracerStartedUnixNano == 0 {
 		tracerStartedUnixNano = time.Now().UnixNano()
 	}
+
+	sampleTypes := config.SampleTypes
+	if len(sampleTypes) == 0 {
+		// The runner validates ProfileType before constructing the pipeline.
+		primary, _ := window.PrimarySampleType(config.ProfileType, nil)
+		sampleTypes = []types.SampleType{primary}
+	}
+
 	p := &Pipeline{
 		tracerStartedUnixNano: tracerStartedUnixNano,
 		formatter:             config.Formatter,
@@ -76,6 +90,7 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		tracerTaskID:          config.TracerTaskID,
 		containerID:           config.ContainerID,
 		profileType:           config.ProfileType,
+		sampleTypes:           sampleTypes,
 		queue:                 make(chan queuedBatch, pipelineQueueCapacity),
 		aggregator:            aggregation.New(),
 	}
@@ -172,8 +187,17 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 			return err
 		}
 
+		if n := len(batch.Samples[i].Value); n != len(p.sampleTypes) {
+			return fmt.Errorf(
+				"%w %d has %d values, want %d",
+				ErrAggregation,
+				i,
+				n,
+				len(p.sampleTypes),
+			)
+		}
 		if err := p.aggregator.Add(&batch.Samples[i]); err != nil {
-			return fmt.Errorf("aggregate sample %d: %w", i, err)
+			return fmt.Errorf("%w %d: %w", ErrAggregation, i, err)
 		}
 	}
 
@@ -212,6 +236,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 		TracerStartedUnixNano: p.tracerStartedUnixNano,
 		ContainerID:           p.containerID,
 		ProfileType:           p.profileType,
+		SampleTypes:           p.sampleTypes,
 		DroppedSamples:        p.droppedSamples,
 	}
 	if retain {
@@ -234,5 +259,15 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	if remote {
 		sealed.TracerID = observation.NewID()
 	}
-	return p.formatter.Add(outputCtx, &sealed)
+	// Single-metric formats render the profile's primary metric.
+	w := &sealed
+	if format := p.formatter.Name(); len(p.sampleTypes) > 1 &&
+		format != output.JSON && format != output.Stream {
+		var err error
+		w, err = window.SelectMetric(w, p.profileType)
+		if err != nil {
+			return err
+		}
+	}
+	return p.formatter.Add(outputCtx, w)
 }

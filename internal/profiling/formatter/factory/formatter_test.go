@@ -104,7 +104,7 @@ func TestNewFormatterFormats(t *testing.T) {
 					Stacks: [][]uint32{{0}},
 					Samples: []types.AggregatedSample{{
 						UserStack: 1,
-						Value:     1,
+						Value:     []int64{1},
 					}},
 				},
 			}
@@ -144,7 +144,7 @@ func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 	window := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
 		Frames:  []types.ProfileFrame{{Name: "root"}, {Name: symbol}},
 		Stacks:  [][]uint32{{0, 1}},
-		Samples: []types.AggregatedSample{{UserStack: 1, Value: 1}},
+		Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{1}}},
 	}}
 	if err := f.Add(t.Context(), window); err != nil {
 		t.Fatal(err)
@@ -251,7 +251,7 @@ func TestChromeTraceTimelineAcrossWindows(t *testing.T) {
 			Aggregated: types.AggregatedProfile{
 				Frames:  []types.ProfileFrame{{Name: "root"}},
 				Stacks:  [][]uint32{{0}},
-				Samples: []types.AggregatedSample{{UserStack: 1, Value: value}},
+				Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{value}}},
 			},
 		}
 	}
@@ -328,7 +328,7 @@ func TestChromeTraceRejectsNegativeWindow(t *testing.T) {
 		Aggregated: types.AggregatedProfile{
 			Frames:  []types.ProfileFrame{{Name: "root"}},
 			Stacks:  [][]uint32{{0}},
-			Samples: []types.AggregatedSample{{UserStack: 1, Value: -1000}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{-1000}}},
 		},
 	}
 	if err := f.Add(t.Context(), window); err == nil {
@@ -389,7 +389,7 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 			Stacks: [][]uint32{{0}},
 			Samples: []types.AggregatedSample{{
 				UserStack: 1,
-				Value:     7,
+				Value:     []int64{7},
 			}},
 		},
 	}
@@ -458,23 +458,23 @@ func TestRenderSelfSamples(t *testing.T) {
 		Samples: []types.AggregatedSample{
 			{
 				UserStack: 1,
-				Value:     40,
+				Value:     []int64{40},
 			},
 			{
 				UserStack: 2,
-				Value:     20,
+				Value:     []int64{20},
 			},
 			{
 				UserStack: 3,
-				Value:     10,
+				Value:     []int64{10},
 			},
 			{
 				UserStack: 4,
-				Value:     10,
+				Value:     []int64{10},
 			},
 			{
 				UserStack: 5,
-				Value:     20,
+				Value:     []int64{20},
 			},
 		},
 	}}

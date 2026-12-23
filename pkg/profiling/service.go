@@ -17,5 +17,5 @@ package profiling
 // StoreServiceName routes profiling windows independently of their source tool.
 const StoreServiceName = "profiling_store_service"
 
-// AggregationWindowVersion requires a producer-assigned record ID on each remote window.
-const AggregationWindowVersion = "5"
+// AggregationWindowVersion carries ordered sample types and a value array per stack.
+const AggregationWindowVersion = "6"

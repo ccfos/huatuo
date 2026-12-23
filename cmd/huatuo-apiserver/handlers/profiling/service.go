@@ -248,8 +248,14 @@ func (s *Service) ReadRaw(
 			if document.ProfileData.Metrics != nil {
 				droppedSamples = maps.Clone(document.ProfileData.Metrics.DroppedSamples)
 			}
+			primary := document.ProfileData.ProfileTypes[0]
 			var windowURL *string
-			view, err := profilequery.BuildDocumentViewURL(dashboard, &document.Document, profilequery.ViewPanelContinuousProfiling, document.ProfileData.ProfileType)
+			view, err := profilequery.BuildDocumentViewURL(
+				dashboard,
+				&document.Document,
+				profilequery.ViewPanelContinuousProfiling,
+				primary,
+			)
 			if err == nil && view != "" {
 				windowURL = &view
 			}
@@ -267,7 +273,7 @@ func (s *Service) ReadRaw(
 				ContainerHostname: document.ContainerHostname,
 				ContainerType:     document.ContainerType,
 				ContainerQoS:      document.ContainerQoS,
-				ProfileType:       document.ProfileData.ProfileType,
+				ProfileType:       primary,
 				Profile:           document.ProfileData.Profile,
 				DroppedSamples:    droppedSamples,
 			})

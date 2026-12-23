@@ -102,7 +102,7 @@ func WalkSamples(
 			frames = append(frames, "[unknown]")
 		}
 
-		if err := visit(frames, window.Labels(a, sample), sample.Value); err != nil {
+		if err := visit(frames, window.Labels(a, sample), sample.Value[0]); err != nil {
 			return err
 		}
 	}
