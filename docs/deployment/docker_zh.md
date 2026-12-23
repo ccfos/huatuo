@@ -53,6 +53,10 @@ $ docker compose --project-directory ./build/docker up
 
 Docker Compose 安装方法见[安装说明](https://docs.docker.com/compose/install/linux/)。
 
+Compose 将默认的 SQLite 任务库 `jobs.db` 保存在 `apiserver-jobs` 卷中，重建 API Server 容器后仍可查询历史任务。
+若修改 `Jobs.StoreDSN`，请确保新路径也指向持久化存储。执行 `docker compose down -v` 或 `make compose-dev-down`
+删除该卷会清空任务历史。
+
 Compose 自动安装 IO 周期总览和性能剖析标签过滤使用的 Business Charts（`volkovlabs-echarts-panel`）；
 使用已有 Grafana 实例时，需自行安装该插件。
 

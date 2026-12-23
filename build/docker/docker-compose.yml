@@ -61,6 +61,13 @@ services:
       RUN_PATH: ${RUN_PATH:-}
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      # SQLite stores jobs.db next to the bind-mounted config. Keep image
+      # configuration files out of the persistent volume.
+      - type: volume
+        source: apiserver-jobs
+        target: ${RUN_PATH}/conf
+        volume:
+          nocopy: true
       - ../../huatuo-apiserver.conf:${RUN_PATH}/conf/huatuo-apiserver.conf:rw
     working_dir: ${RUN_PATH}
     command: ["./bin/huatuo-apiserver", "--config", "huatuo-apiserver.conf"]
@@ -99,3 +106,4 @@ services:
 
 volumes:
   grafana-plugins:
+  apiserver-jobs:
