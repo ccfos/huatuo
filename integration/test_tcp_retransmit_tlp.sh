@@ -52,9 +52,10 @@ namespace_setup_with_pair tlp "${S_ADDR}" "${C_ADDR}"
 #    iptables rule is installed. This leaves unacknowledged data for TLP.
 ip netns exec "${NETNS_SERVER}" timeout 14 python3 "${ROOT_DIR}/integration/testdata/tcp_server.py" \
 	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" \
-	--payload-bytes "${PAYLOAD_SIZE}" --send-delay 3 > /dev/null 2>&1 &
+	--payload-bytes "${PAYLOAD_SIZE}" --send-delay 3 > "${OUTPUT_DIR}/server.log" 2>&1 &
 SRV_PID=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
+	|| fatal "TCP server did not listen on ${NETNS_SERVER_ADDR}:${TEST_PORT}; see ${OUTPUT_DIR}/server.log"
 
 # 2. Start tcpshark with TLP collection explicitly enabled.
 "${TCPSHARK_BIN}" --mode retransmit --enable-tlp --bpf-path "${BPF_OBJ}" \
@@ -88,7 +89,7 @@ CLI_PID=$!
 # 4. Wait for handshake to complete, then drop ACKs to the server.
 #    Must happen before the server's 3s send delay expires.
 sleep 1
-ip netns exec "${NETNS_CLIENT}" iptables -I OUTPUT 1 -p tcp --dport "${TEST_PORT}" --tcp-flags ACK ACK -j DROP
+namespace_iptables "${NETNS_CLIENT}" iptables -I OUTPUT 1 -p tcp --dport "${TEST_PORT}" --tcp-flags ACK ACK -j DROP
 log_info "iptables: DROP ACK (dport=${TEST_PORT}) — client ACKs will be dropped"
 
 # 5. Wait for data send + TLP (PTO ~10ms on loopback; generous window).

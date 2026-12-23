@@ -388,6 +388,8 @@ func TestQueryStopsOnFailure(t *testing.T) {
 				wantCleared = 1
 			case "missing ID":
 				wantCalls, wantCleared = 2, 1
+			case "timeout", "shards":
+				wantCalls = 2
 			}
 			if state.pages.Load() != wantPages || calls != wantCalls || state.cleared.Load() != wantCleared {
 				t.Fatalf("pages=%d calls=%d cleared=%d, want %d %d %d", state.pages.Load(), calls, state.cleared.Load(), wantPages, wantCalls, wantCleared)

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -115,13 +116,14 @@ func (s *Storage) Query(ctx context.Context, q driver.Query, consume func([]driv
 		if err != nil {
 			return fmt.Errorf("elasticsearch backend query %s: decode: %w", s.index, err)
 		}
-		if err := checkSearchStatus(&payload); err != nil {
-			return fmt.Errorf("elasticsearch backend query %s: %w", s.index, err)
+		issue := checkSearchStatus(&payload)
+		if errors.Is(issue, driver.ErrResultWindowExceeded) {
+			return fmt.Errorf("elasticsearch backend query %s: %w", s.index, issue)
 		}
 
 		hits := payload.Hits.Hits
 		if len(hits) == 0 {
-			return nil
+			return issue
 		}
 
 		start := min(skip, len(hits))
@@ -144,10 +146,14 @@ func (s *Storage) Query(ctx context.Context, q driver.Query, consume func([]driv
 				return err
 			}
 			if err := consume(records); err != nil {
-				return err
+				return errors.Join(err, issue)
 			}
 
 			remaining -= len(records)
+		}
+
+		if issue != nil {
+			return fmt.Errorf("elasticsearch backend query %s: %w", s.index, issue)
 		}
 
 		if remaining > 0 && (payload.ScrollId_ == nil || *payload.ScrollId_ == "") {
