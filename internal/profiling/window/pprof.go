@@ -16,11 +16,67 @@ package window
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
 	"github.com/ccfos/huatuo/pkg/types"
 )
+
+// SampleTypes preserves the value positions even if a dictionary reference is invalid.
+func SampleTypes(p *profilev1.Profile) []types.SampleType {
+	columns := make([]types.SampleType, len(p.SampleType))
+	for i, st := range p.SampleType {
+		if st == nil || st.Type < 0 || st.Type >= int64(len(p.StringTable)) ||
+			st.Unit < 0 || st.Unit >= int64(len(p.StringTable)) {
+			continue
+		}
+		columns[i] = types.SampleType{
+			Type: p.StringTable[st.Type],
+			Unit: p.StringTable[st.Unit],
+		}
+	}
+	return columns
+}
+
+// Encode wraps the pprof and its delivery metadata for local and remote output.
+func Encode(ctx context.Context, w *types.AggregationWindow) (*types.ProfilingWindow, error) {
+	p, err := BuildProfile(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+
+	return &types.ProfilingWindow{
+		ContainerID:    w.ContainerID,
+		ProfileType:    w.ProfileType,
+		Profile:        p,
+		DroppedSamples: w.DroppedSamples,
+	}, nil
+}
+
+// PrimarySampleType validates explicit columns before any output selects a weight.
+// Single-value producers can omit the column list and use the declared metric.
+func PrimarySampleType(profileType string, columns []types.SampleType) (types.SampleType, error) {
+	parts, err := Metadata(profileType)
+	if err != nil {
+		return types.SampleType{}, err
+	}
+
+	primary := types.SampleType{
+		Type: parts[1],
+		Unit: parts[2],
+	}
+	if len(columns) != 0 && !slices.Contains(columns, primary) {
+		return types.SampleType{}, fmt.Errorf("profile %q lacks its primary sample type", profileType)
+	}
+	for _, column := range columns {
+		if column.Type == "" || column.Unit == "" {
+			return types.SampleType{}, fmt.Errorf("profiling sample type and unit are required")
+		}
+	}
+	return primary, nil
+}
 
 // BuildProfile trusts internally constructed windows; external callers must
 // Validate first. Values are already in their final units, with no period.
@@ -29,7 +85,7 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 		return nil, err
 	}
 
-	parts, err := Metadata(w.ProfileType)
+	primary, err := PrimarySampleType(w.ProfileType, w.SampleTypes)
 	if err != nil {
 		return nil, err
 	}
@@ -52,10 +108,20 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 
 		return id
 	}
-	p.SampleType = []*profilev1.ValueType{{
-		Type: intern(parts[1]),
-		Unit: intern(parts[2]),
-	}}
+	columns := w.SampleTypes
+	if len(columns) == 0 {
+		columns = []types.SampleType{primary}
+	}
+	for _, column := range columns {
+		typ := &profilev1.ValueType{
+			Type: intern(column.Type),
+			Unit: intern(column.Unit),
+		}
+		p.SampleType = append(p.SampleType, typ)
+		if len(columns) > 1 && column == primary {
+			p.DefaultSampleType = typ.Type
+		}
+	}
 	// The same dictionary frame can occur in both user and kernel stacks.
 	type locationKey struct {
 		frameID  uint32
@@ -71,7 +137,15 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 		}
 
 		s := &a.Samples[i]
-		sample := &profilev1.Sample{Value: []int64{s.Value}}
+		if len(s.Value) != len(columns) {
+			return nil, fmt.Errorf(
+				"sample %d has %d values, want %d",
+				i,
+				len(s.Value),
+				len(columns),
+			)
+		}
+		sample := &profilev1.Sample{Value: s.Value}
 		for stackIndex, stackID := range [2]uint32{s.KernelStack, s.UserStack} {
 			if stackID == 0 {
 				continue

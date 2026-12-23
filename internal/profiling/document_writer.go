@@ -29,6 +29,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -128,11 +129,20 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 		return err
 	}
 
+	var columns []types.SampleType
+	if len(window.Profile.SampleType) > 1 {
+		columns = profilewindow.SampleTypes(window.Profile)
+	}
+	profileTypes, err := profiling.QueryTypes(window.ProfileType, columns)
+	if err != nil {
+		return err
+	}
+
 	document := &profilingstore.Document{
 		Document: metadata,
 		ProfileData: &profilingstore.ProfileData{
-			ProfileType: window.ProfileType,
-			Profile:     window.Profile,
+			ProfileTypes: profileTypes,
+			Profile:      window.Profile,
 			Metrics: &profilingstore.Metrics{
 				DroppedSamples: window.DroppedSamples,
 			},
@@ -152,7 +162,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 		return errors.New("profiling result request is required")
 	}
 
-	if request.Version != "1" && request.Version != "2" && request.Version != "3" {
+	if request.Version != "1" && request.Version != "2" && request.Version != "4" {
 		return fmt.Errorf("unsupported profiling business version %q", request.Version)
 	}
 
@@ -171,7 +181,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 		log.Debugf("profiling window received: request_id=%s bytes=%d", request.TaskID, len(*request.Data))
 		decoder := json.NewDecoder(bytes.NewReader(*request.Data))
 		decoder.DisallowUnknownFields()
-		if request.Version == "3" {
+		if request.Version == "4" {
 			var window types.AggregationWindow
 			if err := decoder.Decode(&window); err != nil {
 				return fmt.Errorf("decode profiling aggregation window: %w", err)
@@ -181,16 +191,10 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 				return err
 			}
 
-			profile, err := profilewindow.BuildProfile(ctx, &window)
+			var err error
+			legacy.Data, err = profilewindow.Encode(ctx, &window)
 			if err != nil {
 				return err
-			}
-
-			legacy.Data = &types.ProfilingWindow{
-				ContainerID:    window.ContainerID,
-				ProfileType:    window.ProfileType,
-				Profile:        profile,
-				DroppedSamples: window.DroppedSamples,
 			}
 		} else {
 			legacy.Data = &types.ProfilingWindow{}

@@ -197,30 +197,18 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 				return errors.New("stored profile data is missing")
 			}
 
-			if filter.ProfileType != "" && document.ProfileData.ProfileType != filter.ProfileType {
-				return fmt.Errorf("stored profile type %q does not match query type %q", document.ProfileData.ProfileType, filter.ProfileType)
+			if filter.ProfileType != "" && !slices.Contains(document.ProfileData.ProfileTypes, filter.ProfileType) {
+				return fmt.Errorf("stored profile type %q does not match query type %q",
+					document.ProfileData.ProfileTypes, filter.ProfileType)
 			}
 
-			if filter.ProfileType == "" && document.ProfileData.ProfileType == profiling.ProfileTypePhysicalUsage {
+			if filter.ProfileType == "" && document.ProfileData.ProfileTypes[0] == profiling.ProfileTypePhysicalUsage {
 				return fmt.Errorf("%w: physical usage label queries require a profile type and single task id", ErrInvalidQuery)
 			}
 
 			profile := document.ProfileData.Profile
 			if metadata != nil {
-				found := false
-				for _, sampleType := range profile.SampleType {
-					if sampleType == nil {
-						continue
-					}
-
-					name, _ := profileString(profile.StringTable, sampleType.Type)
-					unit, _ := profileString(profile.StringTable, sampleType.Unit)
-					if name == metadata[1] && unit == metadata[2] {
-						found = true
-						break
-					}
-				}
-
+				_, found := sampleColumn(profile, filter.ProfileType)
 				if !found {
 					return fmt.Errorf("stored profile lacks sample type %q with unit %q", metadata[1], metadata[2])
 				}
@@ -433,7 +421,7 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 	}
 	documentNames["id"] = true
 	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
-		profileType := document.ProfileData.ProfileType
+		profileType := document.ProfileData.ProfileTypes[0]
 		for _, matcher := range selector.SampleMatchers {
 			if !profiling.SupportsStoredSampleLabel(profileType, matcher.Name) {
 				return nil

@@ -33,7 +33,7 @@ func BenchmarkPipelineAdd(b *testing.B) {
 			s := aggregation.Sample{
 				UserFrames: benchmarkStackFrames("user", depth),
 				Labels:     []types.ProfileLabel{types.ProfileStringLabel("comm", "worker"), types.ProfilePIDLabel(123)},
-				Value:      1,
+				Value:      []int64{1},
 			}
 			b.ReportAllocs()
 			for b.Loop() {
@@ -51,7 +51,7 @@ func BenchmarkPipelineAdd(b *testing.B) {
 		s := aggregation.Sample{
 			UserFrames:   benchmarkStackFrames("user", 32),
 			KernelFrames: benchmarkStackFrames("kernel", 32),
-			Value:        1,
+			Value:        []int64{1},
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -65,7 +65,7 @@ func BenchmarkPipelineAdd(b *testing.B) {
 		for i := range samples {
 			samples[i] = aggregation.Sample{
 				UserFrames: benchmarkStackFrames(strconv.Itoa(i), 32),
-				Value:      1,
+				Value:      []int64{1},
 			}
 		}
 

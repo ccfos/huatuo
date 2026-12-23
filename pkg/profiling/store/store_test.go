@@ -264,8 +264,8 @@ func validDocument() *Document {
 			TracerRunType:    types.TracerRunTypeProfiling,
 		},
 		ProfileData: &ProfileData{
-			ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			Profile:     &profilev1.Profile{},
+			ProfileTypes: ProfileTypes{"process_cpu:cpu:nanoseconds:cpu:nanoseconds"},
+			Profile:      &profilev1.Profile{},
 		},
 	}
 }

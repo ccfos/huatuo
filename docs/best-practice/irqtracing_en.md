@@ -124,8 +124,8 @@ An automatic capture writes an event with `tracer_name=irqtracing` and
 shares the event's `tracer_id`. Query profiles through the profiling API using
 `irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
 Historical tracing documents remain accessible through tracing queries.
-Protocol version 3 replaced the `flamedata`/`nmissed` transport format and
-requires matching CLI and daemon versions.
+Remote collection uses application protocol v4. Use the same version of
+`irqtracing` and `huatuo-bamai`.
 
 ### Grafana
 

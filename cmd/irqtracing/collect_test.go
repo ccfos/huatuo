@@ -228,7 +228,7 @@ func TestEnqueueStackMapFrameCount(t *testing.T) {
 			assert.Contains(t, items[i].Labels, types.ProfileStringLabel("irq_context", "source"))
 		}
 
-		assert.Equal(t, int64(3), items[0].Value+items[1].Value)
+		assert.Equal(t, int64(3), items[0].Value[0]+items[1].Value[0])
 	})
 }
 
@@ -457,7 +457,7 @@ func TestEnqueueIRQStacks(t *testing.T) {
 		assert.Contains(t, samples[0].Labels, types.ProfileStringLabel("comm", "raiser"))
 		assert.Contains(t, samples[1].Labels, types.ProfileStringLabel("irq_context", "victim"))
 		assert.Contains(t, samples[1].Labels, types.ProfilePIDLabel(22))
-		values := []int64{samples[0].Value, samples[1].Value}
+		values := []int64{samples[0].Value[0], samples[1].Value[0]}
 		slices.Sort(values)
 		assert.Equal(t, []int64{1, 2}, values)
 	})

@@ -16,11 +16,10 @@ package aggregation
 
 import "github.com/ccfos/huatuo/pkg/types"
 
-// Sample contains root-to-leaf frames and normalized labels. Value is already
-// expressed in the unit selected by the pipeline's fixed ProfileType.
+// Sample contains root-to-leaf frames, normalized labels and values in pprof column order.
 type Sample struct {
 	UserFrames   []types.ProfileFrame
 	KernelFrames []types.ProfileFrame
 	Labels       []types.ProfileLabel
-	Value        int64
+	Value        []int64
 }

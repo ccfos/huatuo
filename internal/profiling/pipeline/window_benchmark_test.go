@@ -45,7 +45,7 @@ func benchmarkWindowAggregator(b *testing.B, size, depth int) *Pipeline {
 		if err := a.aggregator.Add(&aggregation.Sample{
 			UserFrames: frames,
 			Labels:     []types.ProfileLabel{types.ProfileStringLabel("comm", "worker"), types.ProfilePIDLabel(123)},
-			Value:      70000000,
+			Value:      []int64{70000000},
 		}); err != nil {
 			b.Fatal(err)
 		}
@@ -162,7 +162,7 @@ func BenchmarkProfilingCycle(b *testing.B) {
 					samples[i] = aggregation.Sample{
 						UserFrames: frames,
 						Labels:     []types.ProfileLabel{types.ProfileStringLabel("comm", "worker"), types.ProfilePIDLabel(123)},
-						Value:      70000000,
+						Value:      []int64{70000000},
 					}
 				}
 
@@ -254,7 +254,7 @@ func BenchmarkPipelineBatchCycle(b *testing.B) {
 		b.Run(workload.name, func(b *testing.B) {
 			template := aggregation.Sample{
 				UserFrames: benchmarkStackFrames("user", workload.depth),
-				Value:      1,
+				Value:      []int64{1},
 			}
 			if workload.text > 0 {
 				template.UserFrames[0].Name = strings.Repeat("x", workload.text)
@@ -279,7 +279,7 @@ func BenchmarkPipelineBatchCycle(b *testing.B) {
 					sample := aggregation.Sample{
 						UserFrames: slices.Clone(template.UserFrames),
 						Labels:     slices.Clone(template.Labels),
-						Value:      1,
+						Value:      []int64{1},
 					}
 					if workload.unique {
 						sample.Labels[0].StringValue = fmt.Sprint(i)
@@ -319,7 +319,7 @@ func (*benchmarkSink) Name() output.OutputFormat { return output.FormatJSON }
 
 func (s *benchmarkSink) Add(_ context.Context, w *types.AggregationWindow) error {
 	for i := range w.Aggregated.Samples {
-		s.total += w.Aggregated.Samples[i].Value
+		s.total += w.Aggregated.Samples[i].Value[0]
 	}
 
 	return nil
@@ -340,7 +340,7 @@ func BenchmarkProfilingMultiWindow(b *testing.B) {
 				samples[i] = aggregation.Sample{
 					UserFrames: benchmarkStackFrames("lock", 32),
 					Labels:     []types.ProfileLabel{types.ProfileLockAddressLabel(uint64(i))},
-					Value:      1,
+					Value:      []int64{1},
 				}
 			}
 
@@ -419,7 +419,7 @@ func BenchmarkPipelineQueuedBurst(b *testing.B) {
 					for i := range batch.Samples {
 						batch.Samples[i] = aggregation.Sample{
 							UserFrames: []types.ProfileFrame{{Name: strings.Repeat("x", MaxBatchTextBytes/MaxBatchSamples)}},
-							Value:      1,
+							Value:      []int64{1},
 						}
 					}
 

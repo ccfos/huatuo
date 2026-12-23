@@ -162,7 +162,7 @@ func TestMemorySamplesUseBytes(t *testing.T) {
 				t.Fatalf("sample count = %d, want 1", len(samples))
 			}
 
-			if got := samples[0].Value; got != tt.want {
+			if got := samples[0].Value[0]; got != tt.want {
 				t.Fatalf("sample value = %d, want %d", got, tt.want)
 			}
 		})
@@ -713,7 +713,7 @@ func TestRetainedCompactionPreservesPerfAccounting(t *testing.T) {
 	}, func() any { return &abi.ProfilerEventBase{} }, func(b *pipeline.SampleBatch) error {
 		samples += len(b.Samples)
 		for _, s := range b.Samples {
-			total += s.Value
+			total += s.Value[0]
 		}
 		dropped += b.DroppedSamples["collection"]
 		return nil
@@ -758,7 +758,7 @@ func BenchmarkRetainedBurstDelivery(b *testing.B) {
 					var total int64
 					err := processor.enqueueSamples(events, func(v int64) (int64, error) { return v * 4096, nil }, func(batch *pipeline.SampleBatch) error {
 						for i := range batch.Samples {
-							total += batch.Samples[i].Value
+							total += batch.Samples[i].Value[0]
 						}
 						return nil
 					})

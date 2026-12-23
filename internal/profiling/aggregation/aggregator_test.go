@@ -47,11 +47,11 @@ func TestAggregatorAggregatesLockTime(t *testing.T) {
 	s := Sample{
 		UserFrames: frames("foo", "bar"),
 		Labels:     []types.ProfileLabel{types.ProfileLockAddressLabel(0xab)},
-		Value:      10,
+		Value:      []int64{10},
 	}
 	add(t, p, &s)
 	add(t, p, &s)
-	if p.profile.Samples[0].Value != 20 {
+	if p.profile.Samples[0].Value[0] != 20 {
 		t.Fatal(p.profile)
 	}
 }
@@ -61,11 +61,11 @@ func TestAggregatorAggregatesStackSamplesWithoutMutatingInput(t *testing.T) {
 	s := Sample{
 		UserFrames:   frames("main", "work"),
 		KernelFrames: frames("entry_SYSCALL_64_after_hwframe"),
-		Value:        7,
+		Value:        []int64{7},
 	}
 	add(t, p, &s)
 	add(t, p, &s)
-	if s.Value != 7 || p.profile.Samples[0].Value != 14 {
+	if s.Value[0] != 7 || p.profile.Samples[0].Value[0] != 14 {
 		t.Fatal(p.profile)
 	}
 }
@@ -83,7 +83,7 @@ func TestAggregatorSeparatesStackSampleIdentity(t *testing.T) {
 					types.ProfileStringLabel("offcpu_reason", "unknown"),
 					types.ProfilePIDLabel(12),
 				},
-				Value: 1,
+				Value: []int64{1},
 			}
 			right := left
 			right.Labels = slices.Clone(left.Labels)
@@ -109,7 +109,7 @@ func TestAggregatorSeparatesStackSampleIdentity(t *testing.T) {
 				t.Fatal(p.profile)
 			}
 
-			if p.profile.Samples[0].Value != 2 || p.profile.Samples[1].Value != 1 {
+			if p.profile.Samples[0].Value[0] != 2 || p.profile.Samples[1].Value[0] != 1 {
 				t.Fatal(p.profile)
 			}
 		})
@@ -122,7 +122,7 @@ func TestAggregatorDrainResolvesStackTraceIDs(t *testing.T) {
 		UserFrames:   frames("main", "work"),
 		KernelFrames: frames("entry_SYSCALL_64_after_hwframe"),
 		Labels:       []types.ProfileLabel{types.ProfileStringLabel("comm", "app"), types.ProfilePIDLabel(12)},
-		Value:        7,
+		Value:        []int64{7},
 	})
 	got, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
 		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
@@ -147,12 +147,12 @@ func TestAggregatorPhysicalMemoryPreservesNetChange(t *testing.T) {
 	p := New()
 	s := Sample{
 		UserFrames: frames("main"),
-		Value:      10,
+		Value:      []int64{10},
 	}
 	add(t, p, &s)
-	s.Value = -20
+	s.Value = []int64{-20}
 	add(t, p, &s)
-	if p.profile.Samples[0].Value != -10 {
+	if p.profile.Samples[0].Value[0] != -10 {
 		t.Fatal("signed net change lost")
 	}
 }
@@ -163,6 +163,8 @@ func TestAggregatorPreservesStructuredFrameBoundaries(t *testing.T) {
 		{{UserFrames: frames("same")}, {KernelFrames: frames("same")}},
 	} {
 		p := New()
+		pair[0].Value = []int64{0}
+		pair[1].Value = []int64{0}
 		add(t, p, &pair[0])
 		add(t, p, &pair[1])
 		if len(p.profile.Samples) != 2 {
@@ -175,7 +177,7 @@ func TestAggregatorDrainClearsStackTraceState(t *testing.T) {
 	p := New()
 	add(t, p, &Sample{
 		UserFrames: frames("main"),
-		Value:      1,
+		Value:      []int64{1},
 	})
 	p.Drain()
 	if len(p.sampleIndexByKey) != 0 || len(p.stackBuckets) != 0 || len(p.profile.Frames) != 0 {
@@ -187,14 +189,14 @@ func TestAggregatorDrainPreservesPreviousResult(t *testing.T) {
 	p := New()
 	s := Sample{
 		UserFrames: frames("root", "leaf"),
-		Value:      7,
+		Value:      []int64{7},
 	}
 	add(t, p, &s)
 	first := p.Drain()
-	s.Value = 9
+	s.Value = []int64{9}
 	add(t, p, &s)
-	changedFirst := first.Samples[0].Value != 7
-	incorrectCurrent := p.profile.Samples[0].Value != 9
+	changedFirst := first.Samples[0].Value[0] != 7
+	incorrectCurrent := p.profile.Samples[0].Value[0] != 9
 	changedFrames := !slices.Equal(first.Frames, frames("root", "leaf"))
 	if changedFirst || incorrectCurrent || changedFrames {
 		t.Fatal("reset reused retained storage")
@@ -207,7 +209,7 @@ func TestAggregatorSeparatesOffCPUReasons(t *testing.T) {
 		add(t, p, &Sample{
 			UserFrames: frames("main", "wait"),
 			Labels:     []types.ProfileLabel{types.ProfileStringLabel("offcpu_reason", reason)},
-			Value:      10,
+			Value:      []int64{10},
 		})
 	}
 
@@ -231,7 +233,7 @@ func TestAggregatorAddRejectsWithoutMutation(t *testing.T) {
 			initial: math.MaxInt64,
 			rejected: &Sample{
 				UserFrames: frames("root"),
-				Value:      1,
+				Value:      []int64{1},
 			},
 		},
 		{
@@ -239,7 +241,7 @@ func TestAggregatorAddRejectsWithoutMutation(t *testing.T) {
 			initial: math.MinInt64,
 			rejected: &Sample{
 				UserFrames: frames("root"),
-				Value:      -1,
+				Value:      []int64{-1},
 			},
 		},
 		{
@@ -249,7 +251,7 @@ func TestAggregatorAddRejectsWithoutMutation(t *testing.T) {
 				UserFrames:   frames("new-user"),
 				KernelFrames: frames("new-kernel"),
 				Labels:       []types.ProfileLabel{{Name: "invalid"}},
-				Value:        1,
+				Value:        []int64{1},
 			},
 		},
 	} {
@@ -257,21 +259,21 @@ func TestAggregatorAddRejectsWithoutMutation(t *testing.T) {
 			a := New()
 			add(t, a, &Sample{
 				UserFrames: frames("root"),
-				Value:      tc.initial,
+				Value:      []int64{tc.initial},
 			})
 			if err := a.Add(tc.rejected); err == nil {
 				t.Fatal("accepted invalid sample")
 			}
 
 			// A subsequent lookup must still find the original sample at index zero.
-			add(t, a, &Sample{UserFrames: frames("root")})
+			add(t, a, &Sample{UserFrames: frames("root"), Value: []int64{0}})
 			got := a.Drain()
 			want := types.AggregatedProfile{
 				Frames: frames("root"),
 				Stacks: [][]uint32{{0}},
 				Samples: []types.AggregatedSample{{
 					UserStack: 1,
-					Value:     tc.initial,
+					Value:     []int64{tc.initial},
 				}},
 			}
 			if diff := cmp.Diff(want, got); diff != "" {
@@ -287,7 +289,7 @@ func TestAggregatorOwnsInputAndDrainedStorage(t *testing.T) {
 		UserFrames:   frames("root", "user"),
 		KernelFrames: frames("kernel"),
 		Labels:       []types.ProfileLabel{types.ProfileStringLabel("comm", "first")},
-		Value:        7,
+		Value:        []int64{7},
 	}
 	add(t, a, &sample)
 	sample.UserFrames[0].Name = "changed-root"
@@ -302,7 +304,7 @@ func TestAggregatorOwnsInputAndDrainedStorage(t *testing.T) {
 			UserStack:   1,
 			KernelStack: 2,
 			LabelSet:    1,
-			Value:       7,
+			Value:       []int64{7},
 		}},
 	}
 	if diff := cmp.Diff(want, first); diff != "" {
@@ -313,7 +315,7 @@ func TestAggregatorOwnsInputAndDrainedStorage(t *testing.T) {
 		t.Fatal("Drain retained samples")
 	}
 
-	sample.Value = 9
+	sample.Value = []int64{9}
 	add(t, a, &sample)
 	second := a.Drain()
 	if diff := cmp.Diff(want, first); diff != "" {
@@ -322,7 +324,7 @@ func TestAggregatorOwnsInputAndDrainedStorage(t *testing.T) {
 
 	if len(second.Frames) != 3 || len(second.Stacks) != 2 || len(second.LabelSets) != 1 ||
 		len(second.Samples) != 1 || second.Samples[0].UserStack != 1 ||
-		second.Samples[0].KernelStack != 2 || second.Samples[0].LabelSet != 1 || second.Samples[0].Value != 9 {
+		second.Samples[0].KernelStack != 2 || second.Samples[0].LabelSet != 1 || second.Samples[0].Value[0] != 9 {
 		t.Fatalf("new window retained old identities: %+v", second)
 	}
 
@@ -346,13 +348,13 @@ func TestAggregatorEmptyAndZeroSamples(t *testing.T) {
 		t.Fatalf("empty Drain (-want +got):\n%s", diff)
 	}
 
-	add(t, a, &Sample{Value: 3})
-	add(t, a, &Sample{Value: -3})
+	add(t, a, &Sample{Value: []int64{3}})
+	add(t, a, &Sample{Value: []int64{-3}})
 	if a.Empty() {
 		t.Fatal("zero-valued sample treated as empty")
 	}
 
-	want := types.AggregatedProfile{Samples: []types.AggregatedSample{{}}}
+	want := types.AggregatedProfile{Samples: []types.AggregatedSample{{Value: []int64{0}}}}
 	if diff := cmp.Diff(want, a.Drain()); diff != "" {
 		t.Fatalf("empty stacks and labels (-want +got):\n%s", diff)
 	}
@@ -363,7 +365,7 @@ func TestAggregatorSharesUserAndKernelStack(t *testing.T) {
 	add(t, a, &Sample{
 		UserFrames:   frames("shared"),
 		KernelFrames: frames("shared"),
-		Value:        1,
+		Value:        []int64{1},
 	})
 	got := a.Drain()
 	if len(got.Stacks) != 1 || len(got.Frames) != 1 ||
@@ -388,7 +390,7 @@ func TestAggregatorPreservesFrameAndLabelFields(t *testing.T) {
 					NumberValue: 1,
 					NumberUnit:  "bytes",
 				}},
-				Value: 3,
+				Value: []int64{3},
 			}
 			second := first
 			second.UserFrames = slices.Clone(first.UserFrames)
@@ -414,7 +416,7 @@ func TestAggregatorPreservesFrameAndLabelFields(t *testing.T) {
 			add(t, a, &second)
 			add(t, a, &first)
 			got := a.Drain()
-			if len(got.Samples) != 2 || got.Samples[0].Value != 6 || got.Samples[1].Value != 3 {
+			if len(got.Samples) != 2 || got.Samples[0].Value[0] != 6 || got.Samples[1].Value[0] != 3 {
 				t.Fatalf("distinct identities merged: %+v", got)
 			}
 		})
@@ -430,7 +432,7 @@ func TestAggregatorDrainBoundsIndexRetention(t *testing.T) {
 				add(t, a, &Sample{
 					UserFrames: frames(text),
 					Labels:     []types.ProfileLabel{types.ProfileStringLabel("key", text)},
-					Value:      1,
+					Value:      []int64{1},
 				})
 			}
 			first := a.Drain()
@@ -450,11 +452,11 @@ func TestAggregatorDrainBoundsIndexRetention(t *testing.T) {
 			add(t, a, &Sample{
 				UserFrames: frames("next"),
 				Labels:     []types.ProfileLabel{types.ProfileStringLabel("key", "next")},
-				Value:      2,
+				Value:      []int64{2},
 			})
 			second := a.Drain()
 			if len(second.Samples) != 1 || second.Samples[0].UserStack != 1 || second.Samples[0].LabelSet != 1 ||
-				second.Samples[0].Value != 2 || len(first.Samples) != count || first.Samples[0].Value != 1 {
+				second.Samples[0].Value[0] != 2 || len(first.Samples) != count || first.Samples[0].Value[0] != 1 {
 				t.Fatal("reused indexes corrupted window identity")
 			}
 		})
@@ -465,7 +467,7 @@ func TestAggregatorAddStackCombinations(t *testing.T) {
 	for _, mode := range []string{"empty", "kernel only", "user only", "same new", "distinct new", "known user", "known kernel", "both known"} {
 		t.Run(mode, func(t *testing.T) {
 			a := New()
-			sample := Sample{Value: 3}
+			sample := Sample{Value: []int64{3}}
 			wantStacks := 0
 			switch mode {
 			case "kernel only":
@@ -485,11 +487,11 @@ func TestAggregatorAddStackCombinations(t *testing.T) {
 			}
 
 			if mode == "known user" || mode == "both known" {
-				add(t, a, &Sample{UserFrames: sample.UserFrames})
+				add(t, a, &Sample{UserFrames: sample.UserFrames, Value: []int64{0}})
 			}
 
 			if mode == "known kernel" || mode == "both known" {
-				add(t, a, &Sample{KernelFrames: sample.KernelFrames})
+				add(t, a, &Sample{KernelFrames: sample.KernelFrames, Value: []int64{0}})
 			}
 
 			add(t, a, &sample)
@@ -500,8 +502,8 @@ func TestAggregatorAddStackCombinations(t *testing.T) {
 			}
 
 			got := result.Samples[len(result.Samples)-1]
-			if got.Value != 6 {
-				t.Fatalf("value = %d, want 6", got.Value)
+			if got.Value[0] != 6 {
+				t.Fatalf("value = %d, want 6", got.Value[0])
 			}
 
 			resolve := func(id uint32) []types.ProfileFrame {
@@ -534,7 +536,7 @@ func TestAggregatorCopyProfileOwnsAllSlices(t *testing.T) {
 		UserFrames:   frames("allocate"),
 		KernelFrames: frames("fault"),
 		Labels:       []types.ProfileLabel{types.ProfilePIDLabel(42)},
-		Value:        -4096,
+		Value:        []int64{-4096},
 	}
 
 	add(t, a, &sample)
@@ -543,19 +545,37 @@ func TestAggregatorCopyProfileOwnsAllSlices(t *testing.T) {
 	changed.Frames[0].Name = "changed"
 	changed.Stacks[0][0] = 1
 	changed.LabelSets[0][0].NumberValue = 99
-	changed.Samples[0].Value = 0
+	changed.Samples[0].Value[0] = 0
 	if diff := cmp.Diff(first, a.CopyProfile()); diff != "" {
 		t.Fatalf("copy aliases retained state (-want +got):\n%s", diff)
 	}
 
-	sample.Value = 4096
+	sample.Value = []int64{4096}
 	add(t, a, &sample)
-	if a.Empty() || a.CopyProfile().Samples[0].Value != 0 || first.Samples[0].Value != -4096 {
+	if a.Empty() || a.CopyProfile().Samples[0].Value[0] != 0 || first.Samples[0].Value[0] != -4096 {
 		t.Fatal("copy reset state, discarded zero identity, or changed after Add")
 	}
 
 	drained := a.Drain()
 	if !a.Empty() || len(drained.Samples) != 1 || first.Frames[0].Name != "allocate" {
 		t.Fatal("Drain changed a prior copy")
+	}
+}
+
+func TestAggregatorAddsColumnsTogether(t *testing.T) {
+	a := New()
+	s := Sample{UserFrames: frames("work"), Value: []int64{1, 5, 10}}
+	add(t, a, &s)
+	s.Value[0] = 2
+	add(t, a, &s)
+	for _, values := range [][]int64{nil, {4}, {1, 2, math.MaxInt64}} {
+		if err := a.Add(&Sample{UserFrames: s.UserFrames, Value: values}); err == nil {
+			t.Fatalf("accepted invalid row %v", values)
+		}
+	}
+
+	got := a.Drain()
+	if len(got.Samples) != 1 || !cmp.Equal(got.Samples[0].Value, []int64{3, 10, 20}) {
+		t.Fatalf("unexpected merged values: %v", got.Samples)
 	}
 }

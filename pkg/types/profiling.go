@@ -21,8 +21,7 @@ const (
 	ProfileToolProfiler = "profiler"
 )
 
-// ProfilingWindow is the legacy complete pprof envelope. It preserves metadata
-// that the scalar aggregation protocol cannot represent.
+// ProfilingWindow carries one complete pprof including all its sample columns.
 type ProfilingWindow struct {
 	ContainerID    string             `json:"container_id,omitempty"`
 	ProfileType    string             `json:"profile_type"`
@@ -35,8 +34,15 @@ const (
 	DropReasonCollection       = "collection"
 )
 
+// SampleType describes one column of every sample, in pprof order.
+type SampleType struct {
+	Type string `json:"type"`
+	Unit string `json:"unit"`
+}
+
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
+	SampleTypes    []SampleType      `json:"sample_types,omitempty"`
 	ContainerID    string            `json:"container_id,omitempty"`
 	ProfileType    string            `json:"profile_type"`
 	DroppedSamples map[string]uint64 `json:"dropped_samples,omitempty"`
@@ -61,8 +67,8 @@ type AggregatedProfile struct {
 // Stack and label IDs are one-based; zero denotes empty content.
 // Frame IDs are zero-based. IDs never cross a window boundary.
 type AggregatedSample struct {
-	UserStack   uint32 `json:"user_stack"`
-	KernelStack uint32 `json:"kernel_stack"`
-	LabelSet    uint32 `json:"label_set"`
-	Value       int64  `json:"value"`
+	UserStack   uint32  `json:"user_stack"`
+	KernelStack uint32  `json:"kernel_stack"`
+	LabelSet    uint32  `json:"label_set"`
+	Value       []int64 `json:"value"`
 }

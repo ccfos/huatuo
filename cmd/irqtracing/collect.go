@@ -137,7 +137,7 @@ func enqueueStackMap(
 				UserFrames:   user,
 				KernelFrames: kernel,
 				Labels:       labels,
-				Value:        int64(count),
+				Value:        []int64{int64(count)},
 			}
 			if err := builder.Append(&sample, enqueue); err != nil {
 				return err

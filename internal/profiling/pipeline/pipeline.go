@@ -22,6 +22,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -47,6 +48,7 @@ type Pipeline struct {
 	tracerID            string
 	containerID         string
 	profileType         string
+	sampleTypes         []types.SampleType
 
 	queue chan queuedBatch
 
@@ -69,6 +71,7 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		tracerID:            randomid.NewIfEmpty(config.TracerID),
 		containerID:         config.ContainerID,
 		profileType:         config.ProfileType,
+		sampleTypes:         config.SampleTypes,
 		queue:               make(chan queuedBatch, pipelineQueueCapacity),
 		aggregator:          aggregation.New(),
 	}
@@ -165,6 +168,14 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 			return err
 		}
 
+		if n := len(batch.Samples[i].Value); n != max(1, len(p.sampleTypes)) {
+			return fmt.Errorf(
+				"sample %d has %d values, want %d",
+				i,
+				n,
+				max(1, len(p.sampleTypes)),
+			)
+		}
 		if err := p.aggregator.Add(&batch.Samples[i]); err != nil {
 			return fmt.Errorf("aggregate sample %d: %w", i, err)
 		}
@@ -203,6 +214,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	sealed := types.AggregationWindow{
 		ContainerID:    p.containerID,
 		ProfileType:    p.profileType,
+		SampleTypes:    p.sampleTypes,
 		DroppedSamples: p.droppedSamples,
 	}
 	if retain {
@@ -222,5 +234,15 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	outputCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	return p.formatter.Add(outputCtx, &sealed)
+	// Single-metric formats render the profile's primary column.
+	w := &sealed
+	if format := p.formatter.Name(); len(p.sampleTypes) > 1 &&
+		format != output.FormatJSON && format != output.FormatRemoteStore {
+		var err error
+		w, err = window.Project(w, p.profileType)
+		if err != nil {
+			return err
+		}
+	}
+	return p.formatter.Add(outputCtx, w)
 }

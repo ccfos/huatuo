@@ -289,7 +289,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 		frames = append(frames, w.Aggregated.Frames[id].Name)
 	}
 	want := []string{"[<ff0022>] worker+0x44/0xae", "  [<ff0011>] io_schedule+0x12/0x40 [disk_mod]\t"}
-	if !reflect.DeepEqual(frames, want) || first.Value != 2 || first.LabelSet == 0 {
+	if !reflect.DeepEqual(frames, want) || first.Value[0] != 2 || first.LabelSet == 0 {
 		t.Fatalf("frames = %q, sample = %+v", frames, first)
 	}
 	totals := map[string]int64{}
@@ -297,7 +297,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 		sample := &w.Aggregated.Samples[i]
 		prefix := w.Aggregated.Stacks[sample.UserStack-1]
 		root := w.Aggregated.Frames[prefix[0]].Name
-		totals[root] += sample.Value
+		totals[root] += sample.Value[0]
 		scope := "container"
 		if root == "host" {
 			scope = "host"

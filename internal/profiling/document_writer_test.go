@@ -87,7 +87,7 @@ func TestDocumentWriterPersistsWindowSynchronously(t *testing.T) {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
 
-	if got := document.ProfileData.ProfileType; got != "process_cpu:cpu:nanoseconds:cpu:nanoseconds" {
+	if got := document.ProfileData.ProfileTypes[0]; got != "process_cpu:cpu:nanoseconds:cpu:nanoseconds" {
 		t.Fatalf("document profile type = %q", got)
 	}
 
@@ -364,13 +364,27 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 			modify:  func(*types.AggregationWindow) {},
 		},
 		{
+			name:    "missing primary type",
+			version: "4",
+			modify: func(w *types.AggregationWindow) {
+				w.SampleTypes = []types.SampleType{{Type: "other", Unit: "nanoseconds"}}
+			},
+		},
+		{
+			name:    "wrong primary unit",
+			version: "4",
+			modify: func(w *types.AggregationWindow) {
+				w.SampleTypes = []types.SampleType{{Type: "cpu", Unit: "bytes"}}
+			},
+		},
+		{
 			name:    "missing frame",
-			version: "3",
+			version: "4",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Stacks = [][]uint32{{3}} },
 		},
 		{
 			name:    "missing stack",
-			version: "3",
+			version: "4",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Samples[0].UserStack = 2 },
 		},
 	} {
@@ -384,7 +398,7 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 					Stacks:    [][]uint32{{0}},
 					Samples: []types.AggregatedSample{{
 						UserStack: 1,
-						Value:     7,
+						Value:     []int64{7},
 					}},
 				},
 			}

@@ -92,7 +92,7 @@ func summaryBenchmarkWindows(workload string) []types.AggregationWindow {
 			a.Stacks = append(a.Stacks, stack)
 			a.Samples = append(a.Samples, types.AggregatedSample{
 				UserStack: uint32(j + 1),
-				Value:     1000000,
+				Value:     []int64{1000000},
 			})
 		}
 	}

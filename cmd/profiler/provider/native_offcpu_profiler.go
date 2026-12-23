@@ -274,7 +274,7 @@ func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipel
 			UserFrames:   user,
 			KernelFrames: kernel,
 			Labels:       labels,
-			Value:        event.Base.Value,
+			Value:        []int64{event.Base.Value},
 		}
 		if err := builder.Append(&sample, enqueue); err != nil {
 			return err

@@ -159,29 +159,22 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		profile = profilesMerge.Profile()
 	}
 
-	sampleType := profileTypes[1]
-
-	// Find the index of the sample type we're interested in
-	sampleTypeIndex := -1
-	for i, st := range profile.SampleType {
-		if st == nil {
-			continue
-		}
-
-		name, _ := profileString(profile.StringTable, st.Type)
-		unit, _ := profileString(profile.StringTable, st.Unit)
-		if name == sampleType && unit == profileTypes[2] {
-			sampleTypeIndex = i
-			break
-		}
+	column, ok := sampleColumn(profile, req.ProfileTypeID)
+	if !ok {
+		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, profileTypes[1])
 	}
 
-	if sampleTypeIndex == -1 {
-		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, sampleType)
-	}
-
-	graph := buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
+	graph := buildFlameGraph(
+		profile,
+		column,
+		req.GetMaxNodes(),
+		grouping,
+	)
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
+}
+
+func sampleColumn(p *googlev1.Profile, profileType string) (profiling.Column, bool) {
+	return profiling.SampleColumn(profileType, window.SampleTypes(p))
 }
 
 func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher) error {

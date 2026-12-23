@@ -149,7 +149,7 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 				UserFrames:   prefix,
 				KernelFrames: frames,
 				Labels:       labels,
-				Value:        1,
+				Value:        []int64{1},
 			}
 			if _, err := pipeline.SampleTextSize(&sample); err != nil {
 				return nil, fmt.Errorf("prepare dload profile sample: %w", err)

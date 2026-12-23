@@ -16,6 +16,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/ccfos/huatuo/pkg/types"
@@ -35,11 +36,38 @@ type Metrics struct {
 	DroppedSamples map[string]uint64 `json:"dropped_samples,omitempty"`
 }
 
+// ProfileTypes lists the views indexed for one stored pprof. Single-metric
+// documents retain their original JSON string and Elasticsearch field.
+type ProfileTypes []string
+
+func (ids ProfileTypes) fieldValue() any {
+	if len(ids) == 1 {
+		return ids[0]
+	}
+	return []string(ids)
+}
+
+func (ids ProfileTypes) MarshalJSON() ([]byte, error) {
+	return json.Marshal(ids.fieldValue())
+}
+
+func (ids *ProfileTypes) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		var id string
+		if err := json.Unmarshal(data, &id); err != nil {
+			return err
+		}
+		*ids = ProfileTypes{id}
+		return nil
+	}
+	return json.Unmarshal(data, (*[]string)(ids))
+}
+
 // ProfileData contains one Pyroscope-compatible profile and its diagnostics.
 type ProfileData struct {
-	ProfileType string             `json:"profile_type"`
-	Profile     *profilev1.Profile `json:"profile"`
-	Metrics     *Metrics           `json:"metrics,omitempty"`
+	ProfileTypes ProfileTypes       `json:"profile_type"`
+	Profile      *profilev1.Profile `json:"profile"`
+	Metrics      *Metrics           `json:"metrics,omitempty"`
 }
 
 func (d *Document) validate() error {
@@ -55,7 +83,7 @@ func (d *Document) validate() error {
 	if d.ProfileData == nil {
 		return errors.New("profiling document profile data is required")
 	}
-	if d.ProfileData.ProfileType == "" {
+	if len(d.ProfileData.ProfileTypes) == 0 || d.ProfileData.ProfileTypes[0] == "" {
 		return errors.New("profiling document profile type is required")
 	}
 	if d.ProfileData.Profile == nil {

@@ -37,14 +37,14 @@ func TestBuildProfilePreservesUserAndKernelFrames(t *testing.T) {
 			Stacks: [][]uint32{{0}},
 			Samples: []types.AggregatedSample{{
 				UserStack: 1,
-				Value:     2,
+				Value:     []int64{2},
 			}, {
 				KernelStack: 1,
-				Value:       3,
+				Value:       []int64{3},
 			}, {
 				UserStack:   1,
 				KernelStack: 1,
-				Value:       5,
+				Value:       []int64{5},
 			}},
 		},
 	}
@@ -71,7 +71,7 @@ func TestBuildProfilePreservesUserAndKernelFrames(t *testing.T) {
 		if !reflect.DeepEqual(names, expectedNames[i]) {
 			t.Errorf("sample %d frames = %v, want %v", i, names, expectedNames[i])
 		}
-		if !reflect.DeepEqual(sample.Value, []int64{w.Aggregated.Samples[i].Value}) {
+		if !reflect.DeepEqual(sample.Value, w.Aggregated.Samples[i].Value) {
 			t.Errorf("sample %d value = %v", i, sample.Value)
 		}
 	}
@@ -111,11 +111,11 @@ func TestBuildProfilePreservesOffCPUReasons(t *testing.T) {
 			Samples: []types.AggregatedSample{
 				{
 					LabelSet: 1,
-					Value:    7,
+					Value:    []int64{7},
 				},
 				{
 					LabelSet: 2,
-					Value:    11,
+					Value:    []int64{11},
 				},
 			},
 		},
@@ -145,8 +145,62 @@ func TestBuildProfilePreservesOffCPUReasons(t *testing.T) {
 			}
 		}
 
-		if !reflect.DeepEqual(sample.Value, []int64{w.Aggregated.Samples[i].Value}) {
+		if !reflect.DeepEqual(sample.Value, w.Aggregated.Samples[i].Value) {
 			t.Errorf("sample %d value = %v, want unchanged nanoseconds", i, sample.Value)
 		}
+	}
+}
+
+func TestBuildProfilePreservesSampleColumns(t *testing.T) {
+	w := &types.AggregationWindow{
+		ProfileType: "heap:space:bytes:space:bytes",
+		SampleTypes: []types.SampleType{
+			{
+				Type: "objects",
+				Unit: "count",
+			},
+			{
+				Type: "space",
+				Unit: "bytes",
+			},
+		},
+		Aggregated: types.AggregatedProfile{
+			Samples: []types.AggregatedSample{{Value: []int64{2, 4096}}},
+		},
+	}
+	p, err := window.BuildProfile(t.Context(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.SampleType) != 2 || p.StringTable[p.DefaultSampleType] != "space" ||
+		!reflect.DeepEqual(p.Sample[0].Value, []int64{2, 4096}) {
+		t.Fatalf("unexpected multi-column profile: %v", p)
+	}
+	for i, column := range w.SampleTypes {
+		st := p.SampleType[i]
+		if p.StringTable[st.Type] != column.Type || p.StringTable[st.Unit] != column.Unit {
+			t.Fatalf("wrong sample type for column %d", i)
+		}
+	}
+	const objects = "heap:objects:count:objects:count"
+	view, err := window.Project(w, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := window.Encode(t.Context(), view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := encoded.Profile
+	if encoded.ProfileType != objects || len(got.SampleType) != 1 ||
+		got.StringTable[got.SampleType[0].Type] != "objects" || got.StringTable[got.SampleType[0].Unit] != "count" ||
+		!reflect.DeepEqual(got.Sample[0].Value, []int64{2}) ||
+		!reflect.DeepEqual(w.Aggregated.Samples[0].Value, []int64{2, 4096}) {
+		t.Fatalf("unexpected projection: %v", encoded)
+	}
+
+	w.Aggregated.Samples[0].Value = []int64{1}
+	if _, err := window.BuildProfile(t.Context(), w); err == nil {
+		t.Fatal("accepted a missing sample column")
 	}
 }
