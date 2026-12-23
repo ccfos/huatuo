@@ -33,6 +33,7 @@ import (
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 
 	"github.com/cilium/ebpf/btf"
 	mapset "github.com/deckarep/golang-set"
@@ -158,7 +159,7 @@ func cgroupDeleteCssData(data *containerCssPerfEvent, containerID string) error 
 	return nil
 }
 
-func cgroupRootNotify(realRoot, name string) error {
+func cgroupRootNotify(realRoot, name string, reader bpf.PerfEventReader) error {
 	if err := filepath.WalkDir(realRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path != realRoot {
@@ -179,7 +180,9 @@ func cgroupRootNotify(realRoot, name string) error {
 		}
 
 		notifyPath := filepath.Join(path, name)
-		_, _ = os.ReadFile(notifyPath)
+		if err := syncCgroupCSSFile(notifyPath, reader); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 
 		log.Debugf("read cgroup path: %s", notifyPath)
 		return filepath.SkipDir
@@ -195,7 +198,7 @@ func cgroupRootNotify(realRoot, name string) error {
 	return nil
 }
 
-func cgroupCssNotifyFile() {
+func cgroupCssNotifyFile(reader bpf.PerfEventReader) error {
 	switch cgroups.CgroupMode() {
 	case cgroups.Legacy, cgroups.Hybrid:
 		rootSet := mapset.NewSet()
@@ -212,11 +215,36 @@ func cgroupCssNotifyFile() {
 
 			rootSet.Add(realRoot)
 
-			_ = cgroupRootNotify(realRoot, cgroupv1NotifyFile)
+			if err := cgroupRootNotify(realRoot, cgroupv1NotifyFile, reader); err != nil {
+				return err
+			}
 		}
 	case cgroups.Unified:
-		_ = cgroupRootNotify(cgroups.RootfsDefaultPath(), cgroupv2NotifyFile)
+		return cgroupRootNotify(cgroups.RootfsDefaultPath(), cgroupv2NotifyFile, reader)
 	}
+	return nil
+}
+
+func syncCgroupCSSFile(path string, reader bpf.PerfEventReader) error {
+	if _, err := os.ReadFile(path); err != nil {
+		return fmt.Errorf("read cgroup notification file %q: %w", path, err)
+	}
+
+	// The kprobe has completed when ReadFile returns. Drain before the next
+	// notification so a large hierarchy cannot overflow the startup perf ring.
+	batch, err := reader.ReadBatch(func() any { return new(containerCssPerfEvent) },
+		bpf.WithReadBatchDeadline(time.Now()))
+	for _, event := range batch.Events {
+		data := event.(*containerCssPerfEvent)
+		updateCgroupCSSCache(data, extractContainerID(bytesutil.ToStr(data.KnodeName[:])))
+	}
+	if err != nil {
+		return fmt.Errorf("read CSS sync for %q: %w", path, err)
+	}
+	if batch.LostSamples != 0 {
+		return fmt.Errorf("CSS sync for %q: %w", path, &bpf.PerfEventSamplesLostError{Count: batch.LostSamples})
+	}
+	return nil
 }
 
 var (
@@ -308,9 +336,6 @@ func cgroupCssExistedSync() error {
 	}
 	defer cssBpf.Close()
 
-	childCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	if err := cssBpf.AttachWithOptions([]bpf.AttachOption{
 		{
 			ProgramName: "bpf_cgroup_subsys_state_prog",
@@ -324,21 +349,13 @@ func cgroupCssExistedSync() error {
 		return err
 	}
 
-	reader, err := cssBpf.EventPipeByName(childCtx, "cgroup_perf_events", bpf.DefaultPerfEventBufferBytes)
+	reader, err := cssBpf.EventPipeByName(context.Background(), "cgroup_perf_events", bpf.DefaultPerfEventBufferBytes)
 	if err != nil {
 		return err
 	}
 	defer reader.Close()
 
-	done := cgroupCssEventSyncHandler(childCtx, reader, false)
-	defer func() { cancel(); _ = reader.Close(); <-done }()
-	time.Sleep(100 * time.Millisecond)
-
-	cgroupCssNotifyFile()
-
-	// wait sync
-	time.Sleep(1 * time.Second)
-	return nil
+	return cgroupCssNotifyFile(reader)
 }
 
 // ContainerCSSBySubsys returns a paired CSS address and cgroup ID for one
@@ -474,9 +491,6 @@ func triggerContainerCSSSync(cgroupPath string) error {
 	}
 	defer cssBpf.Close()
 
-	childCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	// Attach BPF programs
 	if err := cssBpf.AttachWithOptions([]bpf.AttachOption{
 		{
@@ -492,18 +506,11 @@ func triggerContainerCSSSync(cgroupPath string) error {
 	}
 
 	// Create event reader
-	reader, err := cssBpf.EventPipeByName(childCtx, "cgroup_perf_events", bpf.DefaultPerfEventBufferBytes)
+	reader, err := cssBpf.EventPipeByName(context.Background(), "cgroup_perf_events", bpf.DefaultPerfEventBufferBytes)
 	if err != nil {
 		return fmt.Errorf("create event pipe: %w", err)
 	}
 	defer reader.Close()
-
-	// Start event handler
-	done := cgroupCssEventSyncHandler(childCtx, reader, false)
-	defer func() { cancel(); _ = reader.Close(); <-done }()
-
-	// Give BPF time to initialize
-	time.Sleep(100 * time.Millisecond)
 
 	// Trigger notification by reading the file
 	var notifyFile string
@@ -515,14 +522,11 @@ func triggerContainerCSSSync(cgroupPath string) error {
 	}
 
 	notifyPath := filepath.Join(cgroupPath, notifyFile)
-	if _, err := os.ReadFile(notifyPath); err != nil {
-		return fmt.Errorf("read cgroup notification file %q: %w", notifyPath, err)
+	if err := syncCgroupCSSFile(notifyPath, reader); err != nil {
+		return err
 	}
 
 	log.Debugf("triggered CSS sync for cgroup path: %s", cgroupPath)
-
-	// Wait for CSS data to be collected
-	time.Sleep(500 * time.Millisecond)
 
 	return nil
 }

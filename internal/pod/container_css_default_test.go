@@ -17,6 +17,7 @@ package pod
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -28,9 +29,83 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cilium/ebpf/btf"
 )
+
+type cssSyncReaderTest struct {
+	bpf.PerfEventReader
+	readBatch func(func() any, ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error)
+}
+
+func (r *cssSyncReaderTest) ReadBatch(newEvent func() any, opts ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+	return r.readBatch(newEvent, opts...)
+}
+
+func TestCgroupRootNotifyDrainsEveryNotification(t *testing.T) {
+	root := t.TempDir()
+	previous := cgroupCssID2SubSysNameMap
+	cgroupCssID2SubSysNameMap = map[int]string{0: "blkio"}
+	t.Cleanup(func() { cgroupCssID2SubSysNameMap = previous })
+	const count = 128
+	for index := range count {
+		directory := filepath.Join(root, fmt.Sprintf("%064x", index+1))
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, cgroupv1NotifyFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := 0
+	reader := &cssSyncReaderTest{readBatch: func(newEvent func() any, opts ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+		reads++
+		data := newEvent().(*containerCssPerfEvent)
+		data.Operation = abi.CgroupCSSOperationUpdate
+		data.CgroupID = uint64(reads)
+		data.CSS[0] = uint64(reads)
+		copy(data.KnodeName[:], fmt.Sprintf("%064x", reads))
+		return bpf.PerfEventBatch{Events: []any{data}}, nil
+	}}
+	t.Cleanup(func() {
+		for index := range count {
+			cgroupCssMetaDataMap.Delete(uint64(index + 1))
+		}
+	})
+	if err := cgroupRootNotify(root, cgroupv1NotifyFile, reader); err != nil {
+		t.Fatal(err)
+	}
+	if reads != count {
+		t.Fatalf("drained %d notifications, want %d", reads, count)
+	}
+	for index := range count {
+		if entries := cgroupListCssDataByKnode(fmt.Sprintf("%064x", index+1)); len(entries) != 1 || entries[0].SubSys != "blkio" {
+			t.Fatalf("container %d CSS was not populated before scan returned: %v", index+1, entries)
+		}
+	}
+}
+
+func TestSyncCgroupCSSFilePropagatesReadFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), cgroupv1NotifyFile)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readFailure := errors.New("reader failed")
+	for _, failure := range []error{readFailure, bpf.ErrPerfEventSamplesLost} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			reader := &cssSyncReaderTest{readBatch: func(func() any, ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+				if errors.Is(failure, bpf.ErrPerfEventSamplesLost) {
+					return bpf.PerfEventBatch{LostSamples: 1}, nil
+				}
+				return bpf.PerfEventBatch{}, readFailure
+			}}
+			if err := syncCgroupCSSFile(path, reader); !errors.Is(err, failure) {
+				t.Fatalf("CSS sync error=%v, want %v", err, failure)
+			}
+		})
+	}
+}
 
 func TestCgroupSubSysIDNameMap(t *testing.T) {
 	t.Parallel()
@@ -273,6 +348,44 @@ func (r *lifecycleReaderTest) ReadInto(dst any) error {
 func (r *lifecycleReaderTest) Close() error {
 	r.once.Do(func() { close(r.closed) })
 	return nil
+}
+
+type cgroupCSSBenchmarkReader struct {
+	bpf.PerfEventReader
+	event     containerCssPerfEvent
+	remaining int
+}
+
+func (r *cgroupCSSBenchmarkReader) ReadInto(dst any) error {
+	if r.remaining == 0 {
+		return types.ErrExitByCancelCtx
+	}
+	r.remaining--
+	*dst.(*containerCssPerfEvent) = r.event
+	return nil
+}
+
+func BenchmarkCgroupCSSEventLoop(b *testing.B) {
+	controller := newContainerController(newTestContainerStore(), nil)
+	containerManagerMu.Lock()
+	previous := containerManager
+	containerManager = controller
+	containerManagerMu.Unlock()
+	b.Cleanup(func() {
+		containerManagerMu.Lock()
+		containerManager = previous
+		containerManagerMu.Unlock()
+	})
+	reader := &cgroupCSSBenchmarkReader{remaining: b.N}
+	reader.event.Operation = abi.CgroupCSSOperationUpdate
+	copy(reader.event.KnodeName[:], strings.Repeat("a", 64))
+	b.ReportAllocs()
+	b.ResetTimer()
+	<-cgroupCssEventSyncHandler(b.Context(), reader)
+	b.StopTimer()
+	if reader.remaining != 0 {
+		b.Fatalf("event loop left %d events unread", reader.remaining)
+	}
 }
 
 func TestCgroupReaderRecoversAndStops(t *testing.T) {

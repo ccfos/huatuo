@@ -20,17 +20,12 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_cgroup.sh"
 source "${ROOT_DIR}/e2e/lib.sh"
+source "${ROOT_DIR}/e2e/lib_container_batch.sh"
 
-readonly CONTAINER_BATCH_COUNT=50
-readonly CONTAINER_BATCH_NAME="container-batch-$(date +%s)-$$"
-readonly CONTAINER_BATCH_LABEL="app=${CONTAINER_BATCH_NAME}"
-readonly CONTAINER_BATCH_REGEX="^${CONTAINER_BATCH_NAME}-[0-9]+$"
 readonly CONTAINER_FD_SAMPLES=5
 readonly CONTAINER_FD_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/container-fds.tsv"
 readonly CONTAINER_WATCH_TARGETS="${HUATUO_BAMAI_TEST_TMPDIR}/container-watch-targets.tsv"
 
-container_batch_ids=()
-container_node=""
 container_memory_root=""
 container_bamai_pid=""
 container_bamai_start_time_ticks=""
@@ -38,38 +33,6 @@ container_fd_baseline=0
 container_fd_baseline_samples=0
 container_fd_count=0
 container_fd_stable=0
-
-container_create_pods() {
-	local name=$1 label=$2 count=$3
-	local manifest="${HUATUO_BAMAI_TEST_TMPDIR}/${name}.json"
-
-	# Submit the batch together on the node observed by the local kubelet.
-	jq -n --arg ns "$BUSINESS_POD_NS" --arg name "$name" --arg image "$BUSINESS_POD_IMAGE" \
-		--arg key "${label%%=*}" --arg value "${label#*=}" \
-		--arg node "$container_node" --argjson count "$count" '
-		{apiVersion: "v1", kind: "List", items: [range(1; $count + 1) |
-			{apiVersion: "v1", kind: "Pod",
-			 metadata: {namespace: $ns, name: ($name + "-" + tostring), labels: {($key): $value}},
-			 spec: {restartPolicy: "Never", terminationGracePeriodSeconds: 1, nodeName: $node,
-				containers: [{name: "busybox", image: $image, imagePullPolicy: "Never",
-					resources: {requests: {memory: "1Mi"}, limits: {memory: "128Mi"}},
-					command: ["sleep", "infinity"]}]}}]}
-	' > "$manifest"
-	timeout 120 kubectl --request-timeout=30s create -f "$manifest"
-}
-
-container_fetch_pods() {
-	local response_file=$1 http_status curl_status=0
-	# Preserve HTTP failures without accepting them as completed cleanup.
-	: > "$response_file"
-	http_status=$(curl -sSk "${CURL_TIMEOUT[@]}" \
-		--cert "$KUBELET_CERT" --key "$KUBELET_KEY" \
-		-o "$response_file" -w '%{http_code}' "$KUBELET_PODS_API" \
-		2> "${response_file}.err") || curl_status=$?
-	printf 'curl_exit=%s\nhttp_status=%s\n' "$curl_status" "$http_status" \
-		> "${response_file}.status"
-	((curl_status == 0)) && [[ "$http_status" == "200" ]]
-}
 
 container_sample_fds() {
 	local phase=$1 current_start_time_ticks
@@ -122,11 +85,6 @@ assert_container_fd_recovery() {
 	container_dump_fds recovered
 }
 
-assert_container_lifecycle_healthy() {
-	huatuo_bamai_ready || fatal "bamai is not ready after batch container lifecycle"
-	assert_huatuo_bamai_log_clean || fatal "bamai logged an unexpected error during batch container lifecycle"
-}
-
 assert_container_ids() {
 	local expected=$1 id
 	shift
@@ -134,20 +92,6 @@ assert_container_ids() {
 	for id in "$@"; do
 		[[ "$id" =~ ^[0-9a-f]{64}$ ]] || fatal "expected a full container ID, found: ${id}"
 	done
-}
-
-container_batch_is_running() {
-	local pods="${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-pods.json"
-	container_fetch_pods "$pods" || return 1
-	jq -r --arg ns "$BUSINESS_POD_NS" --arg re "$CONTAINER_BATCH_REGEX" '
-		.items[] | select(.metadata.namespace == $ns)
-		| select(.metadata.name | test($re))
-		| .status.containerStatuses[]?
-		| select(.state.running != null and .containerID != null and .containerID != "")
-		| .containerID | sub("^[^:]+://"; "")
-	' "$pods" | sort -u > "${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-ids.txt" || return 1
-	mapfile -t container_batch_ids < "${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-ids.txt"
-	[[ ${#container_batch_ids[@]} -eq $CONTAINER_BATCH_COUNT ]]
 }
 
 container_observe_batch_startup() {
@@ -158,12 +102,6 @@ container_observe_batch_startup() {
 	huatuo_bamai_metrics > "${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-metrics.txt" \
 		|| fatal "bamai metrics request failed during batch container lifecycle"
 	return "$status"
-}
-
-container_delete_pods() {
-	local label=$1
-	timeout 120 kubectl --request-timeout=30s delete pod --namespace "$BUSINESS_POD_NS" \
-		-l "$label" --ignore-not-found --timeout=120s
 }
 
 container_batch_pods_absent() {
@@ -318,24 +256,12 @@ assert_container_watches() {
 	log_info "PASS: container watches ${expected}: containers=${CONTAINER_BATCH_COUNT}"
 }
 
-cleanup_container_batch() {
-	local status=$?
-	if ((status != 0)); then
-		# Preserve the latest lifecycle messages in a focused diagnostic artifact.
-		tail -n 160 "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
-			> "${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-bamai-tail.log" || true
-		kubectl --request-timeout=10s get pods -n "$BUSINESS_POD_NS" \
-			-l "$CONTAINER_BATCH_LABEL" -o json \
-			> "${HUATUO_BAMAI_TEST_TMPDIR}/container-batch-failed-pods.json" || true
-	fi
-	container_delete_pods "$CONTAINER_BATCH_LABEL" || status=1
-	exit "$status"
-}
-
 require_commands kubectl jq curl timeout readlink stat findmnt find awk grep
 container_memory_root=$(cgroup_memory_root) || fatal "memory cgroup mount not found"
 container_node=$(kubelet_pods_json | jq -er '[.items[].spec.nodeName | select(. != null)] | unique | if length == 1 then .[0] else error("expected one local kubelet node") end') \
 	|| fatal "could not determine the node served by the local kubelet"
 trap cleanup_container_batch EXIT
+e2e_huatuo_bamai_start
 test_huatuo_bamai_discovers_existing_containers
 test_huatuo_bamai_batch_container_lifecycle
+assert_huatuo_bamai_shutdown

@@ -46,7 +46,7 @@ var (
 	cgroupCSSCacheEvent func(*containerCssPerfEvent, string)
 )
 
-func cgroupCssEventSyncHandler(ctx context.Context, reader bpf.PerfEventReader, lifecycle bool) <-chan struct{} {
+func cgroupCssEventSyncHandler(ctx context.Context, reader bpf.PerfEventReader) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -59,9 +59,7 @@ func cgroupCssEventSyncHandler(ctx context.Context, reader bpf.PerfEventReader, 
 				if err := reader.ReadInto(&data); err != nil {
 					if errors.Is(err, bpf.ErrPerfEventSamplesLost) {
 						log.WithError(err).Warn("lost BPF perf event samples")
-						if lifecycle {
-							requestContainerRefresh("", false)
-						}
+						requestContainerRefresh("", false)
 						continue
 					}
 					if ctx.Err() == nil && !errors.Is(err, types.ErrExitByCancelCtx) {
@@ -76,7 +74,7 @@ func cgroupCssEventSyncHandler(ctx context.Context, reader bpf.PerfEventReader, 
 				if cgroupCSSCacheEvent != nil {
 					cgroupCSSCacheEvent(&data, containerID)
 				}
-				if lifecycle && containerID != "" &&
+				if containerID != "" &&
 					(data.Operation == abi.CgroupCSSOperationUpdate || data.Operation == abi.CgroupCSSOperationRemove) {
 					requestContainerRefresh(containerID, data.Operation == abi.CgroupCSSOperationRemove)
 				}
@@ -122,7 +120,7 @@ func superviseCgroupCssEventLoop(ctx context.Context, reader bpf.PerfEventReader
 	for {
 		current := reader
 		stop := context.AfterFunc(ctx, func() { _ = current.Close() })
-		<-cgroupCssEventSyncHandler(ctx, reader, true)
+		<-cgroupCssEventSyncHandler(ctx, reader)
 		stop()
 		_ = reader.Close()
 		if ctx.Err() != nil {

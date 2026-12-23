@@ -92,7 +92,7 @@ declare -A runner_test_namespaces=(
 	["integration/test_tcpshark_output_cancellation_timeout.sh"]="mount net"
 )
 
-# E2E defaults to a runner-owned baseline. Cases needing their own configuration
+# E2E defaults to a runner-owned baseline. Cases owning configuration or lifecycle
 # opt out before any daemon starts, including prerequisite/skip paths.
 declare -A runner_test_bamai_startup=(
 	["e2e/test_autotracing_cpuidle.sh"]=script-self-managed
@@ -107,6 +107,8 @@ declare -A runner_test_bamai_startup=(
 	["e2e/test_metrics_cpu_stat.sh"]=script-self-managed
 	["e2e/test_metrics_cpu_util.sh"]=script-self-managed
 	["e2e/test_metrics_system_softirq.sh"]=script-self-managed
+	["e2e/test_node_container_css_startup.sh"]=script-self-managed
+	["e2e/test_node_container_lifecycle.sh"]=script-self-managed
 )
 
 declare -A runner_shared_storage_tests=(
