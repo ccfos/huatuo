@@ -29,6 +29,18 @@ type memEventsCollector struct {
 	cgroup cgroups.Cgroup
 }
 
+// memory.events is hierarchical unless memory_localevents selects local accounting.
+var memoryEventFieldHelp = map[string]string{
+	"high":           "cumulative cgroup memory.high exceedances that routed tasks to direct reclaim.",
+	"low":            "cumulative cgroup reclaim events below memory.low despite low-memory protection.",
+	"max":            "cumulative cgroup attempts to exceed memory.max.",
+	"oom":            "cumulative cgroup allocation failures reaching the OOM state; not a process-kill count.",
+	"oom_group_kill": "cumulative cgroup group-OOM kills.",
+	"oom_kill":       "cumulative processes in the cgroup killed by an OOM killer.",
+	"watermark_dec":  "cgroup memory watermark_dec from a kernel extension; raw value, kernel-defined accounting.",
+	"watermark_inc":  "cgroup memory watermark_inc from a kernel extension; raw value, kernel-defined accounting.",
+}
+
 func init() {
 	tracing.RegisterEventTracing("memory_events", newMemEvents)
 }
@@ -71,9 +83,16 @@ func (c *memEventsCollector) Update() ([]*metric.Data, error) {
 			}
 
 			metrics = append(metrics,
-				metric.NewContainerGaugeData(container, key, float64(value), fmt.Sprintf("memory events %s", key), nil))
+				metric.NewContainerGaugeData(container, key, float64(value), memoryEventHelp(key), nil))
 		}
 	}
 
 	return metrics, nil
+}
+
+func memoryEventHelp(field string) string {
+	if help, ok := memoryEventFieldHelp[field]; ok {
+		return help
+	}
+	return fmt.Sprintf("cgroup memory.events field %s; raw value, kernel-defined accounting.", field)
 }

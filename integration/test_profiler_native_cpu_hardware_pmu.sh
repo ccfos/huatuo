@@ -20,11 +20,13 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
+
+require_native_pid_profiling
+
+require_readable /sys/kernel/btf/vmlinux
 
 # --- preconditions -----------------------------------------------------------
-
-is_container && skip "hardware PMU profiling requires bare-metal access"
-is_virtual_machine && skip "hardware PMU profiling requires a physical machine"
 
 bpf_tool_setup profiler native_oncpu_profiler profiler-hardware-pmu
 readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c"
@@ -76,11 +78,15 @@ if ! "${TOOL_BIN}" \
 	--pid "${TARGET_PID}" \
 	--duration "${PROFILER_DURATION}" \
 	--freq "${PROFILER_FREQ}" \
-	--require-hardware-pmu \
+	--with-hardware-pmu \
 	--output-format collapsed \
 	--output-path "${WORK_DIR}" \
 	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
+	# VMs may expose a working vPMU, so skip based on actual PMU support.
+	if grep -q '^Error: hardware_pmu_unavailable:' "${TOOL_ERR}"; then
+		skip "hardware CPU cycles sampling unavailable (see ${TOOL_ERR})"
+	fi
 	fatal "hardware PMU profiler exited non-zero (see ${TOOL_ERR})"
 fi
 
@@ -90,8 +96,5 @@ mapfile -t FOLDED_FILES < <(find "${WORK_DIR}" -maxdepth 1 -name 'perf_*.folded'
 [[ ${#FOLDED_FILES[@]} -gt 0 ]] || fatal \
 	"no perf_*.folded file produced in ${WORK_DIR}"
 
-MATCH_COUNT=$(grep -hE "${CHAIN_PATTERN}" "${FOLDED_FILES[@]}" | wc -l) || true
-[[ "${MATCH_COUNT}" -gt 0 ]] || fatal \
-	"f1->f2->f3 chain not found in hardware PMU output"
-
-log_info "matched hardware PMU stack lines: got ${MATCH_COUNT}, want >= 1"
+assert_folded_stack present "$CHAIN_PATTERN" "${FOLDED_FILES[@]}" \
+	|| fatal "expected native CPU call chain is missing"

@@ -16,16 +16,15 @@ package pod
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 )
 
 func TestContainerIDByCgroupNetNamespace(t *testing.T) {
-	previousContainers := containers
-	previousUpdatedAt := lastUpdatedAt
-
-	containers = map[string]*Container{
+	previous := containerView
+	containerView = newContainerStore()
+	containerView.isActive, containerView.err = true, nil
+	fixtures := map[string]*Container{
 		"css": {
 			ID:        "css",
 			Type:      ContainerTypeNormal,
@@ -42,11 +41,10 @@ func TestContainerIDByCgroupNetNamespace(t *testing.T) {
 			NetNamespaceInum: 33,
 		},
 	}
-	lastUpdatedAt = time.Now()
-	t.Cleanup(func() {
-		containers = previousContainers
-		lastUpdatedAt = previousUpdatedAt
-	})
+	for id, container := range fixtures {
+		containerView.records[id] = &containerRecord{container: container}
+	}
+	t.Cleanup(func() { containerView = previous })
 
 	tests := []struct {
 		name string
@@ -96,6 +94,27 @@ func TestContainerIDByCgroupNetNamespace(t *testing.T) {
 			got := ContainerIDByCgroupNetNamespace(tt.ids)
 			if got != tt.want {
 				t.Errorf("ContainerIDByCgroupNetNamespace(%+v) = %q, want %q", tt.ids, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildCSSMapsExcludeInvalidAddresses(t *testing.T) {
+	valid := &Container{
+		ID:        "valid",
+		CgroupCss: map[string]uint64{subsystem.SubsystemMemory: 42, subsystem.SubsystemCPU: 84},
+	}
+	containers := map[string]*Container{
+		"valid":   valid,
+		"zero":    {CgroupCss: map[string]uint64{subsystem.SubsystemMemory: 0, subsystem.SubsystemCPU: 0}},
+		"missing": {},
+	}
+	for subsys, address := range map[string]uint64{subsystem.SubsystemMemory: 42, subsystem.SubsystemCPU: 84} {
+		t.Run(subsys, func(t *testing.T) {
+			pointers := BuildCssContainers(containers, subsys)
+			ids := BuildCssContainersID(containers, subsys)
+			if len(pointers) != 1 || pointers[address] != valid || len(ids) != 1 || ids[address] != "valid" {
+				t.Fatalf("invalid CSS mapping: containers=%v ids=%v", pointers, ids)
 			}
 		})
 	}

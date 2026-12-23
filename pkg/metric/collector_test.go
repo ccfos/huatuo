@@ -25,6 +25,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/mock"
+
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 func newTestCollectorManager() *CollectorManager {
@@ -35,13 +37,13 @@ func newTestCollectorManager() *CollectorManager {
 		scrapeDurationDesc: prometheus.NewDesc(
 			prometheus.BuildFQName(DefaultNamespace, "scrape", "collector_duration_seconds"),
 			"duration",
-			[]string{LabelHost, LabelRegion, "collector"},
+			[]string{observation.FieldHostname, observation.FieldRegion, "collector"},
 			nil,
 		),
 		scrapeSuccessDesc: prometheus.NewDesc(
 			prometheus.BuildFQName(DefaultNamespace, "scrape", "collector_success"),
 			"success",
-			[]string{LabelHost, LabelRegion, "collector"},
+			[]string{observation.FieldHostname, observation.FieldRegion, "collector"},
 			nil,
 		),
 	}
@@ -236,5 +238,22 @@ func TestCollectorWrapperMutex(t *testing.T) {
 
 	if atomic.LoadInt32(&maxInFlight) > 1 {
 		t.Errorf("collector Update() executed concurrently, maxInFlight=%d", atomic.LoadInt32(&maxInFlight))
+	}
+}
+
+func TestNewCollectorManagerRejectsUnknownModules(t *testing.T) {
+	names := []string{"metric_selection_missing"}
+	option := WithEnabledModules(names)
+	names[0] = "caller_changed_selection"
+	for range 2 {
+		_, err := NewCollectorManager(
+			&observation.Metadata{},
+			WithBlacklist([]string{"metric_selection_missing"}),
+			WithEnabledModules([]string{"overridden_selection"}),
+			option,
+		)
+		if err == nil || !strings.Contains(err.Error(), "metric_selection_missing") {
+			t.Fatalf("error = %v, want the captured enabled module rejected", err)
+		}
 	}
 }

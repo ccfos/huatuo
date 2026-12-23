@@ -16,12 +16,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"capnproto.org/go/capnp/v3"
+
+	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/toolstream/transport"
 
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
@@ -120,15 +128,20 @@ func TestFormatHardwareEvent(t *testing.T) {
 	}
 }
 
-func TestJSONWriterPreservesKernelTime(t *testing.T) {
-	const ktimeNS uint64 = 12_345_678_901_234_567
+func TestJSONWriterObservationTimestamps(t *testing.T) {
+	const kernelObservedNS uint64 = 12_345_678_901_234_567
+	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(kernelObservedNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, source := range []abi.DropwatchDropSource{
 		abi.DropwatchDropSourceSoftware,
 		abi.DropwatchDropSourceHardware,
 	} {
 		t.Run(dropwatch.ResolveMetadata(&abi.DropwatchPacketMeta{DropSource: uint32(source)}, nil).Source, func(t *testing.T) {
 			var record abi.DropwatchPacketEvent
-			record.Meta.KernelObservedNS = ktimeNS
+			record.Meta.KernelObservedNS = kernelObservedNS
 			record.Meta.DropSource = uint32(source)
 			var output bytes.Buffer
 			event, err := formatEvent(&record, nil, "tools")
@@ -138,14 +151,18 @@ func TestJSONWriterPreservesKernelTime(t *testing.T) {
 			if err := (&jsonWriter{w: &output}).Write(event); err != nil {
 				t.Fatal(err)
 			}
-			var got struct {
-				KtimeNS uint64 `json:"ktime_ns"`
-			}
+			var got map[string]any
 			if err := json.Unmarshal(output.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if got.KtimeNS != ktimeNS {
-				t.Fatalf("ktime_ns = %d, want %d", got.KtimeNS, ktimeNS)
+			if got["kernel_observed_timestamp"] != kernelObservedTimestamp.FormatUTC() {
+				t.Fatalf("kernel_observed_timestamp = %v, want %s", got["kernel_observed_timestamp"], kernelObservedTimestamp.FormatUTC())
+			}
+			if got["observed_timestamp"] != event.ObservedTimestamp.FormatUTC() {
+				t.Fatalf("observed_timestamp = %v, want %s", got["observed_timestamp"], event.ObservedTimestamp.FormatUTC())
+			}
+			if _, exists := got["kernel_observed_ns"]; exists {
+				t.Error("internal clock kernel_observed_ns leaked into JSON")
 			}
 		})
 	}
@@ -224,6 +241,26 @@ func BenchmarkTextWriter(b *testing.B) {
 	}
 }
 
+func BenchmarkJSONWriter(b *testing.B) {
+	var record abi.DropwatchPacketEvent
+	record.Meta.KernelObservedNS = uint64(time.Second)
+	record.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
+	copy(record.Meta.TrapName[:], "ingress_vlan_filter")
+	copy(record.Meta.TrapGroupName[:], "l2_drops")
+	event, err := formatEvent(&record, nil, "tools")
+	if err != nil {
+		b.Fatal(err)
+	}
+	w := &jsonWriter{w: io.Discard}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := w.Write(event); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestKernelObservationUsesEventTime(t *testing.T) {
 	monotonicNS, err := timeutil.MonotonicNowNS()
 	if err != nil {
@@ -260,5 +297,172 @@ func TestFormatSoftwareReason(t *testing.T) {
 	}
 	if got.DropSource != "software" || got.DropReason != "SKB_DROP_REASON_TCP_CSUM" || got.DropReasonGroup != "" {
 		t.Fatalf("software drop = %+v", got)
+	}
+}
+
+func TestSocketOutputCancellation(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
+		socketPath: path,
+		toolName:   "test",
+		version:    "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.(*socketWriter).client.Close() }()
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	message, err := capnp.NewDecoder(peer).Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	message.Release()
+	done := make(chan error, 1)
+	go func() { done <- sink.Write(&types.DropWatchTracing{Stack: strings.Repeat("x", 1<<20)}) }()
+	var first [1]byte
+	if _, err := io.ReadFull(peer, first[:]); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, toolstream.ErrOutputTimeout) || errors.Is(err, toolstream.ErrOutputCanceled) {
+			t.Fatalf("Write = %v, want send timeout", err)
+		}
+	case <-time.After(toolstream.DefaultSendTimeout + time.Second):
+		_ = peer.Close()
+		<-done
+		t.Fatal("blocked output exceeded send timeout")
+	}
+	if err := cleanup(); !errors.Is(err, toolstream.ErrOutputTimeout) {
+		t.Fatalf("cleanup after cancellation = %v, want send timeout", err)
+	}
+}
+
+func TestSocketOutputCancellationPreservesCleanupFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
+		socketPath: path,
+		toolName:   "test",
+		version:    "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.(*socketWriter).client.Close() }()
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := cleanup(); err == nil || errors.Is(err, context.Canceled) {
+		t.Fatalf("cleanup after peer closure = %v, want independent output failure", err)
+	}
+}
+
+func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
+		socketPath: path,
+		toolName:   "test",
+		version:    "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.(*socketWriter).client.Close() }()
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if err := peer.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	decoder := capnp.NewDecoder(peer)
+	message, err := decoder.Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	message.Release()
+	done := make(chan error, 1)
+	go func() { done <- sink.Write(&types.DropWatchTracing{Stack: strings.Repeat("x", 1<<20)}) }()
+	select {
+	case err := <-done:
+		t.Fatalf("large write completed without a reader: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	message, err = decoder.Decode()
+	if err != nil {
+		_ = peer.Close()
+		<-done
+		t.Fatal(err)
+	}
+	message.Release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Write(&types.DropWatchTracing{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	for _, wantEnd := range []bool{false, true} {
+		message, err := decoder.Decode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, err := transport.ReadRootMessage(message)
+		if err != nil {
+			message.Release()
+			t.Fatal(err)
+		}
+		chunk, err := root.Chunk()
+		if err != nil {
+			message.Release()
+			t.Fatal(err)
+		}
+		gotEnd := chunk.End()
+		message.Release()
+		if gotEnd != wantEnd {
+			t.Fatalf("End = %v, want %v", gotEnd, wantEnd)
+		}
+	}
+	if _, err := decoder.Decode(); !errors.Is(err, io.EOF) {
+		t.Fatalf("after End = %v, want EOF", err)
 	}
 }

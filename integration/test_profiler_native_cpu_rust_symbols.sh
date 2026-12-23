@@ -20,8 +20,11 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 
-command -v rustc > /dev/null || skip "rustc command is not installed"
+require_native_pid_profiling
+
+require_commands rustc
 
 readonly RUST_SYMBOL_RUSTC_VERSION=$(rustc --version | awk '{ print $2 }')
 if [[ ! "${RUST_SYMBOL_RUSTC_VERSION}" =~ ^([0-9]+)\.([0-9]+)\. ]]; then
