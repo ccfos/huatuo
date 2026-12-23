@@ -17,17 +17,21 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
+	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/job"
-	"github.com/ccfos/huatuo/internal/profiling/publication"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
-	"github.com/ccfos/huatuo/internal/server"
-	"github.com/ccfos/huatuo/internal/server/response"
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 	httpGin "github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -35,21 +39,23 @@ import (
 
 // ServerOptions groups the dependencies required to start the API server.
 type ServerOptions struct {
+	Queries             *mcp.Queries
+	QueryTimeout        time.Duration
 	Addr                string
 	PromReg             *prometheus.Registry
 	JobManager          *job.Manager
 	ProfileStorage      *profilingstore.Store
+	TracingStorage      *tracingstore.Store
 	ProfileQueryService *profilequery.ProfileQueryService
-	ProfilePublications *publication.Store
 	ProfilingConfig     profiling.Config
-	AuthUsers           []server.UserConfig
+	AuthUsers           []httpserver.UserConfig
 	EnablePProf         bool
 	VersionInfo         *version.Info
-	RateLimit           *server.RateLimitConfig
+	RequestRateLimit    *httpserver.RequestRateLimitConfig
 }
 
 // Start starts the API service with generated business routes.
-func Start(opts *ServerOptions) (*server.Server, error) {
+func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if opts == nil {
 		return nil, errors.New("start API server: options are required")
 	}
@@ -63,7 +69,7 @@ func Start(opts *ServerOptions) (*server.Server, error) {
 	profilingService, err := profiling.NewService(
 		opts.JobManager,
 		opts.ProfileStorage,
-		opts.ProfilePublications,
+
 		opts.ProfilingConfig,
 	)
 	if err != nil {
@@ -82,20 +88,22 @@ func Start(opts *ServerOptions) (*server.Server, error) {
 		return nil, err
 	}
 
-	httpServer := server.NewServer(&server.Config{
-		EnablePProf: opts.EnablePProf,
-		RateLimit:   opts.RateLimit,
-		AuthUsers:   opts.AuthUsers,
-		PublicPaths: []string{"/openapi.json", "/readyz"},
+	writeTimeout := time.Duration(math.MaxInt64)
+	if opts.QueryTimeout <= time.Duration(math.MaxInt64)-5*time.Second {
+		writeTimeout = max(60*time.Second, opts.QueryTimeout+5*time.Second)
+	}
+	httpServer := httpserver.NewServer(&httpserver.Config{
+		EnablePProf:      opts.EnablePProf,
+		WriteTimeout:     writeTimeout,
+		RequestRateLimit: opts.RequestRateLimit,
+		AuthUsers:        opts.AuthUsers,
+		PublicPaths:      []string{"/openapi.json", "/readyz"},
 		AdminPaths: []string{
 			"/v1/profiling/flamegraph/**",
 		},
-		PromReg:     opts.PromReg,
-		VersionInfo: opts.VersionInfo,
-		ErrorStatusMapper: response.ChainHTTPStatusMappers(
-			serverapi.HTTPStatusForErrorCode,
-			response.LegacyHTTPStatusForErrorCode,
-		),
+		PromReg:           opts.PromReg,
+		VersionInfo:       opts.VersionInfo,
+		ErrorStatusMapper: serverapi.HTTPStatusForErrorCode,
 	})
 
 	errorHandlers := httpServer.StrictErrorHandlers()
@@ -117,8 +125,39 @@ func Start(opts *ServerOptions) (*server.Server, error) {
 		return nil, fmt.Errorf("register Server API handlers: %w", err)
 	}
 
+	if opts.Queries != nil {
+		registerMCPHandler(httpServer, mcp.NewHandler(opts.Queries))
+		metrics := mcp.NewGrafanaMetricsHandler(opts.Queries)
+		httpServer.MustRegisterRoutes("", []httpserver.Route{{
+			Method: http.MethodPost,
+			Path:   mcp.GrafanaMetricsPath,
+			Handler: func(ctx *httpserver.Context) error {
+				metrics.ServeHTTP(ctx.Writer(), ctx.Request())
+				return nil
+			},
+		}})
+	}
+	if opts.TracingStorage != nil && opts.ProfileStorage != nil {
+		httpServer.MustRegisterRoutes("", []httpserver.Route{{
+			Method:  http.MethodGet,
+			Path:    grafanaFlamegraphsPath,
+			Handler: grafanaFlamegraphViews(opts.TracingStorage),
+		}})
+	}
+
 	if err := httpServer.Start(opts.Addr); err != nil {
 		return nil, err
 	}
 	return httpServer, nil
+}
+
+func registerMCPHandler(server *httpserver.Server, handler http.Handler) {
+	server.MustRegisterRoutes("", []httpserver.Route{{
+		Method: httpserver.MethodAny,
+		Path:   "/v1/mcp",
+		Handler: func(ctx *httpserver.Context) error {
+			handler.ServeHTTP(ctx.Writer(), ctx.Request())
+			return nil
+		},
+	}})
 }

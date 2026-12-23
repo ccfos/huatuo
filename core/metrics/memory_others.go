@@ -37,21 +37,25 @@ var didiMemcgMetricSpecs = []struct {
 	path string
 	key  string
 	name string
+	help string
 }{
 	{
 		path: "memory.directstall_stat",
 		key:  "directstall_time",
 		name: "directstall_time",
+		help: "container direct-reclaim stall time from the Didi kernel extension; raw value, kernel-defined time units.",
 	},
 	{
 		path: "memory.asynreclaim_stat",
 		key:  "asyncreclaim_time",
 		name: "asyncreclaim_time",
+		help: "container asynchronous-reclaim time from the Didi kernel extension; raw value, kernel-defined time units.",
 	},
 	{
 		path: "memory.local_direct_reclaim_time",
 		key:  "",
 		name: "local_direct_reclaim_time",
+		help: "container local direct-reclaim time from the Didi kernel extension; raw value, kernel-defined time units.",
 	},
 }
 
@@ -115,7 +119,7 @@ func (c *memOthersCollector) Update() ([]*metric.Data, error) {
 			}
 
 			metrics = append(metrics,
-				metric.NewContainerGaugeData(container, spec.name, float64(value), fmt.Sprintf("memory cgroup %s", spec.name), nil))
+				metric.NewContainerGaugeData(container, spec.name, float64(value), spec.help, nil))
 		}
 	}
 

@@ -25,12 +25,12 @@ import (
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
+	"github.com/ccfos/huatuo/internal/httpserver/response"
 	nodecloudevents "github.com/ccfos/huatuo/internal/nodeagent/cloudevents"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	nodeprofiling "github.com/ccfos/huatuo/internal/nodeagent/profiling"
 	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/server/response"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -38,14 +38,15 @@ import (
 
 // NodeAPIHandler implements the generated Node Agent Strict Server.
 type NodeAPIHandler struct {
-	operationManager  *operation.Manager
-	profiling         *nodeprofiling.Service
-	tracing           *nodetracing.Service
-	cloudEvents       *nodecloudevents.Service
-	keepAliveInterval time.Duration
-	updateConfig      func(map[string]any) error
-	containerByID     func(string) (*pod.Container, error)
-	openAPI           nodeapi.GetOpenAPI200JSONResponse
+	operationManager     *operation.Manager
+	profiling            *nodeprofiling.Service
+	tracing              *nodetracing.Service
+	cloudEvents          *nodecloudevents.Service
+	keepAliveInterval    time.Duration
+	updateConfig         func(map[string]any) error
+	containerByID        func(string) (*pod.Container, error)
+	containerCSSBySubsys func(string, string) (pod.CgroupCSSRef, error)
+	openAPI              nodeapi.GetOpenAPI200JSONResponse
 }
 
 // NodeAPIHandlerOptions groups the services required by the Node API adapter.
@@ -108,9 +109,10 @@ func (h *NodeAPIHandler) startProfilingOperation(
 		ContainerID: optionalString(body.ContainerID),
 		Spec: profilingdomain.Spec{
 			Type:            profilingdomain.Type(spec.Type),
-			Language:        profilingdomain.Language(spec.Language),
+			Language:        profilingdomain.Language(optionalString(spec.Language)),
 			Mode:            profilingdomain.Mode(spec.Mode),
 			BinaryMatchPath: optionalString(spec.BinaryMatchPath),
+			HostCPUList:     optionalString(spec.HostCPUList),
 		},
 	}
 	snapshot, created, err := h.profiling.Start(ctx, &request)
@@ -184,14 +186,15 @@ func NewNodeAPIHandler(options *NodeAPIHandlerOptions) (*NodeAPIHandler, error) 
 		return nil, fmt.Errorf("create Node API handler: decode bundled OpenAPI: %w", err)
 	}
 	return &NodeAPIHandler{
-		operationManager:  options.OperationManager,
-		profiling:         options.ProfilingService,
-		tracing:           options.TracingService,
-		cloudEvents:       options.CloudEventsService,
-		keepAliveInterval: options.EventStreamKeepAliveInterval,
-		updateConfig:      config.UpdateAndSync,
-		containerByID:     pod.ContainerByID,
-		openAPI:           specification,
+		operationManager:     options.OperationManager,
+		profiling:            options.ProfilingService,
+		tracing:              options.TracingService,
+		cloudEvents:          options.CloudEventsService,
+		keepAliveInterval:    options.EventStreamKeepAliveInterval,
+		updateConfig:         config.UpdateAndSync,
+		containerByID:        pod.ContainerByID,
+		containerCSSBySubsys: pod.ContainerCSSBySubsys,
+		openAPI:              specification,
 	}, nil
 }
 
@@ -234,13 +237,21 @@ func (h *NodeAPIHandler) GetOpenAPI(
 }
 
 func secondsDuration(seconds int64) (time.Duration, error) {
+	// The node OpenAPI spec declares duration_seconds: minimum 1 and the
+	// apiserver enforces positivity (internal/job/validate.go); the
+	// generated strict server does not check body schema constraints, so
+	// this handler must reject non-positive durations itself or the
+	// profiler is spawned with --duration 0 / negative.
+	if seconds <= 0 {
+		return 0, errors.New("duration seconds must be at least 1")
+	}
 	if seconds > math.MaxInt64/int64(time.Second) {
 		return 0, errors.New("duration seconds exceed the supported range")
 	}
 	return time.Duration(seconds) * time.Second, nil
 }
 
-func optionalString(value *string) string {
+func optionalString[T ~string](value *T) T {
 	if value == nil {
 		return ""
 	}

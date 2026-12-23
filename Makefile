@@ -26,7 +26,9 @@ APP_BUILD_TIME = $(shell date "+%Y%m%d%H%M%S")
 APP_VERSION = "2.3.0"
 APP_CMD_DIR := cmd
 APP_CMD_OUTPUT := _output
+PPROF_TOOL := $(APP_CMD_OUTPUT)/tools/pprof-tool
 APP_CMD_SUBDIRS := $(shell find $(APP_CMD_DIR) -mindepth 1 -maxdepth 1 -type d)
+GO_BUILD_PARALLELISM ?= 2
 APP_CMD_BIN_TARGETS := $(patsubst %,$(APP_CMD_OUTPUT)/bin/%,$(notdir $(APP_CMD_SUBDIRS)))
 
 GO_BUILD_FLAGS := CGO_ENABLED=1 go build -tags "netgo osusergo" -gcflags=all="-N -l"
@@ -100,6 +102,11 @@ OPENAPI_DERIVED_FILES := \
 	apis/v1/node/http_status.gen.go \
 	apis/v1/node/openapi.gen.json
 OPENAPI_GENERATED_FILES := $(OPENAPI_CODEGEN_FILES) $(OPENAPI_DERIVED_FILES)
+PORTABLE_GENERATED_FILES := $(OPENAPI_GENERATED_FILES) \
+	pkg/metric/mock_collector_test.go \
+	internal/toolstream/transport/event.capnp.go
+PORTABLE_GENERATION ?= 1
+PORTABLE_WORKTREE_CHECK ?= 1
 
 define generate-openapi
 	output_root="$(1)"; \
@@ -118,8 +125,8 @@ endef
 
 define generate-non-openapi
 	go run ./build/bpfabi-tool; \
-	go generate -run "mockery.*" -x ./...; \
-	go generate -run "capnp.*" ./...
+	go generate -run "capnp.*" ./...; \
+	go generate -run "mockery.*" -x ./...
 endef
 
 define check-openapi
@@ -159,13 +166,15 @@ $(BPF_BUILD_STAMP): $(BPF_SRCS) $(BPF_COMPILE) # parallel
 			go generate -run BPF_COMPILE {}'
 	@touch $@
 
-build: $(APP_CMD_BIN_TARGETS)
+build: gen-build $(GO_SRCS)
+	@mkdir -p $(APP_CMD_OUTPUT)/bin
+	$(GO_BUILD_IMPL) -p $(GO_BUILD_PARALLELISM) -o $(APP_CMD_OUTPUT)/bin/ $(addprefix ./,$(APP_CMD_SUBDIRS))
 	@mkdir -p $(APP_CMD_OUTPUT)/conf $(APP_CMD_OUTPUT)/bpf
 	@cp $(BPF_DIR)/*.o $(APP_CMD_OUTPUT)/bpf/
 	@cp *.conf $(APP_CMD_OUTPUT)/conf/
 
 install-tools:
-	@build/install-tools.sh
+	@build/tools-deps/install-tools.sh
 
 $(APP_CMD_BIN_TARGETS): gen-build $(GO_SRCS)
 $(APP_CMD_OUTPUT)/bin/%:
@@ -187,10 +196,11 @@ compose-dev-down:
 	@docker image rm huatuo/huatuo-bamai:dev || true
 
 check: vendor $(BPF_BUILD_STAMP)
+	@bash build/docker/grafana/generate_mcp_metrics_dashboards.sh --check
 	@$(check-openapi)
 	@set -eu; $(generate-non-openapi)
 	@set -eu; $(format-sources)
-	@golangci-lint run -v ./... --timeout=5m --config .golangci.yaml
+	@GOMEMLIMIT=2GiB GOFLAGS="$(GOFLAGS) -p=2" golangci-lint run -v ./... --config .golangci.yaml
 	@git diff --exit-code
 
 vendor:
@@ -203,19 +213,51 @@ clean:
 		$(FIND_EXCLUDE_PATHS) -delete
 
 gen-build: $(BPF_BUILD_STAMP)
+ifeq ($(PORTABLE_GENERATION),0)
+	@test "$$(cat $(APP_CMD_OUTPUT)/portable-generated.commit)" = "$$(git rev-parse HEAD)" \
+		|| { echo 'portable generated sources do not match this revision' >&2; exit 1; }
+ifeq ($(PORTABLE_WORKTREE_CHECK),1)
+	@git diff HEAD --exit-code
+endif
+	@for file in $(PORTABLE_GENERATED_FILES); do \
+		test -f "$$file" || { echo "missing generated source: $$file" >&2; exit 1; }; \
+	done
+	@go run ./build/bpfabi-tool
+else
 	@set -eu; $(call generate-openapi,.)
 	@set -eu; $(generate-non-openapi)
+endif
+
+list-portable-generated-files:
+	@printf '%s\n' $(PORTABLE_GENERATED_FILES)
+
+TEST_BINARIES := \
+	_output/tests/profiling-probe \
+	_output/tests/profiling-workload \
+	_output/tests/sysbench
+
+test-build: $(TEST_BINARIES)
 
 test: unit integration e2e
 
 unit: gen-build
-	@go test -v ./... -coverprofile=$(APP_CMD_OUTPUT)/unit-coverage.txt -timeout=5m
+	@go test -count=1 -v ./... -coverprofile=$(APP_CMD_OUTPUT)/unit-coverage.txt -timeout=5m
 	@go tool cover -html=$(APP_CMD_OUTPUT)/unit-coverage.txt -o $(APP_CMD_OUTPUT)/unit-coverage.html
 
-integration: build
+_output/tests/profiling-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
+_output/tests/profiling-workload: integration/testdata/test_profiling_workload.go
+_output/tests/sysbench: $(wildcard integration/testdata/sysbench/*.go) go.mod go.sum
+_output/tests/sysbench: private TEST_BUILD_INPUT := ./integration/testdata/sysbench
+
+$(TEST_BINARIES):
+	@mkdir -p $(@D)
+	CGO_ENABLED=0 go build -mod=vendor -o $@ $(or $(TEST_BUILD_INPUT),$<)
+
+integration: build test-build
+	go build -o $(PPROF_TOOL) ./build/pprof-tool
 	@bash integration/run.sh
 
-e2e: build
+e2e: build test-build
 	@bash e2e/run.sh
 
-.PHONY: build install-tools gen-build check vendor clean test unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down
+.PHONY: build install-tools gen-build list-portable-generated-files check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down

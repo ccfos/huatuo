@@ -14,7 +14,11 @@
 
 package main
 
-import "github.com/urfave/cli/v2"
+import (
+	"github.com/urfave/cli/v2"
+
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+)
 
 var appFlags = []cli.Flag{
 	&cli.StringFlag{
@@ -37,7 +41,7 @@ var appFlags = []cli.Flag{
 		Usage:   "Target PID(s), comma-separated for Java and Python; native supports one PID",
 	},
 	&cli.StringFlag{
-		Name:  "cpuid",
+		Name:  "cpu-list",
 		Usage: "CPU IDs to profile: comma-separated list and ranges (e.g., 1,3,5-10). Empty for all CPUs",
 	},
 	&cli.StringFlag{
@@ -74,8 +78,8 @@ var appFlags = []cli.Flag{
 		Value:   99,
 	},
 	&cli.BoolFlag{
-		Name:  "require-hardware-pmu",
-		Usage: "Require native on-CPU profiling to use the hardware PMU",
+		Name:  "with-hardware-pmu",
+		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",
 	},
 	&cli.UintFlag{
 		Name:  "physical-memory-probability",
@@ -94,24 +98,19 @@ var appFlags = []cli.Flag{
 	&cli.IntFlag{
 		Name:    "duration",
 		Aliases: []string{"d"},
-		Usage:   "Profiling duration in seconds",
+		Usage:   "Collection duration in seconds",
 		Value:   10,
 	},
 	&cli.StringFlag{
 		Name:  "output-path",
-		Usage: "Output path for profiling",
-		Value: ".",
+		Usage: "Output path: file|directory|socket|stdout (WARNING: stdout may expose data)",
 	},
 	&cli.StringFlag{
 		Name:  "output-format",
-		Usage: "Output format for profiling: collapsed|flamegraph|svg|remote",
+		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, remote-store",
 		Value: "collapsed",
 	},
-	&cli.StringFlag{
-		Name:  "output-storage",
-		Usage: "Unix socket path for remote upload (used with --output-format=remote)",
-		Value: "/var/run/huatuo-toolstream.sock",
-	},
+	profcli.TUIOpenFlag(),
 	&cli.StringFlag{
 		Name:  "log-level",
 		Usage: "Log level: trace|debug|info|warn|error",
@@ -148,12 +147,7 @@ var appFlags = []cli.Flag{
 		Usage: "Binary path used to match target processes",
 	},
 	&cli.StringFlag{
-		Name:  "huatuo-api-address",
-		Usage: "HuaTuo API address used to resolve container metadata",
-		Value: "127.0.0.1:19704",
-	},
-	&cli.StringFlag{
-		Name:  "tracer-id",
-		Usage: "Tracing task ID; generated automatically when empty",
+		Name:  "task-id",
+		Usage: "Profiling task ID; required for remote output, generated when empty for local output",
 	},
 }

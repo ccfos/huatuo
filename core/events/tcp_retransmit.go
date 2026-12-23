@@ -23,7 +23,6 @@ import (
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
-	"github.com/ccfos/huatuo/internal/pcapfilter"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -34,18 +33,15 @@ import (
 
 type tcpRetransmitTracing struct{}
 
-const (
-	tcpRetransmitTracerName = "tcp_retransmit"
-	tcpSharkToolName        = "tcpshark"
-)
+const tcpSharkToolName = "tcpshark"
 
 func init() {
-	tracing.RegisterEventTracing(tcpRetransmitTracerName, newTCPRetransmit)
-	toolstream.RegisterDefault[*types.TCPRetransmitTracing](tcpSharkToolName, handleTCPRetransmitEvent)
+	tracing.RegisterEventTracing(types.TracerNameTCPRetransmit, newTCPRetransmit)
+	toolstream.RegisterDefault[types.TCPRetransmitTracing](tcpSharkToolName, handleTCPRetransmitEvent)
 }
 
 func newTCPRetransmit() (*tracing.EventTracingAttr, error) {
-	if err := validateTCPRetransmitFilter(configSnapshot()); err != nil {
+	if err := configSnapshot().TCPRetransmit.validateLocalCorrelationFilter(); err != nil {
 		return nil, err
 	}
 	return &tracing.EventTracingAttr{
@@ -55,62 +51,33 @@ func newTCPRetransmit() (*tracing.EventTracingAttr, error) {
 	}, nil
 }
 
-func validateTCPRetransmitFilter(config *Config) error {
-	if !config.TCPRetransmit.EnableDropwatch {
-		return nil
-	}
-	if err := pcapfilter.ValidateL3Compatible(effectiveTCPRetransmitFilter(config)); err != nil {
-		return fmt.Errorf(
-			"EventTracing.TCPRetransmit.Filter is incompatible with local correlation: %w",
-			err,
-		)
-	}
-	return nil
-}
-
 // Start launches tcpshark in retransmit mode and waits for it to finish.
 // Events are received via the default toolstream server registered in init.
 func (c *tcpRetransmitTracing) Start(ctx context.Context) error {
-	process, err := executil.New(executil.Spec{
+	result, err := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, tcpSharkToolName),
-		Args: tcpRetransmitArgs(configSnapshot()),
+		Args: tcpRetransmitArgs(configSnapshot().TCPRetransmit),
 	})
 	if err != nil {
-		return fmt.Errorf("create %s process: %w", tcpSharkToolName, err)
-	}
-	runErr := process.Run(ctx)
-	_, outputErr := process.Stdout()
-	if err := errors.Join(runErr, outputErr); err != nil {
-		if errors.Is(err, executil.ErrStopFailed) {
-			stopErr := process.Stop(ctx)
-			if stopErr == nil && errors.Is(err, context.Canceled) {
-				return nil
-			}
-			if stopErr != nil {
-				err = errors.Join(
-					err,
-					fmt.Errorf("retry stop %s: %w", tcpSharkToolName, stopErr),
-				)
-			}
-		} else if errors.Is(err, context.Canceled) {
+		if errors.Is(err, executil.ErrRunCanceled) {
 			return nil
 		}
-		if stderr := process.Stderr(); len(stderr) > 0 {
-			return fmt.Errorf("run %s: %w; stderr: %s", tcpSharkToolName, err, stderr)
+		if len(result.Stderr) > 0 {
+			return fmt.Errorf("run tcpshark: %w; stderr: %s", err, result.Stderr)
 		}
-		return fmt.Errorf("run %s: %w", tcpSharkToolName, err)
+		return fmt.Errorf("run tcpshark: %w", err)
 	}
 	return nil
 }
 
-func tcpRetransmitArgs(config *Config) []string {
+func tcpRetransmitArgs(config TCPRetransmitConfig) []string {
 	args := []string{
 		"--mode", "retransmit",
 		"--output-storage", toolstream.DefaultSockPath,
-		"--max-events-per-second", strconv.FormatUint(config.TCPRetransmit.MaxEventsPerSecond, 10),
+		"--max-events-per-second", strconv.FormatUint(config.MaxEventsPerSecond, 10),
 		"--source-types", toolstream.SourceTypeEvent,
 	}
-	if config.TCPRetransmit.EnableDropwatch {
+	if config.EnableDropwatch {
 		args = append(
 			args,
 			"--with-dropwatch",
@@ -122,16 +89,20 @@ func tcpRetransmitArgs(config *Config) []string {
 			"--bpf-path", path.Join(internalconfig.CoreBpfDir, "tcp_retransmit.o"),
 		)
 	}
-	if filter := effectiveTCPRetransmitFilter(config); filter != "" {
+	if filter := config.effectiveFilter(); filter != "" {
 		args = append(args, "--filter", filter)
 	}
-	if config.TCPRetransmit.EnableTLP {
+	if config.EnableTLP {
 		args = append(args, "--enable-tlp")
 	}
 	return args
 }
 
-func handleTCPRetransmitEvent(_ *toolstream.Session, ev *types.TCPRetransmitTracing) error {
+func handleTCPRetransmitEvent(_ context.Context, request *toolstream.Request[types.TCPRetransmitTracing]) error {
+	if request.Data == nil {
+		return nil
+	}
+	ev := request.Data
 	if ev.ContainerID == "" {
 		ev.ContainerID = pod.ContainerIDByCgroupNetNamespace(pod.ContainerCgroupNetNamespace{
 			MemoryCgroupCSSAddr: kernaddr.ParseOrZero(ev.MemoryCgroupCSSAddr),
@@ -151,7 +122,7 @@ func handleTCPRetransmitEvent(_ *toolstream.Session, ev *types.TCPRetransmitTrac
 	tracerData.ObservedTimestamp = timeutil.Timestamp{}
 	tracerData.KernelObservedTimestamp = nil
 	return tracing.Save(&tracing.WriteRequest{
-		TracerName:              tcpRetransmitTracerName,
+		TracerName:              types.TracerNameTCPRetransmit,
 		ContainerID:             ev.ContainerID,
 		ObservedTimestamp:       ev.ObservedTimestamp,
 		KernelObservedTimestamp: kernelObservedTimestamp,

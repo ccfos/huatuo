@@ -1,0 +1,19 @@
+apiVersion: 1
+
+datasources:
+  - name: HuaTuo MCP Metrics
+    uid: huatuo-mcp-metrics
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    editable: false
+    url: $HUATUO_GRAFANA_MCP_URL
+    jsonData:
+      auth_method: bearerToken
+      allowedHosts:
+        - $HUATUO_GRAFANA_MCP_URL
+      httpHeaderName1: Accept
+      httpHeaderName2: MCP-Protocol-Version
+    secureJsonData:
+      bearerToken: $HUATUO_GRAFANA_MCP_TOKEN
+      httpHeaderValue1: "application/json, text/event-stream"
+      httpHeaderValue2: "2025-11-25"

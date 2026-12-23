@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/netutil"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"golang.org/x/sys/unix"
 )
@@ -67,7 +68,7 @@ var latencyStageNames = []string{
 }
 
 func init() {
-	tracing.RegisterEventTracing("net_rx_latency", newNetRcvLat)
+	tracing.RegisterEventTracing(types.TracerNameNetRXLatency, newNetRcvLat)
 }
 
 func newNetRcvLat() (*tracing.EventTracingAttr, error) {
@@ -78,7 +79,7 @@ func newNetRcvLat() (*tracing.EventTracingAttr, error) {
 	}, nil
 }
 
-func (c *netRecvLatTracing) Start(ctx context.Context) error {
+func (c *netRecvLatTracing) Start(ctx context.Context) (retErr error) {
 	cfg := configSnapshot()
 	rxlatThreshNetif := cfg.NetRxLatency.Driver2NetRx        // ms, before RPS to a core recv(__netif_receive_skb)
 	rxlatThreshTcpv4 := cfg.NetRxLatency.Driver2TCP          // ms, before RPS to TCP recv(tcp_v4_rcv)
@@ -129,7 +130,10 @@ func (c *netRecvLatTracing) Start(ctx context.Context) error {
 	}
 	defer reader.Close()
 
-	b.DetachOnContextDone(childCtx, cancel)
+	cleanup := b.DetachOnContextDone(childCtx)
+	defer func() {
+		retErr = errors.Join(retErr, cleanup())
+	}()
 
 	// save host netns
 	hostNetNamespaceInum, err := netutil.NetNamespaceInumByPID(1)
@@ -205,7 +209,7 @@ func (c *netRecvLatTracing) Start(ctx context.Context) error {
 
 			// save storage
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "net_rx_latency",
+				TracerName:        types.TracerNameNetRXLatency,
 				ContainerID:       containerID,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        tracerData,

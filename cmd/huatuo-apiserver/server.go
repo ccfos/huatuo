@@ -17,30 +17,33 @@ package main
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
-	"github.com/ccfos/huatuo/internal/server"
+	"github.com/ccfos/huatuo/internal/httpserver"
 )
 
 func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, error) {
 	runningServer, err := handlers.Start(&handlers.ServerOptions{
 		Addr:                d.opts.Config.APIServer.ListenAddress,
+		Queries:             d.queries,
+		QueryTimeout:        time.Duration(d.opts.Config.MCP.ToolTimeout),
 		PromReg:             d.metrics,
 		JobManager:          d.jobManager,
 		ProfileStorage:      d.profileStorage,
+		TracingStorage:      d.tracingStorage,
 		ProfileQueryService: d.profileQueryService,
-		ProfilePublications: d.publications,
 		ProfilingConfig: profiling.Config{
-			DashboardBaseURL: d.opts.Config.Profiling.DashboardBaseURL,
+			DashboardBaseURL: d.opts.Config.Grafana.DashboardBaseURL,
 		},
 		AuthUsers:   authUsers(d.opts.Config.Auth.Users),
 		EnablePProf: d.opts.EnablePProf,
 		VersionInfo: &d.opts.VersionInfo,
-		RateLimit: &server.RateLimitConfig{
-			RequestsPerSecond: d.opts.Config.APIServer.RateLimit.RequestsPerSecond,
-			Burst:             d.opts.Config.APIServer.RateLimit.Burst,
+		RequestRateLimit: &httpserver.RequestRateLimitConfig{
+			RequestsPerSecond: d.opts.Config.APIServer.RequestRateLimit.RequestsPerSecond,
+			Burst:             d.opts.Config.APIServer.RequestRateLimit.Burst,
 		},
 	})
 	if err != nil {
@@ -52,10 +55,10 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 	return runningServer.Shutdown, nil
 }
 
-func authUsers(users []config.UserConfig) []server.UserConfig {
-	result := make([]server.UserConfig, 0, len(users))
+func authUsers(users []config.UserConfig) []httpserver.UserConfig {
+	result := make([]httpserver.UserConfig, 0, len(users))
 	for _, user := range users {
-		result = append(result, server.UserConfig{
+		result = append(result, httpserver.UserConfig{
 			ID:          user.ID,
 			BearerToken: user.BearerToken,
 			Permissions: user.Permissions,
