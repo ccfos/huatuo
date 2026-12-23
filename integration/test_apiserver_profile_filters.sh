@@ -115,12 +115,14 @@ assert_profile_storage_request "seed profiles" "${HUATUO_BAMAI_TEST_TMPDIR}/seed
 assert_eq "$(jq -r '.errors' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-profiles.json")" \
 	"false" "seed profile documents" || fatal "profile fixture writes failed"
 
-# Exercise the dashboard's Lucene interpolation against real storage.
-assert_profile_dashboard_types() {
+# The summary trend still uses Lucene. Match all tasks to count the original windows.
+assert_profile_dashboard_windows() {
 	local scope=$1 container=$2 expected=$3 query response_file
 	response_file="${HUATUO_BAMAI_TEST_TMPDIR}/dashboard-types.json"
-	query=$(jq -r --arg scope "${scope}" --arg container "${container}" '
-		.templating.list[] | select(.name == "type") | .query | fromjson | .query |
+	query=$(jq -r --arg scope "${scope}" --arg container "${container}" --arg type "$PROFILE_FILTER_TYPE" '
+		.panels[] | select(.id == 2) | .targets[0].query |
+		split("${type:lucene}") | join($type | split(":") | join("\\:")) |
+		split("${task_id:lucene}") | join("*") |
 		split("${region:lucene}") | join("east") |
 		split("${hostname:lucene}") | join("host\\-a") |
 		split("${scope:raw}") | join($scope) |
@@ -135,13 +137,35 @@ assert_profile_dashboard_types() {
 	assert_eq "$(jq -r '.hits.total.value' "${response_file}")" \
 		"${expected}" "dashboard matching windows" || fatal "dashboard scope filter returned unexpected windows"
 }
-assert_profile_dashboard_types 'NOT _exists_:container_id' '*' 4
-assert_profile_dashboard_types '_exists_:container_id' 'container\-a' 1
+assert_profile_dashboard_windows 'NOT _exists_:container_id' '*' 4
+assert_profile_dashboard_windows '_exists_:container_id' 'container\-a' 1
 
 APISERVER_PORT="${PROFILE_FILTER_PORT}" APISERVER_ADDR="${PROFILE_FILTER_ADDR}" \
 	API_TOKEN="${PROFILE_FILTER_TOKEN}" \
 	write_config_apiserver_profile_query "${PROFILE_FILTER_INDEX}" > "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf"
 APISERVER_ADDR="${PROFILE_FILTER_ADDR}" integration_huatuo_apiserver_start :
+
+# Test the actual dependent variable URLs, including the type passed to the ID query.
+assert_dashboard_options() {
+	local variable=$1 scope=$2 container=$3 from=$4 to=$5 type=$6 expected=$7 url values
+	url=$(jq -er --arg variable "$variable" --arg scope "$scope" --arg container "$container" \
+		--arg from "$from" --arg to "$to" --arg type "$type" '
+		.templating.list[] | select(.name == $variable) | .query.infinityQuery.url |
+		split("${__from}") | join($from) | split("${__to}") | join($to) |
+		split("${region:percentencode}") | join("east") |
+		split("${hostname:percentencode}") | join("host-a") |
+		split("${scope:text}") | join($scope) |
+		split("${container_id:percentencode}") | join($container | @uri) |
+		split("${type:percentencode}") | join($type | @uri)
+	' "${ROOT_DIR}/build/docker/grafana/dashboards/continuous-profiling.json")
+	values=$(curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${PROFILE_FILTER_TOKEN}" \
+		"${PROFILE_FILTER_ADDR}${url}" | jq -c '[.[].value] | sort')
+	assert_eq "$values" "$expected" "dashboard $variable ($scope, $from to $to)" || fatal "unexpected dashboard options"
+}
+assert_dashboard_options type host '*' 0 1 '' "[\"${PROFILE_FILTER_TYPE}\"]"
+assert_dashboard_options task_id host '*' 0 1 "$PROFILE_FILTER_TYPE" '["host-absent","host-after","host-null"]'
+assert_dashboard_options type container container-a 0 1 '' "[\"${PROFILE_FILTER_TYPE}\"]"
+assert_dashboard_options task_id container container-a 0 1 "$PROFILE_FILTER_TYPE" '["container-exact"]'
 
 assert_profile_filter \
 	"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"host\"}" \
@@ -170,7 +194,7 @@ jq -cn '
   {id:"live-zero",observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,value:0},
   {id:"live-outside",observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,value:4096}
  ][] | {index:{_id:.id}}, {
-  tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",
+  tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",region:"east",
   started_timestamp:.observed,uploaded_timestamp:.uploaded,
   profile_data:{profile_type:"memory:physical_usage:bytes:space:bytes",profile:{
    time_nanos:.time,string_table:["","physical_usage","bytes","work"],
@@ -186,6 +210,13 @@ assert_profile_storage_request "seed live snapshots" "${HUATUO_BAMAI_TEST_TMPDIR
 	--data-binary "@${HUATUO_BAMAI_TEST_TMPDIR}/live-profiles.ndjson"
 assert_eq "$(jq -r '.errors' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-live.json")" \
 	false "seed live snapshots" || fatal "live snapshot writes failed"
+
+# A delayed physical usage snapshot must appear in both pickers at upload time.
+readonly PHYSICAL_USAGE_TYPE="memory:physical_usage:bytes:space:bytes"
+assert_dashboard_options type host '*' 99 201 '' '[]'
+assert_dashboard_options task_id host '*' 99 201 "$PHYSICAL_USAGE_TYPE" '[]'
+assert_dashboard_options type host '*' 4999 5001 '' "[\"${PHYSICAL_USAGE_TYPE}\"]"
+assert_dashboard_options task_id host '*' 4999 5001 "$PHYSICAL_USAGE_TYPE" '["live-task"]'
 
 assert_profile_query_result SelectMergeStacktraces \
 	'{"profileTypeID":"memory:physical_usage:bytes:space:bytes","labelSelector":"{scope=\"host\",id=\"live-task\"}","end":"1000"}' \

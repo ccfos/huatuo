@@ -25,3 +25,17 @@ datasources:
     secureJsonData:
       httpHeaderValue1: 'Bearer REPLACE_WITH_RANDOM_HEX'
     editable: false
+
+  # Use the recording owner here when recordings are enabled. The other
+  # Infinity source serves admin-only autotracing views.
+  - name: huatuo-profile-options
+    uid: huatuo-profile-options
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    orgId: 1
+    url: http://127.0.0.1:12740
+    jsonData:
+      httpHeaderName1: Authorization
+    secureJsonData:
+      httpHeaderValue1: 'Bearer REPLACE_WITH_RANDOM_HEX'
+    editable: false
