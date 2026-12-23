@@ -16,8 +16,6 @@ package provider
 
 import (
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
@@ -75,7 +73,7 @@ func (r *nativeStackResolver) resolveKernelStack(stackMapID uint32, stackID int3
 		return nil, err
 	}
 
-	return symbolizedFrames(trace[:], symbol.KsymStackStrsReversed(trace[:], len(trace))), nil
+	return bpfmap.StackFrames(trace[:], symbol.KsymStackStrsReversed(trace[:], len(trace))), nil
 }
 
 func (r *nativeStackResolver) resolveUserStack(stackMapID uint32, stackID int32, pid uint32) ([]types.ProfileFrame, error) {
@@ -88,21 +86,5 @@ func (r *nativeStackResolver) resolveUserStack(stackMapID uint32, stackID int32,
 		return nil, err
 	}
 
-	return symbolizedFrames(trace[:], r.usym.UsymStackStrsReversed(pid, trace[:], len(trace))), nil
-}
-
-// The symbol resolver emits one root-first name per nonzero address. Its
-// documented failure strings must retain the address instead of merging all
-// unresolved instructions into a single stack identity.
-func symbolizedFrames(addresses []uint64, names []string) []types.ProfileFrame {
-	frames := make([]types.ProfileFrame, len(names))
-	for i, name := range names {
-		if name == "" || name == "unknown" || strings.HasPrefix(name, "unknown ") || strings.HasPrefix(name, "[unknown]/") {
-			name = fmt.Sprintf("0x%x", addresses[len(names)-1-i])
-		}
-
-		frames[i] = types.ProfileFrame{Name: name}
-	}
-
-	return frames
+	return bpfmap.StackFrames(trace[:], r.usym.UsymStackStrsReversed(pid, trace[:], len(trace))), nil
 }

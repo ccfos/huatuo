@@ -26,7 +26,6 @@ func readProcessLabels(pid int) ([]types.ProfileLabel, error) {
 		return nil, fmt.Errorf("invalid profiling pid %d", pid)
 	}
 
-	labels := []types.ProfileLabel{types.ProfilePIDLabel(uint32(pid))}
 	proc, err := procfs.NewProc(pid)
 	if err != nil {
 		return nil, err
@@ -37,7 +36,5 @@ func readProcessLabels(pid int) ([]types.ProfileLabel, error) {
 		return nil, err
 	}
 
-	labels = append(labels, types.ProfileStringLabel(types.ProfileLabelComm, stat.Comm))
-
-	return labels, nil
+	return types.ProfileProcessLabels(uint32(pid), stat.Comm), nil
 }
