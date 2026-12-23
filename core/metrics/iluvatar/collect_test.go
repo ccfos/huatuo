@@ -19,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -179,62 +178,97 @@ func TestUpdateRecoversWrappedPermissionAndUninitialized(t *testing.T) {
 	}
 }
 
-func TestMergeKeepsSingleInfoWhenSerialAppearsOnRetry(t *testing.T) {
-	first := []*Sample{
-		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-A", "model": "A", "serial": "", "bdf": ""}),
-		gauge("board_power_watts", 40, "power", map[string]string{"gpu": "0"}),
+func TestUpdateRetryDoesNotBackfillFailedPower(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := ixml.Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
 	}
-	retry := []*Sample{
-		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-A", "model": "A", "serial": "serial-a", "bdf": "00000000:01:00.0"}),
-		gauge("temperature_celsius", 44, "temp", map[string]string{"gpu": "0"}),
-	}
+	t.Cleanup(func() { _ = ixml.Close() })
 
-	merged := mergeMetricsByUUID(first, retry)
-	var infos []*Sample
-	for _, item := range merged {
-		if item.Name == "info" {
-			infos = append(infos, item)
-		}
+	t.Setenv("IXML_FAKE_TEMP_UNINIT_ONCE", "1")
+	t.Setenv("IXML_FAKE_POWER_PERM_AFTER_REINIT", "1")
+	metrics, err := Update()
+	if err == nil {
+		t.Fatal("Update() succeeded after retry power permission failure")
 	}
-	if len(infos) != 1 {
-		t.Fatalf("info samples = %d, want 1", len(infos))
+	if sampleByNameGPU(metrics, "board_power_watts", "0") != nil {
+		t.Fatal("retry permission failure must not reuse first-scrape GPU 0 power")
 	}
-	if infos[0].Labels["serial"] != "serial-a" {
-		t.Fatalf("info serial = %q, want retry identity", infos[0].Labels["serial"])
+	if sampleByNameGPU(metrics, "board_power_watts", "1") == nil {
+		t.Fatal("healthy GPU power missing after retry permission failure")
 	}
-	if sampleByNameGPU(merged, "board_power_watts", "0") == nil {
-		t.Fatal("expected first-scrape power to fill the retry gap")
+	if sampleByNameGPU(metrics, "info", "0") == nil {
+		t.Fatal("GPU 0 identity missing after retry permission failure")
 	}
 }
 
-func TestMergeMetricsByUUIDDropsReenumeratedDevice(t *testing.T) {
-	first := []*Sample{
-		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-A", "model": "A"}),
-		gauge("board_power_watts", 40, "power", map[string]string{"gpu": "0"}),
-		gauge("info", 1, "info", map[string]string{"gpu": "1", "uuid": "GPU-B", "model": "B"}),
-		gauge("board_power_watts", 36, "power", map[string]string{"gpu": "1"}),
+func TestUpdateRetryOmitsUnsupportedPower(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := ixml.Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
 	}
-	retry := []*Sample{
-		gauge("info", 1, "info", map[string]string{"gpu": "0", "uuid": "GPU-B", "model": "B"}),
-		gauge("temperature_celsius", 44, "temp", map[string]string{"gpu": "0"}),
-	}
+	t.Cleanup(func() { _ = ixml.Close() })
 
-	merged := mergeMetricsByUUID(first, retry)
-	info := sampleByNameGPU(merged, "info", "0")
-	if info == nil || info.Labels["uuid"] != "GPU-B" {
-		t.Fatal("retry enumeration should remain the current snapshot")
+	t.Setenv("IXML_FAKE_TEMP_UNINIT_ONCE", "1")
+	t.Setenv("IXML_FAKE_POWER_NS_AFTER_REINIT", "1")
+	metrics, err := Update()
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
 	}
-	power := sampleByNameGPU(merged, "board_power_watts", "0")
-	if power == nil {
-		t.Fatal("expected GPU-B power to be filled from the first scrape")
+	if sampleByNameGPU(metrics, "board_power_watts", "0") != nil {
+		t.Fatal("retry not-supported power must not reuse first-scrape GPU 0 power")
 	}
-	if power.Value != 36 {
-		t.Fatalf("merged power = %v, want GPU-B value 36", power.Value)
+	if sampleByNameGPU(metrics, "board_power_watts", "1") == nil {
+		t.Fatal("healthy GPU power missing after retry not-supported power")
 	}
-	for _, item := range merged {
-		if item.Labels["uuid"] == "GPU-A" {
-			t.Fatal("disappeared GPU-A identity leaked into retry snapshot")
+}
+
+func TestUpdateRetryUsesReenumeratedIdentity(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := ixml.Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	t.Cleanup(func() { _ = ixml.Close() })
+
+	t.Setenv("IXML_FAKE_TEMP_UNINIT_ONCE", "1")
+	t.Setenv("IXML_FAKE_SWAP_UUID_AFTER_REINIT", "1")
+	metrics, err := Update()
+	if err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	info := sampleByNameGPU(metrics, "info", "0")
+	if info == nil {
+		t.Fatal("expected GPU 0 identity after reenumeration")
+	}
+	if info.Labels["uuid"] != "GPU-fake-1" {
+		t.Fatalf("GPU 0 uuid = %q, want retry identity GPU-fake-1", info.Labels["uuid"])
+	}
+	for _, item := range metrics {
+		if item != nil && item.Name == "info" && item.Labels["uuid"] == "GPU-fake-0" && item.Labels["gpu"] == "0" {
+			t.Fatal("first-scrape GPU 0 identity leaked into retry snapshot")
 		}
+	}
+}
+
+func TestUpdateRetryCountFailureDropsFirstSnapshot(t *testing.T) {
+	path := compileFakeLibrary(t)
+	useFakeLibrary(t, path)
+	if err := ixml.Init(); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+	t.Cleanup(func() { _ = ixml.Close() })
+
+	t.Setenv("IXML_FAKE_TEMP_UNINIT_ONCE", "1")
+	t.Setenv("IXML_FAKE_COUNT_PERM_AFTER_REINIT", "1")
+	metrics, err := Update()
+	if err == nil {
+		t.Fatal("Update() succeeded after retry enumeration failure")
+	}
+	if sampleByNameGPU(metrics, "info", "0") != nil || sampleByNameGPU(metrics, "board_power_watts", "0") != nil {
+		t.Fatal("retry enumeration failure must not keep first-scrape GPU samples")
 	}
 }
 
@@ -260,9 +294,7 @@ func TestCollectMetricsOmitsMissingOptionalFan(t *testing.T) {
 
 func TestLiveCollectSmoke(t *testing.T) {
 	_ = ixml.Close()
-	if err := os.Unsetenv("HUATUO_ILUVATAR_IXML_LIB"); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("HUATUO_ILUVATAR_IXML_LIB", "")
 	if err := ixml.Init(); err != nil {
 		t.Skipf("live IXML library not available: %v", err)
 	}

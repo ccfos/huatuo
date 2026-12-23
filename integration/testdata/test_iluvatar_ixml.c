@@ -1,4 +1,4 @@
-/* Minimal IXML stand-in used by unit tests. */
+/* Minimal IXML stand-in used by unit and integration tests. */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -23,6 +23,7 @@ static int g_inited;
 static int g_init_calls;
 static int g_shutdown_calls;
 static int g_power_calls;
+static int g_temp_calls;
 
 static unsigned int fake_device_count(void)
 {
@@ -139,6 +140,8 @@ ret_t COUNT_SYM(unsigned int *count)
 {
 	if (!g_inited)
 		return 1;
+	if (getenv("IXML_FAKE_COUNT_PERM_AFTER_REINIT") != NULL && g_init_calls >= 2)
+		return 4;
 	*count = fake_device_count();
 	return 0;
 }
@@ -164,7 +167,8 @@ ret_t UUID_SYM(fake_dev_t device, char *uuid, unsigned int length)
 {
 	unsigned int index = fake_index(device);
 	const char *swap = getenv("IXML_FAKE_SWAP_UUID");
-	if (swap != NULL)
+	const char *swap_after = getenv("IXML_FAKE_SWAP_UUID_AFTER_REINIT");
+	if (swap != NULL || (swap_after != NULL && g_init_calls >= 2))
 		index = fake_device_count() - 1 - index;
 	snprintf(uuid, length, "GPU-fake-%u", index);
 	return 0;
@@ -207,6 +211,10 @@ ret_t POWER_SYM(fake_dev_t device, unsigned int *power)
 	g_power_calls++;
 	if (getenv("IXML_FAKE_POWER_PERM") != NULL && index == 0)
 		return 4;
+	if (getenv("IXML_FAKE_POWER_PERM_AFTER_REINIT") != NULL && g_init_calls >= 2 && index == 0)
+		return 4;
+	if (getenv("IXML_FAKE_POWER_NS_AFTER_REINIT") != NULL && g_init_calls >= 2 && index == 0)
+		return 3;
 	if (getenv("IXML_FAKE_POWER_UNINIT_ONCE") != NULL && g_power_calls == 1)
 		return 1;
 	if (getenv("IXML_FAKE_POWER_FAIL_UUID") != NULL) {
@@ -247,6 +255,9 @@ ret_t TEMP_SYM(fake_dev_t device, unsigned int sensor, unsigned int *temp)
 {
 	(void)device;
 	(void)sensor;
+	g_temp_calls++;
+	if (getenv("IXML_FAKE_TEMP_UNINIT_ONCE") != NULL && g_temp_calls == 1)
+		return 1;
 	*temp = 44;
 	return 0;
 }

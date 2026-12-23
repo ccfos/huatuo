@@ -29,6 +29,7 @@ import (
 
 func resetLibrary(t *testing.T) {
 	t.Helper()
+	t.Setenv(libraryPathEnv, "")
 	_ = Shutdown()
 	libixml.Lock()
 	_ = libixml.unloadLocked()
@@ -69,6 +70,7 @@ func compileFakeLibrary(t *testing.T, extraCFlags ...string) string {
 func useFakeLibrary(t *testing.T, path string) {
 	t.Helper()
 	resetLibrary(t)
+	t.Setenv(libraryPathEnv, path)
 	libixml.Lock()
 	libixml.candidates = []string{path}
 	libixml.Unlock()
@@ -89,6 +91,23 @@ func TestInitMissingLibrary(t *testing.T) {
 	}
 	if IsReady() {
 		t.Fatal("library marked ready after missing library")
+	}
+}
+
+func TestInitMissingLibraryWithExternalLibraryEnv(t *testing.T) {
+	path := compileFakeLibrary(t)
+	t.Setenv(libraryPathEnv, path)
+	resetLibrary(t)
+	libixml.Lock()
+	libixml.candidates = []string{filepath.Join(t.TempDir(), "missing-libixml.so")}
+	libixml.Unlock()
+
+	err := Init()
+	if err == nil {
+		t.Fatal("Init() succeeded with a missing library while process env pointed at a fake library")
+	}
+	if !strings.Contains(err.Error(), "failed to load IXML library") {
+		t.Fatalf("Init() error = %v, want load failure", err)
 	}
 }
 

@@ -19,9 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/ccfos/huatuo/core/metrics/iluvatar/ixml"
@@ -36,16 +34,9 @@ type Sample struct {
 	Labels  map[string]string
 }
 
-func gauge(name string, value float64, help string, labels map[string]string) *Sample {
-	return &Sample{Name: name, Value: value, Help: help, Labels: labels}
-}
-
-func counter(name string, value float64, help string, labels map[string]string) *Sample {
-	return &Sample{Name: name, Value: value, Help: help, Counter: true, Labels: labels}
-}
-
 // Update collects Iluvatar GPU metrics and retries once after a
-// session-level IXML failure. Retry results are merged by device UUID.
+// session-level IXML failure. When the retry runs, its snapshot is the
+// scrape result; samples from the failed first attempt are not reused.
 func Update() ([]*Sample, error) {
 	ctx := context.Background()
 	if !ixml.IsReady() {
@@ -66,129 +57,7 @@ func Update() ([]*Sample, error) {
 		return metrics, fmt.Errorf("recoverable error %w; re-init failed: %w", err, ierr)
 	}
 
-	retryMetrics, retryErr := CollectMetrics(ctx)
-	return mergeMetricsByUUID(metrics, retryMetrics), retryErr
-}
-
-func mergeMetricsByUUID(first, retry []*Sample) []*Sample {
-	if len(retry) == 0 {
-		return retry
-	}
-
-	retryGPUByUUID := gpuIndexByUUID(retry)
-	firstGPUByUUID := gpuIndexByUUID(first)
-	retryUUIDByGPU := invertGPUIndex(retryGPUByUUID)
-
-	merged := make([]*Sample, 0, len(first)+len(retry))
-	seen := make(map[string]struct{}, len(retry))
-	for _, item := range retry {
-		if item == nil {
-			continue
-		}
-		merged = append(merged, item)
-		seen[metricIdentityKey(item, retryUUIDByGPU)] = struct{}{}
-	}
-
-	firstUUIDByGPU := invertGPUIndex(firstGPUByUUID)
-	for _, item := range first {
-		if item == nil {
-			continue
-		}
-		gpu, hasGPU := item.Labels["gpu"]
-		if !hasGPU {
-			key := metricIdentityKey(item, firstUUIDByGPU)
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			merged = append(merged, item)
-			seen[key] = struct{}{}
-			continue
-		}
-
-		uuid := firstUUIDByGPU[gpu]
-		retryGPU, ok := retryGPUByUUID[uuid]
-		if uuid == "" || !ok {
-			continue
-		}
-		key := uuid + "|" + metricSampleKey(item)
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		merged = append(merged, rewriteGPULabel(item, retryGPU))
-		seen[key] = struct{}{}
-	}
-	return merged
-}
-
-func gpuIndexByUUID(metrics []*Sample) map[string]string {
-	index := make(map[string]string)
-	for _, item := range metrics {
-		if item == nil || item.Name != "info" {
-			continue
-		}
-		uuid := item.Labels["uuid"]
-		gpu := item.Labels["gpu"]
-		if uuid == "" || gpu == "" {
-			continue
-		}
-		index[uuid] = gpu
-	}
-	return index
-}
-
-func invertGPUIndex(gpuByUUID map[string]string) map[string]string {
-	uuidByGPU := make(map[string]string, len(gpuByUUID))
-	for uuid, gpu := range gpuByUUID {
-		uuidByGPU[gpu] = uuid
-	}
-	return uuidByGPU
-}
-
-func metricIdentityKey(item *Sample, uuidByGPU map[string]string) string {
-	if gpu, ok := item.Labels["gpu"]; ok {
-		if uuid := uuidByGPU[gpu]; uuid != "" {
-			return uuid + "|" + metricSampleKey(item)
-		}
-	}
-	return metricSampleKey(item)
-}
-
-func metricSampleKey(item *Sample) string {
-	// Device identity is the UUID. Serial, BDF, and model can change
-	// between the first scrape and a retry without creating a second series.
-	if item.Name == "info" {
-		return "info"
-	}
-
-	keys := make([]string, 0, len(item.Labels))
-	for key := range item.Labels {
-		if key == "gpu" {
-			continue
-		}
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-
-	var b strings.Builder
-	b.WriteString(item.Name)
-	for _, key := range keys {
-		b.WriteByte('|')
-		b.WriteString(key)
-		b.WriteByte('=')
-		b.WriteString(item.Labels[key])
-	}
-	return b.String()
-}
-
-func rewriteGPULabel(item *Sample, gpu string) *Sample {
-	labels := make(map[string]string, len(item.Labels))
-	for key, value := range item.Labels {
-		labels[key] = value
-	}
-	labels["gpu"] = gpu
-	clone := *item
-	clone.Labels = labels
-	return &clone
+	return CollectMetrics(ctx)
 }
 
 // clockIpMap maps a logical clock name to its IXML clock domain.
@@ -220,9 +89,14 @@ func CollectMetrics(ctx context.Context) ([]*Sample, error) {
 	} else {
 		metrics = append(
 			metrics,
-			gauge("sdk_info", 1, "Iluvatar IXML SDK version in labels; always 1.", map[string]string{
-				"version": sdkVersion,
-			}),
+			&Sample{
+				Name:  "sdk_info",
+				Value: 1,
+				Help:  "Iluvatar IXML SDK version in labels; always 1.",
+				Labels: map[string]string{
+					"version": sdkVersion,
+				},
+			},
 		)
 	}
 
@@ -234,9 +108,14 @@ func CollectMetrics(ctx context.Context) ([]*Sample, error) {
 	} else {
 		metrics = append(
 			metrics,
-			gauge("driver_info", 1, "Iluvatar GPU driver version in labels; always 1.", map[string]string{
-				"version": driverVersion,
-			}),
+			&Sample{
+				Name:  "driver_info",
+				Value: 1,
+				Help:  "Iluvatar GPU driver version in labels; always 1.",
+				Labels: map[string]string{
+					"version": driverVersion,
+				},
+			},
 		)
 	}
 
@@ -294,13 +173,18 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 	if info.Model != "" || info.UUID != "" {
 		metrics = append(
 			metrics,
-			gauge("info", 1, "Iluvatar GPU identity in labels; always 1.", map[string]string{
-				"gpu":    gpuLabel,
-				"model":  info.Model,
-				"uuid":   info.UUID,
-				"serial": info.Serial,
-				"bdf":    info.BDF,
-			}),
+			&Sample{
+				Name:  "info",
+				Value: 1,
+				Help:  "Iluvatar GPU identity in labels; always 1.",
+				Labels: map[string]string{
+					"gpu":    gpuLabel,
+					"model":  info.Model,
+					"uuid":   info.UUID,
+					"serial": info.Serial,
+					"bdf":    info.BDF,
+				},
+			},
 		)
 	}
 	if err != nil && !ixml.IsNotSupported(err) {
@@ -309,11 +193,14 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 
 	power, err := ixml.GetPowerUsage(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get power usage", func() []*Sample {
-		return []*Sample{
-			gauge("board_power_watts", power, "current Iluvatar GPU board power consumption in watts.", map[string]string{
+		return []*Sample{{
+			Name:  "board_power_watts",
+			Value: power,
+			Help:  "current Iluvatar GPU board power consumption in watts.",
+			Labels: map[string]string{
 				"gpu": gpuLabel,
-			}),
-		}
+			},
+		}}
 	})
 	if err != nil {
 		errs = append(errs, err)
@@ -322,12 +209,22 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 	pcieLink, err := ixml.GetPcieLink(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get pcie link", func() []*Sample {
 		return []*Sample{
-			gauge("pcie_link_generation", float64(pcieLink.Generation), "current Iluvatar GPU PCIe link generation.", map[string]string{
-				"gpu": gpuLabel,
-			}),
-			gauge("pcie_link_width_lanes", float64(pcieLink.Width), "current Iluvatar GPU PCIe link width in lanes.", map[string]string{
-				"gpu": gpuLabel,
-			}),
+			{
+				Name:  "pcie_link_generation",
+				Value: float64(pcieLink.Generation),
+				Help:  "current Iluvatar GPU PCIe link generation.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
+			{
+				Name:  "pcie_link_width_lanes",
+				Value: float64(pcieLink.Width),
+				Help:  "current Iluvatar GPU PCIe link width in lanes.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
 		}
 	})
 	if err != nil {
@@ -337,12 +234,22 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 	pcieThroughput, err := ixml.GetPcieThroughput(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get pcie throughput", func() []*Sample {
 		return []*Sample{
-			gauge("pcie_receive_bytes_per_second", pcieThroughput.ReceiveBytesPerSecond, "Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML.", map[string]string{
-				"gpu": gpuLabel,
-			}),
-			gauge("pcie_transmit_bytes_per_second", pcieThroughput.TransmitBytesPerSecond, "Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML.", map[string]string{
-				"gpu": gpuLabel,
-			}),
+			{
+				Name:  "pcie_receive_bytes_per_second",
+				Value: pcieThroughput.ReceiveBytesPerSecond,
+				Help:  "Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
+			{
+				Name:  "pcie_transmit_bytes_per_second",
+				Value: pcieThroughput.TransmitBytesPerSecond,
+				Help:  "Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
 		}
 	})
 	if err != nil {
@@ -351,11 +258,14 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 
 	temperature, err := ixml.GetTemperature(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get temperature", func() []*Sample {
-		return []*Sample{
-			gauge("temperature_celsius", temperature, "current Iluvatar GPU temperature in degrees Celsius.", map[string]string{
+		return []*Sample{{
+			Name:  "temperature_celsius",
+			Value: temperature,
+			Help:  "current Iluvatar GPU temperature in degrees Celsius.",
+			Labels: map[string]string{
 				"gpu": gpuLabel,
-			}),
-		}
+			},
+		}}
 	})
 	if err != nil {
 		errs = append(errs, err)
@@ -363,11 +273,14 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 
 	fanSpeed, err := ixml.GetFanSpeed(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get fan speed", func() []*Sample {
-		return []*Sample{
-			gauge("fan_speed_percent", float64(fanSpeed), "current Iluvatar GPU fan speed as a percentage of the maximum.", map[string]string{
+		return []*Sample{{
+			Name:  "fan_speed_percent",
+			Value: float64(fanSpeed),
+			Help:  "current Iluvatar GPU fan speed as a percentage of the maximum.",
+			Labels: map[string]string{
 				"gpu": gpuLabel,
-			}),
-		}
+			},
+		}}
 	})
 	if err != nil {
 		errs = append(errs, err)
@@ -376,14 +289,24 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 	utilization, err := ixml.GetUtilization(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get utilization", func() []*Sample {
 		return []*Sample{
-			gauge("utilization_percent", float64(utilization.GPU), "Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.", map[string]string{
-				"gpu": gpuLabel,
-				"ip":  "gpu",
-			}),
-			gauge("utilization_percent", float64(utilization.Memory), "Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.", map[string]string{
-				"gpu": gpuLabel,
-				"ip":  "memory",
-			}),
+			{
+				Name:  "utilization_percent",
+				Value: float64(utilization.GPU),
+				Help:  "Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+					"ip":  "gpu",
+				},
+			},
+			{
+				Name:  "utilization_percent",
+				Value: float64(utilization.Memory),
+				Help:  "Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+					"ip":  "memory",
+				},
+			},
 		}
 	})
 	if err != nil {
@@ -393,12 +316,22 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 	memoryInfo, err := ixml.GetMemoryInfo(ctx, device)
 	metrics, err = appendOptionalMetric(metrics, err, "get memory info", func() []*Sample {
 		return []*Sample{
-			gauge("memory_total_bytes", float64(memoryInfo.Total), "total Iluvatar GPU memory capacity in bytes.", map[string]string{
-				"gpu": gpuLabel,
-			}),
-			gauge("memory_used_bytes", float64(memoryInfo.Used), "current allocated Iluvatar GPU memory in bytes.", map[string]string{
-				"gpu": gpuLabel,
-			}),
+			{
+				Name:  "memory_total_bytes",
+				Value: float64(memoryInfo.Total),
+				Help:  "total Iluvatar GPU memory capacity in bytes.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
+			{
+				Name:  "memory_used_bytes",
+				Value: float64(memoryInfo.Used),
+				Help:  "current allocated Iluvatar GPU memory in bytes.",
+				Labels: map[string]string{
+					"gpu": gpuLabel,
+				},
+			},
 		}
 	})
 	if err != nil {
@@ -409,12 +342,15 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 		value, clockErr := ixml.GetClock(ctx, device, clockType)
 		operation := fmt.Sprintf("get %s clock", ip)
 		metrics, clockErr = appendOptionalMetric(metrics, clockErr, operation, func() []*Sample {
-			return []*Sample{
-				gauge("clock_mhz", float64(value), "current Iluvatar GPU clock frequency in megahertz, by IP block.", map[string]string{
+			return []*Sample{{
+				Name:  "clock_mhz",
+				Value: float64(value),
+				Help:  "current Iluvatar GPU clock frequency in megahertz, by IP block.",
+				Labels: map[string]string{
 					"gpu": gpuLabel,
 					"ip":  ip,
-				}),
-			}
+				},
+			}}
 		})
 		if clockErr != nil {
 			errs = append(errs, clockErr)
@@ -425,12 +361,16 @@ func collectGpuMetrics(ctx context.Context, gpuId uint32) ([]*Sample, error) {
 		value, eccErr := ixml.GetTotalEccErrors(ctx, device, errorType)
 		operation := fmt.Sprintf("get %s ecc errors", errorTypeLabel)
 		metrics, eccErr = appendOptionalMetric(metrics, eccErr, operation, func() []*Sample {
-			return []*Sample{
-				counter("ecc_memory_errors_total", float64(value), "cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML.", map[string]string{
+			return []*Sample{{
+				Name:    "ecc_memory_errors_total",
+				Value:   float64(value),
+				Help:    "cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML.",
+				Counter: true,
+				Labels: map[string]string{
 					"gpu":        gpuLabel,
 					"error_type": errorTypeLabel,
-				}),
-			}
+				},
+			}}
 		})
 		if eccErr != nil {
 			errs = append(errs, eccErr)
