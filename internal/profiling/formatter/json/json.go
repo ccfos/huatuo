@@ -36,7 +36,7 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 
 	// Build the profile first: opening the destination truncates an existing
 	// result or creates a new file, which must not happen on conversion failure.
-	p, err := profilewindow.BuildProfile(ctx, window)
+	p, err := profilewindow.BuildProfile(ctx, window.ProfileType, &window.Aggregated)
 	if err != nil {
 		return err
 	}

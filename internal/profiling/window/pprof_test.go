@@ -48,7 +48,7 @@ func TestBuildProfilePreservesUserAndKernelFrames(t *testing.T) {
 			}},
 		},
 	}
-	p, err := window.BuildProfile(t.Context(), w)
+	p, err := window.BuildProfile(t.Context(), w.ProfileType, &w.Aggregated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestBuildProfilePreservesOffCPUReasons(t *testing.T) {
 			},
 		},
 	}
-	p, err := window.BuildProfile(t.Context(), w)
+	p, err := window.BuildProfile(t.Context(), w.ProfileType, &w.Aggregated)
 	if err != nil {
 		t.Fatal(err)
 	}

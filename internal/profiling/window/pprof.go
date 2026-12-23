@@ -22,19 +22,18 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// BuildProfile trusts internally constructed windows; external callers must
-// Validate first. Values are already in their final units, with no period.
-func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.Profile, error) {
+// BuildProfile converts an aggregate in final units, without a sample period.
+// Callers receiving a window must validate it before passing its dictionaries.
+func BuildProfile(ctx context.Context, profileType string, a *types.AggregatedProfile) (*profilev1.Profile, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	parts, err := Metadata(w.ProfileType)
+	parts, err := Metadata(profileType)
 	if err != nil {
 		return nil, err
 	}
 
-	a := &w.Aggregated
 	p := &profilev1.Profile{
 		TimeNanos:     a.TimeNanos,
 		DurationNanos: a.DurationNanos,
