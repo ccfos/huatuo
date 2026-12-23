@@ -23,12 +23,10 @@ import (
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/handlers"
 	"github.com/ccfos/huatuo/internal/bpf"
-	"github.com/ccfos/huatuo/internal/document"
 	nodecloudevents "github.com/ccfos/huatuo/internal/nodeagent/cloudevents"
 	"github.com/ccfos/huatuo/internal/profiling"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
-	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const defaultHTTPDrainTimeout = 5 * time.Second
@@ -49,27 +47,27 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
-	if d.profileStore != nil {
-		documentWriter, err := profiling.NewDocumentWriter(
-			d.profileStore,
-			document.New(d.opts.Region),
-		)
+	cleanup := func(context.Context) error { return nil }
+	if cfg := config.Get().ProfilingStoreConfig(); cfg != nil {
+		cleanup, err = profiling.Register(context.Background(), srv, *cfg, &d.metadata)
 		if err != nil {
 			return nil, err
 		}
-		toolstream.Register(srv, types.ProfilingToolName, documentWriter.Write)
 	}
 
 	if err := srv.Start(); err != nil {
-		return nil, fmt.Errorf("start: %w", err)
+		return nil, errors.Join(fmt.Errorf("start: %w", err), cleanup(context.Background()))
 	}
-	d.toolstreamServer = srv
 
-	return func(context.Context) error { return srv.Close() }, nil
+	return func(ctx context.Context) error { return errors.Join(srv.Close(), cleanup(ctx)) }, nil
 }
 
 func startTracing(d *Daemon) (func(context.Context) error, error) {
-	mgr, err := tracing.NewManager(config.Get().BlackList)
+	cfg := config.Get()
+	mgr, err := tracing.NewManager(
+		tracing.WithBlacklist(cfg.BlackList),
+		tracing.WithEnabledModules(cfg.EnabledModules),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("new tracing manager: %w", err)
 	}

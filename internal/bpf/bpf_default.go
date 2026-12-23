@@ -17,13 +17,10 @@
 package bpf
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -80,55 +77,58 @@ type defaultBPF struct {
 // _ is a type assertion
 var _ BPF = (*defaultBPF)(nil)
 
-// LoadBPFFromBytes loads the BPF object from bytes.
-func LoadBPFFromBytes(bpfName string, bpfBytes []byte, consts map[string]any) (BPF, error) {
-	if err := validateName(bpfName); err != nil {
-		return nil, err
-	}
-	return loadBPFFromReader(bpfName, bytes.NewReader(bpfBytes), consts)
-}
-
-// LoadBPFFromCollectionSpec loads the BPF object from a prepared collection spec.
-// This allows callers to modify the spec (e.g., inject pcap filters) before loading.
-func LoadBPFFromCollectionSpec(bpfName string, spec *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
-	if spec == nil {
-		return nil, errors.New("nil collection spec")
-	}
-	if err := validateName(bpfName); err != nil {
-		return nil, err
-	}
-	return loadBPFFromCollectionSpec(bpfName, spec, consts)
-}
-
 // LoadBPF loads the BPF object from the default directory and returns it.
 func LoadBPF(bpfName string, consts map[string]any) (BPF, error) {
-	if err := validateName(bpfName); err != nil {
-		return nil, err
-	}
-	f, err := os.Open(filepath.Join(DefaultObjDir, bpfName))
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	return loadBPFFromReader(bpfName, f, consts)
+	return LoadWithOptions(LoadOptions{
+		ObjectSource: FromFile(bpfName),
+		Constants:    consts,
+	})
 }
 
-// loadBPFFromReader loads the BPF object from reader.
-func loadBPFFromReader(bpfName string, rd io.ReaderAt, consts map[string]any) (BPF, error) {
-	specs, err := ebpf.LoadCollectionSpecFromReader(rd)
-	if err != nil {
-		return nil, fmt.Errorf("parse BPF object %q: %w", bpfName, err)
+// LoadWithOptions resolves the object source and applies options before loading.
+func LoadWithOptions(opts LoadOptions) (BPF, error) {
+	source := opts.ObjectSource
+	if source.sourceType == bpfSourceTypeUnset {
+		return nil, errors.New("missing BPF object source")
+	}
+	if err := validateName(source.name); err != nil {
+		return nil, err
 	}
 
-	return loadBPFFromCollectionSpec(bpfName, specs, consts)
+	spec, err := source.collectionSpec(DefaultObjDir)
+	if err != nil {
+		return nil, fmt.Errorf("read BPF object %q: %w", source.name, err)
+	}
+
+	return loadFromCollectionSpec(source.name, spec, opts)
 }
 
-func loadBPFFromCollectionSpec(bpfName string, specs *ebpf.CollectionSpec, consts map[string]any) (BPF, error) {
-	// RewriteConstants
-	if consts != nil {
-		if err := specs.RewriteConstants(consts); err != nil {
-			return nil, fmt.Errorf("rewrite constants: %w", err)
+func loadFromCollectionSpec(bpfName string, specs *ebpf.CollectionSpec, opts LoadOptions) (BPF, error) {
+	for name, mapOpts := range opts.Maps {
+		m := specs.Maps[name]
+		if m == nil {
+			return nil, fmt.Errorf("resize map %q in %q: %w", name, bpfName, ErrMapNotFound)
+		}
+		extra := mapOpts.ExtraMaxEntries
+		if extra > uint64(math.MaxUint32-m.MaxEntries) {
+			return nil, fmt.Errorf("resize map %q in %q: %d plus %d entries exceeds uint32", name, bpfName, m.MaxEntries, extra)
+		}
+		m.MaxEntries += uint32(extra)
+	}
+
+	for name, value := range opts.Constants {
+		variable, ok := specs.Variables[name]
+		if !ok {
+			return nil, fmt.Errorf("rewrite constant %q: %w", name, ErrVariableNotFound)
+		}
+
+		dataMap, hasDataMap := specs.Maps[variable.SectionName]
+		if !variable.Constant() || !hasDataMap || dataMap.Flags&unix.BPF_F_RDONLY_PROG == 0 {
+			return nil, fmt.Errorf("rewrite constant %q: variable is not read-only", name)
+		}
+
+		if err := variable.Set(value); err != nil {
+			return nil, fmt.Errorf("rewrite constant %q: %w", name, err)
 		}
 	}
 
@@ -296,8 +296,9 @@ func (b *defaultBPF) Info() (*Info, error) {
 	// maps
 	for id, m := range b.mapsByID {
 		info.MapsInfo = append(info.MapsInfo, MapInfo{
-			ID:   id,
-			Name: m.name,
+			ID:        id,
+			Name:      m.name,
+			ValueSize: m.handle.ValueSize(),
 		})
 	}
 
@@ -326,14 +327,8 @@ func (b *defaultBPF) Close() error {
 
 	var closeErrs []error
 
-	for _, p := range b.programsByID {
-		for linkKey, l := range p.links {
-			if l != nil {
-				if err := l.Close(); err != nil {
-					closeErrs = append(closeErrs, fmt.Errorf("close link %s in program %s: %w", linkKey, p.name, err))
-				}
-			}
-		}
+	if err := b.detach(); err != nil {
+		closeErrs = append(closeErrs, err)
 	}
 
 	for _, p := range b.programsByID {
@@ -350,13 +345,6 @@ func (b *defaultBPF) Close() error {
 				closeErrs = append(closeErrs, fmt.Errorf("close map %s: %w", m.name, err))
 			}
 		}
-	}
-
-	if b.perfEvent != nil {
-		if err := b.perfEvent.detach(); err != nil {
-			closeErrs = append(closeErrs, fmt.Errorf("detach perf event: %w", err))
-		}
-		b.perfEvent = nil
 	}
 
 	return errors.Join(closeErrs...)
@@ -413,6 +401,64 @@ func (b *defaultBPF) EventPipeByName(ctx context.Context, mapName string, perCPU
 	log.WithField("map_name", mapName).
 		WithField("per_cpu_buffer_size", perCPUBufSize).
 		Debug("created BPF event pipe")
+	return reader, nil
+}
+
+// RawEventPipe gets an optioned event-pipe for variable-size raw records.
+func (b *defaultBPF) RawEventPipe(
+	ctx context.Context,
+	mapID uint32,
+	opts PerfEventReaderOptions,
+) (PerfEventRawReader, error) {
+	if err := b.acquireReadLock(); err != nil {
+		return nil, err
+	}
+	defer b.mu.RUnlock()
+
+	m, err := b.mapByID(mapID)
+	if err != nil {
+		return nil, err
+	}
+
+	reader, err := newPerfEventRawReader(ctx, m, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	log.WithField("map_id", mapID).
+		WithField("requested_per_cpu_buffer_bytes", opts.PerCPUBufferBytes).
+		WithField("effective_per_cpu_buffer_bytes", reader.PerCPUBufferSize()).
+		WithField("watermark_bytes", opts.WatermarkBytes).
+		Debug("created raw BPF event pipe")
+	return reader, nil
+}
+
+// RawEventPipeByName gets an optioned raw event-pipe by map name.
+func (b *defaultBPF) RawEventPipeByName(
+	ctx context.Context,
+	mapName string,
+	opts PerfEventReaderOptions,
+) (PerfEventRawReader, error) {
+	if err := b.acquireReadLock(); err != nil {
+		return nil, err
+	}
+	defer b.mu.RUnlock()
+
+	m, err := b.mapByName(mapName)
+	if err != nil {
+		return nil, err
+	}
+
+	reader, err := newPerfEventRawReader(ctx, m, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	log.WithField("map_name", mapName).
+		WithField("requested_per_cpu_buffer_bytes", opts.PerCPUBufferBytes).
+		WithField("effective_per_cpu_buffer_bytes", reader.PerCPUBufferSize()).
+		WithField("watermark_bytes", opts.WatermarkBytes).
+		Debug("created raw BPF event pipe")
 	return reader, nil
 }
 
@@ -607,9 +653,4 @@ func (b *defaultBPF) DumpMapByName(mapName string) ([]MapItem, error) {
 	}
 
 	return items, nil
-}
-
-// DetachOnContextDone is a hook for context-driven detach handling.
-func (b *defaultBPF) DetachOnContextDone(ctx context.Context, cancel context.CancelFunc) {
-	// TODO: implement
 }

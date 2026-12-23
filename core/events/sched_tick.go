@@ -33,8 +33,6 @@ import (
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/sched_tick.c -o $BPF_DIR/sched_tick.o
 
-const schedTickTracerName = "sched_tick"
-
 type schedTickTracing struct{}
 
 var tickRestartSymbols = []string{
@@ -63,7 +61,7 @@ type SchedTickTracingData struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing(schedTickTracerName, newSchedTick)
+	tracing.RegisterEventTracing(types.TracerNameSchedTick, newSchedTick)
 }
 
 func newSchedTick() (*tracing.EventTracingAttr, error) {
@@ -74,7 +72,7 @@ func newSchedTick() (*tracing.EventTracingAttr, error) {
 	}, nil
 }
 
-func (*schedTickTracing) Start(ctx context.Context) error {
+func (*schedTickTracing) Start(ctx context.Context) (retErr error) {
 	cfg := configSnapshot()
 	tickIntervalThresholdNS := cfg.SchedTick.IntervalThreshold
 
@@ -125,7 +123,10 @@ func (*schedTickTracing) Start(ctx context.Context) error {
 		return fmt.Errorf("attach scheduler tick tracing: %w", err)
 	}
 
-	b.DetachOnContextDone(childCtx, cancel)
+	cleanup := b.DetachOnContextDone(childCtx)
+	defer func() {
+		retErr = errors.Join(retErr, cleanup())
+	}()
 
 	for {
 		select {
@@ -150,7 +151,7 @@ func (*schedTickTracing) Start(ctx context.Context) error {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        schedTickTracerName,
+				TracerName:        types.TracerNameSchedTick,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData: &SchedTickTracingData{
 					TickIntervalNS:          data.TickIntervalNS,

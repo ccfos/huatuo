@@ -5,63 +5,51 @@
 
 # Verify the native off-CPU profiler attributes blocked time to the CPU from
 # which the task switched out. The assertion anchors on the process and blocked
-# category because older kernels may truncate the userspace call chain.
+# reason because older kernels may truncate the userspace call chain.
 
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 
-is_container && skip "native off-CPU PID filtering requires host PID namespace"
+require_native_pid_profiling
+
+require_readable /sys/kernel/btf/vmlinux
 
 bpf_tool_setup profiler native_offcpu_profiler profiler-offcpu
-readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_offcpu.user.c"
+readonly PROFILER_FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_offcpu.user.c"
 
-command -v taskset > /dev/null || skip "taskset(1) not in PATH"
+require_commands taskset awk
 
-allowed_cpu_ids() {
-	local allowed_list segment start end cpu
-	allowed_list=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status)
-	[[ -n "${allowed_list}" ]] || return
-
-	while IFS= read -r segment; do
-		if [[ "${segment}" == *-* ]]; then
-			start=${segment%-*}
-			end=${segment#*-}
-			for ((cpu = start; cpu <= end; cpu++)); do
-				echo "${cpu}"
-			done
-		else
-			echo "${segment}"
-		fi
-	done < <(tr ',' '\n' <<< "${allowed_list}")
-}
-
-mapfile -t CPU_IDS < <(allowed_cpu_ids)
-[[ ${#CPU_IDS[@]} -ge 2 ]] || skip "need at least 2 CPUs in the current affinity set"
-readonly SELECTED_CPU=${CPU_IDS[0]}
-readonly EXCLUDED_CPU=${CPU_IDS[1]}
+mapfile -t profiler_cpu_ids < <(profiler_allowed_cpu_ids)
+[[ ${#profiler_cpu_ids[@]} -ge 2 ]] || skip "need at least 2 CPUs in the current affinity set"
+readonly PROFILER_SELECTED_CPU=${profiler_cpu_ids[0]}
+readonly PROFILER_EXCLUDED_CPU=${profiler_cpu_ids[1]}
 
 readonly PROFILER_DURATION=10
 readonly PROFILER_AGGR_INTERVAL=5
-WORK_DIR=${TOOL_WORK_DIR}
-FIXTURE_BIN="${WORK_DIR}/offcpu-fixture"
-TARGET_PID=""
+profiler_work_dir=${TOOL_WORK_DIR}
+profiler_fixture_bin="${profiler_work_dir}/offcpu-fixture"
+profiler_target_pid=""
+profiler_collector_pid=""
 
 cleanup() {
-	[[ -n "${TARGET_PID}" ]] || return 0
-	stop_by_pid "${TARGET_PID}" 1 || true
-	wait "${TARGET_PID}" 2> /dev/null || true
+	[[ -z "${profiler_collector_pid}" ]] || stop_and_wait_by_pid "${profiler_collector_pid}" 5 || true
+	[[ -n "${profiler_target_pid}" ]] || return 0
+	kill -CONT "${profiler_target_pid}" 2> /dev/null || true
+	stop_by_pid "${profiler_target_pid}" 1 || true
+	wait "${profiler_target_pid}" 2> /dev/null || true
 }
 trap cleanup EXIT
 
-compile_user_fixture "${FIXTURE_SRC}" "${FIXTURE_BIN}"
+compile_user_fixture "${PROFILER_FIXTURE_SRC}" "${profiler_fixture_bin}"
 
-verify_offcpu_cpuid() {
-	local cpuid=$1 expected=$2
-	local output_dir="${WORK_DIR}/cpu-${cpuid}"
+run_offcpu_cpu_list_case() {
+	local cpu_list=$1 expected=$2
+	local output_dir="${profiler_work_dir}/cpu-${cpu_list}"
 	local tool_out="${output_dir}/profiler.out"
 	local tool_err="${output_dir}/profiler.err"
-	local blocked_prefix
+	local blocked_prefix process_prefix
 	local match_count=0
 
 	case "${expected}" in
@@ -70,20 +58,21 @@ verify_offcpu_cpuid() {
 	esac
 
 	mkdir -p "${output_dir}"
-	taskset -c "${SELECTED_CPU}" "${FIXTURE_BIN}" > /dev/null 2>&1 &
-	TARGET_PID=$!
-	blocked_prefix="process ${TARGET_PID}:offcpu-fixture;off-CPU blocked;"
-	kill -0 "${TARGET_PID}" 2> /dev/null || fatal "fixture exited immediately (pid=${TARGET_PID})"
+	taskset -c "${PROFILER_SELECTED_CPU}" "${profiler_fixture_bin}" > /dev/null 2>&1 &
+	profiler_target_pid=$!
+	process_prefix="comm=\"offcpu-fixture\";cpu=\"${PROFILER_SELECTED_CPU}\";"
+	blocked_prefix="${process_prefix}offcpu_reason=\"blocked\";pid=\"${profiler_target_pid}\";"
+	kill -0 "${profiler_target_pid}" 2> /dev/null || fatal "fixture exited immediately (pid=${profiler_target_pid})"
 
-	log_info "fixture on CPU ${SELECTED_CPU}; profiler --cpuid ${cpuid}; expect ${expected} event"
+	log_info "fixture on CPU ${PROFILER_SELECTED_CPU}; profiler --cpu-list ${cpu_list}; expect ${expected} event"
 	if ! "${TOOL_BIN}" \
 		--type cpu \
 		--language c \
 		--cpu-mode offcpu \
 		--offcpu-phase blocked \
 		--offcpu-min-duration-us 100 \
-		--cpuid "${cpuid}" \
-		--pid "${TARGET_PID}" \
+		--cpu-list "${cpu_list}" \
+		--pid "${profiler_target_pid}" \
 		--duration "${PROFILER_DURATION}" \
 		--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 		--log-level info \
@@ -94,22 +83,76 @@ verify_offcpu_cpuid() {
 		fatal "off-CPU profiler exited non-zero (see ${tool_err})"
 	fi
 
-	stop_by_pid "${TARGET_PID}" 1
-	wait "${TARGET_PID}" 2> /dev/null || true
-	TARGET_PID=""
+	stop_by_pid "${profiler_target_pid}" 1
+	wait "${profiler_target_pid}" 2> /dev/null || true
 
 	if compgen -G "${output_dir}/perf_*.folded" > /dev/null; then
 		match_count=$(grep -hF "${blocked_prefix}" "${output_dir}"/perf_*.folded | wc -l) || true
 	fi
 	case "${expected}" in
 	present)
-		[[ "${match_count}" -gt 0 ]] || fatal "blocked event not found for CPU ${cpuid}"
+		[[ "${match_count}" -gt 0 ]] || fatal "blocked event not found for CPU ${cpu_list}"
 		;;
 	absent)
-		[[ "${match_count}" -eq 0 ]] || fatal "blocked event unexpectedly found for CPU ${cpuid}"
+		if compgen -G "${output_dir}/perf_*.folded" > /dev/null; then
+			! grep -hF "pid=\"${profiler_target_pid}\";" "${output_dir}"/perf_*.folded \
+				|| fatal "event unexpectedly found for excluded CPU ${cpu_list}"
+		fi
 		;;
 	esac
+	profiler_target_pid=""
 }
 
-verify_offcpu_cpuid "${SELECTED_CPU}" present
-verify_offcpu_cpuid "${EXCLUDED_CPU}" absent
+run_offcpu_cpu_list_case "${PROFILER_SELECTED_CPU}" present
+run_offcpu_cpu_list_case "${PROFILER_EXCLUDED_CPU}" absent
+run_offcpu_cpu_list_case "${PROFILER_SELECTED_CPU}-${PROFILER_EXCLUDED_CPU}" present
+
+profiler_migration_stopped() {
+	local observations=$1
+	[[ $(wc -l < "${profiler_work_dir}/migration.cpus") -ge ${observations} ]] \
+		&& [[ $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/${profiler_target_pid}/status") == T ]]
+}
+
+assert_profiler_offcpu_migration() {
+	local output_dir="${profiler_work_dir}/migration" reason prefix status=0
+	mkdir -p "${output_dir}"
+	taskset -c "${PROFILER_SELECTED_CPU}" "${profiler_fixture_bin}" --migrate \
+		> "${profiler_work_dir}/migration.cpus" 2> "${output_dir}/fixture.err" &
+	profiler_target_pid=$!
+	wait_until 5 0.1 profiler_migration_stopped 1 || fatal "migration fixture did not stop initially"
+
+	"${TOOL_BIN}" --type cpu --language c --cpu-mode offcpu --offcpu-phase all \
+		--offcpu-min-duration-us 0 --cpu-list "${PROFILER_SELECTED_CPU}" --pid "${profiler_target_pid}" \
+		--duration "${PROFILER_DURATION}" --aggr-interval "${PROFILER_AGGR_INTERVAL}" \
+		--log-level debug --log-file stdout --output-format collapsed --output-path "${output_dir}" \
+		> "${output_dir}/profiler.out" 2> "${output_dir}/profiler.err" &
+	profiler_collector_pid=$!
+	wait_until 10 0.1 profiler_read_loop_started "${output_dir}/profiler.out" \
+		|| fatal "migration profiler did not become ready; see ${output_dir}/profiler.out"
+
+	kill -CONT "${profiler_target_pid}"
+	wait_until 5 0.1 profiler_migration_stopped 2 || fatal "fixture did not switch out on source CPU"
+	taskset -pc "${PROFILER_EXCLUDED_CPU}" "${profiler_target_pid}"
+	kill -CONT "${profiler_target_pid}"
+	wait_until 5 0.1 profiler_migration_stopped 3 || fatal "fixture did not resume on destination CPU"
+	assert_eq "$(sed -n '2p' "${profiler_work_dir}/migration.cpus")" "${PROFILER_SELECTED_CPU}" \
+		"switch-out CPU" || fatal "fixture did not run on source CPU"
+	assert_eq "$(sed -n '3p' "${profiler_work_dir}/migration.cpus")" "${PROFILER_EXCLUDED_CPU}" \
+		"resume CPU" || fatal "fixture did not migrate"
+	kill -CONT "${profiler_target_pid}"
+	wait "${profiler_target_pid}" || fatal "migration fixture failed"
+	# Preserve the PID until sample assertions have matched this process.
+	wait_until 20 0.1 process_exited "${profiler_collector_pid}" \
+		|| fatal "migration profiler did not exit; see ${output_dir}/profiler.err"
+	wait "${profiler_collector_pid}" || status=$?
+	profiler_collector_pid=""
+	[[ ${status} -eq 0 ]] || fatal "migration profiler exited ${status}; see ${output_dir}/profiler.err"
+	for reason in blocked runqueue; do
+		prefix="comm=\"offcpu-fixture\";cpu=\"${PROFILER_SELECTED_CPU}\";offcpu_reason=\"${reason}\";pid=\"${profiler_target_pid}\";"
+		grep -hF "${prefix}" "${output_dir}"/perf_*.folded \
+			|| fatal "missing ${reason} sample attributed to switch-out CPU; see ${output_dir}"
+	done
+	profiler_target_pid=""
+}
+
+assert_profiler_offcpu_migration

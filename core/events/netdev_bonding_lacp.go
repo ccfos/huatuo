@@ -28,6 +28,7 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/vishvananda/netlink"
 )
@@ -55,7 +56,7 @@ func newLACPTracing() (*tracing.EventTracingAttr, error) {
 	}, nil
 }
 
-func (lacp *lacpTracing) Start(ctx context.Context) (err error) {
+func (lacp *lacpTracing) Start(ctx context.Context) (retErr error) {
 	b, err := bpf.LoadBPF(bpf.ThisBpfOBJ(), nil)
 	if err != nil {
 		return fmt.Errorf("load bpf: %w", err)
@@ -71,7 +72,10 @@ func (lacp *lacpTracing) Start(ctx context.Context) (err error) {
 	}
 	defer reader.Close()
 
-	b.DetachOnContextDone(childCtx, cancel)
+	cleanup := b.DetachOnContextDone(childCtx)
+	defer func() {
+		retErr = errors.Join(retErr, cleanup())
+	}()
 
 	for {
 		select {
@@ -104,7 +108,7 @@ func (lacp *lacpTracing) Start(ctx context.Context) (err error) {
 
 			log.Debugf("bond info: %s", tracerData.Content)
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "lacp",
+				TracerName:        types.TracerNameLACP,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        tracerData,
 			}); err != nil {
@@ -117,7 +121,7 @@ func (lacp *lacpTracing) Start(ctx context.Context) (err error) {
 func (lacp *lacpTracing) Update() ([]*metric.Data, error) {
 	return []*metric.Data{
 		metric.NewCounterData("total", float64(atomic.LoadUint64(&lacp.count)),
-			"lacp disabled count", nil),
+			"cumulative observations of a bond member losing LACP collecting or distributing state.", nil),
 	}, nil
 }
 

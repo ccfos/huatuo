@@ -17,22 +17,17 @@ package main
 import (
 	"fmt"
 	"os"
-	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/pod"
-	pcontext "github.com/ccfos/huatuo/internal/profiler/context"
+	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 func runBefore(ctx *cli.Context) error {
-	if ctx.NumFlags() == 0 || (ctx.Args().Len() == 0 && ctx.NumFlags() == 1) {
-		cli.ShowAppHelpAndExit(ctx, 0)
-	}
-
 	if ctx.Args().Len() > 0 {
 		return fmt.Errorf("invalid config: cannot specify two or more values(e.g., --pid pid1 instead of: --pid pid1 pid2)")
 	}
@@ -117,6 +112,12 @@ func validateLoggingOptions(opts loggingOptions, logSizeSet bool) error {
 }
 
 func validateLanguageOptions(ctx *cli.Context, lang profiling.Language, typ profiling.Type) error {
+	// Native CPU intersects PID and cgroup filters; other providers select one target.
+	if ctx.String("pid") != "" && ctx.String("container-id") != "" &&
+		(typ == profiling.TypeMemory || lang == profiling.LanguageJava || lang == profiling.LanguagePython) {
+		return fmt.Errorf("--pid and --container-id are mutually exclusive")
+	}
+
 	switch lang {
 	case profiling.LanguageGo, profiling.LanguageC, profiling.LanguageCPP:
 		if err := validateSinglePID(ctx, "native"); err != nil {
@@ -179,7 +180,7 @@ func validateExactlyOneTarget(ctx *cli.Context) error {
 }
 
 func validateSinglePID(ctx *cli.Context, profilerName string) error {
-	pids, err := pcontext.ParsePIDs(ctx.String("pid"))
+	pids, err := parsePIDs(ctx.String("pid"))
 	if err != nil {
 		return err
 	}
@@ -198,7 +199,7 @@ func validateCommonOptions(ctx *cli.Context) error {
 		return err
 	}
 
-	pids, err := pcontext.ParsePIDs(ctx.String("pid"))
+	pids, err := parsePIDs(ctx.String("pid"))
 	if err != nil {
 		return err
 	}
@@ -215,7 +216,7 @@ func validateCommonOptions(ctx *cli.Context) error {
 		}
 	}
 
-	if cpuidStr := ctx.String("cpuid"); cpuidStr != "" {
+	if cpuidStr := ctx.String("cpu-list"); cpuidStr != "" {
 		if _, err := parseCPUIDs(cpuidStr); err != nil {
 			return err
 		}
@@ -225,17 +226,24 @@ func validateCommonOptions(ctx *cli.Context) error {
 		return err
 	}
 
-	if ctx.String("output-format") == "remote" && ctx.String("output-storage") == "" {
-		return fmt.Errorf("--output-storage must not be empty when --output-format=remote")
-	}
-	if ctx.String("output-format") == "remote" && ctx.String("tracer-id") == "" {
-		return fmt.Errorf("--tracer-id must not be empty when --output-format=remote")
-	}
-	if err := validateOutputFormat(ctx.String("output-format")); err != nil {
-		return err
+	format, path := ctx.String("output-format"), ctx.String("output-path")
+	if format == string(output.FormatTUI) {
+		if err := output.ValidateTUIDestination(path); err != nil {
+			return err
+		}
+		return output.ValidateTUITerminal()
 	}
 
-	return nil
+	if !ctx.IsSet("output-path") || !ctx.IsSet("output-format") {
+		return fmt.Errorf("--output-path and --output-format must both be specified")
+	}
+	if err := output.ValidateDestination(path); err != nil {
+		return err
+	}
+	if format == string(output.FormatRemoteStore) && ctx.String("task-id") == "" {
+		return fmt.Errorf("--task-id must not be empty when --output-format=remote-store")
+	}
+	return validateOutputFormat(format, profiling.Type(ctx.String("type")))
 }
 
 func validateNumericOptions(profileType profiling.Type, freq, maxProfilerProcesses int) error {
@@ -282,16 +290,22 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 			return fmt.Errorf("--freq is not used with --cpu-mode=offcpu")
 		}
 	}
-	if ctx.Bool("require-hardware-pmu") && (!nativeCPU || offCPU) {
-		return fmt.Errorf("--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu")
+	if ctx.Bool("with-hardware-pmu") && (!nativeCPU || offCPU) {
+		return fmt.Errorf("--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu")
 	}
 
 	if lang == profiling.LanguageJava && typ == profiling.TypeCPU && ctx.Int("freq") > 1000 {
 		return fmt.Errorf("Java profiler frequency must not exceed 1000 samples per second")
 	}
-	if ctx.String("cpuid") != "" && !nativeCPU {
-		return fmt.Errorf("--cpuid is supported only by native CPU profiling")
+	spec := profiling.Spec{
+		Type:        typ,
+		Language:    lang,
+		HostCPUList: ctx.String("cpu-list"),
 	}
+	if _, err := spec.ParseHostCPUList(); err != nil {
+		return fmt.Errorf("--cpu-list: %w", err)
+	}
+
 	if ctx.Bool("log-bpf-debug") && !native {
 		return fmt.Errorf("--log-bpf-debug is supported only by native profilers")
 	}
@@ -315,9 +329,17 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 	return nil
 }
 
-func validateOutputFormat(format string) error {
+func validateOutputFormat(format string, profileType profiling.Type) error {
 	switch format {
-	case "collapsed", "flamegraph", "svg", "remote":
+	case "collapsed", "flamegraph", "svg", "tui", "json", "speedscope", "remote-store":
+		return nil
+	case "chrometrace":
+		// The trace formatter derives event durations from the sample unit, and
+		// memory profiles carry bytes rather than a time unit.
+		if profileType == profiling.TypeMemory {
+			return fmt.Errorf("--output-format=chrometrace needs a time-based profile and is not supported by --type=memory")
+		}
+
 		return nil
 	default:
 		return fmt.Errorf("unsupported output format %q", format)
@@ -369,73 +391,12 @@ func validateAggregationWindow(duration, interval int) error {
 }
 
 func parseCPUIDs(s string) ([]int, error) {
-	return parseCPUIDsWithLimit(s, runtime.NumCPU())
-}
-
-func parseCPUIDsWithLimit(s string, numCPU int) ([]int, error) {
-	if numCPU <= 0 {
-		return nil, fmt.Errorf("cpu count must be positive")
+	ids, err := cpuutil.ParseList(s)
+	if err != nil {
+		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
-
-	var cpuIDs []int
-	seen := make(map[int]bool)
-
-	parts := strings.Split(s, ",")
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-
-		if strings.Contains(part, "-") {
-			rangeParts := strings.Split(part, "-")
-			if len(rangeParts) != 2 {
-				return nil, fmt.Errorf("invalid cpuid range: %q", part)
-			}
-
-			start, err := strconv.Atoi(strings.TrimSpace(rangeParts[0]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid range start: %q", rangeParts[0])
-			}
-
-			end, err := strconv.Atoi(strings.TrimSpace(rangeParts[1]))
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid range end: %q", rangeParts[1])
-			}
-
-			if start > end {
-				return nil, fmt.Errorf("invalid cpuid range: start %d > end %d", start, end)
-			}
-
-			for i := start; i <= end; i++ {
-				if i < 0 || i >= numCPU {
-					return nil, fmt.Errorf("cpuid %d is out of range (available: 0-%d)", i, numCPU-1)
-				}
-				if !seen[i] {
-					seen[i] = true
-					cpuIDs = append(cpuIDs, i)
-				}
-			}
-		} else {
-			id, err := strconv.Atoi(part)
-			if err != nil {
-				return nil, fmt.Errorf("invalid cpuid: %q", part)
-			}
-
-			if id < 0 || id >= numCPU {
-				return nil, fmt.Errorf("cpuid %d is out of range (available: 0-%d)", id, numCPU-1)
-			}
-
-			if !seen[id] {
-				seen[id] = true
-				cpuIDs = append(cpuIDs, id)
-			}
-		}
+	if err := cpuutil.ValidateOnline(ids, cpuutil.OnlineCPUPath); err != nil {
+		return nil, fmt.Errorf("--cpu-list: %w", err)
 	}
-
-	if len(cpuIDs) == 0 {
-		return nil, fmt.Errorf("cpuid list is empty")
-	}
-
-	return cpuIDs, nil
+	return ids, nil
 }

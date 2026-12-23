@@ -17,6 +17,7 @@ package pod
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +26,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"syscall"
+	"sync/atomic"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
-	"github.com/ccfos/huatuo/internal/utils/netutil"
 
 	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
@@ -41,16 +41,14 @@ const (
 	kubeletOversizedResponseWarningInterval = 30 * time.Minute
 	maxKubeletResponseBodyBytes             = 128 << 20
 	maxKubeletErrorBodyBytes                = 8 << 10
+	defaultKubeletCgroupDriver              = "cgroupfs"
+	defaultKubeletRuntimeEndpoint           = "unix:///run/containerd/containerd.sock"
 )
 
 var (
-	kubeletPodListRunningEnabled    = false
-	kubeletPodListURL               string
-	kubeletPodListClient            *http.Client
-	kubeletTimeTicker               *time.Ticker
-	kubeletDoneCancel               context.CancelFunc
-	kubeletPodCgroupDriver          = "cgroupfs"
-	kubeletRuntimeEndpoint          = "unix:///run/containerd/containerd.sock"
+	kubeletPodListRunningEnabled    atomic.Bool
+	kubeletPodCgroupDriver          = defaultKubeletCgroupDriver
+	kubeletRuntimeEndpoint          = defaultKubeletRuntimeEndpoint
 	kubeletOversizedResponseWarning = &rate.Sometimes{
 		Interval: kubeletOversizedResponseWarningInterval,
 	}
@@ -75,271 +73,221 @@ type kubeletConfiguration struct {
 }
 
 type kubeletConfigz struct {
-	Kubeletconfig kubeletConfiguration `json:"kubeletconfig"`
+	KubeletConfig *kubeletConfiguration `json:"kubeletconfig"`
 }
 
-type ManagerCtx struct {
-	PodReadOnlyPort   uint32
-	PodAuthorizedPort uint32
-	PodClientCertPath string
-	DockerAPIVersion  string
-
-	// this is used internally.
-	podClientCertPath string
-	podClientCertKey  string
+type kubeletSyncClient struct {
+	mode           KubeletSyncMode
+	baseURL        string
+	credentialFile string
+	client         *http.Client
 }
 
-func kubeletPodListReadOnlyURL(port uint32) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/pods", port)
+var (
+	// #nosec G101 -- well-known Kubernetes ServiceAccount token mount path
+	serviceAccountTokenPath  = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	serviceAccountCACertPath = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+)
+
+// kubeletTokenTransport re-reads the rotated ServiceAccount token on each request.
+type kubeletTokenTransport struct {
+	*http.Transport
+	path string
 }
 
-func kubeletPodListAuthorizedURL(port uint32) string {
-	return fmt.Sprintf("https://127.0.0.1:%d/pods", port)
-}
-
-func kubeletConfigAuthorizedURL(port uint32) string {
-	return fmt.Sprintf("https://127.0.0.1:%d/configz", port)
-}
-
-func kubeletPodListHttpRequest(ctx *ManagerCtx) (*http.Client, error) {
-	client := &http.Client{
-		Timeout: kubeletReqTimeout,
-	}
-
-	_, err := kubeletPodListDoRequest(client, kubeletPodListReadOnlyURL(ctx.PodReadOnlyPort))
-	return client, err
-}
-
-func kubeletPodListAuthorizationRequest(ctx *ManagerCtx) (*http.Client, error) {
-	cert, err := tls.LoadX509KeyPair(ctx.podClientCertPath, ctx.podClientCertKey)
+func (t *kubeletTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	token, err := readServiceAccountToken(t.path)
 	if err != nil {
-		return nil, fmt.Errorf("loading client key pair [%s,%s]: %w",
-			ctx.podClientCertPath, ctx.podClientCertKey, err)
+		return nil, err
+	}
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+token)
+	return t.Transport.RoundTrip(req)
+}
+
+func readServiceAccountToken(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read service account token: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("service account token %s is empty", path)
+	}
+	return token, nil
+}
+
+func loadKubeletCAPool(path string) (*x509.CertPool, error) {
+	pemData, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read kubelet CA certificate: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		return nil, fmt.Errorf("parse kubelet CA certificate %s: no valid PEM certificates", path)
+	}
+	return pool, nil
+}
+
+func newKubeletSyncClient(config KubeletSyncConfig) (*kubeletSyncClient, error) {
+	address, err := config.resolveAddress()
+	if err != nil {
+		return nil, err
 	}
 
+	var scheme string
+	switch config.Mode {
+	case KubeletSyncReadOnly:
+		scheme = "http://"
+	case KubeletSyncClientCertificate, KubeletSyncServiceAccount:
+		scheme = "https://"
+	default:
+		return nil, fmt.Errorf("cannot open kubelet connection in mode %q", config.Mode)
+	}
+
+	return &kubeletSyncClient{
+		mode:           config.Mode,
+		baseURL:        scheme + address,
+		credentialFile: config.CredentialFile,
+	}, nil
+}
+
+func (s *kubeletSyncClient) newHTTPClient() (*http.Client, error) {
+	transport := &http.Transport{}
 	client := &http.Client{
-		Timeout: kubeletReqTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				Certificates:       []tls.Certificate{cert},
-				InsecureSkipVerify: true, // #nosec G402
-			},
+		Timeout:   kubeletReqTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 	}
+	switch s.mode {
+	case KubeletSyncReadOnly:
+	case KubeletSyncClientCertificate:
+		certPath, keyPath, err := clientCertificateFiles(s.credentialFile)
+		if err != nil {
+			return nil, err
+		}
 
-	_, err = kubeletPodListDoRequest(client, kubeletPodListAuthorizedURL(ctx.PodAuthorizedPort))
-	return client, err
-}
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("load kubelet client certificate and key: %w", err)
+		}
 
-func kubeletPodListPortCacheUpdate(ctx *ManagerCtx) error {
-	if client, err := kubeletPodListHttpRequest(ctx); err == nil {
-		kubeletPodListURL = kubeletPodListReadOnlyURL(ctx.PodReadOnlyPort)
-		kubeletPodListClient = client
-		kubeletPodListRunningEnabled = true
-		return nil
+		transport.TLSClientConfig = &tls.Config{
+			Certificates:       []tls.Certificate{cert},
+			InsecureSkipVerify: true, // #nosec G402 -- preserve support for self-signed kubelet serving certificates
+		}
+	case KubeletSyncServiceAccount:
+		caPath := strings.TrimSpace(s.credentialFile)
+		if caPath == "" {
+			caPath = serviceAccountCACertPath
+		}
+
+		caPool, err := loadKubeletCAPool(caPath)
+		if err != nil {
+			return nil, err
+		}
+
+		transport.TLSClientConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    caPool,
+		}
+		client.Transport = &kubeletTokenTransport{
+			Transport: transport,
+			path:      serviceAccountTokenPath,
+		}
 	}
 
-	// try to fallback https.
-	client, err := kubeletPodListAuthorizationRequest(ctx)
+	return client, nil
+}
+
+func (s *kubeletSyncClient) close() {
+	if s.client != nil {
+		s.client.CloseIdleConnections()
+	}
+}
+
+// KubeletPodListRunningEnabled reports whether kubelet discovery has initialized.
+// An empty container view does not disable discovery; transient refresh errors
+// retain the initialized state until the manager stops.
+func KubeletPodListRunningEnabled() bool {
+	return kubeletPodListRunningEnabled.Load()
+}
+
+func (s *kubeletSyncClient) fetchPods(ctx context.Context) (corev1.PodList, error) {
+	client := s.client
+	if client == nil {
+		var err error
+		client, err = s.newHTTPClient()
+		if err != nil {
+			return corev1.PodList{}, fmt.Errorf("kubelet sync %s: %w", s.mode, err)
+		}
+	}
+
+	list, err := kubeletFetchPodList(ctx, client, s.baseURL+"/pods")
 	if err != nil {
-		return fmt.Errorf("podlist https: %w", err)
-	}
-
-	// update https instance cache
-	kubeletPodListClient = client
-	kubeletPodListURL = kubeletPodListAuthorizedURL(ctx.PodAuthorizedPort)
-	kubeletPodListRunningEnabled = true
-	return nil
-}
-
-func InitManager(ctx *ManagerCtx) error {
-	dockerAPIVersion = ctx.DockerAPIVersion
-
-	if ctx.PodReadOnlyPort == 0 && ctx.PodAuthorizedPort == 0 {
-		log.Warnf("pod sync is not working, we manually turned off this, readonlyport == 0, and authorizedport == 0")
-		return nil
-	}
-
-	// if user enable the only authorized port, the cert path must be not
-	// empty.
-	if ctx.PodReadOnlyPort == 0 && ctx.PodAuthorizedPort != 0 && ctx.PodClientCertPath == "" {
-		log.Errorf("when you enable only the authorized port, you should populate cert path.")
-		return nil
-	}
-
-	s := strings.Split(ctx.PodClientCertPath, ",")
-	cert := strings.TrimSpace(s[0])
-	if len(s) == 1 {
-		ctx.podClientCertPath, ctx.podClientCertKey = cert, cert
-	} else if len(s) >= 2 {
-		ctx.podClientCertPath, ctx.podClientCertKey = cert, strings.TrimSpace(s[1])
-	}
-
-	err := kubeletPodListPortCacheUpdate(ctx)
-	if !errors.Is(err, syscall.ECONNREFUSED) {
-		// success or other error codes except connect refused
-		// only init css metadata collect when kubelet available.
-		if err == nil {
-			_ = kubeletConfigCacheMustUpdate(ctx)
-			return containerCgroupCssInit()
+		if s.client == nil {
+			client.CloseIdleConnections()
 		}
-
-		return err
+		return list, fmt.Errorf("kubelet sync %s: %w", s.mode, err)
 	}
 
-	// syscall.ECONNREFUSED:
-	// I hope k8s will be available in the future. :)
-	doneCtx, cancel := context.WithCancel(context.Background())
-
-	kubeletDoneCancel = cancel
-	kubeletTimeTicker = time.NewTicker(30 * time.Minute)
-	go func(doneCtx context.Context, t *time.Ticker) {
-		for {
-			select {
-			case <-t.C:
-				if err := kubeletPodListPortCacheUpdate(ctx); err == nil {
-					log.Infof("kubelet is running now")
-					_ = kubeletConfigCacheMustUpdate(ctx)
-					if err := containerCgroupCssInit(); err != nil {
-						log.Errorf("initialize container cgroup CSS: %v", err)
-					}
-					t.Stop()
-					return
-				}
-			case <-doneCtx.Done():
-				return
-			}
-		}
-	}(doneCtx, kubeletTimeTicker)
-
-	return nil
+	// A startup retry may need credentials that were mounted or replaced
+	// after the first request failed.
+	s.client = client
+	return list, nil
 }
 
-func ReleaseManager() {
-	if kubeletTimeTicker != nil {
-		kubeletTimeTicker.Stop()
-		kubeletTimeTicker = nil
-	}
-
-	if kubeletDoneCancel != nil {
-		kubeletDoneCancel()
-		kubeletDoneCancel = nil
-	}
-	containerCgroupCssRelease()
-}
-
-func kubeletSyncContainers() error {
-	podList, err := kubeletGetPodList()
+func kubeletFetchPodList(ctx context.Context, client *http.Client, url string) (corev1.PodList, error) {
+	body, err := httpRequestContext(ctx, client, url)
 	if err != nil {
-		// ignore all errors and remain old containers.
-		return nil
+		return corev1.PodList{}, err
 	}
 
-	type containerInfo struct {
-		container       *corev1.Container
-		containerStatus *corev1.ContainerStatus
-		pod             *corev1.Pod
+	// A pointer to a nil slice marks an omitted field. Explicit JSON null
+	// clears the pointer and is kubelet's valid encoding for a nil Pod slice.
+	var items []corev1.Pod
+	response := struct {
+		corev1.PodList
+		Items *[]corev1.Pod `json:"items"`
+	}{
+		Items: &items,
 	}
-
-	// map: ContainerID -> *containerInfo
-	newContainers := make(map[string]*containerInfo)
-	for i := range podList.Items {
-		pod := &podList.Items[i]
-
-		if !isRuningPod(pod) {
-			continue
-		}
-
-		// map: name -> [*corev1.Container, *corev1.ContainerStatus]
-		m := make(map[string][2]any)
-		for i := range pod.Spec.Containers {
-			container := &pod.Spec.Containers[i]
-			m[container.Name] = [2]any{container, nil}
-		}
-		for i := range pod.Status.ContainerStatuses {
-			containerStatus := &pod.Status.ContainerStatuses[i]
-			if c, ok := m[containerStatus.Name]; ok {
-				m[containerStatus.Name] = [2]any{c[0], containerStatus}
-			}
-		}
-
-		for _, c := range m {
-			containerStatus := c[1].(*corev1.ContainerStatus)
-			containerID, err := parseContainerIDInPodStatus(containerStatus.ContainerID)
-			if err != nil {
-				log.Warnf("failed to parse container id %s in pod %s status: %v", containerStatus.ContainerID, pod.Name, err)
-				continue
-			}
-
-			newContainers[containerID] = &containerInfo{
-				container:       c[0].(*corev1.Container),
-				containerStatus: containerStatus,
-				pod:             pod,
-			}
-		}
-	}
-
-	for k := range containers {
-		// clear old containers which do not exist in newContainers.
-		if _, ok := newContainers[k]; !ok {
-			delete(containers, k)
-			continue
-		}
-
-		// skip the existing containers
-		delete(newContainers, k)
-	}
-
-	// update containers.
-	for newContainerID, newContainerInfo := range newContainers {
-		container := newContainerInfo.container
-		containerStatus := newContainerInfo.containerStatus
-		pod := newContainerInfo.pod
-
-		if err := kubeletUpdateContainer(newContainerID, container, containerStatus, pod); err != nil {
-			log.Infof("failed to update container %s in pod %s: %v", newContainerID, pod.Name, err)
-			continue
-		}
-	}
-
-	return nil
-}
-
-func kubeletGetPodList() (corev1.PodList, error) {
-	if !kubeletPodListRunningEnabled {
-		return corev1.PodList{}, fmt.Errorf("kubelet not running")
-	}
-
-	return kubeletPodListDoRequest(kubeletPodListClient, kubeletPodListURL)
-}
-
-func kubeletPodListDoRequest(client *http.Client, kubeletPodListURL string) (corev1.PodList, error) {
-	podList := corev1.PodList{}
-
-	body, err := httpDoRequest(client, kubeletPodListURL)
-	if err != nil {
-		return podList, err
-	}
-
-	if err := json.Unmarshal(body, &podList); err != nil {
-		return podList, fmt.Errorf(
+	if err := json.Unmarshal(body, &response); err != nil {
+		return corev1.PodList{}, fmt.Errorf(
 			"http: %s, Unmarshal: %w, body: %s",
-			kubeletPodListURL,
+			url,
 			err,
 			requestErrorBody(body),
 		)
 	}
+	if response.Items == nil {
+		return response.PodList, nil
+	}
+	if *response.Items == nil {
+		return corev1.PodList{}, fmt.Errorf("http: %s, pod list response is missing items", url)
+	}
+	response.PodList.Items = *response.Items
+	// A complete list can delete cached records, so every Pod must have an identity.
+	for i := range response.PodList.Items {
+		pod := &response.PodList.Items[i]
+		if pod.Name == "" || pod.Namespace == "" || pod.UID == "" {
+			return corev1.PodList{}, fmt.Errorf("http: %s, pod list items[%d] requires metadata.name, metadata.namespace, and metadata.uid", url, i)
+		}
+	}
 
-	return podList, nil
+	return response.PodList, nil
 }
 
-func kubeletConfigDoRequest(
+func fetchKubeletConfiguration(
+	ctx context.Context,
 	client *http.Client,
 	kubeletConfigURL string,
 ) (kubeletConfiguration, error) {
 	empty := kubeletConfiguration{}
 
-	body, err := httpDoRequest(client, kubeletConfigURL)
+	body, err := httpRequestContext(ctx, client, kubeletConfigURL)
 	if err != nil {
 		return empty, err
 	}
@@ -353,12 +301,15 @@ func kubeletConfigDoRequest(
 			requestErrorBody(body),
 		)
 	}
+	if config.KubeletConfig == nil {
+		return empty, fmt.Errorf("http: %s, configz response requires a kubeletconfig object", kubeletConfigURL)
+	}
 
-	return config.Kubeletconfig, nil
+	return *config.KubeletConfig, nil
 }
 
-func httpDoRequest(client *http.Client, url string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, http.NoBody)
+func httpRequestContext(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -451,197 +402,49 @@ func requestErrorBody(body []byte) string {
 	return message
 }
 
-// func updateKubeletContainer(containerID string, container *corev1.Container, containerStatus *corev1.ContainerStatus, pod *corev1.Pod, css map[string]uint64) error {
-func kubeletUpdateContainer(containerID string, container *corev1.Container, containerStatus *corev1.ContainerStatus, pod *corev1.Pod) error {
-	// container type
-	containerType, err := parseContainerType(container, pod)
-	if err != nil {
-		return fmt.Errorf("failed to parse type: %w", err)
-	}
-
-	// container qos
-	containerQos, err := parseContainerQos(containerType, pod)
-	if err != nil {
-		return fmt.Errorf("failed to parse qos: %w", err)
-	}
-
-	hostname, err := parseContainerHostname(containerType, pod)
-	if err != nil {
-		return fmt.Errorf("failed to parse hostname: %w", err)
-	}
-
-	// fetch InitPid
-	initPid, err := containerInitPid(containerID)
-	if err != nil {
-		return fmt.Errorf("failed to get InitPid: %w", err)
-	}
-
-	// net namespace
-	nsInum, err := netutil.NetNamespaceInumByPID(initPid)
-	if err != nil {
-		return fmt.Errorf("failed to get net namespace inum by pid: %w", err)
-	}
-
-	// net namespace cookie (Linux 5.14+; falls back to 0 on older kernels)
-	netNamespaceCookie, err := netutil.NetNamespaceCookieByPID(initPid)
-	if err != nil {
-		log.Debugf("failed to get net namespace cookie for pid %d: %v", initPid, err)
-	}
-
-	labels, err := parseContainerLabels(containerType, pod)
-	if err != nil {
-		return fmt.Errorf("failed to parse container labels: %w", err)
-	}
-
-	startedAt, err := time.Parse(time.RFC3339, containerStatus.State.Running.StartedAt.Format(time.RFC3339))
-	if err != nil {
-		return fmt.Errorf("failed to parse StartedAt %s: %w", containerStatus.State.Running.StartedAt, err)
-	}
-
-	css, err := parseContainerCSS(containerID)
-	if err != nil {
-		return fmt.Errorf("failed to parse container css: %w", err)
-	}
-
-	cgroupPath, err := containerCgroupSuffix(containerID, pod)
-	if err != nil {
-		return fmt.Errorf("failed to get cgroup path: %w", err)
-	}
-
-	containers[containerID] = &Container{
-		ID:                 containerID,
-		Name:               container.Name,
-		Hostname:           hostname,
-		Type:               containerType,
-		Qos:                containerQos,
-		IPAddress:          parseContainerIPAddress(pod),
-		NetNamespaceInum:   nsInum,
-		NetNamespaceCookie: netNamespaceCookie,
-		InitPid:            initPid,
-		CgroupPath:         cgroupPath,
-		CgroupCss:          css,
-		StartedAt:          startedAt,
-		SyncedAt:           time.Now(),
-		lifeResources:      make(map[string]any),
-		Labels:             labels,
-	}
-
-	// create container life resources
-	createContainerLifeResources(containers[containerID])
-
-	log.Debugf("update container %#v", containers[containerID])
-	return nil
-}
-
-func parseContainerIDInPodStatus(data string) (string, error) {
-	// containerID example:
-	//
-	// "containerID": "docker://06ae8891e7e9b80f353e07116980f93a357fb3f239c09894de73b2e74121c94f",
-	// "containerID": "containerd://0ac95a0f051b5094551a02b584414773dc24f5b2f1e4ea768460a787f762e279"
-	parts := strings.Split(strings.Trim(data, "\""), "://")
-	if len(parts) != 2 {
-		return "", fmt.Errorf("invalid container id: %s", data)
-	}
-
-	provider, err := containerProviderFrom(parts[0])
-	if err != nil {
-		return "", err
-	}
-
-	if err := initContainerProviderEnv(provider, dockerAPIVersion); err != nil {
-		return "", fmt.Errorf("init container provider for containerID %q: %w", data, err)
-	}
-
-	return parts[1], nil
-}
-
-func parseContainerIPAddress(pod *corev1.Pod) string {
-	return pod.Status.PodIP
-}
-
-func isRuningPod(pod *corev1.Pod) bool {
-	// The Pod has been bound to a node, and all of the containers have been created.
-	// At least one container is still running, or is in the process of starting or
-	// restarting.
-	if pod.Status.Phase != corev1.PodRunning {
-		return false
-	}
-
-	// all containers are running.
-	for i := range pod.Status.ContainerStatuses {
-		containerStatus := &pod.Status.ContainerStatuses[i]
-		if containerStatus.State.Running == nil {
-			return false
-		}
-	}
-
-	return true
-}
-
-func kubeletConfigFileDefault() (kubeletConfiguration, error) {
-	empty := kubeletConfiguration{}
-
+func readKubeletConfigurationFiles() (kubeletConfiguration, error) {
+	var fileErrors []error
 	for _, name := range kubeletDefaultConfigPath {
 		data, err := os.ReadFile(name)
 		if err != nil {
+			fileErrors = append(fileErrors, err)
 			continue
 		}
 
-		config := kubeletConfiguration{}
+		var config *kubeletConfiguration
 		if err := yaml.Unmarshal(data, &config); err != nil {
+			fileErrors = append(fileErrors, fmt.Errorf("decode %s: %w", name, err))
+			continue
+		}
+		if config == nil {
+			fileErrors = append(fileErrors, fmt.Errorf("%s: expected a kubelet configuration object", name))
 			continue
 		}
 
-		return config, nil
+		return *config, nil
 	}
 
-	return empty, fmt.Errorf("not found kubelet config")
+	return kubeletConfiguration{}, fmt.Errorf("no usable kubelet configuration: %w", errors.Join(fileErrors...))
 }
 
-// kubeletConfigCacheMustUpdate updates the kubelet configuration cache.
-//
-// This function MUST succeed: if the kubelet configz endpoint and all
-// default config file paths are unavailable, it panics because downstream
-// services that depend on kubelet pod information would be broken.
-//
-// Updated cache vars:
-//   - CgroupDriver
-//   - ContainerRuntimeEndpoint
-func kubeletConfigCacheMustUpdate(ctx *ManagerCtx) error {
-	var (
-		config kubeletConfiguration
-		err    error
-	)
-
-	defer func() {
-		if config.CgroupDriver != "" {
-			kubeletPodCgroupDriver = config.CgroupDriver
+func (s *kubeletSyncClient) loadConfiguration(ctx context.Context) (config kubeletConfiguration, fromNodeFile bool, err error) {
+	var requestErr error
+	if s.mode != KubeletSyncReadOnly {
+		config, err := fetchKubeletConfiguration(ctx, s.client, s.baseURL+"/configz")
+		if err == nil {
+			return config, false, nil
 		}
-		if config.ContainerRuntimeEndpoint != "" {
-			kubeletRuntimeEndpoint = config.ContainerRuntimeEndpoint
+		if ctx.Err() != nil {
+			return kubeletConfiguration{}, false, ctx.Err()
 		}
-
-		log.Debugf("kubelet config cache updated, cgroup driver: %s, runtime: %s",
-			kubeletPodCgroupDriver, kubeletRuntimeEndpoint)
-	}()
-
-	config, err = kubeletConfigDoRequest(
-		kubeletPodListClient,
-		kubeletConfigAuthorizedURL(ctx.PodAuthorizedPort),
-	)
-	if err == nil {
-		return nil
+		requestErr = err
+		log.WithError(err).Debug("read kubelet configuration from node files")
 	}
 
-	log.Debugf("kubelet config port is not available, try to read config files: %v", kubeletDefaultConfigPath)
-
-	config, err = kubeletConfigFileDefault()
+	config, err = readKubeletConfigurationFiles()
 	if err != nil {
-		panic(fmt.Sprintf(
-			"we cannot find any cgroup driver of kubelet after requesting configz and default files: %v",
-			err,
-		))
+		return config, false, errors.Join(requestErr, err)
 	}
 
-	return nil
+	return config, true, nil
 }

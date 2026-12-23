@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+
+# Copyright 2026 The HuaTuo Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Verify Echo identities through loopback IPv6 drops and the dropwatch writers.
+
+set -euo pipefail
+
+source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_namespace.sh"
+source "${ROOT_DIR}/integration/lib_network_capture.sh"
+
+readonly ICMPV6_SERVER_ADDR="2001:db8:1193::1"
+readonly ICMPV6_CLIENT_ADDR="2001:db8:1193::2"
+readonly ICMPV6_TIMEOUT_SECONDS=20
+
+require_commands ip ip6tables python3 jq awk
+require_readable /proc/net/if_inet6
+
+icmpv6_dropwatch_pid=""
+icmpv6_traffic_pid=""
+
+cleanup() {
+	stop_and_wait_by_pid "${icmpv6_traffic_pid}" || true
+	stop_and_wait_by_pid "${icmpv6_dropwatch_pid}" || true
+	namespace_cleanup
+}
+trap cleanup EXIT
+
+send_echo() {
+	# Keep the background PID attached to the sender so cleanup can terminate it.
+	exec ip netns exec "${NETNS}" python3 "${ROOT_DIR}/integration/testdata/test_packet_sender.py" icmpv6-echo \
+		--source "${ICMPV6_CLIENT_ADDR}" --destination "${ICMPV6_SERVER_ADDR}" \
+		--identifier "$1" --sequence "$2"
+}
+
+run_case() {
+	local name=$1 typ=$2 identifier=$3 sequence=$4 output=$5
+	local out="${TOOL_WORK_DIR}/${name}.${output}"
+	local err="${TOOL_WORK_DIR}/${name}.err"
+	local traffic_log="${TOOL_WORK_DIR}/${name}-traffic.log"
+	local source=${ICMPV6_CLIENT_ADDR} destination=${ICMPV6_SERVER_ADDR}
+	local rule_type=echo-request
+	local dropwatch_status=0 traffic_status=0
+	local matcher="icmpv6_${output}_matches"
+
+	if [[ ${typ} == EchoReply ]]; then
+		source=${ICMPV6_SERVER_ADDR}
+		destination=${ICMPV6_CLIENT_ADDR}
+		rule_type=echo-reply
+	fi
+	local rule=(-i lo -s "${source}" -d "${destination}" -p ipv6-icmp --icmpv6-type "${rule_type}" -j DROP)
+	namespace_iptables "${NETNS}" ip6tables -I INPUT 1 "${rule[@]}" \
+		|| fatal "failed to install IPv6 ICMP ${rule_type} drop rule in ${NETNS}"
+
+	# Select the isolated test flow in the output to exercise the decoder/writer path.
+	"${TOOL_BIN}" --bpf-path "${TOOL_BPF}" --duration "${ICMPV6_TIMEOUT_SECONDS}" --output "${output}" \
+		> "${out}" 2> "${err}" &
+	icmpv6_dropwatch_pid=$!
+	# Keep traffic active until the complete expected packet is published.
+	send_echo "${identifier}" "${sequence}" > "${traffic_log}" 2>&1 &
+	icmpv6_traffic_pid=$!
+	wait_until "${ICMPV6_TIMEOUT_SECONDS}" 0.1 "${matcher}" \
+		"${out}" "${typ}" "${source}" "${destination}" "${identifier}" "${sequence}" > /dev/null 2>&1 \
+		|| fatal "expected ${typ} ${source} > ${destination} id=${identifier} seq=${sequence}; see ${out}"
+	stop_and_wait_by_pid "${icmpv6_dropwatch_pid}" || dropwatch_status=$?
+	icmpv6_dropwatch_pid=""
+	stop_and_wait_by_pid "${icmpv6_traffic_pid}" || traffic_status=$?
+	icmpv6_traffic_pid=""
+	namespace_iptables "${NETNS}" ip6tables -D INPUT "${rule[@]}"
+	assert_eq "${dropwatch_status}" 0 "dropwatch exit status" || fatal "dropwatch failed; see ${err}"
+	assert_eq "${traffic_status}" 0 "traffic generator exit status" || fatal "traffic generator failed; see ${traffic_log}"
+
+	assert_icmpv6_echo_identity "${output}" "${out}" "${typ}" "${source}" "${destination}" "${identifier}" "${sequence}"
+	if [[ ${output} == json ]]; then
+		assert_kernel_observation_timestamps "${out}"
+	fi
+
+	assert_log_has_no_failure "${err}" dropwatch
+	log_info "${name}: ${output} Echo identity verified"
+}
+
+bpf_tool_setup dropwatch net_dropwatch dropwatch-icmpv6
+namespace_setup "dw6_${BASHPID}"
+ip -n "${NETNS}" link set lo up
+# Both endpoints are local to this namespace, so no neighbor discovery is needed.
+ip -n "${NETNS}" -6 addr add "${ICMPV6_SERVER_ADDR}/128" dev lo nodad
+ip -n "${NETNS}" -6 addr add "${ICMPV6_CLIENT_ADDR}/128" dev lo nodad
+
+run_case request-json EchoRequest 4660 7 json
+run_case reply-json EchoReply 65535 65535 json
+run_case zero-json EchoRequest 0 0 json
+run_case reply-text EchoReply 4660 7 text

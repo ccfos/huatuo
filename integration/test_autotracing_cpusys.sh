@@ -24,20 +24,18 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/config.sh"
 
-command -v jq > /dev/null || skip "jq command is not installed"
-[[ -x "${HUATUO_BAMAI_BIN}" ]] \
-	|| fatal "huatuo-bamai binary missing: ${HUATUO_BAMAI_BIN}"
+require_commands jq
 
 readonly CPUSYS_FIXTURE_ROOT="${HUATUO_BAMAI_TEST_TMPDIR}/cpusys-fixture"
 readonly CPUSYS_PROC_STAT="${CPUSYS_FIXTURE_ROOT}/proc/stat"
 readonly CPUSYS_EVENT="${HUATUO_BAMAI_TEST_TMPDIR}/events/cpusys"
 export CPUSYS_PERF_CALLS_FILE="${HUATUO_BAMAI_TEST_TMPDIR}/perf.calls"
 
-mkdir -p "${CPUSYS_FIXTURE_ROOT}/proc" "${CPUSYS_FIXTURE_ROOT}/tools"
+mkdir -p "${CPUSYS_FIXTURE_ROOT}/proc" "${CPUSYS_FIXTURE_ROOT}/sys" "${CPUSYS_FIXTURE_ROOT}/tools"
 # Sample 1: user=100, nice=0, system=100, idle=800, total=1000.
 # The daemon reads this initial value before starting its sampling ticker.
 cp "${HUATUO_BAMAI_TEST_FIXTURES}/proc/stat" "${CPUSYS_PROC_STAT}"
-cp "${HUATUO_BAMAI_TEST_FIXTURES}/tools/perf" "${CPUSYS_FIXTURE_ROOT}/tools/perf"
+cp "${ROOT_DIR}/integration/testdata/tools/test_perf.sh" "${CPUSYS_FIXTURE_ROOT}/tools/perf"
 
 # $1 contains cumulative user, nice, system, and idle ticks in /proc/stat
 # order. cpusys calculates total as their sum and system usage from deltas.
@@ -70,6 +68,7 @@ cpusys_event_is_valid() {
 		and .tracer_data.system_percent_threshold == 45
 		and .tracer_data.system_percent_delta == 70
 		and .tracer_data.system_percent_delta_threshold == 20
+		and .tracer_data.profile_tool == "perf"
 		and .tracer_data.flamedata == [{
 			"level": 0,
 			"value": 1,
@@ -80,7 +79,7 @@ cpusys_event_is_valid() {
 }
 
 integration_huatuo_bamai_start \
-	write_cpusys_autotracing_config \
+	write_config_bamai_cpusys_autotracing \
 	--region dev \
 	--procfs-prefix "${CPUSYS_FIXTURE_ROOT}" \
 	--tools-bin-dir "${CPUSYS_FIXTURE_ROOT}/tools" \
@@ -115,3 +114,4 @@ wait_until 10 1 cpusys_event_is_valid \
 call_count=$(wc -l < "${CPUSYS_PERF_CALLS_FILE}")
 [[ "${call_count}" -eq 1 ]] \
 	|| fatal "cpusys invoked perf ${call_count} times, expected once"
+assert_huatuo_bamai_log_clean

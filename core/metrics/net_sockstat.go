@@ -35,6 +35,10 @@ type sockstatCollector struct{}
 
 var defaultHostPageSize = os.Getpagesize()
 
+func sockstatMemoryBytes(pages, pageSize int) float64 {
+	return float64(pages) * float64(pageSize)
+}
+
 func init() {
 	tracing.RegisterEventTracing("sockstat", newSockstatCollector)
 }
@@ -103,10 +107,10 @@ func (c *sockstatCollector) procStatMetrics(container *pod.Container) ([]*metric
 	if stat.Used != nil {
 		if container != nil {
 			metrics = append(metrics,
-				metric.NewContainerGaugeData(container, "sockets_used", float64(*stat.Used), "Number of IPv4 sockets in use.", nil))
+				metric.NewContainerGaugeData(container, "sockets_used", float64(*stat.Used), "current allocated sockets reported by sockstat in the container network namespace.", nil))
 		} else {
 			metrics = append(metrics,
-				metric.NewGaugeData("sockets_used", float64(*stat.Used), "Number of IPv4 sockets in use.", nil))
+				metric.NewGaugeData("sockets_used", float64(*stat.Used), "current allocated sockets reported by sockstat in the host network namespace.", nil))
 		}
 	}
 
@@ -148,38 +152,65 @@ func (c *sockstatCollector) procStatMetrics(container *pod.Container) ([]*metric
 			},
 		}
 
-		// Also export mem_bytes values for sockets which have a mem value
-		// stored in pages.
-		if p.Mem != nil {
-			v := *p.Mem * defaultHostPageSize
-			pairs = append(pairs, ssPair{
-				name: "mem_bytes",
-				v:    &v,
-			})
-		}
-
 		for _, pair := range pairs {
 			if pair.v == nil {
 				// This value is not set for this protocol; nothing to do.
 				continue
 			}
 
-			// mem, mem_bytes are only for `Host` environment.
-			if container != nil && (pair.name == "mem" || pair.name == "mem_bytes") {
+			// mem is only for the host environment.
+			if container != nil && pair.name == "mem" {
 				continue
 			}
 
 			if container != nil {
 				metrics = append(metrics,
 					metric.NewContainerGaugeData(container, fmt.Sprintf("%s_%s", p.Protocol, pair.name), float64(*pair.v),
-						fmt.Sprintf("Number of %s sockets in state %s.", p.Protocol, pair.name), nil))
+						sockstatHelp(p.Protocol, pair.name), nil))
 			} else {
 				metrics = append(metrics,
 					metric.NewGaugeData(fmt.Sprintf("%s_%s", p.Protocol, pair.name), float64(*pair.v),
-						fmt.Sprintf("Number of %s sockets in state %s.", p.Protocol, pair.name), nil))
+						sockstatHelp(p.Protocol, pair.name), nil))
 			}
+		}
+
+		// Also export mem_bytes values for sockets which have a mem value
+		// stored in pages. Convert before multiplying to avoid integer overflow.
+		if p.Mem != nil && container == nil {
+			metrics = append(metrics,
+				metric.NewGaugeData(fmt.Sprintf("%s_mem_bytes", p.Protocol),
+					sockstatMemoryBytes(*p.Mem, defaultHostPageSize),
+					sockstatHelp(p.Protocol, "mem_bytes"), nil))
 		}
 	}
 
 	return metrics, nil
+}
+
+// Sockstat mixes namespace and global counts. TCP tw is global in v3.10 but
+// per namespace in v6.6; the HELP must not promise one scope for every kernel.
+// https://github.com/torvalds/linux/blob/v6.6/net/ipv4/proc.c
+func sockstatHelp(protocol, field string) string {
+	switch field {
+	case "inuse":
+		if protocol == "FRAG" {
+			return "current IPv4 fragment reassembly queues."
+		}
+		return fmt.Sprintf("current IPv4 %s sockets in use in the network namespace.", protocol)
+	case "orphan":
+		return fmt.Sprintf("current %s sockets without a user-space file handle; kernel-wide count.", protocol)
+	case "tw":
+		return fmt.Sprintf("current %s TIME-WAIT sockets; namespace scope depends on kernel version.", protocol)
+	case "alloc":
+		return fmt.Sprintf("current allocated %s sockets; kernel-wide count.", protocol)
+	case "mem":
+		return fmt.Sprintf("current %s socket memory allocation in pages; kernel-wide count.", protocol)
+	case "mem_bytes":
+		return fmt.Sprintf("current %s socket memory allocation in bytes, converted from pages; kernel-wide count.", protocol)
+	case "memory":
+		if protocol == "FRAG" {
+			return "current IPv4 fragment reassembly memory in bytes."
+		}
+	}
+	return fmt.Sprintf("sockstat %s field %s; raw value, kernel-defined units and accounting.", protocol, field)
 }

@@ -18,86 +18,26 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
-	"time"
 
 	"github.com/ccfos/huatuo/internal/matcher"
-	"github.com/ccfos/huatuo/internal/memsnapshot"
 )
-
-// ContainerFilterConfig is the serializable form of a container filter.
-// It is converted to a *matcher.ContainerMatcher at runtime.
-type ContainerFilterConfig struct {
-	Included []*matcher.Rule `toml:"Included,omitempty"`
-	Excluded []*matcher.Rule `toml:"Excluded,omitempty"`
-}
-
-// Build compiles the config into a ContainerMatcher.
-// Returns nil, nil when the config is nil (no filtering).
-func (c *ContainerFilterConfig) Build() (*matcher.ContainerMatcher, error) {
-	if c == nil {
-		return nil, nil
-	}
-	return matcher.NewContainerMatcherFromRules(c.Included, c.Excluded)
-}
-
-// MemBurstConfig holds memory burst autotracing configuration.
-type MemBurstConfig struct {
-	DeltaMemoryBurst    int `default:"100"`
-	DeltaAnonThreshold  int `default:"70"`
-	Interval            int `default:"10"`
-	IntervalTracing     int `default:"1800"`
-	SlidingWindowLength int `default:"60"`
-	DumpProcessMaxNum   int `default:"10"`
-}
 
 // Config holds autotracing configuration.
 type Config struct {
-	CPUIdle struct {
-		UserThreshold         int64                  `default:"75"`
-		SysThreshold          int64                  `default:"45"`
-		UsageThreshold        int64                  `default:"90"`
-		DeltaUserThreshold    int64                  `default:"45"`
-		DeltaSysThreshold     int64                  `default:"20"`
-		DeltaUsageThreshold   int64                  `default:"55"`
-		Interval              int64                  `default:"10"`
-		IntervalTracing       int64                  `default:"1800"`
-		RunTracingToolTimeout int64                  `default:"10"`
-		Filter                *ContainerFilterConfig `toml:"Filter"`
-	}
+	CPUIdle CPUIdleConfig
 
-	CPUSys struct {
-		SysThreshold          int64 `default:"45"`
-		DeltaSysThreshold     int64 `default:"20"`
-		Interval              int64 `default:"10"`
-		IntervalTracing       int64 `default:"1800"`
-		RunTracingToolTimeout int64 `default:"10"`
-	}
+	CPUSys CPUSysConfig
 
-	Dload struct {
-		ThresholdLoad   int64 `default:"5"`
-		Interval        int64 `default:"10"`
-		IntervalTracing int64 `default:"1800"`
-		EnableDebug     bool  `default:"false"`
-	}
+	Dload DloadConfig
 
-	IOTracing struct {
-		RbpsThreshold         uint64 `default:"2000"`
-		WbpsThreshold         uint64 `default:"1500"`
-		UtilThreshold         uint64 `default:"90"`
-		AwaitThreshold        uint64 `default:"100"`
-		RunTracingToolTimeout uint64 `default:"10"`
-		MaxProcDump           int    `default:"10"`
-		MaxFilesPerProcDump   int    `default:"5"`
-	}
+	IOTracing IOTracingConfig
+
+	IRQTracing IRQTracingConfig
 
 	MemoryBurst MemBurstConfig
 
-	MemoryThresholdSnapshot struct {
-		ThresholdPercent       int `default:"90"`
-		IntervalTracing        int `default:"300"`
-		RunTracingToolTimeout  int `default:"2"`
-		MaxMemoryObjectEntries int `default:"10"`
-	}
+	MemoryThresholdSnapshot MemoryThresholdSnapshotConfig
+	SchedBlame              SchedBlameConfig
 
 	// IssuesList for known issue filtering
 	IssuesList [][]string
@@ -121,41 +61,30 @@ func configSnapshot() *Config {
 
 // Validate rejects invalid autotracing settings.
 func (c *Config) Validate() error {
+	if err := c.CPUIdle.validateUserAndTotalThresholds(); err != nil {
+		return err
+	}
+	if err := c.CPUSys.validateUserAndTotalThresholds(); err != nil {
+		return err
+	}
+	if err := validateCPUProfileTool("CPUIdle", c.CPUIdle.ToolName); err != nil {
+		return err
+	}
+	if err := validateCPUProfileTool("CPUSys", c.CPUSys.ToolName); err != nil {
+		return err
+	}
+
+	if err := c.MemoryBurst.validate(); err != nil {
+		return fmt.Errorf("validating memory burst: %w", err)
+	}
 	if err := matcher.ValidateClassifications(c.IssuesList); err != nil {
 		return fmt.Errorf("validating issues list: %w", err)
 	}
-	if err := validateMemoryThresholdSnapshotConfig(c); err != nil {
+	if err := c.MemoryThresholdSnapshot.validate(); err != nil {
 		return fmt.Errorf("validating memory threshold snapshot: %w", err)
 	}
-	return nil
-}
-
-func validateMemoryThresholdSnapshotConfig(config *Config) error {
-	const maxTimeDuration = time.Duration(1<<63 - 1)
-
-	cfg := &config.MemoryThresholdSnapshot
-	if cfg.ThresholdPercent <= 0 || cfg.ThresholdPercent > 100 {
-		return fmt.Errorf("threshold percent must be in [1, 100], got %d",
-			cfg.ThresholdPercent)
-	}
-	for _, duration := range []struct {
-		name  string
-		value int
-	}{
-		{"tracing interval seconds", cfg.IntervalTracing},
-		{"tracing tool timeout seconds", cfg.RunTracingToolTimeout},
-	} {
-		if duration.value <= 0 {
-			return fmt.Errorf("%s must be positive", duration.name)
-		}
-		if uint64(duration.value) > uint64(maxTimeDuration)/uint64(time.Second) {
-			return fmt.Errorf("%s overflows time.Duration: %d", duration.name,
-				duration.value)
-		}
-	}
-	if cfg.MaxMemoryObjectEntries <= 0 || cfg.MaxMemoryObjectEntries > memsnapshot.MaxMemoryObjectEntries {
-		return fmt.Errorf("snapshot maximum memory object entries must be in [1, %d], got %d",
-			memsnapshot.MaxMemoryObjectEntries, cfg.MaxMemoryObjectEntries)
+	if err := c.IRQTracing.validate(); err != nil {
+		return fmt.Errorf("irq tracing: %w", err)
 	}
 	return nil
 }
@@ -171,11 +100,8 @@ func (c *Config) Clone() *Config {
 	for i := range dst.IssuesList {
 		dst.IssuesList[i] = slices.Clone(c.IssuesList[i])
 	}
-	if c.CPUIdle.Filter != nil {
-		filter := *c.CPUIdle.Filter
-		filter.Included = matcher.CloneRules(c.CPUIdle.Filter.Included)
-		filter.Excluded = matcher.CloneRules(c.CPUIdle.Filter.Excluded)
-		dst.CPUIdle.Filter = &filter
-	}
+	dst.CPUIdle = c.CPUIdle.clone()
+	dst.SchedBlame = c.SchedBlame.clone()
+
 	return &dst
 }
