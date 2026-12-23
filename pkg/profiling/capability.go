@@ -159,6 +159,12 @@ func SupportsMode(language Language, typ Type, mode Mode) bool {
 	return ok && slices.Contains(capability.Modes, mode)
 }
 
+// SupportsRecording reports whether the selected collector can deliver
+// observations for later selection, independently of the output destination.
+func SupportsRecording(implementation Implementation, typ Type, mode Mode) bool {
+	return implementation == ImplementationNative && typ == TypeCPU && mode == ModeOnCPU
+}
+
 // SupportsScope reports whether a profiling combination can observe a scope.
 func SupportsScope(language Language, typ Type, scope observation.Scope) bool {
 	capability, ok := capabilityFor(language, typ)
