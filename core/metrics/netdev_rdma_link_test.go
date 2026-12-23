@@ -23,10 +23,85 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ccfos/huatuo/internal/matcher"
+	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/pkg/observation"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 )
+
+func TestNetstatContainerExit(t *testing.T) {
+	root := t.TempDir()
+	previousPrefix := filepath.Dir(procfs.DefaultPath())
+	procfs.RootPrefix(root)
+	t.Cleanup(func() { procfs.RootPrefix(previousPrefix) })
+	filter, err := matcher.NewValueMatcher("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, file := range []string{"netstat", "snmp"} {
+		t.Run("missing "+file, func(t *testing.T) {
+			directory := filepath.Join(root, "proc/123/net")
+			if err := os.MkdirAll(directory, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if file == "snmp" {
+				if err := os.WriteFile(filepath.Join(directory, "netstat"), []byte("TcpExt: ListenDrops\nTcpExt: 1\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			metrics, err := buildNetAndSnmpStat(&pod.Container{InitPid: 123}, filter)
+			if err != nil || len(metrics) != 0 {
+				t.Fatalf("exited container: metrics=%v error=%v", metrics, err)
+			}
+		})
+	}
+
+	if _, err := buildNetAndSnmpStat(nil, filter); err == nil {
+		t.Fatal("missing host procfs must remain an error")
+	}
+	if err := os.WriteFile(filepath.Join(root, "proc/123/net/snmp"), []byte("Tcp: InSegs OutSegs\nTcp: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildNetAndSnmpStat(&pod.Container{InitPid: 123}, filter); err == nil {
+		t.Fatal("malformed container procfs must remain an error")
+	}
+}
+
+func BenchmarkNetstatContainer(b *testing.B) {
+	root := b.TempDir()
+	previousPrefix := filepath.Dir(procfs.DefaultPath())
+	procfs.RootPrefix(root)
+	b.Cleanup(func() { procfs.RootPrefix(previousPrefix) })
+	directory := filepath.Join(root, "proc/123/net")
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		b.Fatal(err)
+	}
+	for _, file := range []string{"netstat", "snmp"} {
+		if err := os.WriteFile(filepath.Join(directory, file), []byte("Tcp: InSegs\nTcp: 1\n"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	filter, err := matcher.NewValueMatcher("", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	container := &pod.Container{
+		InitPid: 123,
+		Labels:  map[string]any{observation.FieldContainerNamespace: "test"},
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := buildNetAndSnmpStat(container, filter); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 // TestRdmaPortMetricsKeepPortIdentity is the regression for multi-port RDMA
 // devices: RdmaStatistic returns one counter set per port, so dropping the

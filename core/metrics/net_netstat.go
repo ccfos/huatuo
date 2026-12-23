@@ -19,6 +19,7 @@ package collector
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -218,11 +219,18 @@ func buildNetAndSnmpStat(container *pod.Container, f *matcher.ValueMatcher) ([]*
 
 	netStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "netstat"))
 	if err != nil {
+		// Runtime metadata can outlive the container's process.
+		if container != nil && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 
 	snmpStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "snmp"))
 	if err != nil {
+		if container != nil && errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 
