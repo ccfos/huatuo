@@ -26,6 +26,7 @@ require_commands curl gcc grep
 
 readonly ILUVATAR_FAKE_SOURCE="${ROOT_DIR}/integration/testdata/test_iluvatar_ixml.c"
 readonly ILUVATAR_FAKE_LIBRARY="${HUATUO_BAMAI_TEST_TMPDIR}/libixml.so"
+readonly ILUVATAR_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log"
 
 cleanup() {
 	huatuo_bamai_stop || return 1
@@ -36,8 +37,20 @@ if ! cleanup && [[ ${iluvatar_exit_status} == 0 || ${iluvatar_exit_status} == 77
 fi
 exit "${iluvatar_exit_status}"' EXIT
 
-gcc -shared -fPIC -o "${ILUVATAR_FAKE_LIBRARY}" "${ILUVATAR_FAKE_SOURCE}" \
-	|| fatal "cannot compile fake IXML library"
+iluvatar_compile_fake_library() {
+	local output=$1
+	shift
+	gcc -shared -fPIC -o "${output}" "${ILUVATAR_FAKE_SOURCE}" "$@" \
+		|| fatal "cannot compile fake IXML library ${output}"
+}
+
+iluvatar_assert_bamai_alive() {
+	local pid
+	pid=$(cat "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-bamai.pid")
+	kill -0 "${pid}" || fatal "huatuo-bamai pid=${pid} exited; see ${ILUVATAR_LOG}"
+}
+
+iluvatar_compile_fake_library "${ILUVATAR_FAKE_LIBRARY}"
 
 export HUATUO_ILUVATAR_IXML_LIB="${ILUVATAR_FAKE_LIBRARY}"
 integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
@@ -95,6 +108,19 @@ grep -q 'huatuo_bamai_scrape_collector_success{.*collector="iluvatar_gpu"} 0' "$
 huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after permission scrape"
 unset IXML_FAKE_POWER_PERM
 
+# Serial permission must keep UUID identity for the affected GPU.
+export IXML_FAKE_SERIAL_PERM=1
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-serial" \
+	|| fatal "cannot fetch metrics during serial permission failure"
+serial_src="${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-serial.txt"
+grep -q 'huatuo_bamai_iluvatar_gpu_info{.*uuid="GPU-fake-0"' "${serial_src}" \
+	|| fatal "GPU 0 UUID missing after serial permission failure; see ${serial_src}"
+grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{.*gpu="0"' "${serial_src}" \
+	|| fatal "GPU 0 power missing after serial permission failure; see ${serial_src}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after serial permission scrape"
+unset IXML_FAKE_SERIAL_PERM
+
 # A transient uninitialized error should recover within the same scrape.
 export IXML_FAKE_POWER_UNINIT_ONCE=1
 integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
@@ -106,6 +132,21 @@ grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{.*gpu="0"' "${recover_src}"
 grep -q 'huatuo_bamai_scrape_collector_success{.*collector="iluvatar_gpu"} 1' "${recover_src}" \
 	|| fatal "session recovery did not restore iluvatar_gpu scrape success; see ${recover_src}"
 huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after recovery scrape"
+unset IXML_FAKE_POWER_UNINIT_ONCE
+
+# Wrapped permission plus uninitialized errors must still recover the session.
+export IXML_FAKE_SERIAL_PERM=1
+export IXML_FAKE_POWER_UNINIT_ONCE=1
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-wrapped" \
+	|| fatal "cannot fetch metrics during mixed permission and session errors"
+wrapped_src="${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-wrapped.txt"
+grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{.*gpu="0"' "${wrapped_src}" \
+	|| fatal "GPU 0 power missing after recovering mixed errors; see ${wrapped_src}"
+grep -q 'huatuo_bamai_iluvatar_gpu_info{.*uuid="GPU-fake-0"' "${wrapped_src}" \
+	|| fatal "GPU 0 UUID missing after recovering mixed errors; see ${wrapped_src}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after mixed error scrape"
+unset IXML_FAKE_SERIAL_PERM
 unset IXML_FAKE_POWER_UNINIT_ONCE
 
 # First-scrape power must not reappear when the retry returns permission.
@@ -176,3 +217,100 @@ if grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{' "${retry_count_src}"; 
 fi
 grep -q 'huatuo_bamai_scrape_collector_success{.*collector="iluvatar_gpu"} 0' "${retry_count_src}" \
 	|| fatal "retry enumeration failure did not mark scrape unsuccessful; see ${retry_count_src}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after retry enumeration scrape"
+unset IXML_FAKE_TEMP_UNINIT_ONCE
+unset IXML_FAKE_COUNT_PERM_AFTER_REINIT
+
+# Init failure must disable the collector without crashing the process.
+export IXML_FAKE_INIT_FAIL=1
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+iluvatar_assert_bamai_alive
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-init-fail" \
+	|| fatal "cannot fetch metrics after IXML init failure"
+if grep -q 'huatuo_bamai_iluvatar_gpu_' "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-init-fail.txt"; then
+	fatal "init failure still exported iluvatar GPU metrics"
+fi
+grep -q 'iluvatar: GPU collector disabled' "${ILUVATAR_LOG}" \
+	|| fatal "init failure did not log collector disable reason; see ${ILUVATAR_LOG}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after init failure scrape"
+unset IXML_FAKE_INIT_FAIL
+
+# Failed re-init after a recoverable error must keep the process alive.
+export IXML_FAKE_TEMP_UNINIT_ONCE=1
+export IXML_FAKE_REINIT_FAIL=1
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+iluvatar_assert_bamai_alive
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-reinit-fail" \
+	|| fatal "cannot fetch metrics after failed IXML re-init"
+iluvatar_assert_bamai_alive
+grep -q 'huatuo_bamai_scrape_collector_success{.*collector="iluvatar_gpu"} 0' \
+	"${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-reinit-fail.txt" \
+	|| fatal "failed re-init did not mark scrape unsuccessful"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after failed re-init scrape"
+unset IXML_FAKE_TEMP_UNINIT_ONCE
+unset IXML_FAKE_REINIT_FAIL
+
+# Missing optional telemetry symbols must not disable healthy metrics.
+iluvatar_compile_fake_library "${HUATUO_BAMAI_TEST_TMPDIR}/libixml-nofan.so" -DIXML_FAKE_OMIT_FAN
+export HUATUO_ILUVATAR_IXML_LIB="${HUATUO_BAMAI_TEST_TMPDIR}/libixml-nofan.so"
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-nofan" \
+	|| fatal "cannot fetch metrics with missing fan symbol"
+nofan_src="${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-nofan.txt"
+grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{.*gpu="0"' "${nofan_src}" \
+	|| fatal "power metric missing when fan symbol is absent; see ${nofan_src}"
+if grep -q 'huatuo_bamai_iluvatar_gpu_fan_speed_percent{' "${nofan_src}"; then
+	fatal "fan metric exported when the symbol is absent; see ${nofan_src}"
+fi
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after missing fan scrape"
+
+# NVML-compatible aliases must initialize and report the same watt value.
+iluvatar_compile_fake_library "${HUATUO_BAMAI_TEST_TMPDIR}/libixml-nvml.so" -DIXML_FAKE_NVML_ONLY
+export HUATUO_ILUVATAR_IXML_LIB="${HUATUO_BAMAI_TEST_TMPDIR}/libixml-nvml.so"
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-nvml" \
+	|| fatal "cannot fetch metrics from NVML-compatible fake library"
+nvml_src="${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-nvml.txt"
+grep -q 'huatuo_bamai_iluvatar_gpu_board_power_watts{.*gpu="0"} 40' "${nvml_src}" \
+	|| fatal "NVML-compatible power metric is not 40 watts; see ${nvml_src}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after NVML alias scrape"
+
+# Legacy PCI symbols must publish the legacy bus ID.
+iluvatar_compile_fake_library "${HUATUO_BAMAI_TEST_TMPDIR}/libixml-legacy-pci.so" \
+	-DIXML_FAKE_NVML_ONLY -DIXML_FAKE_PCI_LEGACY
+export HUATUO_ILUVATAR_IXML_LIB="${HUATUO_BAMAI_TEST_TMPDIR}/libixml-legacy-pci.so"
+integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-legacy-pci" \
+	|| fatal "cannot fetch metrics from legacy PCI fake library"
+legacy_src="${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-legacy-pci.txt"
+grep -q 'huatuo_bamai_iluvatar_gpu_info{.*bdf="0000:01:00.0"' "${legacy_src}" \
+	|| fatal "legacy PCI bus ID missing; see ${legacy_src}"
+huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after legacy PCI scrape"
+
+# Loader falls back to default CoreX paths, so isolate missing-library cases
+# to hosts that do not already provide libixml.so.
+if [[ ! -e /usr/local/corex/lib64/libixml.so && ! -e /usr/local/corex/lib/libixml.so ]]; then
+	printf 'int ixmlShutdown(void) { return 0; }\n' > "${HUATUO_BAMAI_TEST_TMPDIR}/missing.c"
+	gcc -shared -fPIC -o "${HUATUO_BAMAI_TEST_TMPDIR}/libixml-missing-sym.so" \
+		"${HUATUO_BAMAI_TEST_TMPDIR}/missing.c" \
+		|| fatal "cannot compile symbol-incomplete IXML library"
+	export HUATUO_ILUVATAR_IXML_LIB="${HUATUO_BAMAI_TEST_TMPDIR}/libixml-missing-sym.so"
+	integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+	iluvatar_assert_bamai_alive
+	fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-missing-sym" \
+		|| fatal "cannot fetch metrics with a symbol-incomplete library"
+	if grep -q 'huatuo_bamai_iluvatar_gpu_' "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-missing-sym.txt"; then
+		fatal "symbol-incomplete library still exported iluvatar GPU metrics"
+	fi
+	huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after missing symbol scrape"
+
+	export HUATUO_ILUVATAR_IXML_LIB="${HUATUO_BAMAI_TEST_TMPDIR}/missing-libixml.so"
+	integration_huatuo_bamai_start write_config_bamai_iluvatar_gpu
+	iluvatar_assert_bamai_alive
+	fetch_metrics_response "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-missing-lib" \
+		|| fatal "cannot fetch metrics with a missing IXML library"
+	if grep -q 'huatuo_bamai_iluvatar_gpu_' "${HUATUO_BAMAI_TEST_TMPDIR}/iluvatar-missing-lib.txt"; then
+		fatal "missing IXML library still exported iluvatar GPU metrics"
+	fi
+	huatuo_bamai_stop || fatal "cannot stop huatuo-bamai after missing library scrape"
+fi

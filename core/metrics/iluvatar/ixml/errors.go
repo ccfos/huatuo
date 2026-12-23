@@ -74,28 +74,20 @@ func IsRecoverable(err error) bool {
 }
 
 func walkIXMLErrors(err error, visit func(*Error)) {
-	if err == nil {
-		return
-	}
-	if ixmlErr, ok := err.(*Error); ok {
-		visit(ixmlErr)
-		return
-	}
-	if joiner, ok := err.(interface{ Unwrap() []error }); ok {
-		for _, child := range joiner.Unwrap() {
-			walkIXMLErrors(child, visit)
+	for err != nil {
+		if joiner, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, child := range joiner.Unwrap() {
+				walkIXMLErrors(child, visit)
+			}
+			return
 		}
-		return
-	}
-	walkIXMLErrors(errors.Unwrap(err), visit)
-}
-
-// MakeError constructs an *Error for tests that need a recognizable IXML code.
-func MakeError(symbol string, code Return) error {
-	return &Error{
-		symbol:  symbol,
-		code:    code,
-		message: "injected",
+		// Match only the current node. errors.As would stop at the first
+		// nested *Error and skip later siblings in a wrapped Join tree.
+		if ixmlErr, ok := err.(*Error); ok { //nolint:errorlint // current node only
+			visit(ixmlErr)
+			return
+		}
+		err = errors.Unwrap(err)
 	}
 }
 

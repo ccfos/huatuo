@@ -73,8 +73,8 @@ func LoadedPath() string {
 }
 
 // Close shuts down IXML and unloads the shared library mapping.
-// Production collectors keep the mapping across Shutdown; tests use Close
-// when they need to switch to a different fake library.
+// Production collectors keep the mapping across Shutdown so later Init
+// calls can recreate the session without dangling function pointers.
 func Close() error {
 	_ = Shutdown()
 	libixml.Lock()

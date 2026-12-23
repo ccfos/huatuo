@@ -103,6 +103,8 @@ ret_t INIT_SYM(void)
 	g_init_calls++;
 	if (g_init_fail)
 		return 1;
+	if (getenv("IXML_FAKE_REINIT_FAIL") != NULL && g_init_calls > 1)
+		return 1;
 	g_inited = 1;
 	return 0;
 }
