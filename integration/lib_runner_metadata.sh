@@ -66,6 +66,7 @@ declare -A runner_test_groups=(
 	["integration/test_profiler_native_memory_thread_group.sh"]=nodeps
 	["integration/test_profiler_native_memory_physical_usage.sh"]=exclusive
 	["integration/test_profiler_native_memory_virtual_alloc.sh"]=nodeps
+	["integration/test_profiler_oncpu_recording.sh"]=exclusive
 	["integration/test_profiler_output_flags.sh"]=nodeps
 	["integration/test_profiler_python_cpu_multi_pid.sh"]=profiler
 	["integration/test_profiler_user_kernel_frames.sh"]=nodeps
@@ -118,6 +119,7 @@ declare -A runner_shared_storage_tests=(
 	["integration/test_apiserver_profile_filters.sh"]=1
 	["integration/test_autotracing_irqtracing.sh"]=1
 	["integration/test_basic_storage_elasticsearch_values.sh"]=1
+	["integration/test_profiler_oncpu_recording.sh"]=1
 )
 
 runner_validate_test_metadata() {

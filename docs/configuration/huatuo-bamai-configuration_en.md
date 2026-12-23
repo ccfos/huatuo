@@ -263,6 +263,8 @@ Java uses `bin/asprof` and `lib/libasyncProfiler.so` under `ToolDir`; Python use
     [Storage.Elasticsearch]
         # Address = "http://127.0.0.1:9200"
         # Index = "huatuo_bamai"
+        # Optional OnCPU receiver. Create the separate index before enabling it.
+        # FineGrainedRecordingIndex = "huatuo_fine_grained_recordings"
         # Username = "elastic"
         # Password = "REPLACE_WITH_PASSWORD"
 ```
@@ -270,9 +272,27 @@ Java uses `bin/asprof` and `lib/libasyncProfiler.so` under `ToolDir`; Python use
 | Field | Description |
 | --- | --- |
 | `Address` | Elasticsearch/OpenSearch service address, supporting HTTP/HTTPS. Empty by default. This backend is disabled when `Address`, `Username`, and `Password` are all empty. To enable it, configure all three; a partial configuration prevents startup. |
-| `Index` | Index for tracing and event data. Default: `huatuo_bamai`. |
+| `Index` | Index for tracing events, profiling windows and summary publications. Defaults to `huatuo_bamai`. |
+| `FineGrainedRecordingIndex` | Optional separate index for native OnCPU recording blocks and publications. An empty setting disables the receiver. |
 | `Username` | Basic Auth username. Empty by default. |
 | `Password` | Basic Auth password. Empty by default. Use a strong password and enable HTTPS in production. |
+
+To enable the OnCPU receiver, first create a dedicated index with the
+[recording mapping](fine-grained-recordings.json). Keep `_source` enabled.
+The optional publication field `time_range` contains `start_unix_ns` and
+`end_unix_ns`, both mapped as `long`.
+Use a name outside existing event search patterns such as `huatuo_bamai*`.
+Use the same connection and credentials as `Index`, with permission to create
+documents and read them by ID. Set `FineGrainedRecordingIndex` to the new
+index name and restart the Agent. Reusing `Index` disables the receiver.
+This setting alone does not start uploads or enable a dashboard.
+
+Example for a local test cluster without authentication, from the repository root
+
+```sh
+curl -f -X PUT http://127.0.0.1:9200/huatuo_fine_grained_recordings \
+  -H 'Content-Type: application/json' --data-binary @docs/configuration/fine-grained-recordings.json
+```
 
 #### 6.2 Local files
 

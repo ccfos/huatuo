@@ -49,3 +49,38 @@ from [Perfetto v59.1](https://github.com/google/perfetto/tree/v59.1/protos/perfe
 It includes instructions for regenerating the Go bindings. The reader only
 accepts this producer's layout. Check compatibility independently with
 Trace Processor when changing the projection or packet layout.
+
+## Agent delivery
+
+An optional [Elasticsearch recording index](../../../docs/configuration/huatuo-bamai-configuration_en.md#61-elasticsearchopensearch)
+enables the Toolstream receiver in `huatuo-bamai`.
+
+1. Connect to `profiling_recording_service` with tool `profiler`, business
+   version `1` and the platform task's canonical UUID.
+2. Send the encoded bytes with `Client.SendBytes` in frames of 1 to 65,536
+   bytes. After `Finish`, use `Client.Send` with both `End` and `Commit` to
+   send a JSON `profiling.RecordingCommit`. Its `total_bytes` and lowercase
+   hex `sha256` cover all body frames including the footer. A capture with
+   only reported losses still has a body. If all clock snapshots allow a
+   common offset, `time_range` stores the earliest possible `start_unix_ns`
+   and latest possible `end_unix_ns` (inclusive). These bounds are for
+   navigation only. Selections use the clocks in the verified original.
+3. The Agent creates blocks at `<uuid>:native.oncpu:1:block:<n>` starting
+   at zero. Each block holds 1 MiB before Base64 encoding except for a
+   possible short tail. On successful verification the Agent creates
+   `<uuid>:native.oncpu:1:published` with the block count, byte count and
+   digest plus the optional time range, then acknowledges the commit.
+   A duplicate ID requires matching
+   stored content. A missing acknowledgement leaves publication uncertain.
+4. Use `store.NewRecordingStore` and `ReadOnCPU(ctx, taskID, maxBytes)` to
+   check the publication size before fetching blocks by ID. No summary or
+   index refresh is required. Abandoned blocks without a publication are
+   unreadable through this API. Plan for their retention separately.
+   The store verifies the bytes. Consumers
+   still need to decode the capture and check the embedded task identity.
+
+After building Huatuo, run `bash integration/run.sh test_profiler_oncpu_recording.sh`
+in an isolated Linux test environment with Docker, Go and Agent privileges.
+The [test](../../../integration/testdata/oncpu_recording/recording_test.go)
+starts the Agent on the default Toolstream socket, uses the runner's
+Elasticsearch service and removes its own test indices.

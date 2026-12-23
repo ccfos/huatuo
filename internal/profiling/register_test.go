@@ -15,8 +15,10 @@
 package profiling
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -193,5 +195,70 @@ func TestCommitPropagatesPublicationFailure(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), backend.commitErr.Error()) || backend.commits != 1 {
 		t.Fatalf("error=%v calls=%d", err, backend.commits)
+	}
+}
+
+func TestRecordingReceiverRejectsInvalidFrames(t *testing.T) {
+	_, backend := newPersistentDocumentWriter(t)
+	store, err := profilingstore.NewRecordingStore(t.Context(), profilingstore.Config{Index: "events"}, "recordings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close(t.Context())
+	data := make([]byte, profilingapi.MaxRecordingFrameBytes)
+	commit := []byte(fmt.Sprintf(`{"total_bytes":%d,"sha256":"%x"}`, len(data), sha256.Sum256(data)))
+	for _, name := range []string{
+		"wrong-tool", "wrong-version", "missing-data", "oversize", "end-only",
+		"no-body", "bad-json", "no-digest", "no-length", "prior-error", "tool-error",
+	} {
+		t.Run(name, func(t *testing.T) {
+			receiver := recordingReceiver{store: store}
+			req := toolstream.Request[[]byte]{
+				ToolName: "profiler", Version: profilingapi.RecordingServiceVersion,
+				TaskID: "e8eb6579-c310-44a1-828b-4e7c2040e71b", Data: &data,
+			}
+			switch name {
+			case "wrong-tool":
+				req.ToolName = "irqtracing"
+			case "wrong-version":
+				req.Version = "2"
+			case "missing-data":
+				req.Data = nil
+			case "oversize":
+				large := make([]byte, len(data)+1)
+				req.Data = &large
+			case "end-only":
+				req.End = true
+			default:
+				if name != "no-body" {
+					if err := receiver.handle(t.Context(), &req); err != nil {
+						t.Fatal(err)
+					}
+				}
+				req.End, req.Commit, req.Data = true, true, &commit
+				switch name {
+				case "bad-json":
+					req.Data = &data
+				case "no-digest":
+					lengthOnly := []byte(fmt.Sprintf(`{"total_bytes":%d}`, len(data)))
+					req.Data = &lengthOnly
+				case "no-length":
+					digestOnly := []byte(fmt.Sprintf(`{"sha256":"%x"}`, sha256.Sum256(data)))
+					req.Data = &digestOnly
+				case "prior-error":
+					req.PriorErr = errors.New("earlier failure")
+				case "tool-error":
+					req.Err = errors.New("profiler failure")
+				}
+			}
+			// Toolstream already reports prior and current errors.
+			wantError := req.Err == nil && req.PriorErr == nil
+			if err := receiver.handle(t.Context(), &req); (err != nil) != wantError {
+				t.Fatalf("handle: %v", err)
+			}
+			if backend.asyncWrites != 0 || backend.syncWrites != 0 || backend.commits != 0 {
+				t.Fatal("invalid upload wrote to storage")
+			}
+		})
 	}
 }
