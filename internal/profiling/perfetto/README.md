@@ -112,3 +112,9 @@ after the Agent exits. It blocks reads on each index separately and checks
 missing, malformed and mismatched recordings. See the
 [API reference](../../../docs/reference/profiling-api_en.md#read-a-recording)
 for access rules.
+
+The [platform check](../../../integration/testdata/oncpu_recording/verify_platform.py)
+runs live captures through the API, blocks writes to each index in turn
+and checks both default and explicit summary jobs. After the Agent exits
+it opens the recording link in Grafana and selects progressively smaller
+time ranges while the summary index is unreadable.
