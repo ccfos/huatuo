@@ -377,6 +377,9 @@
           "mode": {
             "$ref": "#/components/schemas/ProfilingMode"
           },
+          "result_kind": {
+            "$ref": "#/components/schemas/ProfilingResultKind"
+          },
           "type": {
             "$ref": "#/components/schemas/ProfilingType"
           }
@@ -386,6 +389,18 @@
           "mode"
         ],
         "type": "object"
+      },
+      "ProfilingResultKind": {
+        "description": "Deliver one result. Omit for window summaries. Recording requires native OnCPU.",
+        "enum": [
+          "summary",
+          "recording"
+        ],
+        "type": "string",
+        "x-enum-varnames": [
+          "ProfilingResultKindSummary",
+          "ProfilingResultKindRecording"
+        ]
       },
       "ProfilingType": {
         "enum": [

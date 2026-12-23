@@ -417,6 +417,13 @@ components:
         - ProfilingLanguageGo
         - ProfilingLanguageJava
         - ProfilingLanguagePython
+    ProfilingResultKind:
+      type: string
+      description: Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+      enum: [summary, recording]
+      x-enum-varnames:
+        - ProfilingResultKindSummary
+        - ProfilingResultKindRecording
     ProfilingMode:
       type: string
       enum:
@@ -513,6 +520,8 @@ components:
           $ref: '#/components/schemas/ProfilingLanguage'
         mode:
           $ref: '#/components/schemas/ProfilingMode'
+        result_kind:
+          $ref: '#/components/schemas/ProfilingResultKind'
         host_cpu_list:
           type: string
           maxLength: 65536

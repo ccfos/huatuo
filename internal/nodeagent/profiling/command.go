@@ -61,22 +61,27 @@ func buildIRQTracingCommand(request *StartRequest, config *Config) executil.Spec
 
 func buildProfilerCommand(request *StartRequest, config *Config) executil.Spec {
 	durationSeconds := int64(request.Duration / time.Second)
-	aggregationInterval := min(config.AggregationInterval, request.Duration)
-	if request.Spec.Language == profilingdomain.LanguagePython {
-		aggregationInterval = request.Duration
-	}
-
 	args := []string{
 		"--type", string(request.Spec.Type),
 		"--language", string(request.Spec.Language),
 		"--duration", strconv.FormatInt(durationSeconds, 10),
-		"--aggr-interval", strconv.FormatInt(int64(aggregationInterval/time.Second), 10),
+	}
+	if request.Spec.ResultKind == profilingdomain.ResultRecording {
+		args = append(args, "--result-kind", string(request.Spec.ResultKind))
+	} else {
+		interval := min(config.AggregationInterval, request.Duration)
+		if request.Spec.Language == profilingdomain.LanguagePython {
+			interval = request.Duration
+		}
+		args = append(args, "--aggr-interval", strconv.FormatInt(int64(interval/time.Second), 10))
+	}
+	args = append(args,
 		"--max-concurrent-procs", strconv.Itoa(config.MaxConcurrentProcesses),
 		"--output-format", "remote-store",
 		"--output-path", config.ToolstreamSocketPath,
 		"--task-id", request.RequestID,
 		"--tool-path", config.ToolDir,
-	}
+	)
 	if request.Scope == observation.ScopeTypeContainer {
 		args = append(args, "--container-id", request.ContainerID)
 	}
