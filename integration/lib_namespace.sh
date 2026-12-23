@@ -24,6 +24,20 @@ NETNS_VETH_CLIENT=""
 NETNS_SERVER_ADDR=""
 NETNS_CLIENT_ADDR=""
 
+namespace_iptables() {
+	local namespace=$1 tool=$2
+	shift 2
+
+	# Network namespaces can share the xtables lock file.
+	ip netns exec "${namespace}" "${tool}" -w 5 "$@"
+}
+
+namespace_tcp_listening() {
+	local namespace=$1 port=$2
+	# A probe connection would consume the single connection accepted by the fixture.
+	ip netns exec "${namespace}" ss -Hltn "sport = :${port}" | grep -q .
+}
+
 namespace_setup() {
 	local name=$1
 

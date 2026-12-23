@@ -19,8 +19,11 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 
-is_container && skip "native memory profiler requires bare-metal cgroup/PMU access"
+require_native_pid_profiling
+
+require_readable /sys/kernel/btf/vmlinux
 
 bpf_tool_setup profiler native_virtual_alloc profiler-thread-group
 readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_thread_group.user.c"
@@ -59,7 +62,7 @@ kill -0 "${TARGET_PID}" 2> /dev/null || fatal "fixture exited immediately (pid=$
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}") &
 PROFILER_PID=$!
 
-wait_until 15 1 profiler_ready "${TOOL_OUT}" || fatal "profiler did not start the read loop"
+wait_until 15 1 profiler_read_loop_started "${TOOL_OUT}" || fatal "profiler did not start the read loop"
 kill -USR1 "${TARGET_PID}" || fatal "failed to signal fixture pid=${TARGET_PID}"
 
 wait "${PROFILER_PID}" || fatal "profiler exited non-zero (see ${TOOL_ERR})"

@@ -41,12 +41,12 @@ var conntrackSpecs = []struct {
 	{
 		path: "sys/net/netfilter/nf_conntrack_count",
 		name: "entry_count",
-		help: "number of entries currently tracked in the nf_conntrack table",
+		help: "current entries in the host connection-tracking table.",
 	},
 	{
 		path: "sys/net/netfilter/nf_conntrack_max",
 		name: "entry_max",
-		help: "maximum number of entries the nf_conntrack table can hold",
+		help: "maximum entries allowed in the host connection-tracking table.",
 	},
 }
 

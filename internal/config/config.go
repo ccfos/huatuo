@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml"
 )
@@ -41,6 +42,22 @@ func init() {
 	}
 }
 
+// Duration accepts TOML duration strings with explicit units.
+type Duration time.Duration
+
+func (d *Duration) UnmarshalTOML(value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return errors.New("duration must be a string with units")
+	}
+	parsed, err := time.ParseDuration(text)
+	if err != nil {
+		return fmt.Errorf("parse duration %q: %w", text, err)
+	}
+	*d = Duration(parsed)
+	return nil
+}
+
 // Load decodes a toml file into dst using strict mode.
 func Load(path string, dst any) error {
 	f, err := os.Open(path)
@@ -52,9 +69,36 @@ func Load(path string, dst any) error {
 	return toml.NewDecoder(f).Strict(true).Decode(dst)
 }
 
-// Sync atomically replaces path with the TOML encoding of src. Callers must
-// prevent concurrent mutation of src until Sync returns.
+// Sync atomically replaces the configuration target with the TOML encoding of
+// src, following existing symlinks. Broken symlinks are rejected. Callers must
+// prevent concurrent mutation of src until Sync returns. Sync does not coordinate
+// concurrent filesystem changes by other processes.
 func Sync(path string, src any) (retErr error) {
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspecting config path %q: %w", path, err)
+	}
+
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// Rename must replace the target rather than the configured link.
+		resolved, resolveErr := filepath.EvalSymlinks(path)
+		if resolveErr != nil {
+			return fmt.Errorf("resolving config symlink %q: %w", path, resolveErr)
+		}
+
+		info, err = os.Stat(resolved)
+		if err != nil {
+			return fmt.Errorf("inspecting config target %q: %w", resolved, err)
+		}
+
+		path = resolved
+	}
+
+	mode := os.FileMode(0o600)
+	if err == nil {
+		mode = info.Mode().Perm()
+	}
+
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -73,14 +117,6 @@ func Sync(path string, src any) (retErr error) {
 		}
 	}()
 
-	mode := os.FileMode(0o600)
-	info, err := os.Stat(path)
-	switch {
-	case err == nil:
-		mode = info.Mode().Perm()
-	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("stating config file: %w", err)
-	}
 	if err := f.Chmod(mode); err != nil {
 		return fmt.Errorf("setting temporary config file permissions: %w", err)
 	}

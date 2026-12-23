@@ -49,15 +49,16 @@ namespace_setup_with_pair synack "${S_ADDR}" "${C_ADDR}"
 
 # 1. Hold a listening socket while the kernel handles the 3-way handshake.
 ip netns exec "${NETNS_SERVER}" timeout 8 python3 "${ROOT_DIR}/integration/testdata/tcp_server.py" \
-	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" > /dev/null 2>&1 &
+	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" > "${OUTPUT_DIR}/server.log" 2>&1 &
 SRV_PID=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
+	|| fatal "TCP server did not listen on ${NETNS_SERVER_ADDR}:${TEST_PORT}; see ${OUTPUT_DIR}/server.log"
 
 # 2. Drop the client's pure ACK (handshake completion) to the server.
 #    --tcp-flags SYN,ACK ACK = ACK set, SYN NOT set → matches pure ACK, not SYNACK.
 #    The server never sees the final ACK → its retransmission timer fires
 #    inet_rtx_synack → tcp_retransmit_synack tracepoint fires.
-ip netns exec "${NETNS_CLIENT}" iptables -w 5 -I OUTPUT 1 -p tcp --dport "${TEST_PORT}" --tcp-flags SYN,ACK ACK -j DROP
+namespace_iptables "${NETNS_CLIENT}" iptables -I OUTPUT 1 -p tcp --dport "${TEST_PORT}" --tcp-flags SYN,ACK ACK -j DROP
 log_info "iptables: DROP pure ACK (dport=${TEST_PORT})"
 
 # 3. Start tcpshark in retransmit mode.

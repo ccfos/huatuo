@@ -24,6 +24,15 @@ import (
 
 // Sentinel errors returned by storage operations.
 var (
+	// ErrQueryTimeout indicates that the backend returned an incomplete search.
+	ErrQueryTimeout = errors.New("storage: query timed out")
+	// ErrShardFailure indicates that at least one search shard failed.
+	ErrShardFailure = errors.New("storage: shard failure")
+	// ErrResultWindowExceeded requires narrowing the query before retrying.
+	ErrResultWindowExceeded = errors.New("storage: result window exceeded")
+	// ErrAccessDenied indicates that backend credentials cannot access the data.
+	ErrAccessDenied = errors.New("storage: access denied")
+
 	ErrNotFound      = errors.New("storage: not found")
 	ErrInvalidQuery  = errors.New("storage: invalid query")
 	ErrUnsupportedOp = errors.New("storage: unsupported op")
@@ -97,6 +106,8 @@ type Filter struct {
 type Sort struct {
 	Field string
 	Desc  bool
+	// UnmappedType lets Elasticsearch query indexes before a field is first stored.
+	UnmappedType string
 }
 
 // DefaultBatchSize bounds a query's working set without limiting its total results.

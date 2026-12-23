@@ -71,7 +71,7 @@ func TestContainerControllerHTTPAndKernelBinding(t *testing.T) {
 	previousView := containerView
 	containerView = store
 	t.Cleanup(func() { containerView = previousView })
-	controller := newContainerController(store)
+	controller := newContainerController(store, nil)
 	controller.resyncInterval = 25 * time.Millisecond
 	controller.fetch = func(ctx context.Context) (corev1.PodList, error) {
 		return kubeletFetchPodList(ctx, server.Client(), server.URL)

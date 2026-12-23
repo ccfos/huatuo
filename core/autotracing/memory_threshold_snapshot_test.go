@@ -15,9 +15,10 @@
 package autotracing
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"net"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
 )
@@ -49,8 +51,8 @@ func TestNewMemoryThresholdSnapshot(t *testing.T) {
 
 func TestMemoryThresholdSnapshotBlacklist(t *testing.T) {
 	// Disable all autotracers so this test only exercises registration.
-	blacklist := []string{"cpuidle", "cpusys", "dload", "iotracing", "irqtracing", "memburst", "memory_threshold_snapshot"}
-	registered, err := tracing.NewRegister(blacklist)
+	blacklist := []string{"cpuidle", "cpusys", "dload", "iotracing", "irqtracing", "memburst", "memory_threshold_snapshot", "sched_blame"}
+	registered, err := tracing.NewRegister(tracing.WithBlacklist(blacklist))
 	if err != nil {
 		t.Fatalf("initialize blacklisted autotracers: %v", err)
 	}
@@ -124,8 +126,12 @@ func newContainerSubscriptionForTest(t *testing.T) *pod.ContainerSubscription {
 		<-request.Context().Done()
 	}))
 	t.Cleanup(server.Close)
-	port := uint32(server.Listener.Addr().(*net.TCPAddr).Port)
-	if err := pod.InitManager(&pod.ManagerCtx{PodReadOnlyPort: port}); err != nil {
+	if err := pod.InitManager(pod.Config{
+		KubeletSync: pod.KubeletSyncConfig{
+			Mode:           pod.KubeletSyncReadOnly,
+			KubeletAddress: server.Listener.Addr().String(),
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pod.ReleaseManager)
@@ -269,5 +275,51 @@ func TestMemorySnapshotUnavailableViewSuppressesSnapshot(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("unavailable snapshot did not stop")
+	}
+}
+
+func TestMemoryContainerViewUnavailableLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		err             error
+		hasCompleteView bool
+		level           string
+	}{
+		{
+			"initializing",
+			pod.ErrContainersUnavailable,
+			false,
+			"debug",
+		},
+		{
+			"lost established view",
+			pod.ErrContainersUnavailable,
+			true,
+			"warning",
+		},
+		{
+			"startup producer failure",
+			fmt.Errorf("%w: kubelet sync failed", pod.ErrContainersUnavailable),
+			false,
+			"warning",
+		},
+		{
+			"runtime producer failure",
+			fmt.Errorf("%w: kubelet sync failed", pod.ErrContainersUnavailable),
+			true,
+			"warning",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output bytes.Buffer
+			previous := log.GetLevel()
+			log.SetOutput(&output)
+			log.SetLevel("debug")
+			defer func() { log.SetOutput(os.Stdout); log.SetLevel(previous.String()) }()
+			logMemoryContainerViewUnavailable(tc.err, tc.hasCompleteView)
+			if !strings.Contains(output.String(), `level="`+tc.level+`"`) || !strings.Contains(output.String(), tc.err.Error()) {
+				t.Fatalf("unexpected container view log: %s", output.String())
+			}
+		})
 	}
 }
