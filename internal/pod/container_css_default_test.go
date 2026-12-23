@@ -17,6 +17,7 @@ package pod
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -27,9 +28,84 @@ import (
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cilium/ebpf/btf"
 )
+
+type cssSyncReaderTest struct {
+	bpf.PerfEventReader
+	readBatch func(func() any, ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error)
+}
+
+func (r *cssSyncReaderTest) ReadBatch(newEvent func() any, opts ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+	return r.readBatch(newEvent, opts...)
+}
+
+func TestCgroupRootNotifyDrainsEveryNotification(t *testing.T) {
+	root := t.TempDir()
+	previous := cgroupCssID2SubSysNameMap
+	cgroupCssID2SubSysNameMap = map[int]string{0: "blkio"}
+	t.Cleanup(func() { cgroupCssID2SubSysNameMap = previous })
+	const count = 128
+	for index := range count {
+		directory := filepath.Join(root, fmt.Sprintf("%064x", index+1))
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, cgroupv1NotifyFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := 0
+	reader := &cssSyncReaderTest{readBatch: func(newEvent func() any, opts ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+		reads++
+		data := newEvent().(*containerCssPerfEvent)
+		data.Operation = abi.CgroupCSSOperationUpdate
+		data.CgroupID = uint64(reads)
+		data.CSS[0] = uint64(reads)
+		copy(data.KnodeName[:], fmt.Sprintf("%064x", reads))
+		return bpf.PerfEventBatch{Events: []any{data}}, nil
+	}}
+	t.Cleanup(func() {
+		for index := range count {
+			cgroupCssMetaDataMap.Delete(uint64(index + 1))
+		}
+	})
+	if err := cgroupRootNotify(root, cgroupv1NotifyFile, reader); err != nil {
+		t.Fatal(err)
+	}
+	if reads != count {
+		t.Fatalf("drained %d notifications, want %d", reads, count)
+	}
+	for index := range count {
+		if entries := cgroupListCssDataByKnode(fmt.Sprintf("%064x", index+1)); len(entries) != 1 || entries[0].SubSys != "blkio" {
+			t.Fatalf("container %d CSS was not populated before scan returned: %v", index+1, entries)
+		}
+	}
+}
+
+func TestSyncCgroupCSSFilePropagatesReadFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), cgroupv1NotifyFile)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readFailure := errors.New("reader failed")
+	for _, failure := range []error{readFailure, bpf.ErrPerfEventSamplesLost} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			reader := &cssSyncReaderTest{readBatch: func(func() any, ...bpf.ReadBatchOption) (bpf.PerfEventBatch, error) {
+				if errors.Is(failure, bpf.ErrPerfEventSamplesLost) {
+					return bpf.PerfEventBatch{LostSamples: 1}, nil
+				}
+				return bpf.PerfEventBatch{}, readFailure
+			}}
+			if err := syncCgroupCSSFile(path, reader); !errors.Is(err, failure) {
+				t.Fatalf("CSS sync error=%v, want %v", err, failure)
+			}
+		})
+	}
+}
 
 func TestCgroupSubSysIDNameMap(t *testing.T) {
 	t.Parallel()
@@ -142,6 +218,52 @@ func TestExtractContainerID(t *testing.T) {
 	}
 }
 
+func TestCgroupMembershipForSubsystem(t *testing.T) {
+	paths := &cgroups.ProcessPaths{
+		Controllers: map[string]string{"cpu": "/cpu/container", "memory": "/memory/container"},
+		Unified:     "/unified/container",
+	}
+	tests := []struct {
+		name          string
+		paths         *cgroups.ProcessPaths
+		mode          cgroups.Mode
+		subsystem     string
+		expectedPath  string
+		expectedError string
+	}{
+		{name: "v1 memory uses its own hierarchy", paths: paths, mode: cgroups.Legacy, subsystem: "memory", expectedPath: "/memory/container"},
+		{name: "v1 CPU uses its own hierarchy", paths: paths, mode: cgroups.Legacy, subsystem: "cpu", expectedPath: "/cpu/container"},
+		{name: "hybrid memory ignores unified membership", paths: paths, mode: cgroups.Hybrid, subsystem: "memory", expectedPath: "/memory/container"},
+		{name: "v2 uses unified membership", paths: paths, mode: cgroups.Unified, subsystem: "memory", expectedPath: "/unified/container"},
+		{
+			name:  "missing v1 memory does not fall back to CPU or v2",
+			paths: &cgroups.ProcessPaths{Controllers: map[string]string{"cpu": "/cpu/container"}, Unified: "/unified/container"},
+			mode:  cgroups.Legacy, subsystem: "memory", expectedError: "no memory cgroup v1 membership",
+		},
+		{
+			name:  "missing v2 membership does not fall back to v1",
+			paths: &cgroups.ProcessPaths{Controllers: map[string]string{"memory": "/memory/container"}},
+			mode:  cgroups.Unified, subsystem: "memory", expectedError: "no cgroup v2 membership",
+		},
+		{name: "missing paths", mode: cgroups.Legacy, subsystem: "memory", expectedError: "missing process cgroup membership"},
+		{name: "unsupported mode", paths: paths, mode: cgroups.Mode(255), subsystem: "memory", expectedError: "unsupported cgroup mode"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			actualPath, actualErr := cgroupMembershipForSubsystem(test.paths, test.mode, test.subsystem)
+			if test.expectedError != "" {
+				if actualErr == nil || !strings.Contains(actualErr.Error(), test.expectedError) {
+					t.Fatalf("expected error %q, got path %q and error %v", test.expectedError, actualPath, actualErr)
+				}
+				return
+			}
+			if actualErr != nil || actualPath != test.expectedPath {
+				t.Fatalf("expected path %q, got %q and error %v", test.expectedPath, actualPath, actualErr)
+			}
+		})
+	}
+}
+
 func TestResolveCgroupFilesystemPath(t *testing.T) {
 	realRoot := t.TempDir()
 	symlinkParent := t.TempDir()
@@ -228,8 +350,46 @@ func (r *lifecycleReaderTest) Close() error {
 	return nil
 }
 
+type cgroupCSSBenchmarkReader struct {
+	bpf.PerfEventReader
+	event     containerCssPerfEvent
+	remaining int
+}
+
+func (r *cgroupCSSBenchmarkReader) ReadInto(dst any) error {
+	if r.remaining == 0 {
+		return types.ErrExitByCancelCtx
+	}
+	r.remaining--
+	*dst.(*containerCssPerfEvent) = r.event
+	return nil
+}
+
+func BenchmarkCgroupCSSEventLoop(b *testing.B) {
+	controller := newContainerController(newTestContainerStore(), nil)
+	containerManagerMu.Lock()
+	previous := containerManager
+	containerManager = controller
+	containerManagerMu.Unlock()
+	b.Cleanup(func() {
+		containerManagerMu.Lock()
+		containerManager = previous
+		containerManagerMu.Unlock()
+	})
+	reader := &cgroupCSSBenchmarkReader{remaining: b.N}
+	reader.event.Operation = abi.CgroupCSSOperationUpdate
+	copy(reader.event.KnodeName[:], strings.Repeat("a", 64))
+	b.ReportAllocs()
+	b.ResetTimer()
+	<-cgroupCssEventSyncHandler(b.Context(), reader)
+	b.StopTimer()
+	if reader.remaining != 0 {
+		b.Fatalf("event loop left %d events unread", reader.remaining)
+	}
+}
+
 func TestCgroupReaderRecoversAndStops(t *testing.T) {
-	controller := newContainerController(newTestContainerStore())
+	controller := newContainerController(newTestContainerStore(), nil)
 	containerManagerMu.Lock()
 	previous := containerManager
 	containerManager = controller
@@ -270,5 +430,55 @@ func TestCgroupReaderRecoversAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("reader did not stop")
+	}
+}
+
+func TestContainerCSSCachePairsHierarchyAndRejectsStaleRemoval(t *testing.T) {
+	oldIDs := cgroupCssID2SubSysNameMap
+	cgroupCssID2SubSysNameMap = map[int]string{0: "cpu", 1: "memory"}
+	t.Cleanup(func() { cgroupCssID2SubSysNameMap = oldIDs })
+	const containerID = "container"
+	first := &containerCssPerfEvent{CgroupID: 11}
+	first.CSS[0] = 0x100
+	second := &containerCssPerfEvent{CgroupID: 22}
+	second.CSS[1] = 0x200
+	t.Cleanup(func() {
+		cgroupCssMetaDataMap.Delete(uint64(0x100))
+		cgroupCssMetaDataMap.Delete(uint64(0x200))
+	})
+	if err := cgroupUpdateOrCreateCssData(first, containerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := cgroupUpdateOrCreateCssData(second, containerID); err != nil {
+		t.Fatal(err)
+	}
+	for subsystem, want := range map[string]CgroupCSSRef{
+		"cpu":    {CSSAddr: 0x100, CgroupID: 11},
+		"memory": {CSSAddr: 0x200, CgroupID: 22},
+	} {
+		for _, css := range cgroupListCssDataByKnode(containerID) {
+			if css.SubSys != subsystem {
+				continue
+			}
+			got, err := containerCSSRef(css, containerID)
+			if err != nil || got != want {
+				t.Fatalf("%s CSS = %+v, %v; want %+v", subsystem, got, err, want)
+			}
+		}
+	}
+	newInstance := &containerCssPerfEvent{CgroupID: 33}
+	newInstance.CSS[0] = 0x100
+	if err := cgroupUpdateOrCreateCssData(newInstance, containerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := cgroupDeleteCssData(first, containerID); err != nil {
+		t.Fatal(err)
+	}
+	value, exists := cgroupCssMetaDataMap.Load(uint64(0x100))
+	if !exists || value.(*containerCssMetaData).CgroupID != 33 {
+		t.Fatalf("stale deletion removed replacement CSS: %v, %v", value, exists)
+	}
+	if _, err := containerCSSRef(&containerCssMetaData{CSS: 0x100, SubSys: "cpu"}, containerID); err == nil {
+		t.Fatal("zero cgroup ID accepted")
 	}
 }

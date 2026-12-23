@@ -107,3 +107,181 @@ func TestSpecValidateRejectsInvalidCombination(t *testing.T) {
 		})
 	}
 }
+
+func TestIRQSpecValidation(t *testing.T) {
+	tests := []struct {
+		name      string
+		spec      Spec
+		wantError bool
+	}{
+		{
+			name: "softirq without language",
+			spec: Spec{
+				Type: TypeIRQ,
+				Mode: ModeSoftIRQ,
+			},
+		},
+		{
+			name: "irq with language",
+			spec: Spec{
+				Type:     TypeIRQ,
+				Mode:     ModeSoftIRQ,
+				Language: LanguageC,
+			},
+			wantError: true,
+		},
+		{
+			name: "irq with cpu mode",
+			spec: Spec{
+				Type: TypeIRQ,
+				Mode: ModeOnCPU,
+			},
+			wantError: true,
+		},
+		{
+			name: "irq with binary match",
+			spec: Spec{
+				Type:            TypeIRQ,
+				Mode:            ModeSoftIRQ,
+				BinaryMatchPath: "/usr/bin/worker",
+			},
+			wantError: true,
+		},
+		{
+			name: "cpu without language",
+			spec: Spec{
+				Type: TypeCPU,
+				Mode: ModeOnCPU,
+			},
+			wantError: true,
+		},
+		{
+			name: "memory without language",
+			spec: Spec{
+				Type: TypeMemory,
+				Mode: ModePhysicalUsage,
+			},
+			wantError: true,
+		},
+	}
+	for i := range tests {
+		tt := &tests[i]
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.spec.Validate()
+			if (err != nil) != tt.wantError {
+				t.Fatalf("Validate() = %v, want error %v", err, tt.wantError)
+			}
+		})
+	}
+	if _, err := ParseLanguage(""); err == nil {
+		t.Fatal("ParseLanguage accepted an empty language")
+	}
+	if _, ok := ImplementationFor(LanguageUnknown, TypeIRQ); ok {
+		t.Fatal("IRQ was exposed as a profiler implementation")
+	}
+}
+
+func TestSpecCPUListValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, list string
+		wantErr    bool
+	}{
+		{name: "all"}, {
+			name: "range",
+			list: "1,3-10",
+		}, {
+			name:    "invalid",
+			list:    "3-1",
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := Spec{
+				Type:        TypeIRQ,
+				Mode:        ModeSoftIRQ,
+				HostCPUList: tc.list,
+			}
+			if err := spec.Validate(); (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v", err)
+			}
+		})
+	}
+}
+
+func TestParseHostCPUList(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		spec    Spec
+		wantErr bool
+	}{
+		{
+			name: "IRQ all",
+			spec: Spec{Type: TypeIRQ},
+		},
+		{
+			name: "IRQ singleton",
+			spec: Spec{
+				Type:        TypeIRQ,
+				HostCPUList: "1,1-1",
+			},
+		},
+		{
+			name: "IRQ multiple",
+			spec: Spec{
+				Type:        TypeIRQ,
+				HostCPUList: "1-3",
+			},
+			wantErr: true,
+		},
+		{
+			name: "native range",
+			spec: Spec{
+				Type:        TypeCPU,
+				Language:    LanguageGo,
+				HostCPUList: "1-3",
+			},
+		},
+		{
+			name: "Java",
+			spec: Spec{
+				Type:        TypeCPU,
+				Language:    LanguageJava,
+				HostCPUList: "1",
+			},
+			wantErr: true,
+		},
+		{
+			name: "Python",
+			spec: Spec{
+				Type:        TypeCPU,
+				Language:    LanguagePython,
+				HostCPUList: "1",
+			},
+			wantErr: true,
+		},
+		{
+			name: "memory",
+			spec: Spec{
+				Type:        TypeMemory,
+				Language:    LanguageGo,
+				HostCPUList: "1",
+			},
+			wantErr: true,
+		},
+		{
+			name: "syntax",
+			spec: Spec{
+				Type:        TypeIRQ,
+				HostCPUList: "-1",
+			},
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.spec.ParseHostCPUList()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ParseHostCPUList() error = %v", err)
+			}
+		})
+	}
+}

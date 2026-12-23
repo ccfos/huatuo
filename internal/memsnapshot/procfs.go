@@ -16,6 +16,7 @@ package memsnapshot
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -33,27 +34,27 @@ const (
 	defaultMaxProcMaps = 1 << 18
 )
 
-// ReadProcessInstance reads the process identity from the default procfs mount.
+// ReadProcessInstanceID reads the process identity from the default procfs mount.
 // The raw start-time tick count is preserved, including zero.
-func ReadProcessInstance(pid int) (ProcessInstance, error) {
+func ReadProcessInstanceID(pid int) (ProcessInstanceID, error) {
 	fs, err := procfs.NewDefaultFS()
 	if err != nil {
-		return ProcessInstance{}, fmt.Errorf("open procfs: %w", err)
+		return ProcessInstanceID{}, fmt.Errorf("open procfs: %w", err)
 	}
 	process, err := fs.Proc(pid)
 	if err != nil {
-		return ProcessInstance{}, fmt.Errorf("open process %d: %w", pid, err)
+		return ProcessInstanceID{}, fmt.Errorf("open process %d: %w", pid, err)
 	}
 	stat, err := process.Stat()
 	if err != nil {
-		return ProcessInstance{}, fmt.Errorf("read process %d stat: %w", pid, err)
+		return ProcessInstanceID{}, fmt.Errorf("read process %d stat: %w", pid, err)
 	}
-	return ProcessInstance{TGID: pid, StartTimeTicks: stat.Starttime}, nil
+	return ProcessInstanceID{TGID: pid, StartTimeTicks: stat.Starttime}, nil
 }
 
-// ValidateProcessInstance rejects an invalid identity or a reused PID.
-func ValidateProcessInstance(identity ProcessInstance) error {
-	current, err := ReadProcessInstance(identity.TGID)
+// ValidateProcessInstanceID rejects an invalid identity or a reused PID.
+func ValidateProcessInstanceID(identity ProcessInstanceID) error {
+	current, err := ReadProcessInstanceID(identity.TGID)
 	if err != nil {
 		return err
 	}
@@ -97,6 +98,7 @@ func ReadProcMapsContext(ctx context.Context, path string,
 	limited := &io.LimitedReader{R: file, N: maxProcMapsBytes + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), maxProcMapsLine)
+	scanner.Split(scanProcMapsLines)
 	var result []ProcMap
 	for lineNumber := 0; scanner.Scan(); lineNumber++ {
 		if lineNumber&127 == 0 {
@@ -105,8 +107,18 @@ func ReadProcMapsContext(ctx context.Context, path string,
 			}
 		}
 		line := scanner.Text()
-		fields := strings.Fields(line)
-		if len(fields) < 5 {
+		// Split only the metadata; whitespace inside the pathname is significant.
+		var fields [5]string
+		for i := range fields {
+			line = strings.TrimLeft(line, " \t")
+			end := strings.IndexAny(line, " \t")
+			if end < 0 {
+				fields[i], line = line, ""
+			} else {
+				fields[i], line = line[:end], line[end:]
+			}
+		}
+		if fields[4] == "" {
 			continue
 		}
 		device := strings.SplitN(fields[3], ":", 2)
@@ -127,10 +139,7 @@ func ReadProcMapsContext(ctx context.Context, path string,
 			offsetErr != nil || inodeErr != nil || majorErr != nil || minorErr != nil {
 			continue
 		}
-		mappedPath := ""
-		if len(fields) > 5 {
-			mappedPath = strings.Join(fields[5:], " ")
-		}
+		mappedPath := strings.TrimLeft(line, " \t")
 		result = append(result, ProcMap{
 			Start: start, End: end, Offset: offset, Inode: inode,
 			DevMajor: uint32(major), DevMinor: uint32(minor),
@@ -153,17 +162,14 @@ func ReadProcMapsContext(ctx context.Context, path string,
 	return result, nil
 }
 
-// FindLoadBias resolves an ELF load bias from a parsed maps entry.
-func FindLoadBias(mappings []ProcMap, target *ProcMap,
-	loadOffset, loadAddress uint64,
-) (uint64, error) {
-	for index := range mappings {
-		mapping := &mappings[index]
-		if mapping.Inode == target.Inode && mapping.DevMajor == target.DevMajor &&
-			mapping.DevMinor == target.DevMinor && mapping.Offset == loadOffset &&
-			mapping.Start >= loadAddress {
-			return mapping.Start - loadAddress, nil
-		}
+// A carriage return can be part of a pathname; procfs terminates lines with LF.
+func scanProcMapsLines(data []byte, atEOF bool) (int, []byte, error) {
+	if end := bytes.IndexByte(data, '\n'); end >= 0 {
+		return end + 1, data[:end], nil
 	}
-	return 0, errors.New("ELF load bias not found")
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+
+	return 0, nil, nil
 }

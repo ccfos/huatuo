@@ -18,9 +18,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/profiler/toolpath"
+	"github.com/ccfos/huatuo/internal/profiling/toolpath"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -30,20 +32,18 @@ func validateConfig(config *Config) error {
 		return errors.New("create node profiling service: config is required")
 	}
 	switch {
-	case config.ProfilerPath == "":
-		return errors.New("create node profiling service: profiler path is required")
+	case config.ToolBinDir == "":
+		return errors.New("create node profiling service: tool binary directory is required")
+	case config.BPFObjDir == "":
+		return errors.New("create node profiling service: BPF object directory is required")
 	case config.ToolstreamSocketPath == "":
 		return errors.New("create node profiling service: toolstream socket path is required")
-	case config.NodeAPIAddress == "":
-		return errors.New("create node profiling service: node API address is required")
 	case config.AggregationInterval <= 0:
 		return errors.New("create node profiling service: aggregation interval must be positive")
 	case config.MaxConcurrentProcesses < 0:
 		return errors.New("create node profiling service: maximum concurrent processes must not be negative")
 	case config.CommandOutputLimitBytes <= 0:
 		return errors.New("create node profiling service: command output limit must be positive")
-	case config.ToolstreamServer == nil:
-		return errors.New("create node profiling service: Toolstream server is required")
 	default:
 		return nil
 	}
@@ -77,10 +77,37 @@ func validateRequest(request *StartRequest) error {
 }
 
 func validateEnvironment(request *StartRequest, config *Config) error {
-	if config.ResultPublisher == nil {
-		return fmt.Errorf("%w: profiling result storage is not configured", ErrEnvironmentUnsupported)
+	cpuIDs, err := request.Spec.ParseHostCPUList()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
 	}
-	if err := validateExecutable(config.ProfilerPath); err != nil {
+	if err := cpuutil.ValidateOnline(cpuIDs, cpuutil.OnlineCPUPath); err != nil {
+		return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
+	}
+
+	if request.Spec.Type == profilingdomain.TypeIRQ {
+		if err := validateExecutable(filepath.Join(config.ToolBinDir, "irqtracing")); err != nil {
+			return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
+		}
+		bpfPath := filepath.Join(config.BPFObjDir, "irqtracing.o")
+		info, err := os.Stat(bpfPath)
+		if err != nil {
+			return fmt.Errorf("%w: inspect IRQ BPF object %q: %w", ErrEnvironmentUnsupported, bpfPath, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: IRQ BPF object %q is not a regular file", ErrEnvironmentUnsupported, bpfPath)
+		}
+		file, err := os.Open(bpfPath)
+		if err != nil {
+			return fmt.Errorf("%w: open IRQ BPF object %q: %w", ErrEnvironmentUnsupported, bpfPath, err)
+		}
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("%w: close IRQ BPF object %q: %w", ErrEnvironmentUnsupported, bpfPath, err)
+		}
+		return nil
+	}
+
+	if err := validateExecutable(filepath.Join(config.ToolBinDir, "profiler")); err != nil {
 		return fmt.Errorf("%w: %w", ErrEnvironmentUnsupported, err)
 	}
 	if request.ContainerID != "" {

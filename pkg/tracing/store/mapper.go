@@ -15,9 +15,12 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -39,32 +42,39 @@ func (mapper) Encode(document *Document) ([]byte, error) {
 	return json.Marshal(document)
 }
 
-func (mapper) Decode(record driver.Record) (*Document, error) {
-	var document Document
-	if err := json.Unmarshal(record.Data, &document); err != nil {
-		return nil, err
+func (mapper) Decode(encoded driver.Record) (*Document, error) {
+	var stored struct {
+		types.Document
+		TracerData json.RawMessage `json:"tracer_data"`
+	}
+	if err := json.Unmarshal(encoded.Data, &stored); err != nil {
+		return nil, fmt.Errorf("decode tracing document: %w", err)
+	}
+	document := &Document{
+		Document:   stored.Document,
+		TracerData: stored.TracerData,
 	}
 	if err := document.validate(); err != nil {
 		return nil, err
 	}
-	return &document, nil
+
+	payload := bytes.TrimSpace(stored.TracerData)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
+		return nil, fmt.Errorf("stored %s tracing data is missing", stored.TracerName)
+	}
+
+	return document, nil
 }
 
 func (mapper) Fields(document *Document) (map[string]any, error) {
 	fields := map[string]any{
-		fieldRecordID:                             document.TracerID,
-		types.DocumentFieldHostname:               document.Hostname,
-		types.DocumentFieldRegion:                 document.Region,
-		types.DocumentFieldUploadedTimestamp:      document.UploadedTimestamp,
-		types.DocumentFieldContainerID:            document.ContainerID,
-		types.DocumentFieldContainerHostname:      document.ContainerHostname,
-		types.DocumentFieldContainerHostNamespace: document.ContainerHostNamespace,
-		types.DocumentFieldContainerType:          document.ContainerType,
-		types.DocumentFieldContainerQoS:           document.ContainerQoS,
-		types.DocumentFieldTracerName:             document.TracerName,
-		types.DocumentFieldTracerID:               document.TracerID,
-		types.DocumentFieldTracerType:             document.TracerRunType,
+		fieldRecordID:                        document.TracerID,
+		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
+		types.DocumentFieldTracerName:        document.TracerName,
+		types.DocumentFieldTracerID:          document.TracerID,
+		types.DocumentFieldTracerType:        document.TracerRunType,
 	}
+	document.Metadata.AddFields(fields)
 	if document.StartedTimestamp != nil {
 		fields[types.DocumentFieldStartedTimestamp] = *document.StartedTimestamp
 	}
@@ -80,17 +90,18 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
 		{Field: fieldRecordID},
-		{Field: types.DocumentFieldHostname},
-		{Field: types.DocumentFieldRegion},
+		{Field: observation.FieldHostname},
+		{Field: observation.FieldRegion},
 		{Field: types.DocumentFieldUploadedTimestamp},
 		{Field: types.DocumentFieldStartedTimestamp},
 		{Field: types.DocumentFieldObservedTimestamp},
 		{Field: types.DocumentFieldKernelObservedTimestamp},
-		{Field: types.DocumentFieldContainerID},
-		{Field: types.DocumentFieldContainerHostname},
-		{Field: types.DocumentFieldContainerHostNamespace},
-		{Field: types.DocumentFieldContainerType},
-		{Field: types.DocumentFieldContainerQoS},
+		{Field: observation.FieldContainerID},
+		{Field: observation.FieldContainerName},
+		{Field: observation.FieldContainerHostname},
+		{Field: observation.FieldContainerNamespace},
+		{Field: observation.FieldContainerType},
+		{Field: observation.FieldContainerQoS},
 		{Field: types.DocumentFieldTracerName},
 		{Field: types.DocumentFieldTracerID},
 		{Field: types.DocumentFieldTracerType},
