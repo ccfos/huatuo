@@ -140,6 +140,24 @@ func (e ProfilingMode) Valid() bool {
 	}
 }
 
+// Defines values for ProfilingResultKind.
+const (
+	ProfilingResultKindRecording ProfilingResultKind = "recording"
+	ProfilingResultKindSummary   ProfilingResultKind = "summary"
+)
+
+// Valid indicates whether the value is a known member of the ProfilingResultKind enum.
+func (e ProfilingResultKind) Valid() bool {
+	switch e {
+	case ProfilingResultKindRecording:
+		return true
+	case ProfilingResultKindSummary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProfilingType.
 const (
 	ProfilingTypeCPU    ProfilingType = "cpu"
@@ -182,6 +200,24 @@ func (e TracingType) Valid() bool {
 	}
 }
 
+// Defines values for GetRecordingFlameGraphParamsTimeBasis.
+const (
+	ElapsedNs GetRecordingFlameGraphParamsTimeBasis = "elapsed_ns"
+	UnixMs    GetRecordingFlameGraphParamsTimeBasis = "unix_ms"
+)
+
+// Valid indicates whether the value is a known member of the GetRecordingFlameGraphParamsTimeBasis enum.
+func (e GetRecordingFlameGraphParamsTimeBasis) Valid() bool {
+	switch e {
+	case ElapsedNs:
+		return true
+	case UnixMs:
+		return true
+	default:
+		return false
+	}
+}
+
 // CreateProfilingJobRequest defines model for CreateProfilingJobRequest.
 type CreateProfilingJobRequest struct {
 	BinaryMatchPath *string `json:"binary_match_path,omitempty"`
@@ -193,6 +229,9 @@ type CreateProfilingJobRequest struct {
 	Hostname    string             `json:"hostname"`
 	Language    *ProfilingLanguage `json:"language,omitempty"`
 	Mode        ProfilingMode      `json:"mode"`
+
+	// ResultKind Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+	ResultKind *ProfilingResultKind `json:"result_kind,omitempty"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope externalRef0.ObservationScope `json:"scope"`
@@ -280,7 +319,10 @@ type ProfilingJob struct {
 	Language    *ProfilingLanguage `json:"language,omitempty"`
 	Mode        ProfilingMode      `json:"mode"`
 	RequestID   string             `json:"request_id"`
-	ResultURL   *string            `json:"result_url,omitempty"`
+
+	// ResultKind Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+	ResultKind *ProfilingResultKind `json:"result_kind,omitempty"`
+	ResultURL  *string              `json:"result_url,omitempty"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -311,6 +353,9 @@ type ProfilingLanguage string
 
 // ProfilingMode defines model for ProfilingMode.
 type ProfilingMode string
+
+// ProfilingResultKind Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+type ProfilingResultKind string
 
 // ProfilingType defines model for ProfilingType.
 type ProfilingType string
@@ -469,6 +514,24 @@ type GetRawProfilesParams struct {
 	Limit  *RawProfileLimit `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *Offset          `form:"offset,omitempty" json:"offset,omitempty"`
 }
+
+// GetRecordingFlameGraphParams defines parameters for GetRecordingFlameGraph.
+type GetRecordingFlameGraphParams struct {
+	// TimeBasis Nanoseconds elapsed since the monotonic capture start or Unix milliseconds.
+	TimeBasis GetRecordingFlameGraphParamsTimeBasis `form:"time_basis" json:"time_basis"`
+
+	// Start Inclusive lower bound in the selected time basis.
+	Start int64 `form:"start" json:"start"`
+
+	// End Exclusive upper bound in the selected time basis. Must exceed start.
+	End int64 `form:"end" json:"end"`
+
+	// MaxNodes Pyroscope flame graph node target. Omit or use zero to disable trimming.
+	MaxNodes *int64 `form:"max_nodes,omitempty" json:"max_nodes,omitempty"`
+}
+
+// GetRecordingFlameGraphParamsTimeBasis defines parameters for GetRecordingFlameGraph.
+type GetRecordingFlameGraphParamsTimeBasis string
 
 // ListTracingJobsParams defines parameters for ListTracingJobs.
 type ListTracingJobsParams struct {

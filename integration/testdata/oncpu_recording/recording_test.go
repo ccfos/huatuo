@@ -177,6 +177,10 @@ func TestAgentRecording(t *testing.T) {
 	verifyRecording(t, reader, taskID, short, 4)
 	verifyRecording(t, reader, largeTask, large, 65536)
 	verifyRecording(t, reader, lossTask, loss, 0)
+
+	t.Run("published-results", func(t *testing.T) {
+		checkPublishedResults(t, agent, &cfg, recordingIndex, reader)
+	})
 }
 
 func es(t *testing.T, method, url, body string) []byte {

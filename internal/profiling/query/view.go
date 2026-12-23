@@ -39,6 +39,9 @@ import (
 type ViewPanel string
 
 const (
+	// OnCPURecordingView distinguishes the dashboard choice from the CPU
+	// window choice. Both request the same native Pyroscope profile type.
+	OnCPURecordingView                     = "native.oncpu"
 	ViewPanelPerf                ViewPanel = "autotracing-flame-redirect"
 	ViewPanelContinuousProfiling ViewPanel = "continuous-profiling"
 )
@@ -133,6 +136,7 @@ func setContinuousProfilingViewParams(values url.Values, selector *Selector) boo
 		return false
 	}
 	values.Del("var-sample_filters")
+	values.Del("var-filter_task")
 	values.Set("orgId", "1")
 	values.Set("from", strconv.FormatInt(filter.StartTime.UnixMilli(), 10))
 	values.Set("to", strconv.FormatInt(filter.EndTime.UnixMilli(), 10))
@@ -170,6 +174,9 @@ func setContinuousProfilingViewParams(values url.Values, selector *Selector) boo
 	}
 	if sampleFilters.Len() > 0 {
 		values.Set("var-sample_filters", sampleFilters.String())
+		if id != "$__all" {
+			values.Set("var-filter_task", id)
+		}
 	}
 	return true
 }

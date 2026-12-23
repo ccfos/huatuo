@@ -84,6 +84,7 @@ type Daemon struct {
 	metrics             *prometheus.Registry
 	jobManager          *job.Manager
 	profileStorage      *profilingstore.Store
+	recordingStorage    *profilingstore.RecordingStore
 	tracingStorage      *tracingstore.Store
 	profileQueryService *profilequery.ProfileQueryService
 	agentObserver       client.NodeRequestObserver

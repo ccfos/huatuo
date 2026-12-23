@@ -2881,16 +2881,16 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parameters := parsed.Query()
-	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
+	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-filter_task") != "task-a" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
 	selection.SampleMatchers = nil
-	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-task_id=old", ViewPanelContinuousProfiling, selection)
+	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-filter_task=old&var-task_id=old", ViewPanelContinuousProfiling, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
 	parsed, err = url.Parse(raw)
-	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-task_id") != "task-a" {
+	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Has("var-filter_task") || parsed.Query().Get("var-task_id") != "task-a" {
 		t.Fatalf("view URL retained stale selection parameters: %q, %v", raw, err)
 	}
 	selection.DocumentFilter.Window = &observation.TimeRange{

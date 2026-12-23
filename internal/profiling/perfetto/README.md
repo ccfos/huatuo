@@ -104,3 +104,11 @@ in an isolated Linux test environment with Docker, Go and Agent privileges.
 The [test](../../../integration/testdata/oncpu_recording/recording_test.go)
 starts the Agent on the default Toolstream socket, uses the runner's
 Elasticsearch service and removes its own test indices.
+
+The [result access test](../../../integration/testdata/oncpu_recording/access_test.go)
+seeds SQLite Jobs with controlled Node outcomes, sends synthetic results through
+the real Agent, then reads them via the authenticated Apiserver HTTP routes
+after the Agent exits. It blocks reads on each index separately and checks
+missing, malformed and mismatched recordings. See the
+[API reference](../../../docs/reference/profiling-api_en.md#read-a-recording)
+for access rules.

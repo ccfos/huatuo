@@ -278,10 +278,14 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
     # Index containing huatuo-bamai profiling data.
     # Default: "huatuo_bamai"
     #
+    # - FineGrainedRecordingIndex
+    # Optional separate index for native OnCPU recordings.
+    #
     # Address = "http://127.0.0.1:9200"
     # Username = "elastic"
     # Password = "REPLACE_WITH_PASSWORD"
     # Index = "huatuo_bamai"
+    # FineGrainedRecordingIndex = "huatuo_fine_grained_recordings"
 ```
 
 | 字段 | 说明 |
@@ -290,6 +294,7 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
 | `Username` | 字符串，默认空。启用查询后端时必填。 |
 | `Password` | 字符串，默认空。启用查询后端时必填，需替换示例占位符。 |
 | `Index` | 字符串，默认 `"huatuo_bamai"`。启用查询后端时不能为空，需与节点写入剖析数据的索引一致。 |
+| `FineGrainedRecordingIndex` | 可选的原生 OnCPU 明细索引，需与 Agent 的[独立索引](huatuo-bamai-configuration_zh.md)一致，允许按文档 ID 读取。留空或与 `Index` 同名时仅停用明细读取。该配置不会发起采集。 |
 
 未启用后端时，相关接口仍注册，但无法查询原始 Profile 和火焰图数据。
 

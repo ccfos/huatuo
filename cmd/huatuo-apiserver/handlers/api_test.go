@@ -135,6 +135,8 @@ func TestServerAPIErrorMapsStableResultErrors(t *testing.T) {
 		{err: profilinghandler.ErrResultNotReady, wantCode: serverapi.ErrorCodeResultNotReady},
 		{err: profilinghandler.ErrResultNotFound, wantCode: serverapi.ErrorCodeResultNotFound},
 		{err: profilinghandler.ErrResultUnavailable, wantCode: serverapi.ErrorCodeResultUnavailable},
+		{err: profilinghandler.ErrRecordingTooLarge, wantCode: serverapi.ErrorCodeResultTooLarge},
+		{err: profilinghandler.ErrResultStoreUnavailable, wantCode: apiv1.ErrorCodeServiceUnavailable},
 		{err: errRawProfileResponseTooLarge, wantCode: serverapi.ErrorCodeResultTooLarge},
 		{err: job.ErrQuotaExceeded, wantCode: serverapi.ErrorCodeQuotaExceeded},
 		{err: job.ErrNotFound, wantCode: serverapi.ErrorCodeJobNotFound},
@@ -265,5 +267,42 @@ func TestProfileQueryErrorMapsServiceContract(t *testing.T) {
 				t.Fatalf("profileQueryError() = %v, want %s", err, tc.code)
 			}
 		})
+	}
+}
+
+func TestRecordingIntent(t *testing.T) {
+	spec := &profiling.Spec{Type: profiling.TypeCPU, Language: profiling.LanguageGo, Mode: profiling.ModeOnCPU}
+	source := &job.Job{Kind: job.KindProfiling, Spec: job.Spec{Profiling: spec}}
+	if got := mapProfilingJob(source); got.ResultKind == nil || *got.ResultKind != serverapi.ProfilingResultKindSummary || got.ResultURL != nil {
+		t.Fatalf("legacy job = %+v", got)
+	}
+	spec.ResultKind = profiling.ResultRecording
+	if got := mapProfilingJob(source); got.ResultKind == nil || *got.ResultKind != serverapi.ProfilingResultKindRecording {
+		t.Fatalf("missing intent: %+v", got)
+	}
+}
+
+func TestParseRecordingSelector(t *testing.T) {
+	const id = "d51728b1-8bb5-41cf-930c-198f76408408"
+	const exact = `{id="` + id + `"}`
+	if got, filters, err := parseRecordingSelector(profiling.ProfileTypeCpuSample, exact); err != nil || got != id || len(filters) != 0 {
+		t.Fatalf("selector = %q %v, %v", got, filters, err)
+	}
+	const filtered = `{comm="yes",id="` + id + `",cpu="0",pid="37"}`
+	got, filters, err := parseRecordingSelector(profiling.ProfileTypeCpuSample, filtered)
+	if err != nil || got != id || !maps.Equal(filters, map[string]string{"comm": "yes", "cpu": "0", "pid": "37"}) {
+		t.Fatalf("selector = %q %v, %v", got, filters, err)
+	}
+	for _, sel := range []string{
+		"", "{}", `{id="job-1"}`, strings.ToUpper(exact), strings.Replace(exact, "=", "=~", 1),
+		`{comm="yes"}`, `{id="` + id + `",id="` + id + `"}`,
+		`{id="` + id + `",cpu="0",cpu="1"}`, `{id="` + id + `",pid=~".*"}`,
+	} {
+		if _, _, err := parseRecordingSelector(profiling.ProfileTypeCpuSample, sel); err == nil {
+			t.Errorf("accepted selector %q", sel)
+		}
+	}
+	if _, _, err := parseRecordingSelector("offcpu", exact); err == nil {
+		t.Fatal("accepted unrelated profile type")
 	}
 }

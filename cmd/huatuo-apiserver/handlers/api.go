@@ -132,6 +132,7 @@ func (h *APIHandler) CreateProfilingJob(
 			Mode:            profilingdomain.Mode(request.Body.Mode),
 			BinaryMatchPath: optionalValue(request.Body.BinaryMatchPath),
 			HostCPUList:     optionalValue(request.Body.HostCPUList),
+			ResultKind:      profilingdomain.ResultKind(optionalValue(request.Body.ResultKind)),
 		},
 	})
 	if err != nil {
@@ -362,6 +363,49 @@ func (h *APIHandler) GetRawProfiles(
 	}), nil
 }
 
+// GetPublishedRecording writes the original trace only after full validation.
+func (h *APIHandler) GetPublishedRecording(
+	ctx context.Context,
+	request serverapi.GetPublishedRecordingRequestObject,
+) (serverapi.GetPublishedRecordingResponseObject, error) {
+	ctx, principal := jobRequestContext(ctx)
+	data, err := h.profiling.PublishedRecording(ctx, principal, request.RequestID)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	return serverapi.GetPublishedRecording200ApplicationOctetStreamResponse{
+		Body:          bytes.NewReader(data),
+		ContentLength: int64(len(data)),
+	}, nil
+}
+
+// GetRecordingFlameGraph serves a task-scoped Pyroscope response from recorded hits.
+func (h *APIHandler) GetRecordingFlameGraph(
+	ctx context.Context,
+	request serverapi.GetRecordingFlameGraphRequestObject,
+) (serverapi.GetRecordingFlameGraphResponseObject, error) {
+	ctx, principal := jobRequestContext(ctx)
+	selection := profilequery.OnCPUSelection{
+		TimeBasis: string(request.Params.TimeBasis),
+		Start:     request.Params.Start,
+		End:       request.Params.End,
+	}
+	if request.Params.MaxNodes != nil {
+		selection.MaxNodes = *request.Params.MaxNodes
+	}
+	graph, err := h.profiling.RecordingFlameGraph(ctx, principal, request.RequestID, selection)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	data, err := proto.Marshal(graph)
+	if err != nil {
+		return nil, fmt.Errorf("encode recording flame graph: %w", err)
+	}
+	return serverapi.GetRecordingFlameGraph200ApplicationProtoResponse{
+		ProtobufResponseApplicationProtoResponse: protobufResponse(data),
+	}, nil
+}
+
 // CreateTracingJob creates one independent Tracing Job.
 func (h *APIHandler) CreateTracingJob(
 	ctx context.Context,
@@ -462,7 +506,7 @@ func (h *APIHandler) StopTracingJob(
 
 func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 	common := mapCommonJob(source)
-	return serverapi.ProfilingJob{
+	payload := serverapi.ProfilingJob{
 		RequestID:       common.RequestID,
 		Hostname:        common.Hostname,
 		DurationSeconds: common.DurationSeconds,
@@ -480,6 +524,12 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 		BinaryMatchPath: optionalString(source.Spec.Profiling.BinaryMatchPath),
 		HostCPUList:     optionalString(source.Spec.Profiling.HostCPUList),
 	}
+	kind := serverapi.ProfilingResultKind(source.Spec.Profiling.ResultKind)
+	if kind == "" {
+		kind = serverapi.ProfilingResultKindSummary
+	}
+	payload.ResultKind = &kind
+	return payload
 }
 
 func mapTracingJob(source *job.Job) serverapi.TracingJob {
@@ -637,24 +687,31 @@ func (h *APIHandler) authorizeProfileQuery(ctx context.Context) error {
 	return nil
 }
 
+func readProtobufRequest(body io.Reader, request proto.Message) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return response.ErrInvalidRequest.WithMessage("read protobuf request: " + err.Error())
+	}
+	if err := proto.Unmarshal(data, request); err != nil {
+		return response.ErrInvalidRequest.WithMessage("invalid protobuf request")
+	}
+	return nil
+}
+
 func invokeProfileQuery[Request, Result proto.Message](
 	ctx context.Context,
 	body io.Reader,
 	request Request,
 	invoke func(context.Context, Request) (Result, error),
 ) ([]byte, error) {
-	data, err := io.ReadAll(body)
-	if err != nil {
-		return nil, response.ErrInvalidRequest.WithMessage("read protobuf request: " + err.Error())
-	}
-	if err := proto.Unmarshal(data, request); err != nil {
-		return nil, response.ErrInvalidRequest.WithMessage("invalid protobuf request")
+	if err := readProtobufRequest(body, request); err != nil {
+		return nil, err
 	}
 	result, err := invoke(ctx, request)
 	if err != nil {
 		return nil, profileQueryError(err)
 	}
-	data, err = proto.Marshal(result)
+	data, err := proto.Marshal(result)
 	if err != nil {
 		return nil, fmt.Errorf("encode protobuf response: %w", err)
 	}
@@ -698,6 +755,12 @@ func jobRequestContext(ctx context.Context) (context.Context, auth.Principal) {
 
 func serverAPIError(err error) error {
 	switch {
+	case errors.Is(err, profilequery.ErrOutsideRecording):
+		return response.NewAPIError(serverapi.ErrorCodeSelectionOutsideRecording, "Time range is outside the recording")
+	case errors.Is(err, profilequery.ErrClockUncertain):
+		return response.NewAPIError(serverapi.ErrorCodeRecordingClockUncertain, "Wall clock alignment is uncertain. Use elapsed_ns")
+	case errors.Is(err, profilequery.ErrInvalidQuery):
+		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilinghandler.ErrResultWindowExceeded):
 		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
@@ -723,6 +786,8 @@ func serverAPIError(err error) error {
 			serverapi.ErrorCodeResultUnavailable,
 			"Job state does not provide a complete Profiling result",
 		)
+	case errors.Is(err, profilinghandler.ErrRecordingTooLarge):
+		return response.NewAPIError(serverapi.ErrorCodeResultTooLarge, "Profiling recording exceeds the read limit")
 	case errors.Is(err, errRawProfileResponseTooLarge):
 		return response.NewAPIError(
 			serverapi.ErrorCodeResultTooLarge,

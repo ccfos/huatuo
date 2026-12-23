@@ -195,6 +195,9 @@
           "mode": {
             "$ref": "#/components/schemas/ProfilingMode"
           },
+          "result_kind": {
+            "$ref": "#/components/schemas/ProfilingResultKind"
+          },
           "scope": {
             "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
           },
@@ -456,6 +459,9 @@
               "mode": {
                 "$ref": "#/components/schemas/ProfilingMode"
               },
+              "result_kind": {
+                "$ref": "#/components/schemas/ProfilingResultKind"
+              },
               "type": {
                 "$ref": "#/components/schemas/ProfilingType"
               }
@@ -554,6 +560,18 @@
           "ProfilingModeVirtualAlloc",
           "ProfilingModePhysicalAlloc",
           "ProfilingModePhysicalUsage"
+        ]
+      },
+      "ProfilingResultKind": {
+        "description": "Deliver one result. Omit for window summaries. Recording requires native OnCPU.",
+        "enum": [
+          "summary",
+          "recording"
+        ],
+        "type": "string",
+        "x-enum-varnames": [
+          "ProfilingResultKindSummary",
+          "ProfilingResultKindRecording"
         ]
       },
       "ProfilingType": {
@@ -1277,6 +1295,118 @@
         ]
       }
     },
+    "/v1/profiling/recordings/querier.v1.QuerierService/SelectMergeStacktraces": {
+      "post": {
+        "description": "Query one authorized native OnCPU recording by exact job ID and Unix millisecond range.",
+        "operationId": "selectRecordingStacktraces",
+        "requestBody": {
+          "content": {
+            "application/proto": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtobufPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ProtobufResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      }
+    },
+    "/v1/profiling/recordings/querier.v1.QuerierService/SelectSeries": {
+      "post": {
+        "description": "Query one authorized native OnCPU recording by exact job ID and Unix millisecond range.",
+        "operationId": "selectRecordingSeries",
+        "requestBody": {
+          "content": {
+            "application/proto": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtobufPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ProtobufResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      }
+    },
     "/v1/profiling/{request_id}": {
       "get": {
         "operationId": "getProfilingJob",
@@ -1340,6 +1470,157 @@
               }
             },
             "description": "Raw profile page."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestID"
+        }
+      ]
+    },
+    "/v1/profiling/{request_id}/results/recording": {
+      "get": {
+        "description": "Read the verified Perfetto trace for a native OnCPU recording job once published, regardless of terminal state.",
+        "operationId": "getPublishedRecording",
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Native OnCPU Perfetto recording."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestID"
+        }
+      ]
+    },
+    "/v1/profiling/{request_id}/results/recording/flamegraph": {
+      "get": {
+        "description": "Aggregate native OnCPU hits in a half-open interval from the authorized recording.",
+        "operationId": "getRecordingFlameGraph",
+        "parameters": [
+          {
+            "description": "Nanoseconds elapsed since the monotonic capture start or Unix milliseconds.",
+            "in": "query",
+            "name": "time_basis",
+            "required": true,
+            "schema": {
+              "enum": [
+                "elapsed_ns",
+                "unix_ms"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive lower bound in the selected time basis.",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exclusive upper bound in the selected time basis. Must exceed start.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Pyroscope flame graph node target. Omit or use zero to disable trimming.",
+            "in": "query",
+            "name": "max_nodes",
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ProtobufResponse"
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -1710,6 +1991,10 @@
       "description": "The request exceeds the caller's Job quota.",
       "httpStatus": 429
     },
+    "recording_clock_uncertain": {
+      "description": "The recording cannot reliably place the selected interval on the wall clock.",
+      "httpStatus": 409
+    },
     "result_not_found": {
       "description": "The requested Profiling result does not exist or has expired.",
       "httpStatus": 404
@@ -1725,6 +2010,10 @@
     "result_unavailable": {
       "description": "The Job terminal state does not guarantee a complete result.",
       "httpStatus": 409
+    },
+    "selection_outside_recording": {
+      "description": "The requested time range does not intersect this recording.",
+      "httpStatus": 400
     },
     "start_timeout": {
       "description": "The Job did not start before its pending deadline.",
