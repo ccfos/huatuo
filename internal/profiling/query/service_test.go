@@ -15,11 +15,13 @@
 package query
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,6 +39,8 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 
+	"github.com/ccfos/huatuo/internal/profiling/oncpu"
+	"github.com/ccfos/huatuo/internal/profiling/perfetto"
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
@@ -3003,5 +3007,446 @@ func TestProfileQueryErrorContract(t *testing.T) {
 	err = normalizeQueryError(t.Context(), fmt.Errorf("private diagnostics: %w", context.DeadlineExceeded))
 	if !errors.Is(err, ErrQueryTimeout) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("backend deadline misclassified as caller deadline: %v", err)
+	}
+}
+
+func TestSelectOnCPUBoundaries(t *testing.T) {
+	const (
+		start  = 119_000_000
+		period = 1_000_000_000 / 99
+	)
+	r := &oncpu.Recording{
+		Metadata:    oncpu.Metadata{StartNS: start, EndNS: 160_000_000},
+		FrequencyHz: 99, DroppedSamples: 7,
+	}
+	// Arrival order must not determine which side of a boundary a hit is on.
+	for _, ts := range []uint64{160_000_000, 120_000_000, 119_999_999, 131_000_000, 140_000_000, 159_999_999, 139_999_999} {
+		r.Hits = append(r.Hits, oncpu.RecordedHit{
+			Hit: oncpu.Hit{
+				KernelObservedNS: ts, PID: 42, Comm: "worker", Count: 1,
+				UserFrames: []types.ProfileFrame{{Name: "main"}},
+			},
+			WeightNS: period,
+		})
+	}
+	for _, tc := range []struct{ from, to, hits int64 }{
+		{120_000_000, 140_000_000, 3},
+		{140_000_000, 160_000_000, 2},
+		{120_000_000, 160_000_000, 5},
+		{120_000_000, 161_000_000, 6},
+		{131_000_000, 131_000_001, 1},
+		{131_000_001, 139_999_999, 0},
+		{160_000_000, 160_000_001, 1},
+		{start, 161_000_000, 7},
+	} {
+		sel := OnCPUSelection{TimeBasis: "elapsed_ns", Start: tc.from - start, End: tc.to - start}
+		result, err := SelectOnCPU(t.Context(), r, sel)
+		if err != nil || result.Flamegraph == nil || result.Flamegraph.Total != tc.hits*period {
+			t.Fatalf("[%d,%d): got %v, %v, want weight %d", tc.from, tc.to, result, err, tc.hits*period)
+		}
+	}
+	if r.Hits[0].KernelObservedNS != r.EndNS || len(r.Hits) != 7 {
+		t.Fatal("query changed recording")
+	}
+}
+
+func TestOnCPUSelectionLabels(t *testing.T) {
+	r := &oncpu.Recording{Metadata: oncpu.Metadata{EndNS: 100}, Hits: []oncpu.RecordedHit{
+		{Hit: oncpu.Hit{KernelObservedNS: 10, Comm: "yes", PID: 12, CPU: 0}, WeightNS: 7},
+		{Hit: oncpu.Hit{KernelObservedNS: 20, Comm: "yes", PID: 13, CPU: 1}, WeightNS: 11},
+		{Hit: oncpu.Hit{KernelObservedNS: 25, Comm: "other", PID: 14, CPU: 0}, WeightNS: 13},
+		{Hit: oncpu.Hit{KernelObservedNS: 30, Comm: "yes", PID: 15, CPU: 0}, WeightNS: 17},
+	}}
+	sel := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 10, End: 30, Labels: map[string]string{"comm": "yes", "cpu": "0"}}
+	ids, err := OnCPULabelValues(t.Context(), r, sel, "pid")
+	if err != nil || !slices.Equal(ids, []string{"12"}) {
+		t.Fatalf("pid options %v, %v", ids, err)
+	}
+	for _, pid := range []string{"12", "13"} {
+		sel.Labels["pid"] = pid
+		graph, err := SelectOnCPU(t.Context(), r, sel)
+		want := int64(0)
+		if pid == "12" {
+			want = 7
+		}
+		if err != nil || graph.Flamegraph.Total != want {
+			t.Fatalf("pid %s: graph %v, %v", pid, graph, err)
+		}
+	}
+	empty := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 11, End: 20}
+	if keys, err := OnCPULabelValues(t.Context(), r, empty, ""); err != nil || keys == nil || len(keys) != 0 {
+		t.Fatalf("expected an empty label list, got %#v, %v", keys, err)
+	}
+	sel.Labels["offcpu_reason"] = "blocked"
+	if sel.Validate() == nil {
+		t.Fatal("unsupported label ignored")
+	}
+}
+
+func TestOnCPUSeriesAndStacksShareLabels(t *testing.T) {
+	const ms = uint64(time.Millisecond)
+	const wall = 1000
+	const weight = 10_000_000
+	r := &oncpu.Recording{Metadata: oncpu.Metadata{EndNS: 60 * ms, Clocks: []oncpu.ClockSnapshot{
+		{MonotonicNS: 0, RealtimeBeforeNS: wall * ms, RealtimeAfterNS: wall * ms},
+		{MonotonicNS: 60 * ms, RealtimeBeforeNS: (wall + 60) * ms, RealtimeAfterNS: (wall + 60) * ms},
+	}}, FrequencyHz: 100}
+	// CPU 0 stays busy. Only its middle bucket belongs to PID 12.
+	add := func(at uint64, comm string, pid, cpu uint32) {
+		r.Hits = append(r.Hits, oncpu.RecordedHit{
+			Hit: oncpu.Hit{
+				KernelObservedNS: at * ms, Count: 1, Comm: comm, PID: pid, CPU: cpu,
+				UserFrames: []types.ProfileFrame{{Name: comm}},
+			},
+			WeightNS: weight,
+		})
+	}
+	for _, at := range []uint64{0, 10, 40, 50} {
+		add(at, "background", 13, 0)
+	}
+	add(20, "worker", 12, 0)
+	add(30, "worker", 12, 0)
+	add(20, "worker", 12, 1)
+	add(30, "worker", 14, 1)
+	for _, tc := range []struct {
+		name       string
+		start, end int64
+		labels     map[string]string
+		want       map[int64]int
+	}{
+		{"cpu", 0, 60, map[string]string{"cpu": "0"}, map[int64]int{0: 2, 20: 2, 40: 2}},
+		{"pid", 0, 60, map[string]string{"pid": "12"}, map[int64]int{20: 3}},
+		{"intersection", 0, 60, map[string]string{"comm": "worker", "cpu": "0", "pid": "12"}, map[int64]int{20: 2}},
+		{"adjacent", 40, 60, map[string]string{"pid": "12"}, map[int64]int{}},
+		{"conflict", 0, 60, map[string]string{"comm": "background", "pid": "12"}, map[int64]int{}},
+		{"half-open", 20, 30, map[string]string{"comm": "worker"}, map[int64]int{20: 2}},
+		{"cleared", 0, 60, nil, map[int64]int{0: 2, 20: 4, 40: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sel := OnCPUSelection{TimeBasis: "unix_ms", Start: wall + tc.start, End: wall + tc.end, Labels: tc.labels}
+			series, err := SelectOnCPUSeries(t.Context(), r, sel, .02)
+			if err != nil || len(series.Series) != 1 || len(series.Series[0].Points) != len(tc.want) {
+				t.Fatalf("series = %v, %v", series, err)
+			}
+			var total int64
+			for i, at := range slices.Sorted(maps.Keys(tc.want)) {
+				point := series.Series[0].Points[i]
+				want := int64(tc.want[at]) * weight
+				if point.Timestamp != wall+at || point.Value != float64(want) {
+					t.Fatalf("bucket = %v, want %d ns at %d", point, want, wall+at)
+				}
+				total += want
+			}
+			graph, err := SelectOnCPU(t.Context(), r, sel)
+			if err != nil || graph.Flamegraph.Total != total {
+				t.Fatalf("graph = %v, %v, want %d ns", graph, err, total)
+			}
+		})
+	}
+}
+
+func TestSelectOnCPUAttribution(t *testing.T) {
+	const period = 10_000_000
+	base := oncpu.RecordedHit{
+		Hit: oncpu.Hit{
+			KernelObservedNS: 20, Comm: "worker,main", PID: 42, TID: 101, CPU: 1,
+			UserFrames: []types.ProfileFrame{{Name: "main"}, {Name: "worker"}},
+			Count:      1,
+		},
+		WeightNS: period,
+	}
+	interrupt := base
+	interrupt.CPU, interrupt.TID = 2, 102
+	interrupt.KernelFrames = []types.ProfileFrame{{Name: "irq"}}
+	interrupt.Count, interrupt.WeightNS = 2, 2*period
+	missing := base
+	missing.UserFrames = nil
+	missing.Comm = "renamed"
+	r := &oncpu.Recording{Metadata: oncpu.Metadata{StartNS: 10, EndNS: 30}, FrequencyHz: 100, Hits: []oncpu.RecordedHit{base, interrupt, missing}}
+	sel := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 10, End: 11}
+	result, err := SelectOnCPU(t.Context(), r, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := result.Flamegraph
+	if graph.Total != 4*period || len(graph.Levels) != 5 {
+		t.Fatalf("unexpected tree: %v", graph)
+	}
+	for level, want := range []map[string]int64{
+		{"total": 4 * period},
+		{`[comm="worker,main",pid=42]`: 3 * period, "[comm=renamed,pid=42]": period},
+		{"main": 3 * period, "[stack unavailable]": period},
+		{"worker": 3 * period},
+		{"irq_[k]": 2 * period},
+	} {
+		got := make(map[string]int64)
+		values := graph.Levels[level].Values
+		for i := 0; i < len(values); i += 4 {
+			got[graph.Names[values[i+3]]] += values[i+1]
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("level %d: got %v, want %v", level, got, want)
+		}
+	}
+	sel.MaxNodes = 1
+	result, err = SelectOnCPU(t.Context(), r, sel)
+	if err != nil || result.Flamegraph.Total != 4*period || !slices.Contains(result.Flamegraph.Names, "other") {
+		t.Fatalf("trimmed graph: %v, %v", result, err)
+	}
+}
+
+func TestSelectOnCPUStackIdentity(t *testing.T) {
+	// An unavailable stack and a real frame with the same display name
+	// must remain distinct even though they look alike in the flame graph.
+	missing := oncpu.RecordedHit{
+		Hit:      oncpu.Hit{KernelObservedNS: 100, Comm: "decode", PID: 10, TID: 17, Count: 2},
+		WeightNS: 40_000_000,
+	}
+	named := missing
+	named.UserFrames = []types.ProfileFrame{{Name: "[stack unavailable]"}}
+	r := &oncpu.Recording{
+		Metadata: oncpu.Metadata{StartNS: 90, EndNS: 200}, FrequencyHz: 50,
+		Hits: []oncpu.RecordedHit{missing, named},
+	}
+	sel := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 10, End: 11}
+	a, err := aggregateOnCPUSelection(t.Context(), r, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Samples) != 2 {
+		t.Fatalf("merged unavailable stack with named frame: %+v", a)
+	}
+	wantLabels := []types.ProfileLabel{
+		types.ProfileStringLabel(types.ProfileLabelComm, "decode"),
+		types.ProfileCPULabel(0), types.ProfilePIDLabel(10),
+	}
+	var empty, resolved int
+	for i := range a.Samples {
+		s := &a.Samples[i]
+		if got := window.Labels(a, s); !slices.Equal(got, wantLabels) {
+			t.Fatalf("labels=%v, want %v", got, wantLabels)
+		}
+		frames, split := window.AppendFrames(nil, a, s)
+		if s.Value != 40_000_000 || split != len(frames) {
+			t.Fatalf("bad weight or frame type: %+v", s)
+		}
+		switch {
+		case len(frames) == 0:
+			empty++
+		case slices.Equal(frames, named.UserFrames):
+			resolved++
+		default:
+			t.Fatalf("unexpected frames: %v", frames)
+		}
+	}
+	if empty != 1 || resolved != 1 {
+		t.Fatalf("empty=%d resolved=%d", empty, resolved)
+	}
+	// Both views use the same pprof data. Only the recording view includes
+	// the missing stack in its total.
+	p, err := window.BuildProfile(t.Context(), profiling.ProfileTypeCpuSample, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := buildFlameGraph(t.Context(), p, 0, 0, flameGraphGroupingForType(profiling.ProfileTypeCpuSample))
+	if err != nil || summary.Total != 40_000_000 {
+		t.Fatalf("summary graph: %v, %v", summary, err)
+	}
+	result, err := SelectOnCPU(t.Context(), r, sel)
+	if err != nil || result.Flamegraph.Total != 80_000_000 || len(r.Hits[0].UserFrames) != 0 {
+		t.Fatalf("recording graph: %v, %v", result, err)
+	}
+}
+
+func TestSelectOnCPUClock(t *testing.T) {
+	const (
+		wallMS = 1_735_732_800_000
+		wall   = wallMS * 1_000_000
+		start  = 116_998_226_919
+	)
+	a := oncpu.ClockSnapshot{MonotonicNS: start, RealtimeBeforeNS: wall - 10, RealtimeAfterNS: wall + 10}
+	b := oncpu.ClockSnapshot{MonotonicNS: start + 50_000_000, RealtimeBeforeNS: wall + 49_999_995, RealtimeAfterNS: wall + 50_000_005}
+	r := &oncpu.Recording{
+		Metadata:    oncpu.Metadata{StartNS: start, EndNS: b.MonotonicNS, Clocks: []oncpu.ClockSnapshot{a, b}},
+		FrequencyHz: 100, Hits: []oncpu.RecordedHit{{Hit: oncpu.Hit{KernelObservedNS: start + 20_000_000, Count: 1}, WeightNS: 10_000_000}},
+	}
+	sel := OnCPUSelection{TimeBasis: "unix_ms", Start: wallMS + 19, End: wallMS + 21}
+	result, err := SelectOnCPU(t.Context(), r, sel)
+	if err != nil || result.Flamegraph.Total != 10_000_000 {
+		t.Fatalf("stable offset: %v, %v", result, err)
+	}
+	for _, bounds := range [][2]int64{{10, 20}, {20, 21}, {50, 51}} {
+		query := OnCPUSelection{TimeBasis: "unix_ms", Start: wallMS + bounds[0], End: wallMS + bounds[1]}
+		if got, err := SelectOnCPU(t.Context(), r, query); !errors.Is(err, ErrClockUncertain) || got != nil {
+			t.Fatalf("uncertain boundary %v: %v, %v", bounds, got, err)
+		}
+	}
+	// An exact intermediate reading resolves the same boundary without
+	// duplicating the hit. An incompatible one invalidates the alignment.
+	anchor := oncpu.ClockSnapshot{MonotonicNS: start + 10_000_000, RealtimeBeforeNS: wall + 10_000_000, RealtimeAfterNS: wall + 10_000_000}
+	r.Clocks = []oncpu.ClockSnapshot{a, anchor, b}
+	for _, tc := range []struct{ from, to, weight int64 }{
+		{10, 20, 0},
+		{20, 21, 10_000_000},
+	} {
+		q := OnCPUSelection{TimeBasis: "unix_ms", Start: wallMS + tc.from, End: wallMS + tc.to}
+		if got, err := SelectOnCPU(t.Context(), r, q); err != nil || got.Flamegraph.Total != tc.weight {
+			t.Fatalf("exact boundary %+v: %v, %v", tc, got, err)
+		}
+	}
+	anchor.RealtimeBeforeNS += 1000
+	anchor.RealtimeAfterNS += 1000
+	jump, backward := b, b
+	jump.RealtimeBeforeNS += 1_000_000
+	jump.RealtimeAfterNS += 1_000_000
+	backward.RealtimeAfterNS = backward.RealtimeBeforeNS - 1
+	for _, clocks := range [][]oncpu.ClockSnapshot{nil, {a}, {a, jump}, {a, backward}, {a, anchor, b}} {
+		r.Clocks = clocks
+		if got, err := SelectOnCPU(t.Context(), r, sel); !errors.Is(err, ErrClockUncertain) || got != nil {
+			t.Fatalf("unusable clocks %v: %v, %v", clocks, got, err)
+		}
+		elapsed := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 20_000_000, End: 20_000_001}
+		if got, err := SelectOnCPU(t.Context(), r, elapsed); err != nil || got.Flamegraph.Total != 10_000_000 {
+			t.Fatalf("elapsed time depends on wall clock: %v, %v", got, err)
+		}
+	}
+}
+
+func TestSelectOnCPUClockWithLabels(t *testing.T) {
+	const ms = uint64(time.Millisecond)
+	clock := func(at uint64) oncpu.ClockSnapshot {
+		return oncpu.ClockSnapshot{MonotonicNS: at * ms, RealtimeBeforeNS: (1000+at)*ms - 5, RealtimeAfterNS: (1000+at)*ms + 5}
+	}
+	hit := func(at uint64, pid uint32, comm string) oncpu.Hit {
+		return oncpu.Hit{PID: pid, TID: pid, Comm: comm, Count: 1, KernelObservedNS: at * ms, UserFrames: []types.ProfileFrame{{Name: "busy"}}}
+	}
+	meta := oncpu.Metadata{
+		TaskID: "task", HostID: "host", BootID: "boot", StartNS: 10 * ms, EndNS: 50 * ms,
+		Clocks: []oncpu.ClockSnapshot{clock(10), clock(50)},
+	}
+	for _, boundary := range []uint64{20, 30} {
+		hits := []oncpu.Hit{hit(25, 7, "worker"), hit(boundary, 9, "other")}
+		if boundary == 20 {
+			slices.Reverse(hits)
+		}
+		var data bytes.Buffer
+		encoder, err := perfetto.NewOnCPUEncoder(&data, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.WriteBatch(hits, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.Finish(&meta); err != nil {
+			t.Fatal(err)
+		}
+		r, err := perfetto.DecodeOnCPU(t.Context(), data.Bytes(), len(hits))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sel := OnCPUSelection{TimeBasis: "unix_ms", Start: 1020, End: 1030, Labels: map[string]string{"pid": "7"}}
+		graph, err := SelectOnCPU(t.Context(), r, sel)
+		if err != nil || graph.GetFlamegraph().GetTotal() != 10_000_000 {
+			t.Fatalf("boundary %d: graph %v, %v", boundary, graph, err)
+		}
+		series, err := SelectOnCPUSeries(t.Context(), r, sel, 0.001)
+		if err != nil || len(series.GetSeries()) != 1 {
+			t.Fatalf("boundary %d: series %v, %v", boundary, series, err)
+		}
+		points := series.Series[0].Points
+		if len(points) != 1 || points[0].Timestamp != 1025 || points[0].Value != 10_000_000 {
+			t.Fatalf("boundary %d: points %v", boundary, points)
+		}
+		names, err := OnCPULabelValues(t.Context(), r, sel, "comm")
+		if err != nil || !slices.Equal(names, []string{"worker"}) {
+			t.Fatalf("boundary %d: names %v, %v", boundary, names, err)
+		}
+
+		for _, labels := range []map[string]string{nil, {"pid": "9"}} {
+			sel.Labels = labels
+			_, graphErr := SelectOnCPU(t.Context(), r, sel)
+			_, seriesErr := SelectOnCPUSeries(t.Context(), r, sel, 0.001)
+			_, namesErr := OnCPULabelValues(t.Context(), r, sel, "comm")
+			if !errors.Is(graphErr, ErrClockUncertain) || !errors.Is(seriesErr, ErrClockUncertain) || !errors.Is(namesErr, ErrClockUncertain) {
+				t.Fatalf("boundary %d labels %v: graph %v, series %v, names %v", boundary, labels, graphErr, seriesErr, namesErr)
+			}
+		}
+	}
+}
+
+func TestSelectOnCPUInvalidRanges(t *testing.T) {
+	r := &oncpu.Recording{Metadata: oncpu.Metadata{StartNS: 40, EndNS: 60}, FrequencyHz: 100}
+	for _, q := range []OnCPUSelection{
+		{TimeBasis: "elapsed_ns", Start: -1, End: 2},
+		{TimeBasis: "elapsed_ns", Start: 2, End: 2},
+		{TimeBasis: "elapsed_ns", Start: 2, End: 1},
+		{TimeBasis: "elapsed_ns", End: 1, MaxNodes: -1},
+		{TimeBasis: "unix_ms", End: math.MaxInt64},
+		{TimeBasis: "unknown", End: 1},
+	} {
+		if got, err := SelectOnCPU(t.Context(), r, q); !errors.Is(err, ErrInvalidQuery) || got != nil {
+			t.Fatalf("invalid selection %+v: %v, %v", q, got, err)
+		}
+	}
+	q := OnCPUSelection{TimeBasis: "elapsed_ns", Start: 21, End: 22}
+	if got, err := SelectOnCPU(t.Context(), r, q); !errors.Is(err, ErrOutsideRecording) || got != nil {
+		t.Fatalf("outside capture: %v, %v", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	q.Start = 0
+	if got, err := SelectOnCPU(ctx, r, q); !errors.Is(err, context.Canceled) || got != nil {
+		t.Fatalf("canceled: %v, %v", got, err)
+	}
+	r.Hits = []oncpu.RecordedHit{{Hit: oncpu.Hit{KernelObservedNS: 41, PID: 1}, WeightNS: math.MaxInt64}, {Hit: oncpu.Hit{KernelObservedNS: 42, PID: 2}, WeightNS: 1}}
+	if got, err := SelectOnCPU(t.Context(), r, q); err == nil || got != nil {
+		t.Fatalf("overflow across stacks: %v, %v", got, err)
+	}
+}
+
+func TestSelectOnCPUSeries(t *testing.T) {
+	const ms = uint64(time.Millisecond)
+	const wall = uint64(1735732800000)
+	snapshot := func(at uint64) oncpu.ClockSnapshot {
+		return oncpu.ClockSnapshot{MonotonicNS: at * ms, RealtimeBeforeNS: (wall + at) * ms, RealtimeAfterNS: (wall + at) * ms}
+	}
+	recording := &oncpu.Recording{Metadata: oncpu.Metadata{
+		TaskID: "test", StartNS: 0, EndNS: 50 * ms, Clocks: []oncpu.ClockSnapshot{snapshot(0), snapshot(50)},
+	}}
+	for _, at := range []uint64{30, 19, 10, 24, 9, 10} {
+		recording.Hits = append(recording.Hits, oncpu.RecordedHit{Hit: oncpu.Hit{KernelObservedNS: at * ms, Count: 1}, WeightNS: int64(ms)})
+	}
+	selection := OnCPUSelection{TimeBasis: "unix_ms", Start: int64(wall) + 10, End: int64(wall) + 30}
+	result, err := SelectOnCPUSeries(t.Context(), recording, selection, .01)
+	if err != nil {
+		t.Fatal(err)
+	}
+	points := result.Series[0].Points
+	if len(points) != 2 || points[0].Timestamp != selection.Start || points[0].Value != 3e6 ||
+		points[1].Timestamp != selection.Start+10 || points[1].Value != 1e6 {
+		t.Fatalf("unexpected buckets: %v", points)
+	}
+	graph, err := SelectOnCPU(t.Context(), recording, selection)
+	if err != nil || graph.Flamegraph.Total != 4_000_000 {
+		t.Fatalf("graph = %v, %v", graph, err)
+	}
+	for _, step := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		if _, err := SelectOnCPUSeries(t.Context(), recording, selection, step); !errors.Is(err, ErrInvalidQuery) {
+			t.Fatalf("step %v: %v", step, err)
+		}
+	}
+	selection.Start += 1
+	selection.End = selection.Start + 1
+	result, err = SelectOnCPUSeries(t.Context(), recording, selection, .001)
+	if err != nil || len(result.Series[0].Points) != 0 {
+		t.Fatalf("empty range = %v, %v", result, err)
+	}
+	selection.Start--
+	for i := range recording.Clocks {
+		recording.Clocks[i].RealtimeBeforeNS--
+		recording.Clocks[i].RealtimeAfterNS++
+	}
+	if _, err := SelectOnCPUSeries(t.Context(), recording, selection, .01); !errors.Is(err, ErrClockUncertain) {
+		t.Fatalf("ambiguous boundary: %v", err)
 	}
 }

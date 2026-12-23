@@ -31,8 +31,9 @@ import (
 )
 
 type flameGraphGrouping struct {
-	profileType string
-	keys        []string
+	missingStack string
+	profileType  string
+	keys         []string
 }
 
 func flameGraphGroupingForType(profileType string) flameGraphGrouping {
