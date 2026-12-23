@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -399,5 +400,138 @@ func checkSelectionError(t *testing.T, body []byte, want apiv1.ErrorCode) {
 	var result apiv1.ErrorResponse
 	if err := json.Unmarshal(body, &result); err != nil || result.Error.Code != want {
 		t.Fatalf("expected %s, got %s (%v)", want, body, err)
+	}
+}
+
+// Search can return valid hits before reporting a timeout, failed shard or lost scroll.
+func TestDashboardOptions(t *testing.T) {
+	jobs := newResultJobs(t, filepath.Join(t.TempDir(), "jobs.db"))
+	ids := []string{
+		createResultJob(t, jobs, "probe", profiling.ResultRecording),
+		createResultJob(t, jobs, "probe", profiling.ResultRecording),
+	}
+	slices.Sort(ids)
+	hit := func(id string, startNS int64) map[string]any {
+		return map[string]any{
+			"_id": id + ":native.oncpu:1:published", "_index": "recordings",
+			"_source": map[string]any{
+				"source": "native.oncpu", "version": 1, "task_id": id, "region": "lab", "hostname": "probe",
+				"block_count": 1, "total_bytes": 1, "sha256": strings.Repeat("1", 64),
+				"time_range": map[string]int64{"start_unix_ns": startNS, "end_unix_ns": startNS + 5_000_000_000},
+			},
+		}
+	}
+	// Give the later capture the smaller ID so sorting by caption fails.
+	const start = 1_100_000_000
+	first, second := hit(ids[0], start+1), hit(ids[1], start)
+	both := []string{"probe", "summary-host"}
+	summary := []string{"summary-host"}
+	for _, tc := range []struct {
+		name               string
+		hits               []any
+		summaryTimeout     bool
+		recordingTimeout   bool
+		failedShard        bool
+		lostScroll         bool
+		wantIDs, wantHosts []string // nil expects HTTP 502, an empty slice expects HTTP 200 and [].
+	}{
+		{name: "one nanosecond apart", hits: []any{first, second}, wantIDs: ids, wantHosts: both},
+		{name: "reversed IDs", hits: []any{hit(ids[1], start+2), first}, wantIDs: []string{ids[1], ids[0]}, wantHosts: both},
+		{name: "equal timestamps", hits: []any{second, hit(ids[0], start)}, wantIDs: ids, wantHosts: both},
+		{name: "different seconds", hits: []any{hit(ids[0], start+1_000_000_000), second}, wantIDs: ids, wantHosts: both},
+		{name: "empty", wantIDs: []string{}, wantHosts: summary},
+		{name: "timeout before hits", recordingTimeout: true, wantHosts: summary},
+		{name: "timeout with hits", recordingTimeout: true, hits: []any{second}, wantHosts: summary},
+		{name: "failed shard", failedShard: true, hits: []any{second}, wantHosts: summary},
+		{name: "lost scroll", lostScroll: true, hits: []any{second}, wantHosts: summary},
+		{name: "summary unavailable", summaryTimeout: true, hits: []any{first, second}, wantIDs: ids, wantHosts: []string{"probe"}},
+		{name: "both failed", summaryTimeout: true, recordingTimeout: true, hits: []any{second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Elastic-Product", "Elasticsearch")
+				switch r.URL.Path {
+				case "/":
+					_, _ = io.WriteString(w, `{"version":{"number":"8.15.5"}}`)
+				case "/summaries/_search":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"timed_out":    tc.summaryTimeout,
+						"aggregations": map[string]any{"sterms#terms": map[string]any{"buckets": []any{map[string]any{"key": "summary-host", "doc_count": 1}}}},
+					})
+				case "/recordings/_search":
+					failed := 0
+					if tc.failedShard {
+						failed = 1
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"_scroll_id": "probe", "timed_out": tc.recordingTimeout, "_shards": map[string]int{"failed": failed},
+						"hits": map[string]any{"hits": tc.hits},
+					})
+				case "/_search/scroll":
+					switch {
+					case r.Method == http.MethodDelete:
+						_, _ = io.WriteString(w, `{"succeeded":true,"num_freed":1}`)
+					case tc.lostScroll:
+						http.Error(w, `{"error":{"type":"search_context_missing_exception","reason":"next page unavailable"}}`, http.StatusBadRequest)
+					default:
+						_, _ = io.WriteString(w, `{"_scroll_id":"probe","hits":{"hits":[]}}`)
+					}
+				default:
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(backend.Close)
+			cfg := store.Config{Addresses: []string{backend.URL}, Index: "summaries"}
+			summaries, err := store.NewFromConfig(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = summaries.Close(context.Background()) })
+			recordings, err := store.NewRecordingStore(t.Context(), cfg, "recordings")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = recordings.Close(context.Background()) })
+			base := startResultAPI(t, jobs, summaries, recordings)
+			endpoint := strings.TrimSuffix(base, "/v1/profiling/") + "/v1/grafana/profiling/options?from=1000&to=8000&"
+			checkDashboardOptions(t, endpoint+"field=id&scope=host&type=native.oncpu", tc.wantIDs)
+			checkDashboardOptions(t, endpoint+"field=hostname", tc.wantHosts)
+		})
+	}
+}
+
+func checkDashboardOptions(t *testing.T, endpoint string, want []string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer admin")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if want == nil {
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Errorf("%s: got %d, want 502", endpoint, resp.StatusCode)
+		}
+		return
+	}
+	var rows []struct {
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		t.Fatalf("%s: HTTP %d: %v", endpoint, resp.StatusCode, err)
+	}
+	if resp.StatusCode != http.StatusOK || rows == nil || len(rows) != len(want) {
+		t.Fatalf("%s: got HTTP %d %v, want 200 %v", endpoint, resp.StatusCode, rows, want)
+	}
+	for i, row := range rows {
+		if row.Value != want[i] {
+			t.Fatalf("%s: got %v, want %v", endpoint, rows, want)
+		}
 	}
 }

@@ -384,6 +384,11 @@ graph. Capture-wide losses cannot be assigned to individual intervals.
    endpoint takes `field` (region, hostname, container_id, profile_type or id),
    `from` and `to` in Unix milliseconds and upstream filters `region`,
    `hostname`, `scope`, `container_id` and `type`. It returns text/value pairs.
+   Recording tasks are ordered by capture start time, newest first, with
+   task ID ascending for identical timestamps. The caption shows whole seconds.
+   A failed search contributes no options, even if earlier pages succeeded.
+   If a search fails and no options remain, the endpoint returns HTTP 502.
+   A successful search with no matches returns an empty array.
    Discovery covers up to 5,000 distinct summary values and the 5,000 most
    recent matching publications before checking Job ownership and scope.
    Narrow the time range if an older capture is missing.

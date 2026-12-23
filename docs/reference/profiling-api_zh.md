@@ -380,6 +380,9 @@ GET /v1/profiling/{request_id}/results/recording/flamegraph?time_basis=elapsed_n
    `native.oncpu` 是看板的录制选项值，底层仍使用原 CPU 类型 ID。
    选项接口接收 `field`（region、hostname、container_id、profile_type、id）、Unix 毫秒 `from` 和 `to`
    及上级条件 `region`、`hostname`、`scope`、`container_id`、`type`，返回 text/value 列表。
+   录制任务按采集开始时间从新到旧排列，时间完全相同时按任务 ID 升序排列。显示时只保留到秒。
+   某个来源查询失败时，丢弃该来源已返回的所有页，其他来源的选项仍可用。
+   查询出错且没有可用选项时返回 HTTP 502，查询成功但没有匹配项时返回空数组。
    一次最多获取 5,000 个不同的汇总字段值和最近 5,000 条匹配的发布记录，再按任务归属和范围筛选录制。
    旧任务未列出时可缩小时间范围。
 5. 在趋势图横向拖选，火焰图随选区更新。录制的 **Labels** 同时筛选采样 CPU 时间趋势和火焰图。汇总的标签只筛选火焰图。

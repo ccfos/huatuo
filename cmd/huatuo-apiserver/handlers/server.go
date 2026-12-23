@@ -141,6 +141,9 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	httpServer.MustRegisterRoutes("", []httpserver.Route{{
 		Method: http.MethodGet, Path: "/v1/profiling/recordings/labels", Handler: apiHandler.recordingLabels,
 	}})
+	if opts.ProfileStorage != nil {
+		httpServer.MustRegisterRoutes("", []httpserver.Route{{Method: http.MethodGet, Path: "/v1/grafana/profiling/options", Handler: apiHandler.profileOptions}})
+	}
 	if opts.TracingStorage != nil && opts.ProfileStorage != nil {
 		httpServer.MustRegisterRoutes("", []httpserver.Route{{
 			Method:  http.MethodGet,
