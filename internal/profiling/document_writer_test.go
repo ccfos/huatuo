@@ -22,12 +22,11 @@ import (
 	"testing"
 	"time"
 
-	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
-
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
+	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -40,11 +39,13 @@ func TestNewDocumentWriterRequiresConcreteDependencies(t *testing.T) {
 
 func TestDocumentWriterRequiresRequest(t *testing.T) {
 	writer, _ := newPersistentDocumentWriter(t)
-	if err := writer.Handle(t.Context(), nil); err == nil {
+	if err := writer.HandleStream(t.Context(), nil); err == nil {
 		t.Fatal("nil request accepted")
 	}
 
-	if err := writer.Handle(t.Context(), &toolstream.Request[types.ProfilingWindow]{}); err == nil {
+	request := windowRequest(t, nil)
+	request.ID = ""
+	if err := writer.HandleStream(t.Context(), request); err == nil {
 		t.Fatal("empty task ID accepted")
 	}
 }
@@ -52,14 +53,10 @@ func TestDocumentWriterRequiresRequest(t *testing.T) {
 func TestDocumentWriterPersistsWindowSynchronously(t *testing.T) {
 	const toolName = "custom-profiler"
 	writer, backend := newPersistentDocumentWriter(t)
-	session := &toolstream.Request[types.ProfilingWindow]{
-		ToolName: toolName,
-		ID:       "d0000000000000000010",
-	}
-
-	session.Data = validProfilingWindow()
-	if err := writer.Handle(t.Context(), session); err != nil {
-		t.Fatalf("DocumentWriter.Handle() error = %v", err)
+	session := windowRequest(t, validProfilingWindow())
+	session.ToolName = toolName
+	if err := writer.HandleStream(t.Context(), session); err != nil {
+		t.Fatalf("DocumentWriter.HandleStream() error = %v", err)
 	}
 
 	if backend.syncWrites != 1 || backend.asyncWrites != 0 {
@@ -87,7 +84,7 @@ func TestDocumentWriterPersistsWindowSynchronously(t *testing.T) {
 		t.Fatalf("json.Unmarshal() error = %v", err)
 	}
 
-	if got := document.ProfileData.ProfileType; got != "process_cpu:cpu:nanoseconds:cpu:nanoseconds" {
+	if got := document.ProfileData.ProfileTypes[0]; got != "process_cpu:cpu:nanoseconds:cpu:nanoseconds" {
 		t.Fatalf("document profile type = %q", got)
 	}
 
@@ -98,18 +95,13 @@ func TestDocumentWriterPersistsWindowSynchronously(t *testing.T) {
 
 func TestDocumentWriterPersistsEveryWindowSynchronously(t *testing.T) {
 	writer, backend := newPersistentDocumentWriter(t)
-	session := &toolstream.Request[types.ProfilingWindow]{
-		ToolName: "profiler",
-		ID:       "d0000000000000000010",
-	}
-
 	for i := range 2 {
 		window := validProfilingWindow()
 		window.TracerID = observation.NewID()
-		window.Profile.TimeNanos += int64(time.Duration(i) * time.Minute)
-		session.Data = window
-		if err := writer.Handle(t.Context(), session); err != nil {
-			t.Fatalf("DocumentWriter.Handle() error = %v", err)
+		window.Aggregated.TimeNanos += int64(time.Duration(i) * time.Minute)
+		session := windowRequest(t, window)
+		if err := writer.HandleStream(t.Context(), session); err != nil {
+			t.Fatalf("DocumentWriter.HandleStream() error = %v", err)
 		}
 		var doc profilingstore.Document
 		if err := json.Unmarshal(backend.lastRecord.Data, &doc); err != nil {
@@ -118,7 +110,9 @@ func TestDocumentWriterPersistsEveryWindowSynchronously(t *testing.T) {
 		if doc.TracerTaskID != session.ID || doc.TracerID != window.TracerID || backend.lastRecord.ID != window.TracerID {
 			t.Fatalf("window %d identity = %q, %q, key %q", i, doc.TracerTaskID, doc.TracerID, backend.lastRecord.ID)
 		}
-		if doc.StartedTimestamp == nil || doc.ObservedTimestamp == nil || doc.StartedTimestamp.UnixNano() != window.TracerStartedUnixNano || doc.ObservedTimestamp.UnixNano() != window.Profile.TimeNanos {
+		if doc.StartedTimestamp == nil || doc.ObservedTimestamp == nil ||
+			doc.StartedTimestamp.UnixNano() != window.TracerStartedUnixNano ||
+			doc.ObservedTimestamp.UnixNano() != window.Aggregated.TimeNanos {
 			t.Fatalf("window %d has start %v and observation %v", i, doc.StartedTimestamp, doc.ObservedTimestamp)
 		}
 	}
@@ -134,12 +128,13 @@ func TestDocumentWriterPersistsEveryWindowSynchronously(t *testing.T) {
 
 func TestDocumentWriterRejectsInvalidTaskIDBeforePublication(t *testing.T) {
 	writer, backend := newPersistentDocumentWriter(t)
-	for _, window := range []*types.ProfilingWindow{validProfilingWindow(), nil} {
-		err := writer.Handle(t.Context(), &toolstream.Request[types.ProfilingWindow]{
-			ToolName: "profiler", ID: "all", Data: window, End: true, Commit: true,
-		})
+	for _, window := range []*types.AggregationWindow{validProfilingWindow(), nil} {
+		request := windowRequest(t, window)
+		request.ID = "all"
+		request.End, request.Commit = true, true
+		err := writer.HandleStream(t.Context(), request)
 		if err == nil || !strings.Contains(err.Error(), "tracer_task_id") {
-			t.Fatalf("Handle() with reserved task ID: %v", err)
+			t.Fatalf("HandleStream() with reserved task ID: %v", err)
 		}
 	}
 	if backend.syncWrites != 0 || backend.commits != 0 {
@@ -150,60 +145,49 @@ func TestDocumentWriterRejectsInvalidTaskIDBeforePublication(t *testing.T) {
 func TestDocumentWriterRejectsIncompleteWindow(t *testing.T) {
 	tests := []struct {
 		name   string
-		modify func(*types.ProfilingWindow)
+		modify func(*types.AggregationWindow)
 		want   string
 	}{
 		{
 			name:   "missing window ID",
-			modify: func(window *types.ProfilingWindow) { window.TracerID = "" },
+			modify: func(window *types.AggregationWindow) { window.TracerID = "" },
 			want:   "tracer_id: must be a non-zero 20-character XID",
 		},
 		{
 			name: "missing profile type",
-			modify: func(window *types.ProfilingWindow) {
+			modify: func(window *types.AggregationWindow) {
 				window.ProfileType = ""
 			},
-			want: "profile type is required",
-		},
-		{
-			name: "missing profile",
-			modify: func(window *types.ProfilingWindow) {
-				window.Profile = nil
-			},
-			want: "profile is required",
+			want: "invalid profile type",
 		},
 		{
 			name:   "missing execution start timestamp",
-			modify: func(window *types.ProfilingWindow) { window.TracerStartedUnixNano = 0 },
+			modify: func(window *types.AggregationWindow) { window.TracerStartedUnixNano = 0 },
 			want:   "execution start timestamp is required",
 		},
 		{
 			name: "missing window observation timestamp",
-			modify: func(window *types.ProfilingWindow) {
-				window.Profile.TimeNanos = 0
+			modify: func(window *types.AggregationWindow) {
+				window.Aggregated.TimeNanos = 0
 			},
-			want: "window observation timestamp is required",
+			want: "positive timestamp",
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			writer, backend := newPersistentDocumentWriter(t)
-			session := &toolstream.Request[types.ProfilingWindow]{
-				ToolName: "profiler",
-				ID:       "d0000000000000000010",
-			}
 			window := validProfilingWindow()
 			test.modify(window)
 
-			session.Data = window
-			err := writer.Handle(t.Context(), session)
+			session := windowRequest(t, window)
+			err := writer.HandleStream(t.Context(), session)
 			if err == nil {
-				t.Fatal("DocumentWriter.Handle() error = nil")
+				t.Fatal("DocumentWriter.HandleStream() error = nil")
 			}
 
 			if !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("DocumentWriter.Handle() error = %q, want containing %q", err, test.want)
+				t.Fatalf("DocumentWriter.HandleStream() error = %q, want containing %q", err, test.want)
 			}
 
 			if backend.syncWrites != 0 || backend.asyncWrites != 0 {
@@ -217,25 +201,40 @@ func TestDocumentWriterRejectsIncompleteWindow(t *testing.T) {
 	}
 }
 
-func validProfilingWindow() *types.ProfilingWindow {
-	return &types.ProfilingWindow{
+func validProfilingWindow() *types.AggregationWindow {
+	return &types.AggregationWindow{
 		TracerID:              "d0000000000000000020",
 		TracerStartedUnixNano: time.Date(2026, 8, 28, 2, 0, 0, 0, time.UTC).UnixNano(),
-		ProfileType:           "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-		Profile: &profilev1.Profile{
-			TimeNanos: time.Date(
-				2026,
-				8,
-				28,
-				2,
-				30,
-				0,
-				0,
-				time.UTC,
-			).UnixNano(),
+		ProfileType:           profilingapi.ProfileTypeCpuSample,
+		Aggregated: types.AggregatedProfile{
+			TimeNanos: time.Date(2026, 8, 28, 2, 30, 0, 0, time.UTC).UnixNano(),
+			Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},
+			Stacks:    [][]uint32{{0, 1}},
+			Samples: []types.AggregatedSample{{
+				UserStack: 1,
+				Value:     []int64{70000000},
+			}},
 		},
 		DroppedSamples: map[string]uint64{types.DropReasonAggregationQueue: 7},
 	}
+}
+
+func windowRequest(t *testing.T, w *types.AggregationWindow) *toolstream.Request[json.RawMessage] {
+	t.Helper()
+	request := &toolstream.Request[json.RawMessage]{
+		ToolName: "profiler",
+		ID:       "d0000000000000000010",
+		Version:  profilingapi.AggregationWindowVersion,
+	}
+	if w != nil {
+		raw, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := json.RawMessage(raw)
+		request.Data = &payload
+	}
+	return request
 }
 
 type profileBackend struct {
@@ -324,13 +323,8 @@ func TestHandleStoresFinalWindowBeforeConditionalCommit(t *testing.T) {
 	for _, failure := range []string{"", "prior", "current", "write", "duplicate", "commit", "missing-commit"} {
 		t.Run(failure, func(t *testing.T) {
 			writer, backend := newPersistentDocumentWriter(t)
-			request := &toolstream.Request[types.ProfilingWindow]{
-				ToolName: "profiler",
-				ID:       "d0000000000000000010",
-				Data:     validProfilingWindow(),
-				End:      true,
-				Commit:   true,
-			}
+			request := windowRequest(t, validProfilingWindow())
+			request.End, request.Commit = true, true
 			sentinel := errors.New("storage failure")
 			switch failure {
 			case "prior":
@@ -347,10 +341,10 @@ func TestHandleStoresFinalWindowBeforeConditionalCommit(t *testing.T) {
 				request.Commit = false
 			}
 
-			err := writer.Handle(t.Context(), request)
+			err := writer.HandleStream(t.Context(), request)
 			wantErr := failure == "write" || failure == "commit" || failure == "missing-commit"
 			if (err != nil) != wantErr {
-				t.Fatalf("Handle: %v", err)
+				t.Fatalf("HandleStream: %v", err)
 			}
 
 			if backend.syncWrites != 1 {
@@ -371,15 +365,12 @@ func TestHandleStoresFinalWindowBeforeConditionalCommit(t *testing.T) {
 
 func TestDocumentWriterRequiresToolName(t *testing.T) {
 	writer, backend := newPersistentDocumentWriter(t)
-	request := &toolstream.Request[types.ProfilingWindow]{
-		ID:     "d0000000000000000010",
-		Data:   validProfilingWindow(),
-		End:    true,
-		Commit: true,
-	}
-	err := writer.Handle(t.Context(), request)
+	request := windowRequest(t, validProfilingWindow())
+	request.ToolName = ""
+	request.End, request.Commit = true, true
+	err := writer.HandleStream(t.Context(), request)
 	if err == nil || !strings.Contains(err.Error(), "tool name is required") {
-		t.Fatalf("Handle() error = %v", err)
+		t.Fatalf("HandleStream() error = %v", err)
 	}
 
 	if backend.syncWrites != 0 || backend.commits != 0 {
@@ -391,66 +382,60 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		version string
+		want    string
 		modify  func(*types.AggregationWindow)
 	}{
 		{
 			name:    "old protocol",
 			version: "1",
+			want:    "unsupported profiling business version",
 			modify:  func(*types.AggregationWindow) {},
-		},
-		{
-			name:    "missing window ID",
-			version: "5",
-			modify:  func(w *types.AggregationWindow) { w.TracerID = "" },
 		},
 		{
 			name:    "old aggregate protocol",
-			version: "2",
+			version: "5",
+			want:    "unsupported profiling business version",
 			modify:  func(*types.AggregationWindow) {},
 		},
 		{
+			name:    "missing primary type",
+			version: profilingapi.AggregationWindowVersion,
+			want:    "lacks its primary sample type",
+			modify: func(w *types.AggregationWindow) {
+				w.SampleTypes = []types.SampleType{{Type: "other", Unit: "nanoseconds"}}
+			},
+		},
+		{
+			name:    "wrong primary unit",
+			version: profilingapi.AggregationWindowVersion,
+			want:    "lacks its primary sample type",
+			modify: func(w *types.AggregationWindow) {
+				w.SampleTypes = []types.SampleType{{Type: "cpu", Unit: "bytes"}}
+			},
+		},
+		{
 			name:    "missing frame",
-			version: "5",
+			version: profilingapi.AggregationWindowVersion,
+			want:    "references missing frame",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Stacks = [][]uint32{{3}} },
 		},
 		{
 			name:    "missing stack",
-			version: "5",
+			version: profilingapi.AggregationWindowVersion,
+			want:    "references a missing dictionary entry",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Samples[0].UserStack = 2 },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writer, backend := newPersistentDocumentWriter(t)
-			w := &types.AggregationWindow{
-				TracerID:              "d0000000000000000020",
-				TracerStartedUnixNano: 100,
-				ProfileType:           "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-				Aggregated: types.AggregatedProfile{
-					TimeNanos: 123,
-					Frames:    []types.ProfileFrame{{Name: "work"}},
-					Stacks:    [][]uint32{{0}},
-					Samples: []types.AggregatedSample{{
-						UserStack: 1,
-						Value:     7,
-					}},
-				},
-			}
+			w := validProfilingWindow()
 			tc.modify(w)
-			raw, err := json.Marshal(w)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			payload := json.RawMessage(raw)
-			if err := writer.HandleStream(t.Context(), &toolstream.Request[json.RawMessage]{
-				ToolName: "profiler",
-				ID:       "d0000000000000000010",
-				Version:  tc.version,
-				Data:     &payload,
-				End:      true,
-				Commit:   true,
-			}); err == nil {
-				t.Fatal("invalid aggregate accepted")
+			request := windowRequest(t, w)
+			request.Version = tc.version
+			request.End, request.Commit = true, true
+			err := writer.HandleStream(t.Context(), request)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("HandleStream() error = %v, want %q", err, tc.want)
 			}
 
 			if backend.syncWrites != 0 || backend.commits != 0 {
@@ -463,12 +448,8 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 func TestDocumentWriterRejectsOversizedProfile(t *testing.T) {
 	writer, backend := newPersistentDocumentWriter(t)
 	window := validProfilingWindow()
-	window.Profile.StringTable = append(window.Profile.StringTable, strings.Repeat("x", types.MaxDocumentBytes))
-	err := writer.Handle(t.Context(), &toolstream.Request[types.ProfilingWindow]{
-		ToolName: "profiler",
-		ID:       "d0000000000000000010",
-		Data:     window,
-	})
+	window.Aggregated.Frames[0].Name = strings.Repeat("x", types.MaxDocumentBytes)
+	err := writer.HandleStream(t.Context(), windowRequest(t, window))
 	if err == nil || !strings.Contains(err.Error(), "profiling document exceeds") {
 		t.Fatalf("oversized profile: %v", err)
 	}

@@ -321,7 +321,7 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 						Stacks:        [][]uint32{{0}},
 						Samples: []types.AggregatedSample{{
 							UserStack: 1,
-							Value:     value,
+							Value:     []int64{value},
 						}},
 					},
 				})
@@ -365,8 +365,8 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 					"observed_timestamp": "2026-10-08T00:00:00Z",
 					"tracer_type":        "profiling",
 					"profile_data": profilingstore.ProfileData{
-						ProfileType: declaredType,
-						Profile:     profile,
+						ProfileTypes: profilingstore.ProfileTypes{declaredType},
+						Profile:      profile,
 					},
 				})
 				if err != nil {
@@ -1226,8 +1226,8 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				Frames: []types.ProfileFrame{{Name: function}, {Name: "source"}, {Name: "victim"}},
 				Stacks: [][]uint32{{0}, {0}},
 				Samples: []types.AggregatedSample{
-					{UserStack: 1, Value: 7},
-					{UserStack: 2, Value: 11},
+					{UserStack: 1, Value: []int64{7}},
+					{UserStack: 2, Value: []int64{11}},
 				},
 			}
 			if tc.existingRoots {
@@ -1244,13 +1244,16 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			if tc.distinct {
 				roles = append(roles, "victim")
 				aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
-				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: 13})
+				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: []int64{13}})
 			}
 			if tc.splitSources {
 				for _, weight := range []int64{13, 17, 19} {
 					roles = append(roles, "source")
 					aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
-					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: uint32(len(roles)), Value: weight})
+					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{
+						UserStack: uint32(len(roles)),
+						Value:     []int64{weight},
+					})
 				}
 			}
 			if !tc.missingContext {
@@ -1306,8 +1309,11 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			document, err := json.Marshal(map[string]any{
 				"hostname": "node-1", "region": "test", "tracer_task_id": "d0000000000000000010", "tracer_id": "d0000000000000000010",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-07T23:59:00Z", "observed_timestamp": "2026-10-08T00:00:00Z",
-				"tracer_type":  "profiling",
-				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
+				"tracer_type": "profiling",
+				"profile_data": profilingstore.ProfileData{
+					ProfileTypes: profilingstore.ProfileTypes{profileType},
+					Profile:      profile,
+				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1458,7 +1464,7 @@ func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			samples := make([]types.AggregatedSample, len(tc.labelSets))
 			for i := range samples {
-				samples[i] = types.AggregatedSample{UserStack: 1, LabelSet: uint32(i + 1), Value: int64(i + 1)}
+				samples[i] = types.AggregatedSample{UserStack: 1, LabelSet: uint32(i + 1), Value: []int64{int64(i + 1)}}
 			}
 			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
 				ProfileType: tc.profileType,
@@ -1683,13 +1689,13 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 							UserStack:   userStack,
 							KernelStack: 3,
 							LabelSet:    1,
-							Value:       3,
+							Value:       []int64{3},
 						},
 						{
 							UserStack:   2,
 							KernelStack: 3,
 							LabelSet:    2,
-							Value:       5,
+							Value:       []int64{5},
 						},
 					},
 				},
@@ -1714,7 +1720,7 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				} {
 					a.LabelSets = append(a.LabelSets, append(task.labels, types.ProfileStringLabel(labelName, "container")))
 					a.Samples = append(a.Samples, types.AggregatedSample{
-						UserStack: 1, KernelStack: 3, LabelSet: uint32(len(a.LabelSets)), Value: task.weight,
+						UserStack: 1, KernelStack: 3, LabelSet: uint32(len(a.LabelSets)), Value: []int64{task.weight},
 					})
 				}
 			}
@@ -1733,8 +1739,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				"observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":        "profiling",
 				"profile_data": profilingstore.ProfileData{
-					ProfileType: profileType,
-					Profile:     profile,
+					ProfileTypes: profilingstore.ProfileTypes{profileType},
+					Profile:      profile,
 				},
 			})
 			if err != nil {
@@ -1939,8 +1945,8 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 		"observed_timestamp": "2026-10-08T00:00:00Z",
 		"tracer_type":        "profiling",
 		"profile_data": profilingstore.ProfileData{
-			ProfileType: profileType,
-			Profile:     profile,
+			ProfileTypes: profilingstore.ProfileTypes{profileType},
+			Profile:      profile,
 		},
 	})
 	if err != nil {

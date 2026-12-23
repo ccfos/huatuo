@@ -77,7 +77,9 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 	}
 	index := map[string]int{}
 	copyFilter := *filter
-	err = s.visitSelectedProfileDocuments(ctx, &copyFilter, func(document *profilingstore.Document) error {
+	err = s.visitSelectedProfileDocuments(ctx, &copyFilter, func(
+		document *profilingstore.Document, sampleIndex int,
+	) error {
 		profile := document.ProfileData.Profile
 		if document.ProfileData.Metrics != nil {
 			for _, count := range document.ProfileData.Metrics.DroppedSamples {
@@ -85,21 +87,6 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 					result.HasReportedLoss = true
 				}
 			}
-		}
-		sampleIndex := -1
-		for i, typ := range profile.SampleType {
-			if typ == nil {
-				continue
-			}
-			name, _ := profileString(profile.StringTable, typ.Type)
-			unit, _ := profileString(profile.StringTable, typ.Unit)
-			if name == result.SampleType && unit == result.Unit {
-				sampleIndex = i
-				break
-			}
-		}
-		if sampleIndex < 0 {
-			return fmt.Errorf("stored profile sample type does not match selector")
 		}
 		locations := make(map[uint64]*googlev1.Location, len(profile.Location))
 		functions := make(map[uint64]*googlev1.Function, len(profile.Function))

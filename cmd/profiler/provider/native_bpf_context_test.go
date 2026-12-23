@@ -242,7 +242,7 @@ func TestDrainFrozenRingBufferContinuesAfterSamplesLost(t *testing.T) {
 		func() any { return &abi.ProfilerEventBase{} },
 		func(batch *pipeline.SampleBatch) error {
 			for _, s := range batch.Samples {
-				total += s.Value
+				total += s.Value[0]
 			}
 
 			return nil
@@ -533,7 +533,7 @@ func TestNativeFinalizationDrainsBothRings(t *testing.T) {
 						}
 
 						for i := range batch.Samples {
-							total += batch.Samples[i].Value
+							total += batch.Samples[i].Value[0]
 						}
 
 						return nil
@@ -638,7 +638,7 @@ func TestOffCPUFinalizationDrainsUntilEmpty(t *testing.T) {
 		}
 
 		for i := range batch.Samples {
-			total += batch.Samples[i].Value
+			total += batch.Samples[i].Value[0]
 		}
 
 		lost += batch.DroppedSamples[types.DropReasonCollection]
@@ -1037,7 +1037,7 @@ func TestFrozenDrainWaitsForWriterBeforeCounting(t *testing.T) {
 	var total int64
 	err := r.swapAndDrainRingBuffer(func() any { return &abi.ProfilerEventBase{} }, func(b *pipeline.SampleBatch) error {
 		for _, sample := range b.Samples {
-			total += sample.Value
+			total += sample.Value[0]
 		}
 		return nil
 	}, func(v int64) (int64, error) { return v, nil })

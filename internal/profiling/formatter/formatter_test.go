@@ -38,8 +38,8 @@ func TestFormatterCollapsedOutput(t *testing.T) {
 			Frames: []types.ProfileFrame{{Name: "source"}, {Name: "raise;net\nrx"}, {Name: "raise:net rx"}},
 			Stacks: [][]uint32{{0, 1}, {0, 2}},
 			Samples: []types.AggregatedSample{
-				{UserStack: 1, Value: 3},
-				{UserStack: 2, Value: 2},
+				{UserStack: 1, Value: []int64{3}},
+				{UserStack: 2, Value: []int64{2}},
 			},
 		},
 	}
@@ -295,7 +295,7 @@ func TestFormatterOwnsAccumulatedValues(t *testing.T) {
 			}
 
 			window.Aggregated.Frames[0].Name = "mutated"
-			window.Aggregated.Samples[0].Value = 1
+			window.Aggregated.Samples[0].Value[0] = 1
 			if err := f.Complete(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -325,7 +325,7 @@ func sampleWindow(value int64, names ...string) *types.AggregationWindow {
 		Aggregated: types.AggregatedProfile{
 			Frames:  frames,
 			Stacks:  [][]uint32{stack},
-			Samples: []types.AggregatedSample{{UserStack: 1, Value: value}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{value}}},
 		},
 	}
 }
@@ -350,7 +350,7 @@ func TestSummaryFormattersAccumulateSignedFullIdentities(t *testing.T) {
 			}
 
 			w.Aggregated.Frames[0].File = "negative.go"
-			w.Aggregated.Samples[0].Value = -4096
+			w.Aggregated.Samples[0].Value = []int64{-4096}
 			if err := f.Add(t.Context(), w); err != nil {
 				t.Fatal(err)
 			}

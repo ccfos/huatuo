@@ -20,6 +20,7 @@ import (
 
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type AggregationMode uint8
@@ -40,6 +41,7 @@ const (
 type AggregationConfig struct {
 	ContainerID string
 	ProfileType string
+	SampleTypes []types.SampleType
 }
 
 type PipelineConfig struct {
@@ -53,7 +55,7 @@ type PipelineConfig struct {
 
 // Validate establishes fixed configuration before any collector starts.
 func (c *PipelineConfig) Validate() error {
-	if _, err := window.Metadata(c.ProfileType); err != nil {
+	if _, err := window.PrimarySampleType(c.ProfileType, c.SampleTypes); err != nil {
 		return err
 	}
 

@@ -43,7 +43,7 @@ func (f *blockingOutput) Add(ctx context.Context, w *types.AggregationWindow) er
 		}
 	}
 
-	f.total += w.Aggregated.Samples[0].Value
+	f.total += w.Aggregated.Samples[0].Value[0]
 
 	return nil
 }

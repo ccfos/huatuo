@@ -92,7 +92,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 			}
 		}
 		sample := &a.Samples[i]
-		weight := sample.Value
+		weight := sample.Value[0]
 		if weight < 0 || weight > maxExactInteger {
 			return fmt.Errorf("speedscope: container %q profile %q label set %d: weight %d is outside [0, 2^53-1]",
 				w.ContainerID, w.ProfileType, sample.LabelSet, weight)
@@ -137,7 +137,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 		}
 
 		sample := &a.Samples[i]
-		weight := sample.Value
+		weight := sample.Value[0]
 
 		group := &groups[sample.LabelSet]
 		if group.index == 0 {

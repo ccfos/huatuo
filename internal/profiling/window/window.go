@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/ccfos/huatuo/pkg/types"
@@ -114,6 +115,9 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 			}
 		}
 		s := &a.Samples[i]
+		if len(s.Value) == 0 {
+			return fmt.Errorf("profiling sample %d has no values", i)
+		}
 		missingUserStack := uint64(s.UserStack) > uint64(len(a.Stacks))
 		missingKernelStack := uint64(s.KernelStack) > uint64(len(a.Stacks))
 		missingLabels := uint64(s.LabelSet) > uint64(len(a.LabelSets))
@@ -189,4 +193,31 @@ func Labels(a *types.AggregatedProfile, sample *types.AggregatedSample) []types.
 	}
 
 	return a.LabelSets[sample.LabelSet-1]
+}
+
+// SampleTypeIndex matches the stored name and unit independently of their position.
+func SampleTypeIndex(profileType string, sampleTypes []types.SampleType) int {
+	primary, err := PrimarySampleType(profileType, nil)
+	if err != nil {
+		return -1
+	}
+	return slices.Index(sampleTypes, primary)
+}
+
+// SelectMetric keeps one metric and shares the source window's immutable dictionaries.
+func SelectMetric(w *types.AggregationWindow, profileType string) (*types.AggregationWindow, error) {
+	index := SampleTypeIndex(profileType, w.SampleTypes)
+	if index < 0 {
+		return nil, fmt.Errorf("no sample type for %q", profileType)
+	}
+
+	view := *w
+	view.ProfileType = profileType
+	view.SampleTypes = []types.SampleType{w.SampleTypes[index]}
+	view.Aggregated.Samples = slices.Clone(w.Aggregated.Samples)
+	for i := range view.Aggregated.Samples {
+		row := &view.Aggregated.Samples[i]
+		row.Value = []int64{row.Value[index]}
+	}
+	return &view, nil
 }

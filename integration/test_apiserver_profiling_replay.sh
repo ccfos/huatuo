@@ -20,7 +20,7 @@ main() {
 
 	window=$(jq -nc --arg id "$first" '{tracer_id:$id,started_unix_nano:1700000000000000000,
 		profile_type:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",aggregated:{time_nanos:1700000001000000000,
-		frames:[{name:"duplicate_window_fixture"}],stacks:[[0]],samples:[{user_stack:1,value:7}]}}')
+		frames:[{name:"duplicate_window_fixture"}],stacks:[[0]],samples:[{user_stack:1,value:[7]}]}}')
 	"$PROBE" submit-window "$task" <<< "$window" || fatal "first window was rejected"
 	jq -c --arg id "$second" '.tracer_id=$id' <<< "$window" | "$PROBE" submit-window "$task" || fatal "second window was rejected"
 	request GET "/v1/profiling/$task/raw?limit=2" 200
@@ -30,7 +30,7 @@ main() {
 	stored="$HUATUO_BAMAI_TEST_TMPDIR/first-window.json"
 	storage_request "$stored" "$STORAGE_ADDR/$index/_doc/$first" || fatal "cannot read the first stored window"
 
-	changed=$(jq -c '.aggregated.samples[0].value=19' <<< "$window")
+	changed=$(jq -c '.aggregated.samples[0].value[0]=19' <<< "$window")
 	"$PROBE" submit-window "$task" <<< "$window" || fatal "identical replay blocked publication"
 	"$PROBE" submit-window "$task" <<< "$changed" || fatal "changed replay blocked publication"
 	"$PROBE" submit-window "$other" <<< "$changed" || fatal "cross-task duplicate blocked publication"

@@ -25,7 +25,6 @@ import (
 	"github.com/ccfos/huatuo/internal/toolstream"
 	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
-	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestCommitRequiresDurableWindows(t *testing.T) {
@@ -77,23 +76,9 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				}
 
 				for i := range count {
-					window := validProfilingWindow()
-					window.Profile.TimeNanos += int64(i) * int64(time.Second)
-					payload := &types.AggregationWindow{
-						TracerID:              fmt.Sprintf("d00000000000000001%d0", i),
-						TracerStartedUnixNano: window.TracerStartedUnixNano,
-						ProfileType:           window.ProfileType,
-						Aggregated: types.AggregatedProfile{
-							TimeNanos: window.Profile.TimeNanos,
-							Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},
-							Stacks:    [][]uint32{{0, 1}},
-							Samples: []types.AggregatedSample{{
-								UserStack: 1,
-								Value:     70000000,
-							}},
-						},
-					}
-
+					payload := validProfilingWindow()
+					payload.TracerID = fmt.Sprintf("d00000000000000001%d0", i)
+					payload.Aggregated.TimeNanos += int64(i) * int64(time.Second)
 					if err := client.Send(t.Context(), payload, toolstream.SendOptions{}); err != nil {
 						t.Fatal(err)
 					}

@@ -21,7 +21,7 @@ const (
 	ProfileToolProfiler = "profiler"
 )
 
-// ProfilingWindow contains one decoded pprof window.
+// ProfilingWindow carries one complete pprof including all its sample types.
 type ProfilingWindow struct {
 	TracerID              string             `json:"tracer_id,omitempty"`
 	TracerStartedUnixNano int64              `json:"started_unix_nano"`
@@ -36,6 +36,12 @@ const (
 	DropReasonCollection       = "collection"
 )
 
+// SampleType describes the name and unit of a sample value in pprof order.
+type SampleType struct {
+	Type string `json:"type"`
+	Unit string `json:"unit"`
+}
+
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
 	// The producer assigns TracerID once before submitting a window to remote storage.
@@ -43,6 +49,7 @@ type AggregationWindow struct {
 	TracerStartedUnixNano int64             `json:"started_unix_nano"`
 	ContainerID           string            `json:"container_id,omitempty"`
 	ProfileType           string            `json:"profile_type"`
+	SampleTypes           []SampleType      `json:"sample_types,omitempty"`
 	DroppedSamples        map[string]uint64 `json:"dropped_samples,omitempty"`
 	Aggregated            AggregatedProfile `json:"aggregated"`
 }
@@ -65,8 +72,8 @@ type AggregatedProfile struct {
 // Stack and label IDs are one-based; zero denotes empty content.
 // Frame IDs are zero-based. IDs never cross a window boundary.
 type AggregatedSample struct {
-	UserStack   uint32 `json:"user_stack"`
-	KernelStack uint32 `json:"kernel_stack"`
-	LabelSet    uint32 `json:"label_set"`
-	Value       int64  `json:"value"`
+	UserStack   uint32  `json:"user_stack"`
+	KernelStack uint32  `json:"kernel_stack"`
+	LabelSet    uint32  `json:"label_set"`
+	Value       []int64 `json:"value"`
 }
