@@ -16,14 +16,19 @@
 #
 
 # Purpose: Extract a verified VM package, start the VM, and sync the source tree.
-# Caller: GitHub workflow os-distro-qemu-test.yml, as the qemu-1 step; qemu-local-test.sh locally.
+# Caller: os-distro-qemu-test-reusable.yml, as the qemu-1 step; qemu-local-test.sh locally.
 # Environment:
 # - VM_IMAGE_REF: Image reference; defaults from DISTRO and ARCH.
 # - VM_IMAGE_PULL: Image pull policy, always (default) or never.
+# - VM_PACKAGE_CACHE_DIR: Optional package cache on the same filesystem as RUNNER_TEMP.
 # - RUNNER_TEMP: Preferred parent directory for per-run storage.
 # - TMPDIR: Storage fallback when RUNNER_TEMP is unset; defaults to /tmp.
 # - VM_CONTEXT_OUTPUT: File that receives state for subsequent caller steps.
 # - GITHUB_ENV: Workflow state output fallback when VM_CONTEXT_OUTPUT is unset.
+# Exit statuses:
+# - 0: VM started and sources synced.
+# - QEMU_EXIT_IMAGE_PULL_RATE_LIMITED: Pull quota exhausted; VM tests unverified.
+# - Other nonzero statuses: Failure; reserved-code collisions normalize to 1.
 # Parameters:
 # - ARCH: Optional architecture; defaults to amd64.
 # - DISTRO: Optional distribution; defaults to ubuntu24.04.
@@ -37,8 +42,17 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-source "$ROOT_DIR/.github/workflows/scripts/vm-test/logging.sh"
-trap 'vm_phase_result qemu-1 "$?"' EXIT
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_logging.sh"
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_exit_codes.sh"
+qemu_start_exit() {
+	local status=$?
+	trap - EXIT
+	# A runner or source-sync failure must not impersonate a pull quota result.
+	if ((status == QEMU_EXIT_IMAGE_PULL_RATE_LIMITED)); then status=1; fi
+	vm_phase_result qemu-1 "$status"
+	exit "$status"
+}
+trap qemu_start_exit EXIT
 ARCH=${1:-amd64}
 OS_DISTRO=${2:-ubuntu24.04}
 VM_NAME=${3:-}
@@ -63,9 +77,34 @@ write_context() {
 }
 write_context
 
-"$ROOT_DIR/.github/workflows/scripts/vm-test/extract-and-verify-package.sh" \
-	--image "$VM_IMAGE_REF" --package-dir "$package_dir" \
-	--distro "$OS_DISTRO" --arch "$ARCH" --pull "$VM_IMAGE_PULL"
+package_command=(
+	"$ROOT_DIR/.github/workflows/scripts/vm-test/qemu-prepare-vm-package.sh"
+	--image "$VM_IMAGE_REF" --package-dir "$package_dir"
+	--distro "$OS_DISTRO" --arch "$ARCH"
+)
+package_cache_dir=${VM_PACKAGE_CACHE_DIR:-}
+# Both paths are on the runner filesystem. Keep one copy of the archive.
+if [[ -n "$package_cache_dir" && ! -L "$package_cache_dir" && -f "$package_cache_dir/release.json" ]] \
+	&& cp -al -- "$package_cache_dir" "$package_dir" && "${package_command[@]}" --verify-only; then
+	vm_log "using cached package for $VM_IMAGE_REF"
+else
+	if [[ -e "$package_dir" ]]; then
+		vm_log "cached package is incomplete or invalid; pulling $VM_IMAGE_REF"
+		rm -rf -- "$package_dir"
+	fi
+	"${package_command[@]}" --pull "$VM_IMAGE_PULL" || {
+		package_status=$?
+		if ((package_status == QEMU_EXIT_IMAGE_PULL_RATE_LIMITED)); then
+			trap - EXIT
+			vm_log "SKIP: qemu-1 image pull rate limited; ${OS_DISTRO}/${ARCH} is unverified"
+		fi
+		exit "$package_status"
+	}
+	if [[ -n "$package_cache_dir" && ! -f "$package_cache_dir/release.json" ]]; then
+		mkdir -p -- "$package_cache_dir"
+		cp -al -- "$package_dir/." "$package_cache_dir/"
+	fi
+fi
 
 start_args=(
 	start
@@ -75,7 +114,6 @@ start_args=(
 	--ssh-key "$SSH_KEY"
 	--vcpus 4
 	--memory 8192
-	# Tool caches and storage fixtures must not evict preloaded E2E images.
 	--disk-size 40G
 	--init-kubernetes
 )
@@ -89,9 +127,46 @@ printf 'VM_PACKAGE_DIR=%q\nVM_ENV_FILE=%q\nVM_DISTRO=%q\nVM_ARCH=%q\n' \
 	"$package_dir" "$env_file" "$OS_DISTRO" "$ARCH" >> "$env_file"
 # shellcheck disable=SC1090
 source "$env_file"
+disk_list=$(sudo virsh --connect "${LIBVIRT_URI:-qemu:///system}" domblklist "$VM_NAME" --details)
+disk_targets=$(awk 'NR > 2 {print $3}' <<< "$disk_list")
+test_disk_target=""
+for candidate in vd{a..z}; do
+	if ! grep -Fxq "$candidate" <<< "$disk_targets"; then
+		test_disk_target=$candidate
+		break
+	fi
+done
+[[ -n "$test_disk_target" ]] || {
+	vm_log_error "no free virtio disk target (vda-vdz) in $VM_NAME"
+	exit 1
+}
+disk_source=$(awk '$1 == "file" && $2 == "disk" {print $4; exit}' <<< "$disk_list")
+[[ -n "$disk_source" ]] || {
+	vm_log_error "no file-backed VM disk provides a test disk storage directory: $VM_NAME"
+	exit 1
+}
+disk_parent=$(sudo realpath -e -- "$(dirname "$disk_source")")
+test_disk_dir="$disk_parent/${run_root##*/}.io"
+VM_TEST_DISK="$test_disk_dir/disk.qcow2"
+if sudo test -e "$test_disk_dir" || sudo test -L "$test_disk_dir"; then
+	vm_log_error "refusing to overwrite an existing test disk directory: $test_disk_dir"
+	exit 1
+fi
+# Reuse the running VM's accessible storage without exposing its private run files.
+printf '%s\n%s\n%s\n%s\n' "$VM_TEST_DISK" "$(realpath -- "$run_root")" \
+	"$(stat -c '%d:%i' -- "$run_root")" "$(sudo stat -c '%d:%i' -- "$disk_parent")" > "$run_root/test-disk.owner"
+printf 'VM_TEST_DISK=%q\n' "$VM_TEST_DISK" >> "$env_file"
+sudo mkdir -m 0711 -- "$test_disk_dir"
+sudo stat -c '%d:%i' -- "$test_disk_dir" >> "$run_root/test-disk.owner"
+sudo qemu-img create -f qcow2 "$VM_TEST_DISK" 1G
+sudo stat -c '%d:%i' -- "$VM_TEST_DISK" >> "$run_root/test-disk.owner"
+vm_log "attaching test disk to $VM_NAME as $test_disk_target"
+sudo virsh --connect "${LIBVIRT_URI:-qemu:///system}" attach-disk "$VM_NAME" "$VM_TEST_DISK" "$test_disk_target" \
+	--targetbus virtio --driver qemu --subdriver qcow2 --serial huatuo-ci-io --live
+
 if [[ -n "$context_output" ]]; then
 	printf 'VM_IP=%s\nVM_NAME=%s\nVM_MAC=%s\nVM_SSH_KEY=%s\n' \
 		"$VM_IP" "$VM_NAME" "$VM_MAC" "$VM_SSH_KEY" >> "$context_output"
 fi
-"$ROOT_DIR/.github/workflows/scripts/vm-test/sync-source-to-vm.sh" "$env_file"
+"$ROOT_DIR/.github/workflows/scripts/vm-test/qemu-sync-source.sh" "$env_file"
 vm_log "VM environment: $env_file"

@@ -7,77 +7,158 @@ date: 2026-09-24
 weight: 6
 ---
 
-The standalone command collects irq/softirq stacks from every CPU or one selected CPU and builds a flame graph of the sources (who raised the softirq) and the victims (the tasks directly preempted by the softirq). When ksoftirqd services a softirq, it is the executor rather than a victim and is excluded from victim samples. It is the same tool the `huatuo-bamai` daemon shells out to from its `AutoTracing.IRQTracing` tracer; running it directly produces the same result without any storage backend or configuration file.
+`irqtracing` collects softirq call stacks on all CPUs or a selected CPU and generates flame graphs. `source` identifies what triggered the softirq; `victim` identifies the task directly preempted by it. When ksoftirqd handles the softirq, it is the executor and is not recorded as a victim.
+
+The tool can produce local output independently or be invoked by `huatuo-bamai` through `AutoTracing.IRQTracing`. Local output requires no storage backend or configuration file.
 
 ## Build
 
-The normal project build discovers `cmd/irqtracing` automatically and compiles `bpf/irqtracing.c`:
+The standard project build discovers `cmd/irqtracing` and compiles `bpf/irqtracing.c` automatically:
 
 ```bash
 make build
 ```
 
-The command is written to `_output/bin/irqtracing` and the BPF object to `_output/bpf/irqtracing.o`; the object must be present at run time (`--bpf-path`).
+The binary is written to `_output/bin/irqtracing` and the BPF object to `_output/bpf/irqtracing.o`. Pass the BPF object as a regular file using `--bpf-path`.
 
 ## Run
 
 ```bash
 sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
-  --duration 5 > irqtracing.folded
+  --duration 5 \
+  --output-format collapsed --output-path irqtracing.folded
 ```
 
-`--target-cpu` is optional and defaults to `-1`, which traces every CPU. The tool attaches only the `irq/softirq_raise` and `irq/softirq_entry` tracepoints. All-CPU mode aggregates sources and directly preempted victims across the system; selecting a non-negative CPU keeps only data from that CPU. Both modes collect for `--duration` seconds (default 3).
+The optional `--cpu-list` traces all CPUs when omitted or empty. Currently only one CPU is supported, for example `--cpu-list 1`; lists or ranges resolving to multiple CPUs return an unsupported error. The tool attaches only to the `irq/softirq_raise` and `irq/softirq_entry` tracepoints. All-CPU mode aggregates sources and directly preempted victims across CPUs; a single CPU ID retains only that CPU's data. Both modes collect for `--duration` seconds (default: 3).
 
-`--max-events-per-second-per-cpu N` optionally limits the combined number of source and victim stack samples collected per second on each traced CPU. Omitting it or setting it to `0` disables rate limiting; when enabled, `N` must be between 2 and 8589934590. The per-CPU budget is divided as evenly as possible between `softirq_raise` and `softirq_entry`; raise receives the extra sample when the value is odd. In all-CPU mode, the system-wide limit scales with the number of traced CPUs.
+The optional `--max-events-per-second-per-cpu N` limits the total source and victim stack samples collected per tracked CPU per second. Omitting it or setting it to `0` disables the limit. When enabled, `N` must be between 2 and 8589934590. The per-CPU budget is split as evenly as possible between `softirq_raise` and `softirq_entry`; for odd budgets, raise gets the extra sample. In all-CPU mode, the system-wide budget grows with the number of tracked CPUs.
 
-Local output is written to stdout. `--output text` is the default and an alias
-for `collapsed`; it emits folded stacks suitable for flame graph tools:
+## Output
+
+Explicitly specify `--output-format`. Supported formats are `collapsed` (the default shown in help), `flamegraph`, `svg`, `tui`, `json`, and `remote-store`. Only `tui` can omit `--output-path`. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
 
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
 victim;victim[worker(123),NET_RX];work 4
 ```
 
-Use `--output flamegraph` or `--output svg` to render an SVG flame graph
-directly:
+Use `--output-format tui` in an interactive terminal to explore all collected call stacks after collection. The viewer combines weights for identical stacks by default. Press `g` to group by `irq_context`, `irq_type`, or `irq_vector`. Live and replay views display known sample-loss counts by reason. Omit `--output-path` for terminal-only viewing, or specify a local file or directory to save a gob report and print its path before the viewer opens. Replay the saved file with `irqtracing --tui-open FILE` or `profiler --tui-open FILE` in an interactive terminal. If the capture has no displayable samples, the command prints a notice and exits successfully without opening the viewer or modifying any existing report.
+
+Use `--output-format flamegraph` or `--output-format svg` to produce an SVG flame graph directly:
 
 ```bash
 sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
-  --output flamegraph > irqtracing.svg
+  --output-format flamegraph --output-path irqtracing.svg
 ```
 
-Use `--output json` when the platform profile payload and drop count are needed:
+The shared collection framework logs a warning when a window contains dropped samples, including the task ID and counts by reason. IRQ logs at warning level or above go to stderr; results go to the specified destination. Failure to write diagnostic logs does not prevent data export.
+
+### Remote Storage
+
+To upload a standard profile and dropped-sample counts, use `remote-store` with a toolstream Unix socket and a unique task ID:
 
 ```bash
 sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
-  --output json > irqtracing.json
+  --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
+  --task-id irq-demo-1
 ```
 
-The JSON contains:
+### JSON
+
+Use `--output-format json --output-path irqtracing.json` to save the same window data locally. JSON content:
 
 ```json
 {
-  "flamedata": { "...": "profile tree, null when nothing was collected" },
-  "nmissed": 1234
+  "profile_type": "irqtracing:irq:count:irq:count",
+  "profile": {
+    "time_nanos": 1790000000000000000,
+    "duration_nanos": 3000000000,
+    "sample_type": [{"type": 1, "unit": 2}],
+    "string_table": ["", "irq", "count"]
+  },
+  "dropped_samples": {"collection": 1234}
 }
 ```
 
-`flamedata` is the same profile format the platform consumes (`ProfileType` `irqtracing:irq:count:irq:count`). Every stack is rooted at `source` or `victim`, followed by a `source[comm,VEC]` or `victim[comm(pid),VEC]` label frame, then the user-space frames and the kernel frames suffixed with `_[k]`. `VEC` is one of `HI`, `TIMER`, `NET_TX`, `NET_RX`, `BLOCK`, `IRQ_POLL`, `TASKLET`, `SCHED`, `HRTIMER`, `RCU`, or `VEC<n>` for unknown vectors.
+`profile` uses pprof format with these sample labels:
 
-`nmissed` is the total number of samples dropped during the collection window. Samples are dropped either by the first-N budgets enabled through `--max-events-per-second-per-cpu` or because a counts map is full. Either case means the flame graph is incomplete. When the drop count cannot be read, the tool fails instead of writing a result. A non-zero `nmissed` also produces a warning line on stderr; the JSON field is the persisted contract consumed by the daemon.
+| Label | Meaning |
+| --- | --- |
+| `irq_type` | Currently `softirq`; `hardirq` is reserved for future hardware interrupt collection |
+| `irq_vector` | Currently the softirq vector number, as a decimal string without leading zeros |
+| `irq_context` | `source` is the context at raise; `victim` is the directly preempted task's context |
+| `cpu` | Host logical CPU ID at sampling |
+| `pid`, `comm` | Process ID (TGID) and current task name at sampling; source does not establish business ownership |
 
-`--output-storage <socket>` sends the JSON payload over Toolstream instead of
-writing local output and requires `--task-id`. An explicitly supplied
-`--output` is ignored in that mode. Operational logs are discarded; local
-results go to stdout and failures or drop warnings go to stderr.
+Display formats map `irq_vector` to names such as NET_RX only for `irq_type=softirq`;
+storage and queries retain the numeric string. Kernel frames use the `_[k]` suffix.
 
-The process exits when the duration elapses, when the caller cancels, or when it receives `SIGHUP`, `SIGQUIT`, `SIGINT`, or `SIGTERM`.
+`dropped_samples.collection` combines losses from rate limiting and counts-map
+write failures without distinguishing their causes. Nonzero values indicate
+incomplete results; unreadable counters fail collection. Zero values may be omitted.
+`aggregation_queue` is retained only for historical data compatibility.
 
-## Use from huatuo-bamai
+## Profile the tool's Go runtime
 
-The daemon's `AutoTracing.IRQTracing` tracer invokes the `irqtracing` binary located next to the daemon executable itself (`CoreBinDir` is derived from the daemon's own path; in the source build tree that is `_output/bin/irqtracing`) when its rules detect an irq/softirq spike or sustained high utilization on some CPU, passing `--bpf-path <CoreBpfDir>/irqtracing.o`, `--target-cpu <cpu>`, `--duration <RunTracingToolTimeout>` and `--max-events-per-second-per-cpu <MaxEventsPerSecond>`. `MaxEventsPerSecond` defaults to 1000, so raise and entry each default to 500 events/s. The CLI returns its result over Toolstream and the daemon merges it into the saved tracing data; the daemon additionally records `rule`, `trigger_cpu`, `trace_duration` and `hit_cpus`.
+`--enable-pprof` defaults to false. Enable it to listen on `127.0.0.1:6000`; an occupied port fails startup. These profiles describe the irqtracing process itself, not IRQ/softIRQ stacks or huatuo-bamai. Keep the tool running throughout collection.
+
+## Invocation by huatuo-bamai
+
+When its rules detect a spike or sustained high irq/softirq utilization on a CPU, the daemon's `AutoTracing.IRQTracing` tracer invokes the `irqtracing` binary beside the daemon executable. `CoreBinDir` is derived from the daemon's path; in a source build, the tool is `_output/bin/irqtracing`.
+
+It passes `--bpf-path <CoreBpfDir>/irqtracing.o`, `--cpu-list <cpu>`, `--duration <RunTracingToolTimeout>`, and `--max-events-per-second-per-cpu <MaxEventsPerSecond>`. `MaxEventsPerSecond` defaults to 1000, giving raise and entry a default limit of 500/s each.
+
+Configure Elasticsearch to save IRQ profiles. With only local-file tracing
+storage configured, you can still inspect the Autotracing event, including the
+matched rule, selected CPU, utilization, and publication status.
+
+### Results and Compatibility
+
+An automatic capture writes an event with `tracer_name=irqtracing` and
+`tracer_type=autotracing`. Its separate profile uses `tracer_type=profiling` and
+shares the event's `tracer_id`. Query profiles through the profiling API using
+`irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
+Historical tracing documents remain accessible through tracing queries.
+Protocol version 3 replaced the `flamedata`/`nmissed` transport format and
+requires matching CLI and daemon versions.
+
+### Grafana
+
+The **CPU → irqtracing** section in **HuaTuo AutoTracing Event** shows the count,
+trend, and details of automatic IRQ events for the selected region, node, and
+time range. Counts include events whose profile publication failed. Find
+profiles from manual API or CLI captures through the profiling API.
+
+In **IRQ autotracing details**, click **Open flame graph** in the **Flame graph**
+column once `profile_status` is `ready`. The link opens the host profile using
+the event's `started_timestamp` and `uploaded_timestamp`. Flame graph weights
+count stack samples. A nonzero `dropped_samples` value in the profile indicates
+collection losses.
+
+The flame graph groups stacks under `[irq_context=source]` and
+`[irq_context=victim]`. These groups show the total sample counts for the triggering
+context and the directly preempted task in the current query.
+Detail groups show names such as `[irq_context=source,comm=raiser,pid=11,irq_vector=NET_RX]`
+or `[irq_context=victim,comm=worker,pid=22,irq_vector=NET_RX]`.
+Each detail group uses `comm`, `pid`, and `irq_vector`. Known softirq vectors
+use names, and unknown vectors display their numbers. Samples missing any of
+these three labels are grouped directly under their category root. The graph
+preserves original stack frames, including frames whose names match a category
+or detail group.
+
+Grafana's **Labels** bar shows controls for available `irq_context`, `comm`,
+`pid`, and `irq_vector` labels, each initially set to **all**. To filter for
+`NET_RX`, choose the `irq_vector` value `3`.
+
+### Completion
+
+A task succeeds only after the profile is queryable, publication succeeds, and the tool receives the daemon's acknowledgment. Ending data transmission alone, collection failure, or disconnection does not publish a task completion marker. If the acknowledgment is lost, results may already be published; query by task ID to confirm. See [Profiling Window Commit](/docs/development/storage_en.md#profiling-window-commit) for implementation details.
+
+## Collect through the API
+
+Use the [Profiling API](../reference/profiling-api_en.md#create-a-task) to collect softirq stacks on all CPUs and query tasks and results.

@@ -29,6 +29,7 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kmsgutil"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cloudflare/backoff"
 )
@@ -50,7 +51,7 @@ type softLockupTracing struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing("softlockup", newSoftLockup)
+	tracing.RegisterEventTracing(types.TracerNameSoftLockup, newSoftLockup)
 }
 
 func newSoftLockup() (*tracing.EventTracingAttr, error) {
@@ -60,7 +61,7 @@ func newSoftLockup() (*tracing.EventTracingAttr, error) {
 	return &tracing.EventTracingAttr{
 		TracingData: &softLockupTracing{
 			data: []*metric.Data{
-				metric.NewCounterData("total", 0, "softlockup counter", nil),
+				metric.NewCounterData("total", 0, "cumulative host soft-lockup events observed by this process.", nil),
 			},
 			backoff: bo,
 		},
@@ -76,7 +77,7 @@ func (c *softLockupTracing) Update() ([]*metric.Data, error) {
 	return c.data, nil
 }
 
-func (c *softLockupTracing) Start(ctx context.Context) error {
+func (c *softLockupTracing) Start(ctx context.Context) (retErr error) {
 	b, err := bpf.LoadBPF(bpf.ThisBpfOBJ(), nil)
 	if err != nil {
 		return err
@@ -92,7 +93,10 @@ func (c *softLockupTracing) Start(ctx context.Context) error {
 	}
 	defer reader.Close()
 
-	b.DetachOnContextDone(childCtx, cancel)
+	cleanup := b.DetachOnContextDone(childCtx)
+	defer func() {
+		retErr = errors.Join(retErr, cleanup())
+	}()
 
 	for {
 		select {
@@ -123,7 +127,7 @@ func (c *softLockupTracing) Start(ctx context.Context) error {
 			}
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "softlockup",
+				TracerName:        types.TracerNameSoftLockup,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData: &SoftLockupTracerData{
 					CPU:       data.CPU,

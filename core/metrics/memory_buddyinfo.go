@@ -61,7 +61,7 @@ func (c *buddyInfoCollector) Update() ([]*metric.Data, error) {
 			buddyLabel["order"] = strconv.Itoa(size)
 
 			metrics = append(metrics,
-				metric.NewGaugeData("blocks", value, "buddy info", buddyLabel))
+				metric.NewGaugeData("blocks", value, "current free buddy-allocator blocks by node, zone and order; each block contains 2^order pages.", buddyLabel))
 		}
 	}
 
