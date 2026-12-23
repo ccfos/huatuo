@@ -230,8 +230,9 @@ func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipel
 		}
 
 		pid := uint32(event.Base.PIDTGID >> 32)
-		labels := append(
-			nativeProcessLabels(pid, taskCommString(event.Base.Comm)),
+		labels := types.ProfileProcessLabels(
+			pid,
+			taskCommString(event.Base.Comm),
 			types.ProfileCPULabel(event.CPU),
 			types.ProfileStringLabel(types.ProfileLabelOffCPUReason, offCPUReason(event.Kind)),
 		)
