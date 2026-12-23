@@ -39,6 +39,10 @@ type recorder struct {
 	notify   chan struct{}
 }
 
+func (r *recorder) bind(sess *Session) func(ChunkMsg) {
+	return func(chunk ChunkMsg) { r.handler(sess, chunk) }
+}
+
 func (r *recorder) handler(sess *Session, chunk ChunkMsg) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -75,7 +79,7 @@ func newPipedServer(t *testing.T) (rawClient net.Conn, clientEnc *capnp.Encoder,
 	rec = &recorder{}
 	srv := &Server{
 		connections: make(map[net.Conn]struct{}),
-		handler:     rec.handler,
+		bind:        rec.bind,
 	}
 	done := make(chan struct{})
 	go func() {
@@ -339,7 +343,7 @@ func TestClientRoundTrip(t *testing.T) {
 		t.Fatalf("ListenUDS: %v", err)
 	}
 
-	srv, err := Serve(l, rec.handler)
+	srv, err := Serve(l, rec.bind)
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
@@ -434,7 +438,7 @@ func TestTaskOwnershipReleasedAfterConnectionEnds(t *testing.T) {
 	for _, abrupt := range []bool{false, true} {
 		t.Run(fmt.Sprint(abrupt), func(t *testing.T) {
 			rec := &recorder{}
-			server := &Server{handler: rec.handler}
+			server := &Server{bind: rec.bind}
 			for attempt := range 2 {
 				client, peer := net.Pipe()
 				done := make(chan struct{})
@@ -534,7 +538,7 @@ func TestCloseRejectsConnectionAcceptedDuringShutdown(t *testing.T) {
 		closed:  make(chan struct{}),
 	}
 	rec := &recorder{}
-	srv, err := Serve(listener, rec.handler)
+	srv, err := Serve(listener, rec.bind)
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}

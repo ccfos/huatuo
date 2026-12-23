@@ -154,26 +154,29 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 
+// ErrCommitUnconfirmed means a commit was sent but a valid reply never arrived.
+var ErrCommitUnconfirmed = errors.New("receive commit result (outcome unconfirmed)")
+
 func (c *Client) receiveCommitResult() error {
 	msg, err := capnp.NewDecoder(c.conn).Decode()
 	if err != nil {
-		return fmt.Errorf("receive commit result (outcome unconfirmed): %w", err)
+		return fmt.Errorf("%w: %w", ErrCommitUnconfirmed, err)
 	}
 	defer msg.Release()
 	result, err := ReadRootMessage(msg)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrCommitUnconfirmed, err)
 	}
 	if result.Which() != Message_Which_result {
-		return errors.New("receive commit result: unexpected frame")
+		return fmt.Errorf("%w: unexpected frame", ErrCommitUnconfirmed)
 	}
 	ack, err := result.Result()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrCommitUnconfirmed, err)
 	}
 	failure, err := ack.Error()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrCommitUnconfirmed, err)
 	}
 	if failure != "" {
 		return fmt.Errorf("remote commit failed: %s", failure)
