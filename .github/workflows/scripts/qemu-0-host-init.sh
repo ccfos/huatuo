@@ -16,7 +16,7 @@
 #
 
 # Purpose: Validate the architecture and Docker/system-libvirt host environment.
-# Caller: GitHub workflow os-distro-qemu-test.yml, as the qemu-0 step; qemu-local-test.sh locally.
+# Caller: os-distro-qemu-test-reusable.yml, as the qemu-0 step; qemu-local-test.sh locally.
 # Environment:
 # - LIBVIRT_URI: Libvirt connection URI; defaults to qemu:///system.
 # - GITHUB_ACTIONS: GitHub-provided flag used to grant the hosted runner KVM access.
@@ -31,7 +31,7 @@ set -euo pipefail
 ARCH=${1:-amd64}
 LIBVIRT_URI=${LIBVIRT_URI:-qemu:///system}
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-source "$SCRIPT_DIR/vm-test/logging.sh"
+source "$SCRIPT_DIR/vm-test/lib_logging.sh"
 trap 'vm_phase_result qemu-0 "$?"' EXIT
 
 case "$ARCH" in

@@ -25,6 +25,7 @@ import (
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -85,7 +86,7 @@ func TestNetdevIPv6ContainerNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	container := &pod.Container{ID: "container-test", InitPid: 42, Hostname: "pod-test", Name: "app", Labels: map[string]any{"HostNamespace": "test-ns"}}
+	container := &pod.Container{ID: "container-test", InitPid: 42, Hostname: "pod-test", Name: "app", Type: pod.ContainerTypeNormal, Labels: map[string]any{observation.FieldContainerNamespace: "test-ns"}}
 	data, err := (&netdevIPv6Collector{}).namespaceStats(container, filter)
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +95,7 @@ func TestNetdevIPv6ContainerNamespace(t *testing.T) {
 		t.Fatalf("container metrics=%v", data)
 	}
 	labels := data[0].Labels()
-	if labels[metric.LabelContainerHost] != "pod-test" || labels[metric.LabelContainerHostNamespace] != "test-ns" {
+	if labels["container_hostname"] != "pod-test" || labels["container_namespace"] != "test-ns" {
 		t.Fatalf("labels=%v", labels)
 	}
 }
