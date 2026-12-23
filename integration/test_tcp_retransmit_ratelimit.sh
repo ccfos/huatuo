@@ -54,7 +54,7 @@ log_info "tcp retrans rate limit: rate=${RATE}/s, duration=${DURATION}s, determi
 
 namespace_setup_with_pair rl "${S_ADDR}" "${C_ADDR}"
 ip netns exec "${NETNS_SERVER}" ip link set dev "${NETNS_VETH_SERVER}" gso_max_segs 1
-ip netns exec "${NETNS_CLIENT}" iptables -I INPUT 1 -p tcp --sport "${TEST_PORT}" \
+namespace_iptables "${NETNS_CLIENT}" iptables -I INPUT 1 -p tcp --sport "${TEST_PORT}" \
 	-m connbytes --connbytes 30:60 --connbytes-dir reply \
 	--connbytes-mode packets -j DROP
 
@@ -67,9 +67,10 @@ sleep 1
 
 ip netns exec "${NETNS_SERVER}" timeout 10 python3 "${ROOT_DIR}/integration/testdata/tcp_server.py" \
 	--listen-address "${NETNS_SERVER_ADDR}" --port "${TEST_PORT}" \
-	--payload-bytes "${PAYLOAD_SIZE}" > /dev/null 2>&1 &
+	--payload-bytes "${PAYLOAD_SIZE}" > "${OUTPUT_DIR}/server.log" 2>&1 &
 SRV_PID=$!
-sleep 0.5
+wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
+	|| fatal "TCP server did not listen on ${NETNS_SERVER_ADDR}:${TEST_PORT}; see ${OUTPUT_DIR}/server.log"
 
 ip netns exec "${NETNS_CLIENT}" timeout 8 bash -c \
 	"exec 3<>/dev/tcp/${NETNS_SERVER_ADDR}/${TEST_PORT}; cat <&3 >/dev/null" 2> /dev/null &

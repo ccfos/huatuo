@@ -66,7 +66,7 @@ func (c *mountPointCollector) Update() ([]*metric.Data, error) {
 		}
 
 		metrics = append(metrics,
-			metric.NewGaugeData("ro", float64(ro), "whether mountpoint is readonly or not", mountTag))
+			metric.NewGaugeData("ro", float64(ro), "read-only mount flag: 1 for a mount with the ro option, otherwise 0.", mountTag))
 	}
 	return metrics, nil
 }

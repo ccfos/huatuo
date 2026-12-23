@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
 	"github.com/ccfos/huatuo/pkg/metric"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/memory_oom_kill.c -o $BPF_DIR/memory_oom_kill.o
@@ -66,7 +67,7 @@ var (
 )
 
 func init() {
-	tracing.RegisterEventTracing("memory_oom_kill", newOOMCollector)
+	tracing.RegisterEventTracing(types.TracerNameMemoryOOMKill, newOOMCollector)
 }
 
 func newOOMCollector() (*tracing.EventTracingAttr, error) {
@@ -94,12 +95,14 @@ func (c *oomCollector) Update() ([]*metric.Data, error) {
 
 	mutex.Lock()
 
-	metrics = append(metrics, metric.NewCounterData("host_total", outOfMemoryCounterHost, "host oom counter", nil))
+	pruneDeletedContainerOOMCounters(containers)
+
+	metrics = append(metrics, metric.NewCounterData("host_total", outOfMemoryCounterHost, "cumulative OOM-kill events not attributed to a discovered container by this process.", nil))
 	for _, container := range containers {
 		if val, exists := outOfMemoryCounterContainer[container.ID]; exists {
 			metrics = append(
 				metrics,
-				metric.NewContainerCounterData(container, "total", float64(val.count), "containers oom counter", map[string]string{"latest_victim_comm": val.latestVictimComm}),
+				metric.NewContainerCounterData(container, "total", float64(val.count), "cumulative OOM-kill events attributed to this container by this process.", map[string]string{"latest_victim_comm": val.latestVictimComm}),
 			)
 		}
 	}
@@ -108,7 +111,7 @@ func (c *oomCollector) Update() ([]*metric.Data, error) {
 	return metrics, nil
 }
 
-func (c *oomCollector) Start(ctx context.Context) error {
+func (c *oomCollector) Start(ctx context.Context) (retErr error) {
 	b, err := bpf.LoadBPF(bpf.ThisBpfOBJ(), nil)
 	if err != nil {
 		return err
@@ -124,7 +127,10 @@ func (c *oomCollector) Start(ctx context.Context) error {
 	}
 	defer reader.Close()
 
-	b.DetachOnContextDone(childCtx, cancel)
+	cleanup := b.DetachOnContextDone(childCtx)
+	defer func() {
+		retErr = errors.Join(retErr, cleanup())
+	}()
 
 	for {
 		select {
@@ -158,7 +164,7 @@ func (c *oomCollector) Start(ctx context.Context) error {
 			mutex.Unlock()
 
 			if err := tracing.Save(&tracing.WriteRequest{
-				TracerName:        "memory_oom_kill",
+				TracerName:        types.TracerNameMemoryOOMKill,
 				ObservedTimestamp: timeutil.Now(),
 				TracerData:        oomData,
 				ContainerID:       oomData.Victim.ContainerID,
@@ -224,4 +230,15 @@ func containerCounterUpdate(containerID, comm string) {
 	}
 
 	outOfMemoryCounterContainer[containerID] = &oomMetric{count: 1, latestVictimComm: comm}
+}
+
+// pruneDeletedContainerOOMCounters drops counters for containers that are no longer
+// present in containers, so IDs of exited containers do not accumulate.
+// The caller must hold mutex.
+func pruneDeletedContainerOOMCounters(containers map[string]*pod.Container) {
+	for containerID := range outOfMemoryCounterContainer {
+		if _, exists := containers[containerID]; !exists {
+			delete(outOfMemoryCounterContainer, containerID)
+		}
+	}
 }

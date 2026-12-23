@@ -21,26 +21,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 )
 
 func testProfilingConfig(t *testing.T) *Config {
 	t.Helper()
-	stream, err := toolstream.NewServer(t.TempDir() + "/toolstream.sock")
-	if err != nil {
-		t.Fatalf("toolstream.NewServer() error = %v", err)
-	}
 	return &Config{
-		ProfilerPath:            "/opt/huatuo/profiler",
+		ToolBinDir:              "/opt/huatuo",
+		BPFObjDir:               "/opt/huatuo/bpf",
 		ToolstreamSocketPath:    "/var/run/huatuo-toolstream.sock",
-		NodeAPIAddress:          "127.0.0.1:19704",
 		ToolDir:                 "/opt/huatuo/tools",
 		AggregationInterval:     10 * time.Second,
 		MaxConcurrentProcesses:  4,
 		CommandOutputLimitBytes: 4096,
-		ToolstreamServer:        stream,
 	}
 }
 
@@ -48,7 +42,7 @@ func testProfilingRequest() *StartRequest {
 	return &StartRequest{
 		RequestID: "job-1",
 		Duration:  time.Minute,
-		Scope:     observation.ScopeHost,
+		Scope:     observation.ScopeTypeHost,
 		Spec: profilingdomain.Spec{
 			Type:     profilingdomain.TypeCPU,
 			Language: profilingdomain.LanguageGo,
@@ -73,17 +67,20 @@ func TestBuildCommandUsesTypedRequestWithoutShellExpansion(t *testing.T) {
 		"--duration", "60",
 		"--aggr-interval", "10",
 		"--max-concurrent-procs", "4",
-		"--output-format", "remote",
-		"--output-storage", "/var/run/huatuo-toolstream.sock",
-		"--tracer-id", "job-1",
-		"--huatuo-api-address", "127.0.0.1:19704",
+		"--output-format", "remote-store",
+		"--output-path", "/var/run/huatuo-toolstream.sock",
+		"--task-id", "job-1",
 		"--tool-path", "/opt/huatuo/tools",
 		"--cpu-mode", "offcpu",
 		"--binary-match-path", "/usr/bin/service worker",
 	}
-	if spec.Path != config.ProfilerPath || !slices.Equal(spec.Args, want) {
+	if spec.Path != "/opt/huatuo/profiler" || !slices.Equal(spec.Args, want) {
 		t.Fatalf("command spec = %+v, want args %q", spec, want)
 	}
+	if spec.StopSignal != 0 {
+		t.Fatalf("StopSignal = %v, want default SIGTERM to abort without publishing", spec.StopSignal)
+	}
+
 	if spec.MaxStdoutBytes != config.CommandOutputLimitBytes {
 		t.Fatalf("MaxStdoutBytes = %d", spec.MaxStdoutBytes)
 	}
@@ -93,7 +90,7 @@ func TestBuildCommandUsesOnePythonAggregationWindow(t *testing.T) {
 	config := testProfilingConfig(t)
 	request := testProfilingRequest()
 	request.Duration = 45 * time.Second
-	request.Scope = observation.ScopeContainer
+	request.Scope = observation.ScopeTypeContainer
 	request.ContainerID = strings.Repeat("a", 64)
 	request.Spec.Language = profilingdomain.LanguagePython
 	request.Spec.BinaryMatchPath = "/usr/bin/python"
@@ -140,6 +137,56 @@ func TestBuildCommandPassesSharedToolDir(t *testing.T) {
 
 			if index == -1 || index+1 >= len(command.Args) || command.Args[index+1] != config.ToolDir {
 				t.Fatalf("command args = %q, want shared root as one --tool-path argument", command.Args)
+			}
+		})
+	}
+}
+
+func TestBuildIRQCommandUsesCommonPublicationAndFixedCollectionPolicy(t *testing.T) {
+	config := testProfilingConfig(t)
+	request := testProfilingRequest()
+	request.Spec = profilingdomain.Spec{
+		Type: profilingdomain.TypeIRQ,
+		Mode: profilingdomain.ModeSoftIRQ,
+	}
+	command, err := buildCommand(request, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{
+		"--bpf-path", "/opt/huatuo/bpf/irqtracing.o",
+		"--duration", "60",
+		"--max-events-per-second-per-cpu", "1000",
+		"--output-format", "remote-store",
+		"--output-path", config.ToolstreamSocketPath,
+		"--task-id", request.RequestID,
+	}
+	if command.Path != "/opt/huatuo/irqtracing" || !slices.Equal(command.Args, expected) {
+		t.Fatalf("IRQ command = %+v, want args %q", command, expected)
+	}
+	if command.StopSignal != 0 || command.MaxStdoutBytes != config.CommandOutputLimitBytes {
+		t.Fatalf("IRQ process policy differs from other profiling tools: %+v", command)
+	}
+	request.Scope = observation.ScopeTypeContainer
+	request.ContainerID = strings.Repeat("a", 64)
+	if err := validateRequest(request); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("container IRQ request error = %v", err)
+	}
+}
+
+func TestBuildCommandPassesCPUList(t *testing.T) {
+	for _, typ := range []profilingdomain.Type{profilingdomain.TypeCPU, profilingdomain.TypeIRQ} {
+		t.Run(string(typ), func(t *testing.T) {
+			request := testProfilingRequest()
+			request.Spec.Type = typ
+			request.Spec.HostCPUList = "1,3-10"
+			command, err := buildCommand(request, testProfilingConfig(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.Index(command.Args, "--cpu-list")
+			if index < 0 || index+1 >= len(command.Args) || command.Args[index+1] != "1,3-10" {
+				t.Fatalf("missing CPU list: %q", command.Args)
 			}
 		})
 	}

@@ -16,7 +16,24 @@ package autotracing
 
 import "fmt"
 
-func validateMemBurst(c *MemBurstConfig) error {
+// MemBurstConfig holds memory burst autotracing configuration.
+type MemBurstConfig struct {
+	DeltaMemoryBurst    int `default:"100"`
+	DeltaAnonThreshold  int `default:"70"`
+	Interval            int `default:"10"`
+	IntervalTracing     int `default:"1800"`
+	SlidingWindowLength int `default:"60"`
+	// DumpProcessMaxNum bounds the RSS ranking; snapshots cover at most the first 3.
+	DumpProcessMaxNum int `default:"10"`
+}
+
+// maxMemBurstWindowSamples bounds the sliding window so its history buffer
+// stays allocatable. The window keeps one sample per Interval, so a day of
+// one-second samples is already far beyond any useful configuration; larger
+// values only expose the tracer to an unbounded make([]int, ...) panic.
+const maxMemBurstWindowSamples = 24 * 60 * 60
+
+func (c *MemBurstConfig) validate() error {
 	if c.DeltaMemoryBurst <= 0 {
 		return fmt.Errorf("memory burst delta must be positive, got %d", c.DeltaMemoryBurst)
 	}
@@ -31,6 +48,10 @@ func validateMemBurst(c *MemBurstConfig) error {
 	}
 	if c.SlidingWindowLength <= 0 {
 		return fmt.Errorf("memory burst sliding window length must be positive, got %d", c.SlidingWindowLength)
+	}
+	if c.SlidingWindowLength > maxMemBurstWindowSamples {
+		return fmt.Errorf("memory burst sliding window length must not exceed %d samples, got %d",
+			maxMemBurstWindowSamples, c.SlidingWindowLength)
 	}
 	if c.DumpProcessMaxNum <= 0 {
 		return fmt.Errorf("memory burst dump process max num must be positive, got %d", c.DumpProcessMaxNum)

@@ -35,8 +35,8 @@ import (
 type dropWatchTracing struct{}
 
 func init() {
-	tracing.RegisterEventTracing("dropwatch", newDropWatch)
-	toolstream.RegisterDefault[*types.DropWatchTracing]("dropwatch", handleDropwatchEvent)
+	tracing.RegisterEventTracing(types.TracerNameDropwatch, newDropWatch)
+	toolstream.RegisterDefault[types.DropWatchTracing](types.TracerNameDropwatch, handleDropwatchEvent)
 }
 
 func newDropWatch() (*tracing.EventTracingAttr, error) {
@@ -75,7 +75,11 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 	return nil
 }
 
-func handleDropwatchEvent(_ *toolstream.Session, ev *types.DropWatchTracing) error {
+func handleDropwatchEvent(_ context.Context, request *toolstream.Request[types.DropWatchTracing]) error {
+	if request.Data == nil {
+		return nil
+	}
+	ev := request.Data
 	if ignoreDropwatch(ev) {
 		return nil
 	}
@@ -99,7 +103,7 @@ func handleDropwatchEvent(_ *toolstream.Session, ev *types.DropWatchTracing) err
 	tracerData.ObservedTimestamp = timeutil.Timestamp{}
 	tracerData.KernelObservedTimestamp = nil
 	return tracing.Save(&tracing.WriteRequest{
-		TracerName:              "dropwatch",
+		TracerName:              types.TracerNameDropwatch,
 		ContainerID:             ev.ContainerID,
 		ObservedTimestamp:       ev.ObservedTimestamp,
 		KernelObservedTimestamp: kernelObservedTimestamp,

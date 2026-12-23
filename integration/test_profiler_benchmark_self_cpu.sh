@@ -17,12 +17,15 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
+
+require_native_pid_profiling
+
+require_readable /sys/kernel/btf/vmlinux
 
 readonly CPU_LIMIT_PERCENT=10
 readonly SAMPLE_SECONDS=5
 readonly PROFILER_DURATION=15
-
-is_container && skip "native CPU profiler requires bare-metal cgroup/PMU access"
 
 bpf_tool_setup profiler native_oncpu_profiler profiler-selfcpu
 readonly PROFILER_BIN=${TOOL_BIN}
@@ -65,7 +68,7 @@ PROFILER_TARGET_PID=$!
 PROFILER_SELFPID=$!
 
 sleep 2
-wait_until 10 1 profiler_ready "${PROFILER_STDOUT}" || fatal \
+wait_until 10 1 profiler_read_loop_started "${PROFILER_STDOUT}" || fatal \
 	"profiler did not enter its data reading loop"
 kill -0 "${PROFILER_SELFPID}" 2> /dev/null || fatal \
 	"profiler exited before CPU sampling"

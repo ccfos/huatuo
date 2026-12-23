@@ -29,9 +29,9 @@ type Manager struct {
 	isClosed bool
 }
 
-// NewManager initializes registered tracers that are not blacklisted.
-func NewManager(blacklist []string) (*Manager, error) {
-	registrations, err := NewRegister(blacklist)
+// NewManager initializes the selected registered tracers.
+func NewManager(opts ...Option) (*Manager, error) {
+	registrations, err := NewRegister(opts...)
 	if err != nil {
 		return nil, err
 	}

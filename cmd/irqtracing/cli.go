@@ -15,14 +15,16 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"time"
 
 	"github.com/urfave/cli/v2"
 
-	profileroutput "github.com/ccfos/huatuo/internal/profiler/output"
+	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
+	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 // Older Clang versions emit the negative BTF enum as unsigned.
@@ -30,46 +32,40 @@ const allCPUsTarget int32 = -1
 
 const (
 	cliFlagBPFPath                  = "bpf-path"
-	cliFlagTargetCPU                = "target-cpu"
+	cliFlagCPUList                  = "cpu-list"
 	cliFlagDuration                 = "duration"
 	cliFlagMaxEventsPerSecondPerCPU = "max-events-per-second-per-cpu"
-	cliFlagOutput                   = "output"
-	cliFlagOutputStorage            = "output-storage"
+	cliFlagOutputFormat             = "output-format"
+	cliFlagOutputPath               = "output-path"
 	cliFlagTaskID                   = "task-id"
+	cliFlagEnablePProf              = "enable-pprof"
 	defaultMaxEventsPerSecondPerCPU = uint64(0)
 	maxEventsPerSecondPerCPULimit   = uint64(math.MaxUint32) * 2
 	maxDurationSeconds              = int64(math.MaxInt64) / int64(time.Second)
-	outputText                      = "text"
-	outputJSON                      = "json"
-	outputCollapsed                 = string(profileroutput.FormatCollapsed)
-	outputFlameGraph                = string(profileroutput.FormatFlameGraph)
-	outputSVG                       = string(profileroutput.FormatSVG)
 )
 
 type irqTracingConfig struct {
 	bpfPath                  string
-	targetCPU                int32
+	cpuID                    int32
 	duration                 int
 	maxEventsPerSecondPerCPU uint64
-	output                   string
+	output                   profileroutput.OutputFormat
 }
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
 		&cli.StringFlag{
-			Name:     cliFlagBPFPath,
-			Usage:    "path to the irqtracing BPF object file",
-			Required: true,
+			Name:  cliFlagBPFPath,
+			Usage: "path to the irqtracing BPF object file (required for collection)",
 		},
-		&cli.Int64Flag{
-			Name:  cliFlagTargetCPU,
-			Value: int64(allCPUsTarget),
-			Usage: "cpu to trace; omit or set to -1 to trace all CPUs",
+		&cli.StringFlag{
+			Name:  cliFlagCPUList,
+			Usage: "CPU list to trace; currently supports one CPU, empty for all CPUs",
 		},
 		&cli.IntFlag{
 			Name:  cliFlagDuration,
 			Value: 3,
-			Usage: "collect duration in seconds",
+			Usage: "Collection duration in seconds",
 		},
 		&cli.Uint64Flag{
 			Name:  cliFlagMaxEventsPerSecondPerCPU,
@@ -77,17 +73,22 @@ func appFlags() []cli.Flag {
 			Usage: "limit source and victim stack samples to N events/sec per traced CPU (0 = unlimited)",
 		},
 		&cli.StringFlag{
-			Name:  cliFlagOutput,
-			Value: outputText,
-			Usage: "local output format: text|collapsed|flamegraph|svg|json (text aliases collapsed; flamegraph and svg emit SVG); ignored when --output-storage is set",
+			Name:  cliFlagOutputPath,
+			Usage: "Output path: file|directory|socket|stdout (WARNING: stdout may expose data)",
 		},
 		&cli.StringFlag{
-			Name:  cliFlagOutputStorage,
-			Usage: "Toolstream Unix socket path; requires --task-id and overrides local output",
+			Name:  cliFlagOutputFormat,
+			Value: string(profileroutput.FormatCollapsed),
+			Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, remote-store",
 		},
+		profcli.TUIOpenFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagTaskID,
-			Usage: "Toolstream task ID; requires --output-storage",
+			Usage: "Profiling task ID; required when --output-format=remote-store",
+		},
+		&cli.BoolFlag{
+			Name:  cliFlagEnablePProf,
+			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
 		},
 	}
 }
@@ -96,37 +97,43 @@ func validateFlags(c *cli.Context) error {
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}
-	outputFormat := c.String(cliFlagOutput)
-	switch outputFormat {
-	case outputText, outputCollapsed, outputFlameGraph, outputSVG, outputJSON:
-	default:
-		return fmt.Errorf(
-			"invalid --output %q; want text, collapsed, flamegraph, svg, or json",
-			outputFormat,
-		)
+
+	return validateOutputFlags(c)
+}
+
+func validateOutputFlags(c *cli.Context) error {
+	format := profileroutput.OutputFormat(c.String(cliFlagOutputFormat))
+	path := c.String(cliFlagOutputPath)
+	if format == profileroutput.FormatTUI {
+		if err := profileroutput.ValidateTUIDestination(path); err != nil {
+			return err
+		}
+		return profileroutput.ValidateTUITerminal()
 	}
 
-	storage := c.String(cliFlagOutputStorage)
-	taskID := c.String(cliFlagTaskID)
-	if storage == "" && taskID != "" {
-		return errors.New("--task-id requires --output-storage")
+	if !c.IsSet(cliFlagOutputPath) || !c.IsSet(cliFlagOutputFormat) {
+		return fmt.Errorf("--output-path and --output-format must both be specified")
 	}
-	if storage != "" && taskID == "" {
-		return errors.New("--task-id is required with --output-storage")
+	if err := profileroutput.ValidateDestination(path); err != nil {
+		return err
 	}
-	if storage != "" && c.IsSet(cliFlagOutput) {
-		if _, err := fmt.Fprintln(c.App.ErrWriter,
-			"warning: --output is ignored because --output-storage is set"); err != nil {
-			return fmt.Errorf("write warning: %w", err)
-		}
+
+	switch format {
+	case profileroutput.FormatCollapsed, profileroutput.FormatFlameGraph, profileroutput.FormatSVG,
+		profileroutput.FormatJSON, profileroutput.FormatRemoteStore:
+	default:
+		return fmt.Errorf("unsupported output format %q", format)
+	}
+	if format == profileroutput.FormatRemoteStore && c.String(cliFlagTaskID) == "" {
+		return fmt.Errorf("--task-id must not be empty when --output-format=remote-store")
 	}
 
 	return nil
 }
 
 func loadConfig(c *cli.Context) (irqTracingConfig, error) {
-	targetCPU := c.Int64(cliFlagTargetCPU)
-	if err := validateTargetCPU(targetCPU); err != nil {
+	cpuID, err := parseCPUListID(c.String(cliFlagCPUList))
+	if err != nil {
 		return irqTracingConfig{}, err
 	}
 
@@ -142,18 +149,29 @@ func loadConfig(c *cli.Context) (irqTracingConfig, error) {
 
 	return irqTracingConfig{
 		bpfPath:                  c.String(cliFlagBPFPath),
-		targetCPU:                int32(targetCPU),
+		cpuID:                    cpuID,
 		duration:                 duration,
 		maxEventsPerSecondPerCPU: limit,
-		output:                   c.String(cliFlagOutput),
+		output:                   profileroutput.OutputFormat(c.String(cliFlagOutputFormat)),
 	}, nil
 }
 
-func validateTargetCPU(targetCPU int64) error {
-	if targetCPU < int64(allCPUsTarget) || targetCPU > math.MaxInt32 {
-		return fmt.Errorf("--target-cpu must be -1 or between 0 and %d", math.MaxInt32)
+func parseCPUListID(list string) (int32, error) {
+	spec := profiling.Spec{
+		Type:        profiling.TypeIRQ,
+		HostCPUList: list,
 	}
-	return nil
+	ids, err := spec.ParseHostCPUList()
+	if err != nil {
+		return 0, fmt.Errorf("--cpu-list: %w", err)
+	}
+	if err := cpuutil.ValidateOnline(ids, cpuutil.OnlineCPUPath); err != nil {
+		return 0, fmt.Errorf("--cpu-list: %w", err)
+	}
+	if len(ids) == 0 {
+		return allCPUsTarget, nil
+	}
+	return int32(ids[0]), nil
 }
 
 func validateDuration(duration int) error {
