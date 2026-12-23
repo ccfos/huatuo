@@ -20,14 +20,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
@@ -56,29 +57,34 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 			},
 		},
 		{
-			name: "tracer ID",
+			name: "task ID",
 			args: []string{
 				"--type", "cpu",
 				"--language", "c",
 				"--pid", strconv.Itoa(os.Getpid()),
-				"--tracer-id", "trace-123",
+				"--task-id", "trace-123",
 			},
 		},
 		{
-			name: "remote output requires tracer ID",
+			name: "remote output requires task ID",
 			args: []string{
 				"--type", "cpu",
 				"--language", "c",
 				"--pid", strconv.Itoa(os.Getpid()),
-				"--output-format", "remote",
-				"--output-storage", "/var/run/huatuo-toolstream.sock",
+				"--output-format", "remote-store",
+				"--output-path", "/var/run/huatuo-toolstream.sock",
 			},
-			wantError: "--tracer-id must not be empty when --output-format=remote",
+			wantError: "--task-id must not be empty when --output-format=remote-store",
 		},
 		{
 			name:      "legacy mem type",
 			args:      []string{"--type", "mem", "--language", "c"},
 			wantError: `unsupported profiling type "mem"`,
+		},
+		{
+			name:      "removed CPU option",
+			args:      []string{"--cpuid", "1"},
+			wantError: "flag provided but not defined",
 		},
 		{
 			name:      "removed flags option",
@@ -117,131 +123,12 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 				ErrWriter:     io.Discard,
 				Action:        func(*cli.Context) error { return nil },
 			}
-			err := app.Run(append([]string{"profiler"}, tt.args...))
+			err := app.Run(append([]string{"profiler", "--output-path", t.TempDir(), "--output-format", "collapsed"}, tt.args...))
 			if tt.wantError == "" {
 				require.NoError(t, err)
 				return
 			}
 			require.ErrorContains(t, err, tt.wantError, fmt.Sprintf("args: %v", tt.args))
-		})
-	}
-}
-
-func TestParseCPUIDsWithLimit(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		numCPU  int
-		want    []int
-		wantErr bool
-	}{
-		{
-			numCPU: 8,
-			name:   "single CPU",
-			input:  "1",
-			want:   []int{1},
-		},
-		{
-			numCPU: 8,
-			name:   "comma separated",
-			input:  "1,3,5",
-			want:   []int{1, 3, 5},
-		},
-		{
-			numCPU: 8,
-			name:   "range",
-			input:  "1-3",
-			want:   []int{1, 2, 3},
-		},
-		{
-			numCPU: 8,
-			name:   "mixed",
-			input:  "1,3,5-7",
-			want:   []int{1, 3, 5, 6, 7},
-		},
-		{
-			numCPU: 8,
-			name:   "with spaces",
-			input:  "1, 3, 5-7",
-			want:   []int{1, 3, 5, 6, 7},
-		},
-		{
-			numCPU: 8,
-			name:   "duplicate removal",
-			input:  "1,1,2-3,3",
-			want:   []int{1, 2, 3},
-		},
-		{
-			numCPU: 8,
-			name:   "range with spaces",
-			input:  "1 - 3",
-			want:   []int{1, 2, 3},
-		},
-		{
-			numCPU:  8,
-			name:    "invalid range",
-			input:   "3-1",
-			wantErr: true,
-		},
-		{
-			numCPU:  8,
-			name:    "out of range",
-			input:   "8",
-			wantErr: true,
-		},
-		{
-			numCPU:  8,
-			name:    "negative",
-			input:   "-1",
-			wantErr: true,
-		},
-		{
-			numCPU:  8,
-			name:    "invalid format",
-			input:   "a,b",
-			wantErr: true,
-		},
-		{
-			numCPU:  8,
-			name:    "empty after trim",
-			input:   "  ",
-			wantErr: true,
-		},
-		{
-			numCPU: 8,
-			name:   "valid max CPU",
-			input:  "7",
-			want:   []int{7},
-		},
-		{
-			numCPU: 8,
-			name:   "valid full range",
-			input:  "0-7",
-			want:   []int{0, 1, 2, 3, 4, 5, 6, 7},
-		},
-		{
-			numCPU:  8,
-			name:    "range end out of range",
-			input:   "0-8",
-			wantErr: true,
-		},
-		{
-			name:    "invalid cpu count",
-			input:   "0",
-			numCPU:  0,
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseCPUIDsWithLimit(tt.input, tt.numCPU)
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -254,8 +141,18 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 		args      []string
 		wantError string
 	}{
-		{name: "native CPU cpuid", language: "go", typ: "cpu", args: []string{"--cpuid", "1"}},
-		{name: "native hardware PMU", language: "go", typ: "cpu", args: []string{"--require-hardware-pmu"}},
+		{
+			name:     "native CPU cpuid",
+			language: "go",
+			typ:      "cpu",
+			args:     []string{"--cpu-list", "1"},
+		},
+		{
+			name:     "native hardware PMU",
+			language: "go",
+			typ:      "cpu",
+			args:     []string{"--with-hardware-pmu"},
+		},
 		{name: "native off-CPU", language: "go", typ: "cpu", args: []string{"--cpu-mode", "offcpu"}},
 		{
 			name:      "Java off-CPU",
@@ -268,7 +165,7 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:     "native off-CPU cpuid",
 			language: "c",
 			typ:      "cpu",
-			args:     []string{"--cpu-mode", "offcpu", "--cpuid", "1"},
+			args:     []string{"--cpu-mode", "offcpu", "--cpu-list", "1"},
 		},
 		{
 			name:     "native off-CPU stats",
@@ -294,8 +191,8 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "off-CPU rejects hardware PMU",
 			language:  "go",
 			typ:       "cpu",
-			args:      []string{"--cpu-mode", "offcpu", "--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--cpu-mode", "offcpu", "--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "off-CPU minimum duration requires mode",
@@ -322,15 +219,15 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			name:      "Java cpuid",
 			language:  "java",
 			typ:       "cpu",
-			args:      []string{"--cpuid", "1"},
-			wantError: "--cpuid is supported only by native CPU profiling",
+			args:      []string{"--cpu-list", "1"},
+			wantError: `--cpu-list: CPU targeting is not supported for type "cpu" and language "java"`,
 		},
 		{
 			name:      "Java hardware PMU",
 			language:  "java",
 			typ:       "cpu",
-			args:      []string{"--require-hardware-pmu"},
-			wantError: "--require-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
+			args:      []string{"--with-hardware-pmu"},
+			wantError: "--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu",
 		},
 		{
 			name:      "Python BPF debug",
@@ -421,10 +318,36 @@ func TestOffCPUStatsFlag(t *testing.T) {
 }
 
 func TestValidateOutputFormat(t *testing.T) {
-	for _, format := range []string{"collapsed", "flamegraph", "svg", "remote"} {
-		require.NoError(t, validateOutputFormat(format))
+	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "remote-store"} {
+		require.NoError(t, validateOutputFormat(format, profiling.TypeCPU))
 	}
-	require.EqualError(t, validateOutputFormat("pprof"), `unsupported output format "pprof"`)
+	require.NoError(t, validateOutputFormat("chrometrace", profiling.TypeCPU))
+	require.EqualError(
+		t,
+		validateOutputFormat("chrometrace", profiling.TypeMemory),
+		"--output-format=chrometrace needs a time-based profile and is not supported by --type=memory",
+	)
+	require.NoError(t, validateOutputFormat("speedscope", profiling.TypeMemory))
+	require.EqualError(t, validateOutputFormat("pprof", profiling.TypeCPU), `unsupported output format "pprof"`)
+}
+
+func TestValidateCommonOptionsOutputFormat(t *testing.T) {
+	pid := strconv.Itoa(os.Getpid())
+	outputPath := filepath.Join(t.TempDir(), "profile.out")
+
+	// Only CPU and memory reach the validator; chrometrace is limited to the
+	// time-based one.
+	ctx := newValidationCLIContext(t, "--pid", pid, "--type", "cpu",
+		"--output-path", outputPath, "--output-format", "chrometrace")
+	require.NoError(t, validateCommonOptions(ctx))
+
+	ctx = newValidationCLIContext(t, "--pid", pid, "--type", "memory",
+		"--output-path", outputPath, "--output-format", "chrometrace")
+	require.EqualError(
+		t,
+		validateCommonOptions(ctx),
+		"--output-format=chrometrace needs a time-based profile and is not supported by --type=memory",
+	)
 }
 
 func TestValidateNumericOptions(t *testing.T) {
@@ -449,21 +372,16 @@ func newValidationCLIContext(t *testing.T, args ...string) *cli.Context {
 }
 
 func TestParseCPUIDs(t *testing.T) {
-	numCPU := runtime.NumCPU()
-
-	t.Run("out of range based on numCPU", func(t *testing.T) {
-		_, err := parseCPUIDs(strconv.Itoa(numCPU))
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "out of range")
-	})
-
-	t.Run("valid max CPU", func(t *testing.T) {
-		if numCPU > 0 {
-			got, err := parseCPUIDs("0")
-			require.NoError(t, err)
-			assert.Equal(t, []int{0}, got)
-		}
-	})
+	data, err := os.ReadFile(cpuutil.OnlineCPUPath)
+	require.NoError(t, err)
+	online, err := cpuutil.ParseList(string(data))
+	require.NoError(t, err)
+	require.NotEmpty(t, online)
+	got, err := parseCPUIDs(strconv.Itoa(online[0]))
+	require.NoError(t, err)
+	assert.Equal(t, online[:1], got)
+	_, err = parseCPUIDs("2147483647")
+	require.ErrorContains(t, err, "not online")
 }
 
 func TestValidateMemoryMode(t *testing.T) {
@@ -619,6 +537,140 @@ func TestValidatePythonProfileOptions(t *testing.T) {
 	}
 }
 
+func TestCLITargetFilters(t *testing.T) {
+	tests := []struct {
+		name        string
+		language    string
+		profileType string
+		modeFlag    string
+		mode        string
+		wantError   bool
+	}{
+		{
+			name:        "C on-CPU intersection",
+			language:    "c",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "oncpu",
+		},
+		{
+			name:        "C off-CPU intersection",
+			language:    "c",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "offcpu",
+		},
+		{
+			name:        "Go on-CPU intersection",
+			language:    "go",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "oncpu",
+		},
+		{
+			name:        "Go off-CPU intersection",
+			language:    "go",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "offcpu",
+		},
+		{
+			name:        "C++ on-CPU intersection",
+			language:    "c++",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "oncpu",
+		},
+		{
+			name:        "C++ off-CPU intersection",
+			language:    "c++",
+			profileType: "cpu",
+			modeFlag:    "--cpu-mode",
+			mode:        "offcpu",
+		},
+		{
+			name:        "C memory conflict",
+			language:    "c",
+			profileType: "memory",
+			modeFlag:    "--memory-mode",
+			mode:        "virtual_alloc",
+			wantError:   true,
+		},
+		{
+			name:        "Go memory conflict",
+			language:    "go",
+			profileType: "memory",
+			modeFlag:    "--memory-mode",
+			mode:        "virtual_alloc",
+			wantError:   true,
+		},
+		{
+			name:        "C++ memory conflict",
+			language:    "c++",
+			profileType: "memory",
+			modeFlag:    "--memory-mode",
+			mode:        "virtual_alloc",
+			wantError:   true,
+		},
+		{
+			name:        "Java CPU conflict before tool discovery",
+			language:    "java",
+			profileType: "cpu",
+			wantError:   true,
+		},
+		{
+			name:        "Java memory conflict before tool discovery",
+			language:    "java",
+			profileType: "memory",
+			modeFlag:    "--memory-mode",
+			mode:        "object_alloc",
+			wantError:   true,
+		},
+		{
+			name:        "Python CPU conflict before tool discovery",
+			language:    "python",
+			profileType: "cpu",
+			wantError:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			actionCalled := false
+			app := &cli.App{
+				Flags:     appFlags,
+				Before:    runBefore,
+				Writer:    io.Discard,
+				ErrWriter: io.Discard,
+				Action: func(*cli.Context) error {
+					actionCalled = true
+					return nil
+				},
+			}
+			args := []string{
+				"profiler",
+				"--language", tt.language,
+				"--type", tt.profileType,
+				"--pid", strconv.Itoa(os.Getpid()),
+				"--container-id", strings.Repeat("a", 64),
+				"--output-format", "collapsed",
+				"--output-path", filepath.Join(t.TempDir(), "profile"),
+			}
+			if tt.modeFlag != "" {
+				args = append(args, tt.modeFlag, tt.mode)
+			}
+			err := app.Run(args)
+			if tt.wantError {
+				require.EqualError(t, err, "--pid and --container-id are mutually exclusive")
+				require.False(t, actionCalled, "target conflict reached collection")
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, actionCalled, "native CPU combined target filters were rejected")
+		})
+	}
+}
+
 func TestValidateLanguageOptionsToolRoot(t *testing.T) {
 	root := t.TempDir()
 	for _, language := range []profiling.Language{
@@ -633,6 +685,52 @@ func TestValidateLanguageOptionsToolRoot(t *testing.T) {
 					t.Errorf("validateLanguageOptions(%q) error = %v, want error %t", directory, err, wantError)
 				}
 			}
+		})
+	}
+}
+
+func TestCLIOutputOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		wantError string
+	}{
+		{name: "both missing", wantError: "must both be specified"},
+		{name: "format missing", args: []string{"--output-path", "profile"}, wantError: "must both be specified"},
+		{name: "path missing", args: []string{"--output-format", "collapsed"}, wantError: "must both be specified"},
+		{name: "empty path", args: []string{"--output-format", "collapsed", "--output-path", ""}, wantError: "must not be empty"},
+		{name: "stdout", args: []string{"--output-format", "collapsed", "--output-path", "stdout"}},
+		{name: "stdout alias", args: []string{"--output-format", "collapsed", "--output-path", "-"}},
+		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
+		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile.json"}},
+		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
+		{
+			name:      "tui blank path",
+			args:      []string{"--output-format", "tui", "--output-path", " "},
+			wantError: "--output-path must not be empty",
+		},
+		{name: "removed storage flag", args: []string{"--output-storage", "/run/toolstream.sock"}, wantError: "flag provided but not defined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actionCalled := false
+			app := &cli.App{
+				Flags:     appFlags,
+				Before:    runBefore,
+				Writer:    io.Discard,
+				ErrWriter: io.Discard,
+				Action: func(*cli.Context) error {
+					actionCalled = true
+					return nil
+				},
+			}
+			args := []string{"profiler", "--type", "cpu", "--language", "c", "--pid", strconv.Itoa(os.Getpid())}
+			err := app.Run(append(args, tc.args...))
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+			require.Equal(t, tc.wantError == "", actionCalled, "CLI action must run only after successful validation")
 		})
 	}
 }

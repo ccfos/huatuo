@@ -54,9 +54,9 @@ func nodeLoadAvg() ([]*metric.Data, error) {
 	}
 
 	return []*metric.Data{
-		metric.NewGaugeData("load1", load.Load1, "system load average, 1 minute", nil),
-		metric.NewGaugeData("load5", load.Load5, "system load average, 5 minutes", nil),
-		metric.NewGaugeData("load15", load.Load15, "system load average, 15 minutes", nil),
+		metric.NewGaugeData("load1", load.Load1, "host exponentially averaged runnable and uninterruptible tasks; 1-minute time constant.", nil),
+		metric.NewGaugeData("load5", load.Load5, "host exponentially averaged runnable and uninterruptible tasks; 5-minute time constant.", nil),
+		metric.NewGaugeData("load15", load.Load15, "host exponentially averaged runnable and uninterruptible tasks; 15-minute time constant.", nil),
 	}, nil
 }
 
@@ -81,9 +81,9 @@ func containerLoadavg() ([]*metric.Data, error) {
 
 		loadavgs = append(loadavgs,
 			metric.NewContainerGaugeData(container,
-				"nr_running", float64(stats.NrRunning), "nr_running of container", nil),
+				"nr_running", float64(stats.NrRunning), "current runnable tasks in the container, including tasks executing on a CPU.", nil),
 			metric.NewContainerGaugeData(container,
-				"nr_uninterruptible", float64(stats.NrUninterruptible), "nr_uninterruptible of container", nil))
+				"nr_uninterruptible", float64(stats.NrUninterruptible), "current container tasks in uninterruptible sleep.", nil))
 	}
 
 	return loadavgs, nil

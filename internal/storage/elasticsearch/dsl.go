@@ -22,6 +22,7 @@ import (
 	escount "github.com/elastic/go-elasticsearch/v8/typedapi/core/count"
 	essearch "github.com/elastic/go-elasticsearch/v8/typedapi/core/search"
 	"github.com/elastic/go-elasticsearch/v8/typedapi/types"
+	"github.com/elastic/go-elasticsearch/v8/typedapi/types/enums/fieldtype"
 	"github.com/elastic/go-elasticsearch/v8/typedapi/types/enums/sortorder"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -210,7 +211,11 @@ func buildSort(sorts []driver.Sort) ([]types.SortCombinations, error) {
 			order = sortorder.Desc
 		}
 		opt := types.NewSortOptions()
-		opt.SortOptions[s.Field] = types.FieldSort{Order: &order}
+		fieldSort := types.FieldSort{Order: &order}
+		if s.UnmappedType != "" {
+			fieldSort.UnmappedType = &fieldtype.FieldType{Name: s.UnmappedType}
+		}
+		opt.SortOptions[s.Field] = fieldSort
 		result = append(result, opt)
 	}
 	return result, nil

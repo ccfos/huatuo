@@ -23,12 +23,29 @@ var (
 	ErrClosed = errors.New("bpf: object is closed")
 	// ErrMapNotFound indicates that a requested BPF map is unavailable.
 	ErrMapNotFound = errors.New("bpf: map not found")
+	// ErrVariableNotFound indicates that a requested BPF variable is unavailable.
+	ErrVariableNotFound = errors.New("bpf: variable not found")
 	// ErrDuplicateAttach indicates that a BPF attach target is already in use.
 	ErrDuplicateAttach = errors.New("bpf: duplicate attach")
 )
 
 type Option struct {
 	KeepaliveTimeout int
+}
+
+// LoadOptions configures an object before its maps and programs are created.
+// Map and constant names refer to symbols in the BPF object.
+type LoadOptions struct {
+	// ObjectSource is required and supplies the loaded object's name.
+	ObjectSource ObjectSource
+	Constants    map[string]any
+	Maps         map[string]MapOptions
+}
+
+// MapOptions adjusts the definition of one map at load time.
+type MapOptions struct {
+	// ExtraMaxEntries is added to the max_entries declared in the BPF object.
+	ExtraMaxEntries uint64
 }
 
 // AttachOption is an option for attaching a program.
@@ -58,8 +75,9 @@ type Info struct {
 
 // MapInfo identifies a loaded BPF map.
 type MapInfo struct {
-	ID   uint32
-	Name string
+	ID        uint32
+	Name      string
+	ValueSize uint32
 }
 
 // ProgramInfo identifies a loaded BPF program.

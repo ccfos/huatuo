@@ -16,28 +16,27 @@ package autotracing
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/stats"
-	"github.com/ccfos/huatuo/internal/flamegraph"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const cpuIdleTracerName = "cpuidle"
-
 func init() {
-	tracing.RegisterEventTracing(cpuIdleTracerName, newCPUIdle)
+	tracing.RegisterEventTracing(types.TracerNameCPUIdle, newCPUIdle)
 }
 
 func newCPUIdle() (*tracing.EventTracingAttr, error) {
@@ -72,7 +71,7 @@ type cpuIdleThreshold struct {
 type cpuIdleTracing struct {
 	cgroupReader     cgroups.Cgroup
 	interval         time.Duration
-	perfDuration     time.Duration
+	traceDuration    time.Duration
 	minTraceInterval time.Duration
 	threshold        cpuIdleThreshold
 	filter           *matcher.ContainerMatcher
@@ -109,50 +108,45 @@ type cpuIdleTracingData struct {
 	TotalPercentDelta           int64                  `json:"total_percent_delta"`
 	TotalPercentDeltaThreshold  int64                  `json:"total_percent_delta_threshold"`
 	FlameData                   []flamegraph.FrameData `json:"flamedata"`
+	ProfileTool                 string                 `json:"profile_tool,omitempty"`
 }
 
 func newCPUIdleTracing(
 	cgroupReader cgroups.Cgroup,
 	config *Config,
 ) (*cpuIdleTracing, error) {
-	threshold := cpuIdleThreshold{
-		percent: cpuUsageBreakdown[int64]{
-			user:   config.CPUIdle.UserThreshold,
-			system: config.CPUIdle.SysThreshold,
-			total:  config.CPUIdle.UsageThreshold,
-		},
-		delta: cpuUsageBreakdown[int64]{
-			user:   config.CPUIdle.DeltaUserThreshold,
-			system: config.CPUIdle.DeltaSysThreshold,
-			total:  config.CPUIdle.DeltaUsageThreshold,
-		},
-	}
-	if err := validateCPUIdleConfig(
-		config.CPUIdle.Interval,
-		config.CPUIdle.IntervalTracing,
-		config.CPUIdle.RunTracingToolTimeout,
-		threshold,
-	); err != nil {
+	cfg := &config.CPUIdle
+	if err := cfg.validateTimingAndThresholds(); err != nil {
 		return nil, fmt.Errorf("validate container cpu config: %w", err)
 	}
 
-	filter, err := config.CPUIdle.Filter.Build()
+	threshold := cpuIdleThreshold{
+		percent: cpuUsageBreakdown[int64]{
+			user:   cfg.UserThreshold,
+			system: cfg.SysThreshold,
+			total:  cfg.UsageThreshold,
+		},
+		delta: cpuUsageBreakdown[int64]{
+			user:   cfg.DeltaUserThreshold,
+			system: cfg.DeltaSysThreshold,
+			total:  cfg.DeltaUsageThreshold,
+		},
+	}
+
+	filter, err := cfg.Filter.Build()
 	if err != nil {
 		return nil, fmt.Errorf("build container filter: %w", err)
 	}
-	hostCPUCount, err := cpuutil.ParseOnlineCores(cpuutil.SystemCPUOnlinePath)
+	hostCPUCount, err := cpuutil.OnlineCPU()
 	if err != nil {
 		return nil, fmt.Errorf("read online CPUs: %w", err)
-	}
-	if hostCPUCount == 0 {
-		return nil, fmt.Errorf("host online cpu count must be positive")
 	}
 
 	return &cpuIdleTracing{
 		cgroupReader:     cgroupReader,
-		interval:         time.Duration(config.CPUIdle.Interval) * time.Second,
-		perfDuration:     time.Duration(config.CPUIdle.RunTracingToolTimeout) * time.Second,
-		minTraceInterval: time.Duration(config.CPUIdle.IntervalTracing) * time.Second,
+		interval:         time.Duration(cfg.Interval) * time.Second,
+		traceDuration:    time.Duration(cfg.RunTracingToolTimeout) * time.Second,
+		minTraceInterval: time.Duration(cfg.IntervalTracing) * time.Second,
 		threshold:        threshold,
 		filter:           filter,
 		containers:       make(map[string]*containerCPUState),
@@ -350,7 +344,8 @@ func (c *cpuIdleTracing) updateContainerCPUStates(sampledAt time.Time) error {
 	for _, state := range c.containers {
 		usage, capacity, err := c.readContainerCPUSample(state)
 		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) {
+			// Deletion can return ENODEV when the cgroup disappears after open.
+			if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ENODEV) {
 				return err
 			}
 
@@ -397,7 +392,8 @@ func (c *cpuIdleTracing) selectTraceTarget(sampledAt time.Time) *containerCPUSta
 func (c *cpuIdleTracing) saveCPUIdleTrace(
 	state *containerCPUState,
 	traceTime timeutil.Timestamp,
-	flameData []byte,
+	tool string,
+	result profileResult,
 ) error {
 	tracerData := cpuIdleTracingData{
 		UserPercent:                 state.currentPercent.user,
@@ -412,15 +408,15 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 		TotalPercentThreshold:       c.threshold.percent.total,
 		TotalPercentDelta:           state.percentDelta.total,
 		TotalPercentDeltaThreshold:  c.threshold.delta.total,
-	}
-	if err := json.Unmarshal(flameData, &tracerData.FlameData); err != nil {
-		return fmt.Errorf("decode container perf output: %w", err)
+		FlameData:                   result.flameData,
+		ProfileTool:                 tool,
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       cpuIdleTracerName,
+		TracerName:       types.TracerNameCPUIdle,
 		ContainerID:      state.containerID,
 		StartedTimestamp: traceTime,
+		TracerID:         result.taskID,
 		TracerData:       &tracerData,
 		TracerRunType:    types.TracerRunTypeAutotracing,
 	}); err != nil {
@@ -454,21 +450,24 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 			}
 
 			traceTime := timeutil.Now()
+			tool := configSnapshot().CPUIdle.ToolName
 			log.WithField("container_id", traceTarget.containerID).
+				WithField("tool", tool).
 				WithField("cgroup_path", traceTarget.cgroupPath).
 				WithField("cpu_percent", traceTarget.currentPercent).
 				WithField("cpu_percent_delta", traceTarget.percentDelta).
-				WithField("duration_seconds", int64(c.perfDuration/time.Second)).
+				WithField("duration_seconds", int64(c.traceDuration/time.Second)).
 				Info("starting container cpu profiling")
 
-			flameData, err := runPerfCommand(ctx, perfRequest{
-				duration:    c.perfDuration,
+			result, err := runProfileCommand(ctx, profileRequest{
+				tool:        tool,
+				duration:    c.traceDuration,
 				containerID: traceTarget.containerID,
 			})
 			if err != nil {
 				return err
 			}
-			if err := c.saveCPUIdleTrace(traceTarget, traceTime, flameData); err != nil {
+			if err := c.saveCPUIdleTrace(traceTarget, traceTime, tool, result); err != nil {
 				return err
 			}
 			traceTarget.lastTraceAt = traceTime.Time

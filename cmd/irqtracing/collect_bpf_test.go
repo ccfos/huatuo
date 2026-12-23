@@ -36,8 +36,7 @@ import (
 )
 
 // irqTracingBPFObjectPath is the committed BPF object next to bpf/irqtracing.c.
-// The test package runs with cmd/irqtracing as its working directory, so the
-// repository bpf dir is two levels up.
+// The test package runs with cmd/irqtracing as its working directory.
 const irqTracingBPFObjectPath = "../../bpf/irqtracing.o"
 
 // loadTestBPF reads the compiled irqtracing.o and loads it with the given
@@ -46,11 +45,10 @@ const irqTracingBPFObjectPath = "../../bpf/irqtracing.o"
 func loadTestBPF(t *testing.T, consts map[string]any) (bpf.BPF, error) {
 	t.Helper()
 
-	raw, err := os.ReadFile(irqTracingBPFObjectPath)
-	if err != nil {
-		return nil, err
-	}
-	return bpf.LoadBPFFromBytes("irqtracing_test.o", raw, consts)
+	return bpf.LoadWithOptions(bpf.LoadOptions{
+		ObjectSource: bpf.FromPath("irqtracing_test.o", irqTracingBPFObjectPath),
+		Constants:    consts,
+	})
 }
 
 // requireBPFPermission skips the test when the process lacks BPF

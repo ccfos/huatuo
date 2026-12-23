@@ -23,12 +23,10 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-const (
-	memoryThresholdSnapshotTracer = "memory_threshold_snapshot"
-	arbitrationDelay              = 20 * time.Millisecond
-)
+const arbitrationDelay = 20 * time.Millisecond
 
 type memoryThresholdSnapshot struct {
 	snapshotOps *actionBatchOps
@@ -36,7 +34,7 @@ type memoryThresholdSnapshot struct {
 }
 
 func init() {
-	tracing.RegisterEventTracing(memoryThresholdSnapshotTracer, newMemoryThresholdSnapshot)
+	tracing.RegisterEventTracing(types.TracerNameMemoryThresholdSnapshot, newMemoryThresholdSnapshot)
 }
 
 func newMemoryThresholdSnapshot() (*tracing.EventTracingAttr, error) {
@@ -63,7 +61,7 @@ func (s *memoryThresholdSnapshot) Start(ctx context.Context) (retErr error) {
 			WithField("context_error", ctx.Err()).
 			Info("memory threshold snapshot watcher stopped")
 	}()
-	if err := validateMemoryThresholdSnapshotConfig(config); err != nil {
+	if err := cfg.validate(); err != nil {
 		return fmt.Errorf("invalid memory threshold snapshot config: %w", err)
 	}
 	source, err := newCgroupSource()
@@ -119,6 +117,7 @@ func (s *memoryThresholdSnapshot) mainAction(ctx context.Context,
 	var arbitrate <-chan time.Time
 	var invalidated []memoryWatchRegistrationID
 	isUnavailable := false
+	hasCompleteView := false
 
 	processEvents := func() error {
 		events, err := watcher.ProcessEvents(ctx)
@@ -131,12 +130,13 @@ func (s *memoryThresholdSnapshot) mainAction(ctx context.Context,
 		}
 		if err != nil {
 			if !isUnavailable {
-				log.WithError(err).Warn("memory snapshot waiting for a complete container view")
+				logMemoryContainerViewUnavailable(err, hasCompleteView)
 			}
 			isUnavailable = true
 			actions.Cancel()
 		} else {
 			isUnavailable = false
+			hasCompleteView = true
 		}
 		update, err := tracker.ProcessContainerEvents(ctx, containers)
 		if err != nil {
@@ -194,4 +194,15 @@ func (s *memoryThresholdSnapshot) mainAction(ctx context.Context,
 			}
 		}
 	}
+}
+
+// Subscription initialization is expected; losing an established view or a
+// concrete producer failure still needs operator attention.
+func logMemoryContainerViewUnavailable(err error, hasCompleteView bool) {
+	entry := log.WithError(err)
+	if !hasCompleteView && err == pod.ErrContainersUnavailable { //nolint:errorlint // Only the bare initialization sentinel is expected.
+		entry.Debug("memory snapshot waiting for a complete container view")
+		return
+	}
+	entry.Warn("memory snapshot waiting for a complete container view")
 }

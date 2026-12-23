@@ -24,18 +24,11 @@ import (
 
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
+	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	nodeprofiling "github.com/ccfos/huatuo/internal/nodeagent/profiling"
 	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
-	"github.com/ccfos/huatuo/internal/server/response"
-	"github.com/ccfos/huatuo/internal/toolstream"
 )
-
-type testResultPublisher struct{}
-
-func (testResultPublisher) Publish(context.Context, string) error {
-	return nil
-}
 
 func newTestOperationManager(t *testing.T) *operation.Manager {
 	t.Helper()
@@ -73,19 +66,13 @@ func newTestNodeServices(
 		t.Fatalf("Chmod() profiler error = %v", err)
 	}
 	socketPath := filepath.Join(directory, "toolstream.sock")
-	stream, err := toolstream.NewServer(socketPath)
-	if err != nil {
-		t.Fatalf("toolstream.NewServer() error = %v", err)
-	}
 	profilingService, err := nodeprofiling.NewService(manager, &nodeprofiling.Config{
-		ProfilerPath:            profilerPath,
+		ToolBinDir:              directory,
+		BPFObjDir:               directory,
 		ToolstreamSocketPath:    socketPath,
-		NodeAPIAddress:          "http://127.0.0.1",
 		AggregationInterval:     time.Second,
 		MaxConcurrentProcesses:  1,
 		CommandOutputLimitBytes: 1024,
-		ToolstreamServer:        stream,
-		ResultPublisher:         testResultPublisher{},
 	})
 	if err != nil {
 		t.Fatalf("profiling.NewService() error = %v", err)
@@ -186,9 +173,11 @@ func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 		Scope:           apiv1.ObservationScopeHost,
 		Kind:            nodeapi.OperationKindProfiling,
 	}
+	language := nodeapi.ProfilingLanguageGo
 	spec := nodeapi.ProfilingOperationSpec{
-		Type: nodeapi.ProfilingTypeCPU, Language: nodeapi.ProfilingLanguageGo,
-		Mode: nodeapi.ProfilingModeOnCPU,
+		Type:     nodeapi.ProfilingTypeCPU,
+		Language: &language,
+		Mode:     nodeapi.ProfilingModeOnCPU,
 	}
 	if err := body.Spec.FromProfilingOperationSpec(spec); err != nil {
 		t.Fatalf("set profiling spec: %v", err)
