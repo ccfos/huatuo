@@ -25,6 +25,10 @@
 # - TMPDIR: Storage fallback when RUNNER_TEMP is unset; defaults to /tmp.
 # - VM_CONTEXT_OUTPUT: File that receives state for subsequent caller steps.
 # - GITHUB_ENV: Workflow state output fallback when VM_CONTEXT_OUTPUT is unset.
+# Exit statuses:
+# - 0: VM started and sources synced.
+# - QEMU_EXIT_IMAGE_PULL_RATE_LIMITED: Pull quota exhausted; VM tests unverified.
+# - Other nonzero statuses: Failure; reserved-code collisions normalize to 1.
 # Parameters:
 # - ARCH: Optional architecture; defaults to amd64.
 # - DISTRO: Optional distribution; defaults to ubuntu24.04.
@@ -39,7 +43,16 @@ set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_logging.sh"
-trap 'vm_phase_result qemu-1 "$?"' EXIT
+source "$ROOT_DIR/.github/workflows/scripts/vm-test/lib_exit_codes.sh"
+qemu_start_exit() {
+	local status=$?
+	trap - EXIT
+	# A runner or source-sync failure must not impersonate a pull quota result.
+	if ((status == QEMU_EXIT_IMAGE_PULL_RATE_LIMITED)); then status=1; fi
+	vm_phase_result qemu-1 "$status"
+	exit "$status"
+}
+trap qemu_start_exit EXIT
 ARCH=${1:-amd64}
 OS_DISTRO=${2:-ubuntu24.04}
 VM_NAME=${3:-}
@@ -79,7 +92,14 @@ else
 		vm_log "cached package is incomplete or invalid; pulling $VM_IMAGE_REF"
 		rm -rf -- "$package_dir"
 	fi
-	"${package_command[@]}" --pull "$VM_IMAGE_PULL"
+	"${package_command[@]}" --pull "$VM_IMAGE_PULL" || {
+		package_status=$?
+		if ((package_status == QEMU_EXIT_IMAGE_PULL_RATE_LIMITED)); then
+			trap - EXIT
+			vm_log "SKIP: qemu-1 image pull rate limited; ${OS_DISTRO}/${ARCH} is unverified"
+		fi
+		exit "$package_status"
+	}
 	if [[ -n "$package_cache_dir" && ! -f "$package_cache_dir/release.json" ]]; then
 		mkdir -p -- "$package_cache_dir"
 		cp -al -- "$package_dir/." "$package_cache_dir/"

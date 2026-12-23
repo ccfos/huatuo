@@ -33,10 +33,13 @@
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 source "$SCRIPT_DIR/lib_logging.sh"
+source "$SCRIPT_DIR/lib_exit_codes.sh"
 
 usage() {
-	cat << 'EOF'
+	cat << EOF
 Usage: qemu-prepare-vm-package.sh --image IMAGE --package-dir DIR --distro NAME --arch ARCH [--pull always|never | --verify-only]
+
+Exit status ${QEMU_EXIT_IMAGE_PULL_RATE_LIMITED}: Docker Hub pull quota exhausted after three attempts; package unavailable.
 EOF
 }
 
@@ -119,21 +122,42 @@ extract_package() (
 			pull_command=(timeout -k 10s "$VM_IMAGE_PULL_TIMEOUT" "${pull_command[@]}")
 		fi
 		for attempt in 1 2 3; do
-			if "${pull_command[@]}"; then
+			if "${pull_command[@]}" > "$docker_config/pull.log" 2>&1; then
+				cat "$docker_config/pull.log"
 				break
 			else
 				pull_status=$?
 			fi
+			cat "$docker_config/pull.log" >&2
 			vm_log_error "VM image pull attempt $attempt/3 failed for $image (exit $pull_status)"
 			# A client timeout can leave the daemon downloading the previous request.
-			((pull_status != 124 && pull_status != 137 && attempt < 3)) \
+			((pull_status < 128 && pull_status != 124)) \
 				|| fail "cannot pull $image; check registry connectivity and availability"
-			sleep "$((attempt * 10))"
+			if ((attempt < 3)); then
+				sleep "$((attempt * 10))"
+				continue
+			fi
+			# Other registries and generic 429 responses have different failure
+			# contracts; only Docker Hub's explicit pull quota permits a CI skip.
+			case "$image" in
+			*/*)
+				case "${image%%/*}" in
+				docker.io | index.docker.io | registry-1.docker.io) ;;
+				*.* | *:* | localhost) fail "cannot pull $image; check registry connectivity and availability" ;;
+				esac
+				;;
+			esac
+			if grep -Eq 'You have reached your (unauthenticated )?pull rate limit([.:[:space:]]|$)' "$docker_config/pull.log"; then
+				vm_log_error "Docker Hub pull quota exhausted for $image; VM tests were not run"
+				exit "$QEMU_EXIT_IMAGE_PULL_RATE_LIMITED"
+			fi
+			fail "cannot pull $image; check registry connectivity and availability"
 		done
 	elif ! docker --config "$docker_config" image inspect "$image" > /dev/null 2>&1; then
 		fail "local Docker image not found with --pull never: $image"
 	fi
-	container=$(docker --config "$docker_config" create "$image" /bin/true)
+	container=$(docker --config "$docker_config" create "$image" /bin/true) \
+		|| fail "could not create extraction container for $image"
 	docker --config "$docker_config" cp "$container:/data/." "$package_dir/" \
 		|| fail "could not extract /data from $image"
 )

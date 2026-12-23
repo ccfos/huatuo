@@ -73,17 +73,29 @@ jobs:
           VM_IMAGE_PULL_TIMEOUT: ${{ matrix.package_cache_dir && '25m' || '12m' }}
           VM_PACKAGE_CACHE_DIR: ${{ matrix.package_cache_dir && format('{0}/{1}', runner.temp, matrix.package_cache_dir) || '' }}
         run: |
-          .github/workflows/scripts/qemu-1-start-vm.sh \
-            "${{ matrix.arch }}" "${{ matrix.os }}"
+          source .github/workflows/scripts/vm-test/lib_exit_codes.sh
+          if .github/workflows/scripts/qemu-1-start-vm.sh \
+            "${{ matrix.arch }}" "${{ matrix.os }}"; then
+            printf 'vm_started=true\n' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [[ "$status" -ne "$QEMU_EXIT_IMAGE_PULL_RATE_LIMITED" ]]; then
+              exit "$status"
+            fi
+            printf '::warning::VM tests skipped: Docker Hub pull quota exhausted\n'
+            printf 'VM tests: SKIP / unverified. Docker Hub pull quota exhausted: `%s`\n' \
+              "$VM_IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Save VM package
-        if: matrix.package_cache_dir != '' && steps.vm-package-cache.outputs.cache-hit != 'true'
+        if: steps.start-vm.outputs.vm_started == 'true' && matrix.package_cache_dir != '' && steps.vm-package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/${{ matrix.package_cache_dir }}
           key: ${{ steps.vm-package-cache.outputs.cache-primary-key }}
 
       - name: Receive generated sources
+        if: steps.start-vm.outputs.vm_started == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -105,11 +117,13 @@ jobs:
 
       - name: Prepare VM
         id: prepare-in-vm
+        if: steps.start-vm.outputs.vm_started == 'true'
         timeout-minutes: 20
         run: .github/workflows/scripts/qemu-2-run-in-vm.sh --prepare-only
 
       - name: Read VM Go cache key
         id: go-cache-key
+        if: steps.start-vm.outputs.vm_started == 'true'
         continue-on-error: true
         env:
           VM_IMAGE_REF: ${{ matrix.image }}
@@ -135,7 +149,7 @@ jobs:
         if: >-
           github.event_name == 'workflow_dispatch' &&
           inputs.debug_mode == 'Before test' &&
-          steps.start-vm.outcome == 'success'
+          steps.start-vm.outputs.vm_started == 'true'
         continue-on-error: true
         timeout-minutes: 5
         uses: owenthereal/action-upterm@v1
@@ -155,6 +169,7 @@ jobs:
 
       - name: Run in VM
         id: run-in-vm
+        if: steps.start-vm.outputs.vm_started == 'true'
         timeout-minutes: 90
         run: |
           .github/workflows/scripts/qemu-2-run-in-vm.sh --test-only
@@ -169,7 +184,7 @@ jobs:
         if: >-
           always() &&
           github.event_name == 'workflow_dispatch' &&
-          steps.start-vm.outcome == 'success' &&
+          steps.start-vm.outputs.vm_started == 'true' &&
           (
             inputs.debug_mode == 'After test always' ||
             (
