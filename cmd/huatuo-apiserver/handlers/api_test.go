@@ -15,10 +15,13 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +29,7 @@ import (
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
+	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
@@ -33,8 +37,23 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 
+	"github.com/gin-gonic/gin"
 	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 )
+
+func TestJobRequestContextSurvivesGinReuse(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	owner := auth.WithPrincipal(ctx, auth.Principal{ID: "owner"})
+	c := &gin.Context{Request: httptest.NewRequestWithContext(owner, http.MethodGet, "/", http.NoBody)}
+	saved, principal := jobRequestContext(c)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+	cancel()
+	user, ok := auth.PrincipalFromContext(saved)
+	if !ok || user.ID != "owner" || principal.ID != "owner" || !errors.Is(saved.Err(), context.Canceled) {
+		t.Fatalf("lost request context after Gin reuse: %v, %v, %v", user, principal, saved.Err())
+	}
+}
 
 func TestGetReadiness(t *testing.T) {
 	response, err := (&APIHandler{}).GetReadiness(

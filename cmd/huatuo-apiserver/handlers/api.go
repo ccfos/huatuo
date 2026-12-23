@@ -36,6 +36,7 @@ import (
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 
+	"github.com/gin-gonic/gin"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
 	"google.golang.org/protobuf/proto"
@@ -119,7 +120,7 @@ func (h *APIHandler) CreateProfilingJob(
 	ctx context.Context,
 	request serverapi.CreateProfilingJobRequestObject,
 ) (serverapi.CreateProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	createdJob, err := h.profiling.Create(ctx, principal, &profilinghandler.CreateInput{
 		Hostname:        request.Body.Hostname,
 		DurationSeconds: request.Body.DurationSeconds,
@@ -150,7 +151,7 @@ func (h *APIHandler) ListProfilingJobs(
 	ctx context.Context,
 	request serverapi.ListProfilingJobsRequestObject,
 ) (serverapi.ListProfilingJobsResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := profilinghandler.NormalizePage(request.Params.Limit, request.Params.Offset)
 	page, err := h.profiling.List(ctx, principal, limit, offset)
 	if err != nil {
@@ -296,7 +297,7 @@ func (h *APIHandler) GetProfilingJob(
 	ctx context.Context,
 	request serverapi.GetProfilingJobRequestObject,
 ) (serverapi.GetProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	currentJob, err := h.profiling.Get(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -316,7 +317,7 @@ func (h *APIHandler) StopProfilingJob(
 	ctx context.Context,
 	request serverapi.StopProfilingJobRequestObject,
 ) (serverapi.StopProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	updatedJob, err := h.profiling.Stop(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -332,7 +333,7 @@ func (h *APIHandler) GetRawProfiles(
 	ctx context.Context,
 	request serverapi.GetRawProfilesRequestObject,
 ) (serverapi.GetRawProfilesResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := profilinghandler.NormalizeRawProfilePage(
 		request.Params.Limit,
 		request.Params.Offset,
@@ -366,7 +367,7 @@ func (h *APIHandler) CreateTracingJob(
 	ctx context.Context,
 	request serverapi.CreateTracingJobRequestObject,
 ) (serverapi.CreateTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	createdJob, err := h.tracing.Create(ctx, principal, tracehandler.CreateInput{
 		Hostname:        request.Body.Hostname,
 		DurationSeconds: request.Body.DurationSeconds,
@@ -393,7 +394,7 @@ func (h *APIHandler) ListTracingJobs(
 	ctx context.Context,
 	request serverapi.ListTracingJobsRequestObject,
 ) (serverapi.ListTracingJobsResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := tracehandler.NormalizePage(request.Params.Limit, request.Params.Offset)
 	page, err := h.tracing.List(ctx, principal, limit, offset)
 	if err != nil {
@@ -432,7 +433,7 @@ func (h *APIHandler) GetTracingJob(
 	ctx context.Context,
 	request serverapi.GetTracingJobRequestObject,
 ) (serverapi.GetTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	currentJob, err := h.tracing.Get(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -448,7 +449,7 @@ func (h *APIHandler) StopTracingJob(
 	ctx context.Context,
 	request serverapi.StopTracingJobRequestObject,
 ) (serverapi.StopTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	updatedJob, err := h.tracing.Stop(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -620,7 +621,7 @@ func rawProfiles(
 }
 
 func (h *APIHandler) authorizeProfileQuery(ctx context.Context) error {
-	principal := requestPrincipal(ctx)
+	principal, _ := auth.PrincipalFromContext(ctx)
 	if !principal.IsAdmin {
 		return response.NewAPIError(
 			apiv1.ErrorCodePermissionDenied,
@@ -684,9 +685,15 @@ func protobufResponse(data []byte) serverapi.ProtobufResponseApplicationProtoRes
 	}
 }
 
-func requestPrincipal(ctx context.Context) auth.Principal {
+// Strict Gin handlers receive a pooled *gin.Context. Database workers may
+// still check cancellation after the handler returns and Gin reuses it.
+// Authentication and cancellation both live on the underlying HTTP request.
+func jobRequestContext(ctx context.Context) (context.Context, auth.Principal) {
+	if c, ok := ctx.(*gin.Context); ok {
+		ctx = c.Request.Context()
+	}
 	principal, _ := auth.PrincipalFromContext(ctx)
-	return principal
+	return ctx, principal
 }
 
 func serverAPIError(err error) error {
