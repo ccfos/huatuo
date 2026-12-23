@@ -16,8 +16,6 @@ package autotracing
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,14 +24,6 @@ import (
 
 	"github.com/ccfos/huatuo/internal/procfs"
 )
-
-type failingCPUStatReader struct {
-	err error
-}
-
-func (r failingCPUStatReader) Read([]byte) (int, error) {
-	return 0, r.err
-}
 
 func TestNewCPUSysBindsConfig(t *testing.T) {
 	originalConfig := configSnapshot()
@@ -45,6 +35,14 @@ func TestNewCPUSysBindsConfig(t *testing.T) {
 	testConfig.CPUSys.Interval = 12
 	testConfig.CPUSys.IntervalTracing = 300
 	testConfig.CPUSys.RunTracingToolTimeout = 7
+	testConfig.CPUIdle.UserThreshold = 99
+	testConfig.CPUIdle.DeltaUserThreshold = 98
+	testConfig.CPUIdle.UsageThreshold = 97
+	testConfig.CPUIdle.DeltaUsageThreshold = 96
+	testConfig.CPUSys.UserThreshold = 75
+	testConfig.CPUSys.DeltaUserThreshold = 45
+	testConfig.CPUSys.UsageThreshold = 90
+	testConfig.CPUSys.DeltaUsageThreshold = 55
 	testConfig.CPUSys.SysThreshold = 50
 	testConfig.CPUSys.DeltaSysThreshold = 15
 	Set(testConfig)
@@ -63,81 +61,66 @@ func TestNewCPUSysBindsConfig(t *testing.T) {
 	if tracer.minTraceInterval != 300*time.Second {
 		t.Errorf("minTraceInterval = %s, want 5m0s", tracer.minTraceInterval)
 	}
-	if tracer.perfDuration != 7*time.Second {
-		t.Errorf("perfDuration = %s, want 7s", tracer.perfDuration)
+	if tracer.traceDuration != 7*time.Second {
+		t.Errorf("traceDuration = %s, want 7s", tracer.traceDuration)
 	}
 	if tracer.threshold != (cpuSysThreshold{usage: 50, delta: 15}) {
 		t.Errorf("threshold = %+v, want usage=50 delta=15", tracer.threshold)
 	}
+	if tracer.userThreshold != (cpuSysThreshold{usage: 75, delta: 45}) || tracer.totalThreshold != (cpuSysThreshold{usage: 90, delta: 55}) {
+		t.Fatalf("host thresholds must use CPUSys independently of CPUIdle: user=%+v total=%+v", tracer.userThreshold, tracer.totalThreshold)
+	}
 }
 
-func TestParseCPUUsage(t *testing.T) {
+func TestReadHostCPUTimes(t *testing.T) {
 	t.Parallel()
 
-	readErr := errors.New("read failed")
-	tests := []struct {
+	for _, test := range []struct {
 		name      string
 		input     string
-		reader    io.Reader
 		expected  cpuUsage
 		wantError string
 	}{
 		{
-			name:     "all counters",
-			input:    "cpu 100 10 30 860 5 2 3 1 50 4\n",
-			expected: cpuUsage{system: 30, total: 1011},
+			name:     "aggregate counters and guest time",
+			input:    "cpu 100 10 30 860 5 2 3 1 50 4\ncpu0 10 1 3 86\n",
+			expected: cpuUsage{system: 30, total: 1011, user: 110, busy: 145},
 		},
 		{
 			name:     "minimum counters",
 			input:    "cpu 1 2 3 4\n",
-			expected: cpuUsage{system: 3, total: 10},
+			expected: cpuUsage{system: 3, total: 10, user: 3, busy: 6},
 		},
 		{
-			name:      "empty input",
-			wantError: "cpu statistics are empty",
+			name:     "unrelated counters can be ignored",
+			input:    "cpu 1 2 3 4\nintr invalid\ncpu0 invalid\n",
+			expected: cpuUsage{system: 3, total: 10, user: 3, busy: 6},
 		},
-		{
-			name:      "reader failure",
-			reader:    failingCPUStatReader{err: readErr},
-			wantError: "scan cpu statistics: read failed",
-		},
-		{
-			name:      "unexpected label",
-			input:     "cpu0 1 2 3 4\n",
-			wantError: `unexpected cpu statistics label "cpu0"`,
-		},
-		{
-			name:      "too few counters",
-			input:     "cpu 1 2 3\n",
-			wantError: "cpu statistics require at least 4 counters",
-		},
-		{
-			name:      "invalid counter",
-			input:     "cpu 1 2 invalid 4\n",
-			wantError: `parse cpu system counter "invalid"`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		{name: "missing aggregate", input: "cpu0 1 2 3 4\n", wantError: "aggregate CPU counters are missing"},
+		{name: "missing idle", input: "cpu 1 2 3\n", wantError: "require user, nice, system and idle"},
+		{name: "invalid counter", input: "cpu 1 2 invalid 4\n", wantError: "parse aggregate CPU system counter"},
+		{name: "negative counter", input: "cpu 1 2 3 -4\n", wantError: "parse aggregate CPU idle counter"},
+		{name: "zero counters", input: "cpu 0 0 0 0\n", wantError: "aggregate CPU counters are empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			reader := tt.reader
-			if reader == nil {
-				reader = strings.NewReader(tt.input)
+			statPath := filepath.Join(t.TempDir(), "stat")
+			if err := os.WriteFile(statPath, []byte(test.input), 0o600); err != nil {
+				t.Fatal(err)
 			}
-			actual, err := parseCPUUsage(reader)
-			if tt.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-					t.Fatalf("parseCPUUsage() error = %v, want contain %q", err, tt.wantError)
+			actual, err := readHostCPUTimes(statPath)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("readHostCPUTimes() error = %v, want containing %q", err, test.wantError)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("parseCPUUsage() error = %v", err)
+				t.Fatal(err)
 			}
-			if actual != tt.expected {
-				t.Fatalf("parseCPUUsage() = %+v, want %+v", actual, tt.expected)
+			if actual != test.expected {
+				t.Fatalf("readHostCPUTimes() = %+v, want %+v", actual, test.expected)
 			}
 		})
 	}
@@ -163,13 +146,18 @@ func TestReadCPUUsageUsesProcfsPrefix(t *testing.T) {
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 
-	actual, err := readCPUUsage()
+	actual, err := readHostCPUTimes(procfs.Path("stat"))
 	if err != nil {
-		t.Fatalf("readCPUUsage() error = %v", err)
+		t.Fatalf("readHostCPUTimes() error = %v", err)
 	}
-	expected := cpuUsage{system: 30, total: 1000}
+	expected := cpuUsage{
+		system: 30,
+		total:  1000,
+		user:   110,
+		busy:   140,
+	}
 	if actual != expected {
-		t.Fatalf("readCPUUsage() = %+v, want %+v", actual, expected)
+		t.Fatalf("readHostCPUTimes() = %+v, want %+v", actual, expected)
 	}
 }
 
@@ -319,7 +307,7 @@ func TestCPUSysTracingShouldTrace(t *testing.T) {
 				threshold:        cpuSysThreshold{usage: 45, delta: 20},
 				lastTraceAt:      tt.lastTraceAt,
 			}
-			if actual := tracer.shouldTrace(state, sampledAt); actual != tt.expected {
+			if actual := tracer.shouldTrace(&state, sampledAt); actual != tt.expected {
 				t.Fatalf("shouldTrace() = %t, want %t", actual, tt.expected)
 			}
 		})
@@ -334,6 +322,7 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 		SystemPercentThreshold:      45,
 		SystemPercentDelta:          25,
 		SystemPercentDeltaThreshold: 20,
+		ProfileTool:                 cpuToolPerf,
 	})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
@@ -349,6 +338,7 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 		"system_percent_delta":           "25",
 		"system_percent_delta_threshold": "20",
 		"flamedata":                      "null",
+		"profile_tool":                   `"perf"`,
 	}
 	if len(actual) != len(expected) {
 		t.Fatalf("JSON fields = %v, want %v", actual, expected)
@@ -360,13 +350,135 @@ func TestCPUSysTracingDataJSON(t *testing.T) {
 	}
 }
 
-func BenchmarkParseCPUUsage(b *testing.B) {
-	const input = "cpu 100 10 30 860 5 2 3 1 50 4\n"
+func BenchmarkReadHostCPUTimes(b *testing.B) {
+	statPath := filepath.Join(b.TempDir(), "stat")
+	if err := os.WriteFile(statPath, []byte("cpu 100 10 30 860 5 2 3 1 50 4\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
 
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := parseCPUUsage(strings.NewReader(input)); err != nil {
+		if _, err := readHostCPUTimes(statPath); err != nil {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestCPUAdditionalTriggersIndependently(t *testing.T) {
+	for _, kind := range []string{"user", "total"} {
+		for _, tc := range []struct {
+			name                          string
+			usage, delta                  int64
+			zeroThreshold, cooldown, want bool
+		}{
+			{
+				name:  "exceeds",
+				usage: 51,
+				delta: 21,
+				want:  true,
+			},
+			{
+				name:  "usage boundary",
+				usage: 50,
+				delta: 21,
+			},
+			{
+				name:  "delta boundary",
+				usage: 51,
+				delta: 20,
+			},
+			{
+				name:          "zero threshold",
+				usage:         51,
+				delta:         21,
+				zeroThreshold: true,
+				want:          true,
+			},
+			{
+				name:          "zero threshold boundary",
+				usage:         0,
+				delta:         21,
+				zeroThreshold: true,
+			},
+			{
+				name:     "cooldown",
+				usage:    51,
+				delta:    21,
+				cooldown: true,
+			},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				now := time.Unix(1000, 0)
+				c := cpuSysTracing{
+					threshold: cpuSysThreshold{
+						usage: 100,
+						delta: 100,
+					},
+					minTraceInterval: time.Minute,
+				}
+				state := cpuSysState{}
+				threshold := cpuSysThreshold{
+					usage: 50,
+					delta: 20,
+				}
+				if tc.zeroThreshold {
+					threshold.usage = 0
+				}
+				if kind == "user" {
+					c.userThreshold = threshold
+					state.userPercent = tc.usage
+					state.userPercentDelta = tc.delta
+				} else {
+					c.totalThreshold = threshold
+					state.totalPercent = tc.usage
+					state.totalPercentDelta = tc.delta
+				}
+				if tc.cooldown {
+					c.lastTraceAt = now.Add(-time.Second)
+				}
+				if got := c.shouldTrace(&state, now); got != tc.want {
+					t.Fatalf("trigger=%v want=%v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestCPUSysAdditionalThresholdValidation(t *testing.T) {
+	for _, value := range []int64{-1, 101} {
+		for _, field := range []string{"UserThreshold", "DeltaUserThreshold", "UsageThreshold", "DeltaUsageThreshold"} {
+			cfg := &Config{}
+			switch field {
+			case "UserThreshold":
+				cfg.CPUSys.UserThreshold = value
+			case "DeltaUserThreshold":
+				cfg.CPUSys.DeltaUserThreshold = value
+			case "UsageThreshold":
+				cfg.CPUSys.UsageThreshold = value
+			case "DeltaUsageThreshold":
+				cfg.CPUSys.DeltaUsageThreshold = value
+			}
+			if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "CPUSys."+field) {
+				t.Fatalf("%s=%d: want scoped CPUSys error, got %v", field, value, err)
+			}
+		}
+	}
+
+	t.Run("constructor checks timing before additional thresholds", func(t *testing.T) {
+		cfg := CPUSysConfig{
+			UserThreshold:         101,
+			IntervalTracing:       1800,
+			RunTracingToolTimeout: 10,
+		}
+
+		err := cfg.validateTimingAndThresholds()
+		if err == nil || !strings.Contains(err.Error(), "validate cpu system config: sampling interval") {
+			t.Fatalf("validateTimingAndThresholds() error = %v, want scoped sampling interval error", err)
+		}
+		cfg.Interval = 10
+		err = cfg.validateTimingAndThresholds()
+		if err == nil || !strings.Contains(err.Error(), "CPUSys.UserThreshold") {
+			t.Fatalf("validateTimingAndThresholds() error = %v, want scoped user threshold error", err)
+		}
+	})
 }

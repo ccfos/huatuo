@@ -2,6 +2,7 @@
   "components": {
     "parameters": {
       "Limit": {
+        "description": "Maximum items in this page. Must be positive; omission uses the default.",
         "in": "query",
         "name": "limit",
         "schema": {
@@ -21,6 +22,7 @@
         }
       },
       "RawProfileLimit": {
+        "description": "Maximum raw profiles in this page. Must be positive; omission uses the default.",
         "in": "query",
         "name": "limit",
         "schema": {
@@ -178,6 +180,11 @@
             "minimum": 1,
             "type": "integer"
           },
+          "host_cpu_list": {
+            "description": "Host logical CPU list for both host and container scopes, for example \"1,3-10\"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.",
+            "maxLength": 65536,
+            "type": "string"
+          },
           "hostname": {
             "minLength": 1,
             "type": "string"
@@ -200,7 +207,6 @@
           "duration_seconds",
           "scope",
           "type",
-          "language",
           "mode"
         ],
         "type": "object"
@@ -233,6 +239,22 @@
           "duration_seconds",
           "scope",
           "type"
+        ],
+        "type": "object"
+      },
+      "FlameGraphMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "default_grouping_label_keys": {
+            "description": "Sample label keys in display priority order. Empty for profile types without default label grouping.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "default_grouping_label_keys"
         ],
         "type": "object"
       },
@@ -406,7 +428,6 @@
         },
         "required": [
           "type",
-          "language",
           "modes",
           "supports_binary_match",
           "supported_scopes"
@@ -424,6 +445,11 @@
               "binary_match_path": {
                 "type": "string"
               },
+              "host_cpu_list": {
+                "description": "Host logical CPU list for both host and container scopes, for example \"1,3-10\"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.",
+                "maxLength": 65536,
+                "type": "string"
+              },
               "language": {
                 "$ref": "#/components/schemas/ProfilingLanguage"
               },
@@ -436,7 +462,6 @@
             },
             "required": [
               "type",
-              "language",
               "mode"
             ],
             "type": "object"
@@ -512,6 +537,7 @@
         "enum": [
           "oncpu",
           "offcpu",
+          "softirq",
           "object_alloc",
           "object_usage",
           "virtual_alloc",
@@ -522,6 +548,7 @@
         "x-enum-varnames": [
           "ProfilingModeOnCPU",
           "ProfilingModeOffCPU",
+          "ProfilingModeSoftIRQ",
           "ProfilingModeObjectAlloc",
           "ProfilingModeObjectUsage",
           "ProfilingModeVirtualAlloc",
@@ -532,12 +559,14 @@
       "ProfilingType": {
         "enum": [
           "cpu",
-          "memory"
+          "memory",
+          "irq"
         ],
         "type": "string",
         "x-enum-varnames": [
           "ProfilingTypeCPU",
-          "ProfilingTypeMemory"
+          "ProfilingTypeMemory",
+          "ProfilingTypeIRQ"
         ]
       },
       "ProtobufPayload": {
@@ -558,6 +587,15 @@
           },
           "container_type": {
             "type": "string"
+          },
+          "dropped_samples": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Dropped sample counts by reason; nonzero values indicate incomplete collection.",
+            "type": "object"
           },
           "hostname": {
             "type": "string"
@@ -1004,6 +1042,54 @@
         ]
       }
     },
+    "/v1/profiling/flamegraph/metadata": {
+      "get": {
+        "operationId": "getFlameGraphMetadata",
+        "parameters": [
+          {
+            "description": "Pyroscope profile type ID.",
+            "in": "query",
+            "name": "profile_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlameGraphMetadata"
+                }
+              }
+            },
+            "description": "Default flame graph grouping for the profile type."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "profiling"
+        ]
+      }
+    },
     "/v1/profiling/flamegraph/querier.v1.QuerierService/LabelNames": {
       "post": {
         "operationId": "getProfileLabelNames",
@@ -1015,7 +1101,7 @@
               }
             }
           },
-          "required": true
+          "description": "All LabelNames fields are optional, so the default protobuf message is empty."
         },
         "responses": {
           "200": {
@@ -1167,6 +1253,9 @@
           },
           "403": {
             "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
@@ -1622,7 +1711,7 @@
       "httpStatus": 429
     },
     "result_not_found": {
-      "description": "The published Profiling result does not exist or has expired.",
+      "description": "The requested Profiling result does not exist or has expired.",
       "httpStatus": 404
     },
     "result_not_ready": {

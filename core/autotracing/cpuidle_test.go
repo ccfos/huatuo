@@ -23,10 +23,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/stats"
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 )
 
@@ -81,8 +82,8 @@ func TestNewCPUIdleTracingBindsConfig(t *testing.T) {
 	if tracer.minTraceInterval != 300*time.Second {
 		t.Errorf("minTraceInterval = %s, want 5m0s", tracer.minTraceInterval)
 	}
-	if tracer.perfDuration != 7*time.Second {
-		t.Errorf("perfDuration = %s, want 7s", tracer.perfDuration)
+	if tracer.traceDuration != 7*time.Second {
+		t.Errorf("traceDuration = %s, want 7s", tracer.traceDuration)
 	}
 	if tracer.threshold.percent != (cpuUsageBreakdown[int64]{user: 75, system: 45, total: 90}) {
 		t.Errorf("percent threshold = %+v, want user=75 system=45 total=90", tracer.threshold.percent)
@@ -95,53 +96,43 @@ func TestNewCPUIdleTracingBindsConfig(t *testing.T) {
 	}
 }
 
-func TestValidateCPUIdleConfig(t *testing.T) {
+func TestCPUIdleConfigValidateTimingAndThresholds(t *testing.T) {
 	t.Parallel()
 
-	validThreshold := cpuIdleThreshold{
-		percent: cpuUsageBreakdown[int64]{user: 75, system: 45, total: 90},
-		delta:   cpuUsageBreakdown[int64]{user: 40, system: 20, total: 50},
+	valid := CPUIdleConfig{
+		Interval:              10,
+		IntervalTracing:       1800,
+		RunTracingToolTimeout: 10,
+		SysThreshold:          45,
+		DeltaSysThreshold:     20,
+		UserThreshold:         75,
+		UsageThreshold:        90,
+		DeltaUserThreshold:    40,
+		DeltaUsageThreshold:   50,
 	}
 	tests := []struct {
 		name      string
-		config    cpuTracingConfig
-		threshold cpuIdleThreshold
+		modify    func(*CPUIdleConfig)
 		wantError string
 	}{
+		{name: "valid"},
 		{
-			name: "valid",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				perfDurationSeconds:     10,
-				systemThreshold:         45,
-				systemDeltaThreshold:    20,
-			},
-			threshold: validThreshold,
-		},
-		{
-			name: "negative user threshold",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				perfDurationSeconds:     10,
-			},
-			threshold: cpuIdleThreshold{
-				percent: cpuUsageBreakdown[int64]{user: -1},
-			},
+			name:      "negative user threshold",
+			modify:    func(c *CPUIdleConfig) { c.UserThreshold = -1 },
 			wantError: "user threshold: cpu percentage must be between 0 and 100",
 		},
 		{
-			name: "total delta threshold above maximum",
-			config: cpuTracingConfig{
-				intervalSeconds:         10,
-				minTraceIntervalSeconds: 1800,
-				perfDurationSeconds:     10,
-			},
-			threshold: cpuIdleThreshold{
-				delta: cpuUsageBreakdown[int64]{total: 101},
-			},
+			name:      "total delta threshold above maximum",
+			modify:    func(c *CPUIdleConfig) { c.DeltaUsageThreshold = 101 },
 			wantError: "total delta threshold: cpu percentage must be between 0 and 100",
+		},
+		{
+			name: "sampling interval checked before user threshold",
+			modify: func(c *CPUIdleConfig) {
+				c.Interval = 0
+				c.UserThreshold = -1
+			},
+			wantError: "sampling interval: timer duration must be positive",
 		},
 	}
 
@@ -149,20 +140,20 @@ func TestValidateCPUIdleConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateCPUIdleConfig(
-				tt.config.intervalSeconds,
-				tt.config.minTraceIntervalSeconds,
-				tt.config.perfDurationSeconds,
-				tt.threshold,
-			)
+			cfg := valid
+			if tt.modify != nil {
+				tt.modify(&cfg)
+			}
+
+			err := cfg.validateTimingAndThresholds()
 			if tt.wantError == "" {
 				if err != nil {
-					t.Fatalf("validateCPUIdleConfig() error = %v", err)
+					t.Fatalf("validateTimingAndThresholds() error = %v", err)
 				}
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("validateCPUIdleConfig() error = %v, want contain %q", err, tt.wantError)
+				t.Fatalf("validateTimingAndThresholds() error = %v, want containing %q", err, tt.wantError)
 			}
 		})
 	}
@@ -503,39 +494,109 @@ func TestCPUIdleTracingSelectTraceTargetHonorsMinTraceInterval(t *testing.T) {
 func TestCPUIdleTracingUpdateContainerCPUStatesErrors(t *testing.T) {
 	t.Parallel()
 
-	previousSampleAt := time.Unix(99, 0)
-	reader := &stubContainerCPUReader{
-		quotaErr: map[string]error{
-			"deleted": os.ErrNotExist,
+	tests := []struct {
+		name     string
+		quotaErr error
+		usageErr error
+		wantErr  error
+	}{
+		{
+			name:     "quota file removed before open",
+			quotaErr: os.ErrNotExist,
+		},
+		{
+			name:     "quota cgroup removed during read",
+			quotaErr: unix.ENODEV,
+		},
+		{
+			name:     "usage file removed before open",
+			usageErr: os.ErrNotExist,
+		},
+		{
+			name:     "usage cgroup removed during read",
+			usageErr: unix.ENODEV,
+		},
+		{
+			name:     "quota permission denied",
+			quotaErr: os.ErrPermission,
+			wantErr:  os.ErrPermission,
+		},
+		{
+			name:     "usage io failure",
+			usageErr: unix.EIO,
+			wantErr:  unix.EIO,
 		},
 	}
-	tracer := &cpuIdleTracing{
-		cgroupReader: reader,
-		containers: map[string]*containerCPUState{
-			"deleted": {
-				containerID:    "deleted",
-				cgroupPath:     "deleted",
-				currentPercent: cpuUsageBreakdown[int64]{user: 80},
-				percentDelta:   cpuUsageBreakdown[int64]{user: 45},
-				hasPercent:     true,
-				lastSampleAt:   previousSampleAt,
-			},
-		},
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	sampledAt := time.Unix(100, 0)
-	if err := tracer.updateContainerCPUStates(sampledAt); err != nil {
-		t.Fatalf("updateContainerCPUStates(deleted) error = %v", err)
-	}
-	if traceTarget := tracer.selectTraceTarget(sampledAt); traceTarget != nil {
-		t.Errorf("selectTraceTarget(deleted) = %q, want nil", traceTarget.containerID)
-	}
+			quota := stats.CpuQuota{
+				Quota:             100_000,
+				Period:            100_000,
+				EffectiveCPUCount: 1,
+			}
+			reader := &stubContainerCPUReader{
+				quota: map[string]stats.CpuQuota{
+					"removed": quota,
+					"running": quota,
+				},
+				quotaErr: make(map[string]error),
+				usageErr: make(map[string]error),
+			}
+			if tt.quotaErr != nil {
+				reader.quotaErr["removed"] = &os.PathError{
+					Op:   "read",
+					Path: "removed/cpu.max",
+					Err:  tt.quotaErr,
+				}
+			}
+			if tt.usageErr != nil {
+				reader.usageErr["removed"] = &os.PathError{
+					Op:   "read",
+					Path: "removed/cpu.stat",
+					Err:  tt.usageErr,
+				}
+			}
 
-	readErr := errors.New("permission denied")
-	reader.quotaErr["deleted"] = readErr
-	err := tracer.updateContainerCPUStates(time.Unix(101, 0))
-	if !errors.Is(err, readErr) {
-		t.Fatalf("updateContainerCPUStates(failed) error = %v, want %v", err, readErr)
+			previousSampleAt := time.Unix(99, 0)
+			tracer := &cpuIdleTracing{
+				cgroupReader: reader,
+				containers: map[string]*containerCPUState{
+					"removed": {
+						containerID:    "removed",
+						cgroupPath:     "removed",
+						currentPercent: cpuUsageBreakdown[int64]{user: 80},
+						percentDelta:   cpuUsageBreakdown[int64]{user: 45},
+						hasPercent:     true,
+						lastSampleAt:   previousSampleAt,
+					},
+					"running": {
+						containerID: "running",
+						cgroupPath:  "running",
+					},
+				},
+			}
+
+			sampledAt := time.Unix(100, 0)
+			err := tracer.updateContainerCPUStates(sampledAt)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("updateContainerCPUStates() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+
+			if !tracer.containers["removed"].lastSampleAt.Equal(previousSampleAt) {
+				t.Error("failed sample replaced the removed container's measurement")
+			}
+			if !tracer.containers["running"].lastSampleAt.Equal(sampledAt) {
+				t.Error("running container was not sampled after a container disappeared")
+			}
+			if traceTarget := tracer.selectTraceTarget(sampledAt); traceTarget != nil {
+				t.Errorf("selectTraceTarget() = %q, want nil", traceTarget.containerID)
+			}
+		})
 	}
 }
 
@@ -555,6 +616,7 @@ func TestCPUIdleTracingDataJSON(t *testing.T) {
 		TotalPercentThreshold:       90,
 		TotalPercentDelta:           55,
 		TotalPercentDeltaThreshold:  50,
+		ProfileTool:                 cpuToolProfiler,
 	})
 	if err != nil {
 		t.Fatalf("json.Marshal() error = %v", err)
@@ -578,6 +640,7 @@ func TestCPUIdleTracingDataJSON(t *testing.T) {
 		"total_percent_delta":            "55",
 		"total_percent_delta_threshold":  "50",
 		"flamedata":                      "null",
+		"profile_tool":                   `"profiler"`,
 	}
 	if len(actual) != len(expected) {
 		t.Fatalf("JSON fields = %v, want %v", actual, expected)
@@ -586,19 +649,5 @@ func TestCPUIdleTracingDataJSON(t *testing.T) {
 		if actualValue, ok := actual[field]; !ok || string(actualValue) != expectedValue {
 			t.Errorf("JSON field %q = %s, want %s", field, actualValue, expectedValue)
 		}
-	}
-}
-
-func TestSaveCPUIdleTraceRejectsInvalidPerfOutput(t *testing.T) {
-	t.Parallel()
-
-	tracer := &cpuIdleTracing{}
-	err := tracer.saveCPUIdleTrace(
-		&containerCPUState{},
-		timeutil.Timestamp{Time: time.Unix(100, 0)},
-		[]byte("not-json"),
-	)
-	if err == nil || !strings.Contains(err.Error(), "decode container perf output") {
-		t.Fatalf("saveCPUIdleTrace() error = %v, want decode error", err)
 	}
 }

@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+//go:build !didi
+
 package bpf
 
 import (
@@ -39,6 +41,26 @@ func TestDefaultBPFMapOperationsRejectUnknownMap(t *testing.T) {
 			name: "event pipe by name",
 			run: func(t *testing.T) error {
 				_, err := b.EventPipeByName(t.Context(), "missing", 4096)
+				return err
+			},
+			expected: `bpf: map not found: name "missing"`,
+		},
+		{
+			name: "raw event pipe",
+			run: func(t *testing.T) error {
+				_, err := b.RawEventPipe(t.Context(), 42, PerfEventReaderOptions{})
+				return err
+			},
+			expected: "bpf: map not found: id 42",
+		},
+		{
+			name: "raw event pipe by name",
+			run: func(t *testing.T) error {
+				_, err := b.RawEventPipeByName(
+					t.Context(),
+					"missing",
+					PerfEventReaderOptions{},
+				)
 				return err
 			},
 			expected: `bpf: map not found: name "missing"`,

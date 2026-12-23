@@ -15,6 +15,7 @@
 package tracing
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/rs/xid"
 
 	"github.com/ccfos/huatuo/internal/document"
+	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -32,6 +34,7 @@ type WriteRequest struct {
 	TracerName              string
 	TracerID                string
 	ContainerID             string
+	ContainerMetadata       *observation.Metadata // Use the captured metadata without looking up ContainerID.
 	StartedTimestamp        timeutil.Timestamp
 	ObservedTimestamp       timeutil.Timestamp
 	KernelObservedTimestamp timeutil.Timestamp
@@ -65,6 +68,11 @@ func DisableDocumentWriter() {
 
 // Save enriches and publishes tracing data when the process-wide writer is enabled.
 func Save(request *WriteRequest) error {
+	return SaveContext(context.Background(), request)
+}
+
+// SaveContext enriches and publishes tracing data with caller cancellation.
+func SaveContext(ctx context.Context, request *WriteRequest) error {
 	current := configuredWriter.Load()
 	if current == nil {
 		return nil
@@ -84,6 +92,7 @@ func Save(request *WriteRequest) error {
 		TracerName:              request.TracerName,
 		TracerID:                tracerID,
 		ContainerID:             request.ContainerID,
+		ContainerMetadata:       request.ContainerMetadata,
 		StartedTimestamp:        request.StartedTimestamp,
 		ObservedTimestamp:       request.ObservedTimestamp,
 		KernelObservedTimestamp: request.KernelObservedTimestamp,
@@ -92,7 +101,7 @@ func Save(request *WriteRequest) error {
 	if err != nil {
 		return err
 	}
-	return current.store.Save(&tracingstore.Document{
+	return current.store.SaveContext(ctx, &tracingstore.Document{
 		Document:   metadata,
 		TracerData: request.TracerData,
 	})

@@ -34,6 +34,33 @@ import (
 	"github.com/mdlayher/netlink"
 )
 
+var netdevFieldHelp = map[string]string{
+	"receive_bytes":             "cumulative bytes received by the network device.",
+	"receive_compressed":        "cumulative compressed packets received by the network device.",
+	"receive_crc_errors":        "cumulative network-device receive CRC errors.",
+	"receive_dropped":           "cumulative receive packets dropped or missed by the network device.",
+	"receive_errors":            "cumulative network-device receive errors.",
+	"receive_fifo_errors":       "cumulative network-device receive FIFO errors.",
+	"receive_frame_errors":      "cumulative receive length, overrun, CRC and frame-alignment errors, matching the proc frame aggregate.",
+	"receive_length_errors":     "cumulative network-device receive frame-length errors.",
+	"receive_missed_errors":     "cumulative receive packets missed because of insufficient device resources.",
+	"receive_multicast":         "cumulative multicast packets received by the network device.",
+	"receive_nohandler":         "cumulative receive packets dropped because no protocol handler was available.",
+	"receive_over_errors":       "cumulative network-device receive buffer-overrun errors.",
+	"receive_packets":           "cumulative packets received by the network device.",
+	"transmit_aborted_errors":   "cumulative network-device aborted-transmission errors.",
+	"transmit_bytes":            "cumulative bytes transmitted by the network device.",
+	"transmit_carrier_errors":   "cumulative transmit carrier, abort, window and heartbeat errors, matching the proc carrier aggregate.",
+	"transmit_collisions":       "cumulative network-device transmit collisions.",
+	"transmit_compressed":       "cumulative compressed packets transmitted by the network device.",
+	"transmit_dropped":          "cumulative network-device transmit packet drops.",
+	"transmit_errors":           "cumulative network-device transmit errors.",
+	"transmit_fifo_errors":      "cumulative network-device transmit FIFO errors.",
+	"transmit_heartbeat_errors": "cumulative network-device transmit heartbeat errors.",
+	"transmit_packets":          "cumulative packets transmitted by the network device.",
+	"transmit_window_errors":    "cumulative network-device late-collision window errors.",
+}
+
 type (
 	netdevStats     map[string]map[string]uint64
 	netdevCollector struct{}
@@ -77,10 +104,10 @@ func (c *netdevCollector) Update() ([]*metric.Data, error) {
 				tags := map[string]string{"device": dev}
 				if container != nil {
 					metrics = append(metrics,
-						metric.NewContainerCounterData(container, key+"_total", float64(val), fmt.Sprintf("Network device statistic %s.", key), tags))
+						metric.NewContainerCounterData(container, key+"_total", float64(val), netdevFieldHelp[key], tags))
 				} else {
 					metrics = append(metrics,
-						metric.NewCounterData(key+"_total", float64(val), fmt.Sprintf("Network device statistic %s.", key), tags))
+						metric.NewCounterData(key+"_total", float64(val), netdevFieldHelp[key], tags))
 				}
 			}
 		}
@@ -123,6 +150,10 @@ func (c *netdevCollector) netlinkStats(container *pod.Container, f *matcher.Valu
 		return nil, err
 	}
 
+	return netdevStatsFromNetlink(links, f), nil
+}
+
+func netdevStatsFromNetlink(links []rtnetlink.LinkMessage, f *matcher.ValueMatcher) netdevStats {
 	metrics := netdevStats{}
 	for _, msg := range links {
 		if msg.Attributes == nil {
@@ -171,30 +202,33 @@ func (c *netdevCollector) netlinkStats(container *pod.Container, f *matcher.Valu
 			continue
 		}
 
-		// https://github.com/torvalds/linux/blob/master/include/uapi/linux/if_link.h#L42-L246
+		// Match the proc aggregates so switching backends preserves metric meaning.
+		// https://github.com/torvalds/linux/blob/v6.6/net/core/net-procfs.c#L72-L92
 		metrics[name] = map[string]uint64{
-			"receive_packets":  stats.RXPackets,
-			"transmit_packets": stats.TXPackets,
-			"receive_bytes":    stats.RXBytes,
-			"transmit_bytes":   stats.TXBytes,
-			"receive_errors":   stats.RXErrors,
-			"transmit_errors":  stats.TXErrors,
-			"receive_dropped":  stats.RXDropped,
-			"transmit_dropped": stats.TXDropped,
-			"multicast":        stats.Multicast,
-			"collisions":       stats.Collisions,
+			"receive_packets":     stats.RXPackets,
+			"receive_bytes":       stats.RXBytes,
+			"receive_dropped":     stats.RXDropped + stats.RXMissedErrors,
+			"receive_errors":      stats.RXErrors,
+			"receive_multicast":   stats.Multicast,
+			"transmit_collisions": stats.Collisions,
+			"transmit_packets":    stats.TXPackets,
+			"transmit_bytes":      stats.TXBytes,
+			"transmit_dropped":    stats.TXDropped,
+			"transmit_errors":     stats.TXErrors,
 
-			// detailed rx_errors
+			// Receive errors include the proc frame aggregate.
 			"receive_length_errors": stats.RXLengthErrors,
 			"receive_over_errors":   stats.RXOverErrors,
 			"receive_crc_errors":    stats.RXCRCErrors,
-			"receive_frame_errors":  stats.RXFrameErrors,
+			"receive_frame_errors": stats.RXLengthErrors + stats.RXOverErrors +
+				stats.RXCRCErrors + stats.RXFrameErrors,
 			"receive_fifo_errors":   stats.RXFIFOErrors,
 			"receive_missed_errors": stats.RXMissedErrors,
 
-			// detailed tx_errors
-			"transmit_aborted_errors":   stats.TXAbortedErrors,
-			"transmit_carrier_errors":   stats.TXCarrierErrors,
+			// Transmit errors include the proc carrier aggregate.
+			"transmit_aborted_errors": stats.TXAbortedErrors,
+			"transmit_carrier_errors": stats.TXCarrierErrors + stats.TXAbortedErrors +
+				stats.TXWindowErrors + stats.TXHeartbeatErrors,
 			"transmit_fifo_errors":      stats.TXFIFOErrors,
 			"transmit_heartbeat_errors": stats.TXHeartbeatErrors,
 			"transmit_window_errors":    stats.TXWindowErrors,
@@ -205,7 +239,8 @@ func (c *netdevCollector) netlinkStats(container *pod.Container, f *matcher.Valu
 			"receive_nohandler":   stats.RXNoHandler,
 		}
 	}
-	return metrics, nil
+
+	return metrics
 }
 
 func (c *netdevCollector) procStats(container *pod.Container, f *matcher.ValueMatcher) (netdevStats, error) {
@@ -230,22 +265,22 @@ func (c *netdevCollector) procStats(container *pod.Container, f *matcher.ValueMa
 		}
 
 		metrics[name] = map[string]uint64{
-			"receive_bytes":       stats.RxBytes,
-			"receive_packets":     stats.RxPackets,
-			"receive_errors":      stats.RxErrors,
-			"receive_dropped":     stats.RxDropped,
-			"receive_fifo":        stats.RxFIFO,
-			"receive_frame":       stats.RxFrame,
-			"receive_compressed":  stats.RxCompressed,
-			"receive_multicast":   stats.RxMulticast,
-			"transmit_bytes":      stats.TxBytes,
-			"transmit_packets":    stats.TxPackets,
-			"transmit_errors":     stats.TxErrors,
-			"transmit_dropped":    stats.TxDropped,
-			"transmit_fifo":       stats.TxFIFO,
-			"transmit_colls":      stats.TxCollisions,
-			"transmit_carrier":    stats.TxCarrier,
-			"transmit_compressed": stats.TxCompressed,
+			"receive_bytes":           stats.RxBytes,
+			"receive_packets":         stats.RxPackets,
+			"receive_errors":          stats.RxErrors,
+			"receive_dropped":         stats.RxDropped,
+			"receive_fifo_errors":     stats.RxFIFO,
+			"receive_frame_errors":    stats.RxFrame,
+			"receive_compressed":      stats.RxCompressed,
+			"receive_multicast":       stats.RxMulticast,
+			"transmit_bytes":          stats.TxBytes,
+			"transmit_packets":        stats.TxPackets,
+			"transmit_errors":         stats.TxErrors,
+			"transmit_dropped":        stats.TxDropped,
+			"transmit_fifo_errors":    stats.TxFIFO,
+			"transmit_collisions":     stats.TxCollisions,
+			"transmit_carrier_errors": stats.TxCarrier,
+			"transmit_compressed":     stats.TxCompressed,
 		}
 	}
 

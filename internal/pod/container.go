@@ -15,28 +15,21 @@
 package pod
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
-	"sync"
-	"syscall"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 // containerIDRegexp matches a 12-64 character hex container ID.
 var containerIDRegexp = regexp.MustCompile(`^[0-9a-fA-F]{12,64}$`)
 
-var (
-	// all containers, map: ContainerID -> *Container
-	containers = map[string]*Container{}
-
-	// updated
-	lastUpdatedAt     = time.Now()
-	updatedStep       = 5 * time.Second
-	containersMapLock sync.RWMutex
-)
+// CgroupCSSRef identifies one cgroup subsystem state instance.
+type CgroupCSSRef struct {
+	CSSAddr  uint64
+	CgroupID uint64
+}
 
 // Container object
 type Container struct {
@@ -66,9 +59,9 @@ func (c *Container) LifeResources(key string) any {
 	return c.lifeResources[key]
 }
 
-// LabelHostNamespace returns namespace label
-func (c *Container) LabelHostNamespace() string {
-	return c.Labels[labelHostNamespace].(string)
+// LabelNamespace returns namespace label
+func (c *Container) LabelNamespace() string {
+	return c.Labels[observation.FieldContainerNamespace].(string)
 }
 
 func (c *Container) InitPidOrInitnsPid() int {
@@ -81,24 +74,11 @@ func (c *Container) InitPidOrInitnsPid() int {
 
 // containersByTypeQos returns the containers by type and level.
 func containersByTypeQos(typeMask ContainerType, minLevel ContainerQos) (map[string]*Container, error) {
-	containersMapLock.Lock()
-	defer containersMapLock.Unlock()
-
+	containerView.mu.RLock()
+	defer containerView.mu.RUnlock()
 	res := make(map[string]*Container)
-
-	if time.Since(lastUpdatedAt) > updatedStep {
-		if err := kubeletSyncContainers(); err != nil {
-			if errors.Is(err, syscall.ECONNREFUSED) { // ignore error of no connections
-				log.Debugf("failed to sync containers by ECONNREFUSED, err: %v", err)
-				return res, nil
-			}
-			return res, err
-		}
-		lastUpdatedAt = time.Now()
-	}
-
-	log.Debugf("sync latest containers: %+v", containers)
-	for _, c := range containers {
+	for _, record := range containerView.records {
+		c := record.container
 		// check Type
 		if c.Type&typeMask == 0 {
 			continue
@@ -129,15 +109,13 @@ func ValidateContainerID(id string) error {
 	return nil
 }
 
-// ContainerByID returns the special container by id.
+// ContainerByID returns cached metadata without runtime I/O. Fresh instance
+// checks use ContainerRefByID and ValidateContainerRef.
 func ContainerByID(id string) (*Container, error) {
-	all, err := Containers()
-	if err != nil {
-		return nil, err
-	}
-
-	if c, ok := all[id]; ok {
-		return c, nil
+	containerView.mu.RLock()
+	defer containerView.mu.RUnlock()
+	if record := containerView.records[id]; record != nil {
+		return record.container, nil
 	}
 	return nil, nil
 }
@@ -152,7 +130,10 @@ func NormalSidecarContainers() (map[string]*Container, error) {
 	return ContainersByType(ContainerTypeNormal | ContainerTypeSidecar)
 }
 
-// Containers returns all containers.
+// Containers returns the last committed metadata, including during a refresh
+// failure. Disabled managers return an empty view so host collectors still run.
+// Lifecycle consumers must use SubscribeContainers to distinguish unavailable
+// state from an authoritative empty view.
 func Containers() (map[string]*Container, error) {
 	return containersByTypeQos(ContainerTypeAll, ContainerQosLevelMin)
 }
@@ -179,20 +160,11 @@ func ContainerByNetNamespaceInum(inum uint64) (*Container, error) {
 	return containerBy(func(c *Container) uint64 { return c.NetNamespaceInum }, inum)
 }
 
-// GetCSSToContainerID builds a mapping from cgroup subsystem address to container ID.
-func GetCSSToContainerID(subsys string) (map[uint64]string, error) {
-	containers, err := Containers()
-	if err != nil {
-		return nil, err
-	}
-	return BuildCssContainersID(containers, subsys), nil
-}
-
 // BuildCssContainersID builds a css-address map from the provided containers.
 func BuildCssContainersID(containers map[string]*Container, subsys string) map[uint64]string {
 	cssToContainerMap := make(map[uint64]string, len(containers))
 	for _, container := range containers {
-		if addr, ok := container.CgroupCss[subsys]; ok {
+		if addr, ok := container.CgroupCss[subsys]; ok && addr != 0 {
 			cssToContainerMap[addr] = container.ID
 		}
 	}
@@ -203,7 +175,7 @@ func BuildCssContainersID(containers map[string]*Container, subsys string) map[u
 func BuildCssContainers(containers map[string]*Container, subsys string) map[uint64]*Container {
 	cssToContainerMap := make(map[uint64]*Container, len(containers))
 	for _, container := range containers {
-		if addr, ok := container.CgroupCss[subsys]; ok {
+		if addr, ok := container.CgroupCss[subsys]; ok && addr != 0 {
 			cssToContainerMap[addr] = container
 		}
 	}
@@ -225,4 +197,16 @@ func ContainerByNetNamespaceCookie(cookie uint64) (*Container, error) {
 		return nil, nil
 	}
 	return containerBy(func(c *Container) uint64 { return c.NetNamespaceCookie }, cookie)
+}
+
+// ObservationMetadata returns container attributes without node identity or clocks.
+func (c *Container) ObservationMetadata() observation.Metadata {
+	return observation.Metadata{
+		ContainerID:        c.ID,
+		ContainerName:      c.Name,
+		ContainerHostname:  c.Hostname,
+		ContainerNamespace: c.LabelNamespace(),
+		ContainerType:      c.Type.String(),
+		ContainerQoS:       c.Qos.String(),
+	}
 }

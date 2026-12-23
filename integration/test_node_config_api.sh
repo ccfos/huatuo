@@ -19,42 +19,26 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/config.sh"
 
-readonly CONFIG_API_TOKEN="integration-node-token"
 readonly CURL_TIMEOUT=(--connect-timeout 2 --max-time 3)
+
+require_commands curl jq ss
+
 config_response_file=""
 config_error_file=""
 config_curl_status=0
 config_http_status=""
-
-command -v curl > /dev/null || skip "curl command is not installed"
-command -v jq > /dev/null || skip "jq command is not installed"
-command -v ss > /dev/null || skip "ss command is not installed"
-[[ -x "${HUATUO_BAMAI_BIN}" ]] \
-	|| fatal "huatuo-bamai binary missing: ${HUATUO_BAMAI_BIN}"
-
-CONFIG_API_PORT=$(allocate_available_port) \
-	|| fatal "failed to allocate a huatuo-bamai API port"
-readonly CONFIG_API_PORT
-HUATUO_BAMAI_ADDR="http://127.0.0.1:${CONFIG_API_PORT}"
-HUATUO_BAMAI_METRICS_API="${HUATUO_BAMAI_ADDR}/metrics"
-export HUATUO_BAMAI_ADDR HUATUO_BAMAI_METRICS_API
 
 cleanup() {
 	huatuo_bamai_stop
 }
 trap cleanup EXIT
 
-write_config_api_config() {
-	cat > "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf" << EOF
-BlackList = ["memory_threshold_snapshot", "metax_gpu", "ascend_npu", "softlockup", "ethtool", "netstat_hw", "iolatency", "memory_free", "memory_reclaim", "reschedipi", "softirq", "iotracing"]
-
-[HTTPServer]
-    ListenAddress = "127.0.0.1:${CONFIG_API_PORT}"
-
-[HTTPServer.Auth]
-    BearerToken = "${CONFIG_API_TOKEN}"
-EOF
+write_config_bamai_config_api() {
+	write_config_enabled_modules tracing_status
+	write_config_bamai_auth
+	write_config_bamai_http
 }
 
 request_config_api() {
@@ -65,7 +49,7 @@ request_config_api() {
 	config_curl_status=0
 	config_http_status=""
 	if [[ "${authenticated}" == "true" ]]; then
-		auth_args=(-H "Authorization: Bearer ${CONFIG_API_TOKEN}")
+		auth_args=(-H "Authorization: Bearer ${INTEGRATION_NODE_API_TOKEN}")
 	fi
 
 	config_http_status=$(curl -sS "${CURL_TIMEOUT[@]}" \
@@ -120,24 +104,27 @@ assert_openapi_contract() {
 }
 
 assert_persisted_config() {
-	local config_file="${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf"
-	grep -Fq 'BlackList = ["dropwatch", "netdev_hw"]' "${config_file}" \
-		|| fatal "persisted config omitted the BlackList update"
-	grep -Fq 'CPULimitCores = 1.5' "${config_file}" \
-		|| fatal "persisted config omitted the CPULimitCores update"
-	grep -Fq 'MemoryLimitMiB = 1024' "${config_file}" \
-		|| fatal "persisted config omitted the MemoryLimitMiB update"
-	grep -Fq '[AutoTracing.MemoryThresholdSnapshot]' "${config_file}" \
-		|| fatal "persisted config omitted the memory snapshot section"
-	grep -Fq 'IntervalTracing = 60' "${config_file}" \
-		|| fatal "persisted config omitted the snapshot tracing interval update"
-	grep -Fq 'RunTracingToolTimeout = 3' "${config_file}" \
-		|| fatal "persisted config omitted the snapshot tracing tool timeout update"
-	grep -Fq 'MaxMemoryObjectEntries = 7' "${config_file}" \
-		|| fatal "persisted config omitted the snapshot maximum memory object entries update"
+	assert_toml_values "${HUATUO_BAMAI_TEST_TMPDIR}/bamai.conf" '{
+		"EnabledModules": ["tracing_status", "cpu_stat"],
+		"BlackList": ["dropwatch", "netdev_hw"],
+		"Runtime.CPULimitCores": 1.5,
+		"Runtime.MemoryLimitMiB": 1024,
+		"AutoTracing.MemoryThresholdSnapshot.IntervalTracing": 60,
+		"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout": 3,
+		"AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries": 7
+	}'
 }
 
-integration_huatuo_bamai_start write_config_api_config
+assert_config_updated() {
+	[[ ${config_curl_status} -eq 0 ]] || fatal "update-config: curl exited ${config_curl_status}"
+	assert_eq "${config_http_status}" "204" "update-config status" \
+		|| fatal "update-config returned status ${config_http_status}, expected 204"
+	[[ ! -s "${config_response_file}" ]] \
+		|| fatal "update-config returned a non-empty response: $(< "${config_response_file}")"
+	assert_persisted_config
+}
+
+integration_huatuo_bamai_start write_config_bamai_config_api
 assert_openapi_contract
 assert_config_error missing-auth /v1/config application/json \
 	'{"config":{"Runtime.MemoryLimitMiB":1024}}' 401 unauthenticated false
@@ -153,11 +140,18 @@ assert_config_error invalid-tracing-tool-timeout /v1/config application/json \
 	'{"config":{"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":0}}' 400 invalid_request true
 assert_config_error invalid-max-memory-object-entries /v1/config application/json \
 	'{"config":{"AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries":101}}' 400 invalid_request true
+assert_config_error unknown-module /v1/config application/json \
+	'{"config":{"EnabledModules":["missing"]}}' 400 invalid_request true
+assert_config_error empty-module-name /v1/config application/json \
+	'{"config":{"EnabledModules":[""]}}' 400 invalid_request true
+assert_config_error invalid-module-type /v1/config application/json \
+	'{"config":{"EnabledModules":"cpu_stat"}}' 400 invalid_request true
 assert_config_error legacy-route /config application/json \
 	'{"config":{"Runtime.MemoryLimitMiB":1024}}' 404 route_not_found true
 
 request_config_api update-config /v1/config application/json \
 	'{"config":{
+        "EnabledModules":["tracing_status","cpu_stat"],
         "BlackList":["dropwatch","netdev_hw"],
         "Runtime.CPULimitCores":1.5,
         "Runtime.MemoryLimitMiB":1024,
@@ -165,12 +159,11 @@ request_config_api update-config /v1/config application/json \
         "AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":3,
         "AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries":7
     }}' true
-if [[ ${config_curl_status} -ne 0 ]]; then
-	fatal "update-config: curl exited ${config_curl_status}"
-fi
-assert_eq "${config_http_status}" "204" "update-config status" \
-	|| fatal "update-config returned status ${config_http_status}, expected 204"
-[[ ! -s "${config_response_file}" ]] \
-	|| fatal "update-config returned a non-empty response: $(< "${config_response_file}")"
-assert_persisted_config
+assert_config_updated
+huatuo_bamai_collect_metrics
+assert_metrics "module selection waits for restart" -- 'scrape_collector_success\{.*collector="cpu_stat"'
+assert_huatuo_bamai_shutdown
+integration_huatuo_bamai_start :
+huatuo_bamai_collect_metrics
+assert_metrics "module selection after restart" 'scrape_collector_success\{.*collector="cpu_stat"'
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" huatuo-bamai

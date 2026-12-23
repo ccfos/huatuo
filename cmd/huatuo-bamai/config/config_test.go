@@ -15,14 +15,18 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/pod"
 	testutils "github.com/ccfos/huatuo/internal/testing"
 )
 
@@ -66,6 +70,11 @@ MaxConcurrent = 7
 [Profiling]
 ToolDir = "/opt/huatuo/tools"
 
+[Pod.KubeletSync]
+Mode = "ServiceAccount"
+KubeletAddress = "node:10250"
+CredentialFile = "/etc/kubernetes/kubelet-ca.pem"
+
 [Storage.LocalFile]
 Path = "records"
 RotationSizeMiB = 64
@@ -73,6 +82,13 @@ MaxRotatedFiles = 4
 
 [AutoTracing]
 IssuesList = [["dload", "jbd2"]]
+
+[AutoTracing.IRQTracing]
+SampleInterval = 4
+CPUsThreshold = 2
+PercentDeltaThreshold = 25
+SampleThreshold = 8
+PercentThreshold = 85
 
 [EventTracing]
 IssuesList = [["net_rx_latency", "kernel_sched_tick"]]
@@ -88,6 +104,9 @@ Filter = "dst port 443"
 EnableTLP = true
 EnableDropwatch = true
 MaxEventsPerSecond = 42
+
+[AutoTracing.MemoryBurst]
+DumpProcessMaxNum = 3
 
 [AutoTracing.MemoryThresholdSnapshot]
 ThresholdPercent = 85
@@ -105,7 +124,7 @@ ExcludedOnContainer = "writeback"
 		return
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
@@ -133,6 +152,10 @@ ExcludedOnContainer = "writeback"
 	if Get().Operations.MaxConcurrent != 7 {
 		t.Errorf("Operations.MaxConcurrent = %d, want 7", Get().Operations.MaxConcurrent)
 	}
+	if got := Get().Pod.KubeletSync; got.Mode != pod.KubeletSyncServiceAccount || got.KubeletAddress != "node:10250" || got.CredentialFile != "/etc/kubernetes/kubelet-ca.pem" {
+		t.Fatalf("kubelet sync settings = %+v", got)
+	}
+
 	if Get().Storage.LocalFile != (LocalFileConfig{
 		Path:            "records",
 		RotationSizeMiB: 64,
@@ -140,8 +163,15 @@ ExcludedOnContainer = "writeback"
 	}) {
 		t.Errorf("Storage.LocalFile = %+v, want overrides", Get().Storage.LocalFile)
 	}
+	if got := Get().AutoTracing.MemoryBurst.SlidingWindowLength; got != 60 {
+		t.Errorf("omitted SlidingWindowLength = %d, want 60", got)
+	}
 	if len(Get().AutoTracing.IssuesList) != 1 {
 		t.Errorf("unexpected AutoTracing.IssuesList length: %d", len(Get().AutoTracing.IssuesList))
+	}
+	if irq := Get().AutoTracing.IRQTracing; irq.SampleInterval != 4 || irq.CPUsThreshold != 2 ||
+		irq.PercentDeltaThreshold != 25 || irq.SampleThreshold != 8 || irq.PercentThreshold != 85 {
+		t.Errorf("AutoTracing.IRQTracing = %+v, want configured sample interval and thresholds", irq)
 	}
 	if Get().EventTracing.SchedTick.IntervalThreshold != 20000000 {
 		t.Errorf(
@@ -195,6 +225,79 @@ ExcludedOnContainer = "writeback"
 	if Get().Storage.Elasticsearch.Enabled() {
 		t.Error("Elasticsearch is enabled without connection settings")
 	}
+	if Get().ProfilingStoreConfig() != nil {
+		t.Error("profiling storage is configured with LocalFile only")
+	}
+	if Get().AutoTracing.Dload.EnableProfiling {
+		t.Error("dload profiling is enabled by default")
+	}
+}
+
+func TestLoadLegacyBlacklist(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  []string
+	}{
+		{
+			name: "previous default blacklist",
+			input: `[
+				"netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu",
+				"ascend_npu", "diskio", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"
+			]`,
+			want: []string{
+				"netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu",
+				"ascend_npu", "blk_iostat", "tcp_retransmit", "mthreads_gpu", "mthreads_xid",
+			},
+		},
+		{
+			name:  "disk statistics",
+			input: `["diskio"]`,
+			want:  []string{"blk_iostat"},
+		},
+		{
+			name:  "block tracing",
+			input: `["iolatency"]`,
+			want:  []string{"blk_iotrace"},
+		},
+		{
+			name:  "device health",
+			input: `["io_health"]`,
+			want:  []string{"blk_device_health"},
+		},
+		{
+			name:  "io cost",
+			input: `["iocost"]`,
+			want:  []string{"blk_iocost"},
+		},
+		{
+			name:  "current names",
+			input: `["blk_iostat", "blk_iotrace", "blk_device_health", "blk_iocost"]`,
+			want:  []string{"blk_iostat", "blk_iotrace", "blk_device_health", "blk_iocost"},
+		},
+		{
+			name:  "mixed names",
+			input: `["diskio", "blk_iostat", "iotracing", "blk_throtl", "unknown"]`,
+			want:  []string{"blk_iostat", "blk_iostat", "iotracing", "blk_throtl", "unknown"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfigFile(
+				t,
+				t.TempDir(),
+				"huatuo-bamai.conf",
+				"BlackList = "+tt.input,
+			)
+			if err := Load(path, Options{}); err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := Get().BlackList; !slices.Equal(got, tt.want) {
+				t.Fatalf("BlackList = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestLoadAcceptsTCPRetransmitFilter(t *testing.T) {
@@ -203,7 +306,7 @@ func TestLoadAcceptsTCPRetransmitFilter(t *testing.T) {
 Filter = "tcp port 8443"
 `)
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v, want strict decoder to accept TCPRetransmit.Filter", err)
 	}
 	if got := Get().EventTracing.TCPRetransmit.Filter; got != "tcp port 8443" {
@@ -213,7 +316,7 @@ Filter = "tcp port 8443"
 
 func TestLoadRepositoryConfig(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "huatuo-bamai.conf")
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load(%q) error = %v", path, err)
 	}
 	snapshot := Get().AutoTracing.MemoryThresholdSnapshot
@@ -231,15 +334,33 @@ func TestLoadRepositoryConfig(t *testing.T) {
 	}
 }
 
-func TestLoadEnablesCompleteElasticsearchConfig(t *testing.T) {
+func TestLoadSchedBlameDefaults(t *testing.T) {
+	config := loadConfigDefaults(t).AutoTracing.SchedBlame
+
+	if config.TargetContainerScope != "normal" ||
+		config.SliceDropPercent != 0 ||
+		config.ExternalAnomalyK != 1 ||
+		config.SliceBatchSize != 128 ||
+		config.PerfEventPerCPUBufferBytes != 524288 ||
+		config.PerfEventWatermarkBytes != 8192 ||
+		config.PerfEventQueueRecords != 8192 ||
+		config.PollIntervalMs != 100 {
+		t.Fatalf("unexpected SchedBlame defaults: %#v", config)
+	}
+}
+
+func TestLoadSelectsProfilingStorageAtStartup(t *testing.T) {
 	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", `
+[AutoTracing.Dload]
+EnableProfiling = true
+
 [Storage.Elasticsearch]
 Address = "http://127.0.0.1:9200"
 Username = "elastic"
 Password = "secret"
 `)
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	if !Get().Storage.Elasticsearch.Enabled() {
@@ -247,6 +368,36 @@ Password = "secret"
 	}
 	if Get().Storage.Elasticsearch.Index != "huatuo_bamai" {
 		t.Fatalf("Elasticsearch index = %q, want default", Get().Storage.Elasticsearch.Index)
+	}
+	store := Get().ProfilingStoreConfig()
+	if store == nil || !slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) || store.Index != "huatuo_bamai" {
+		t.Fatal("profiling storage did not use the loaded Elasticsearch settings")
+	}
+
+	if err := Update(map[string]any{"Storage.Elasticsearch": internalconfig.ElasticsearchConfig{}}); err != nil {
+		t.Fatalf("disable Elasticsearch in updated config: %v", err)
+	}
+	if Get().Storage.Elasticsearch.Enabled() {
+		t.Error("updated Elasticsearch settings did not take effect in the config snapshot")
+	}
+	if store := Get().ProfilingStoreConfig(); store == nil || !slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) {
+		t.Error("config update changed the profiling storage selected at startup")
+	}
+
+	if err := Load(path, Options{DisableStorage: true}); err != nil {
+		t.Fatalf("Load() with storage disabled: %v", err)
+	}
+	if !Get().Storage.Elasticsearch.Enabled() || Get().ProfilingStoreConfig() != nil {
+		t.Error("--disable-storage did not override the Elasticsearch settings for profiling")
+	}
+	if !Get().AutoTracing.Dload.EnableProfiling {
+		t.Error("--disable-storage overwrote the requested dload profiling setting")
+	}
+	if err := Update(map[string]any{"Storage.Elasticsearch.Index": "another_index"}); err != nil {
+		t.Fatalf("update Elasticsearch index: %v", err)
+	}
+	if Get().ProfilingStoreConfig() != nil {
+		t.Error("config update enabled profiling storage after starting with --disable-storage")
 	}
 }
 
@@ -256,7 +407,7 @@ func TestLoadRejectsPartialElasticsearchConfig(t *testing.T) {
 Address = "http://127.0.0.1:9200"
 `)
 
-	err := Load(path)
+	err := Load(path, Options{})
 	if err == nil || !strings.Contains(
 		err.Error(),
 		"address, username, and password must be configured together",
@@ -312,7 +463,7 @@ func TestLoadRejectsLegacyKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", tt.contents)
-			if err := Load(path); err == nil {
+			if err := Load(path, Options{}); err == nil {
 				t.Fatal("Load() error = nil, want strict legacy-key rejection")
 			}
 		})
@@ -368,11 +519,18 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "local file rotation size",
 		},
 		{
+			name: "invalid kubelet address",
+			mutate: func(cfg *Config) {
+				cfg.Pod.KubeletSync.KubeletAddress = "https://10.0.0.1:10250"
+			},
+			wantErr: "invalid KubeletAddress",
+		},
+		{
 			name: "invalid kubelet port",
 			mutate: func(cfg *Config) {
-				cfg.Pod.KubeletReadOnlyPort = 65536
+				cfg.Pod.KubeletSync.KubeletAddress = "node:65536"
 			},
-			wantErr: "kubelet read-only port",
+			wantErr: "invalid KubeletAddress port",
 		},
 		{
 			name: "invalid autotracing issue expression",
@@ -380,6 +538,13 @@ func TestConfigValidate(t *testing.T) {
 				cfg.AutoTracing.IssuesList = [][]string{{"broken", "["}}
 			},
 			wantErr: "validating autotracing config: validating issues list",
+		},
+		{
+			name: "invalid sched-blame queue capacity",
+			mutate: func(cfg *Config) {
+				cfg.AutoTracing.SchedBlame.PerfEventQueueRecords = 0
+			},
+			wantErr: "validating sched-blame config: perf event queue records",
 		},
 		{
 			name: "invalid scheduler tick threshold",
@@ -414,7 +579,7 @@ func TestLoadRejectsInvalidIssuesListExpression(t *testing.T) {
 [EventTracing]
 IssuesList = [["broken", "["]]
 `)
-	err := Load(path)
+	err := Load(path, Options{})
 	if err == nil || !strings.Contains(err.Error(),
 		`rule 0 "broken" has invalid regular expression "["`) {
 		t.Fatalf("Load() error = %v, want actionable expression error", err)
@@ -424,10 +589,30 @@ IssuesList = [["broken", "["]]
 func loadConfigDefaults(t *testing.T) *Config {
 	t.Helper()
 	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", "")
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	return Get().Clone()
+}
+
+func TestIRQTracingRateLimitDefault(t *testing.T) {
+	cfg := loadConfigDefaults(t)
+	if got := cfg.AutoTracing.IRQTracing.MaxEventsPerSecond; got != 1000 {
+		t.Fatalf("AutoTracing.IRQTracing.MaxEventsPerSecond = %d, want 1000", got)
+	}
+}
+
+func TestIRQTracingConfigValidatedWhenBlacklisted(t *testing.T) {
+	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", `
+BlackList = ["irqtracing"]
+
+[AutoTracing.IRQTracing]
+    SampleInterval = -1
+`)
+	err := Load(path, Options{})
+	if err == nil || !strings.Contains(err.Error(), "SampleInterval") {
+		t.Fatalf("Load() error = %v, want invalid irq tracing interval", err)
+	}
 }
 
 func TestConfigCloneDoesNotShareMutableReferences(t *testing.T) {
@@ -458,30 +643,40 @@ ExcludedOnContainer = "writeback"
 		return
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
 	if err := UpdateAndSync(map[string]any{
-		"BlackList":               []string{"netdev_hw", "metax_gpu"},
-		"AutoTracing.IssuesList":  [][]string{{"cpuidle", "perf"}},
-		"EventTracing.IssuesList": [][]string{{"dropwatch", "kfree_skb"}},
+		"BlackList":                                                  []string{"netdev_hw", "metax_gpu"},
+		"AutoTracing.IssuesList":                                     [][]string{{"cpuidle", "perf"}},
+		"AutoTracing.CPUIdle.ToolName":                               "profiler",
+		"AutoTracing.CPUSys.ToolName":                                "perf",
+		"EventTracing.IssuesList":                                    [][]string{{"dropwatch", "kfree_skb"}},
 		"AutoTracing.MemoryThresholdSnapshot.ThresholdPercent":       85,
 		"AutoTracing.MemoryThresholdSnapshot.IntervalTracing":        60,
 		"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":  3,
 		"AutoTracing.MemoryThresholdSnapshot.MaxMemoryObjectEntries": 7,
+		"EventTracing.TCPRetransmit.Filter":                          "tcp port 443",
 		"MetricCollector.Vmstat.IncludedOnHost":                      "pgsteal_direct",
 		"MetricCollector.Vmstat.IncludedOnContainer":                 "workingset_refault_file",
 	}); err != nil {
 		t.Fatalf("UpdateAndSync returned error: %v", err)
 	}
 
-	if err := Load(path); err != nil {
+	if err := Load(path, Options{}); err != nil {
 		t.Fatalf("Load after Sync returned error: %v", err)
 	}
 
 	if len(Get().BlackList) != 2 {
 		t.Errorf("unexpected BlackList length after reload: %d", len(Get().BlackList))
+	}
+	if Get().AutoTracing.CPUIdle.ToolName != "profiler" || Get().AutoTracing.CPUSys.ToolName != "perf" {
+		t.Fatalf("CPU tools were not independently persisted: cpuidle=%q cpusys=%q",
+			Get().AutoTracing.CPUIdle.ToolName, Get().AutoTracing.CPUSys.ToolName)
+	}
+	if got := Get().EventTracing.TCPRetransmit.Filter; got != "tcp port 443" {
+		t.Errorf("TCPRetransmit.Filter after reload = %q, want TCP port 443", got)
 	}
 	if Get().MetricCollector.Vmstat.IncludedOnHost != "pgsteal_direct" {
 		t.Errorf("unexpected Vmstat.IncludedOnHost after reload: %q", Get().MetricCollector.Vmstat.IncludedOnHost)
@@ -533,6 +728,49 @@ ExcludedOnContainer = "writeback"
 	}
 }
 
+func TestUpdateLegacyBlacklist(t *testing.T) {
+	for _, isPersistent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("persist=%t", isPersistent), func(t *testing.T) {
+			path := writeConfigFile(
+				t,
+				t.TempDir(),
+				"huatuo-bamai.conf",
+				"",
+			)
+			if err := Load(path, Options{}); err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+
+			blacklist := []string{"diskio", "iolatency", "io_health", "iocost"}
+			original := slices.Clone(blacklist)
+			updateConfig := Update
+			if isPersistent {
+				updateConfig = UpdateAndSync
+			}
+			if err := updateConfig(map[string]any{"BlackList": blacklist}); err != nil {
+				t.Fatalf("update config: %v", err)
+			}
+
+			want := []string{"blk_iostat", "blk_iotrace", "blk_device_health", "blk_iocost"}
+			if got := Get().BlackList; !slices.Equal(got, want) {
+				t.Fatalf("BlackList = %v, want %v", got, want)
+			}
+			if !slices.Equal(blacklist, original) {
+				t.Fatalf("caller blacklist changed to %v, want %v", blacklist, original)
+			}
+			if isPersistent {
+				var persisted Config
+				if err := internalconfig.Load(path, &persisted); err != nil {
+					t.Fatalf("load persisted config: %v", err)
+				}
+				if !slices.Equal(persisted.BlackList, want) {
+					t.Fatalf("persisted BlackList = %v, want %v", persisted.BlackList, want)
+				}
+			}
+		})
+	}
+}
+
 func TestUpdateRollsBackInvalidBatch(t *testing.T) {
 	loadConfigDefaults(t)
 	before := Get()
@@ -546,6 +784,27 @@ func TestUpdateRollsBackInvalidBatch(t *testing.T) {
 	}
 	if Get() != before {
 		t.Fatal("Update() published a partial config")
+	}
+}
+
+func TestUpdateRejectsInvalidCPUProfileTool(t *testing.T) {
+	for _, key := range []string{"AutoTracing.CPUIdle.ToolName", "AutoTracing.CPUSys.ToolName"} {
+		for _, value := range []string{"", "unknown"} {
+			t.Run(key+"/"+value, func(t *testing.T) {
+				loadConfigDefaults(t)
+				before := Get()
+				err := Update(map[string]any{
+					"BlackList": []string{"dropwatch"},
+					key:         value,
+				})
+				if !errors.Is(err, ErrInvalidUpdate) || !strings.Contains(err.Error(), key) {
+					t.Fatalf("Update() error = %v, want invalid %s", err, key)
+				}
+				if Get() != before {
+					t.Fatal("invalid tool update published a partial config")
+				}
+			})
+		}
 	}
 }
 
@@ -638,5 +897,55 @@ func TestUpdatePublishesConsistentSnapshots(t *testing.T) {
 	close(errCh)
 	for err := range errCh {
 		t.Fatal(err)
+	}
+}
+
+func TestEnabledModulesConfiguration(t *testing.T) {
+	path := writeConfigFile(t, t.TempDir(), "bamai.conf", "")
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(Get().EnabledModules) != 0 {
+		t.Fatalf("default EnabledModules = %v", Get().EnabledModules)
+	}
+	names := []string{"cpu_stat", "cpu_stat"}
+	if err := UpdateAndSync(map[string]any{"EnabledModules": names}); err != nil {
+		t.Fatal(err)
+	}
+	names[0] = "missing"
+	if got := Get().EnabledModules[0]; got != "cpu_stat" {
+		t.Fatalf("caller changed published modules: %s", got)
+	}
+	clone := Get().Clone()
+	clone.EnabledModules[0] = "missing"
+	before := Get()
+	fileBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{""}, {"missing"}, {"CPU_STAT"}, {"cpu_stat "}, {"diskio"}} {
+		if err := UpdateAndSync(map[string]any{"EnabledModules": names}); !errors.Is(err, ErrInvalidUpdate) {
+			t.Fatalf("EnabledModules %v: error = %v", names, err)
+		}
+		fileAfter, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(fileAfter, fileBefore) || Get() != before {
+			t.Fatalf("invalid update changed configuration: error = %v", err)
+		}
+	}
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(Get().EnabledModules, []string{"cpu_stat", "cpu_stat"}) {
+		t.Fatalf("persisted EnabledModules = %v", Get().EnabledModules)
+	}
+	invalid := writeConfigFile(t, t.TempDir(), "bamai.conf", `EnabledModules = ["missing"]`)
+	if err := Load(invalid, Options{}); err == nil {
+		t.Fatal("invalid module accepted on load")
+	}
+	if err := UpdateAndSync(map[string]any{"EnabledModules": []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(Get().EnabledModules) != 0 {
+		t.Fatal("failed to restore default mode")
 	}
 }

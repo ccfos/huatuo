@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/storage/driver"
+
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -47,7 +49,7 @@ func storedTestJob(id, userID, host string, status Status, createdAt time.Time) 
 		UserID:   userID,
 		Hostname: host,
 		Duration: time.Minute,
-		Scope:    observation.ScopeHost,
+		Scope:    observation.ScopeTypeHost,
 		Spec: Spec{Profiling: &profiling.Spec{
 			Type:     profiling.TypeCPU,
 			Language: profiling.LanguageGo,
@@ -233,4 +235,77 @@ func jobIDs(jobs []*Job) []string {
 		ids[i] = job.ID
 	}
 	return ids
+}
+
+func TestStorageStoreKeysetAfterStatusChange(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Now()
+	for _, id := range []string{"job-1", "job-2", "job-3"} {
+		if err := store.Create(t.Context(), storedTestJob(id, "owner", "host", StatusPending, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := &Query{Statuses: []Status{StatusPending}, Sort: storageKeyFieldID, Limit: 2}
+	first, err := store.List(t.Context(), query)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first batch=%v error=%v", first, err)
+	}
+	for _, job := range first {
+		job.Status = StatusTerminal
+		job.Terminal = &TerminalResult{Outcome: OutcomeCompleted}
+		job.EndedAt = now
+		if _, err := store.Save(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query.lastReadID = first[len(first)-1].ID
+	second, err := store.List(t.Context(), query)
+	if err != nil || len(second) != 1 || second[0].ID != "job-3" {
+		t.Fatalf("second batch=%v error=%v, want job-3", second, err)
+	}
+	query.Limit = 0
+	empty, err := store.List(t.Context(), query)
+	if !errors.Is(err, driver.ErrInvalidQuery) || len(empty) != 0 {
+		t.Fatalf("zero limit=%v error=%v", empty, err)
+	}
+}
+
+func TestIRQJobRoundTripAndNodeRequest(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	source := storedTestJob("irq-job", "user-1", "node-1", StatusPending, now)
+	source.Spec.Profiling = &profiling.Spec{
+		Type:        profiling.TypeIRQ,
+		Mode:        profiling.ModeSoftIRQ,
+		HostCPUList: "1,3-10",
+	}
+	if err := store.Create(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Get(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *got.Spec.Profiling != *source.Spec.Profiling {
+		t.Fatalf("stored spec = %+v, want %+v", got.Spec.Profiling, source.Spec.Profiling)
+	}
+	request, err := buildStartOperationRequest(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := request.Spec.AsProfilingOperationSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.HostCPUList == nil || *spec.HostCPUList != "1,3-10" || string(spec.Type) != "irq" || string(spec.Mode) != "softirq" || spec.Language != nil || request.RequestID != got.ID {
+		t.Fatalf("node request = %+v, spec %+v", request, spec)
+	}
+	listed, err := store.List(t.Context(), &Query{
+		UserID:   source.UserID,
+		Subtypes: []string{"irq"},
+		Limit:    10,
+	})
+	if err != nil || len(listed) != 1 || listed[0].ID != source.ID {
+		t.Fatalf("IRQ job query = %+v, error %v", listed, err)
+	}
 }

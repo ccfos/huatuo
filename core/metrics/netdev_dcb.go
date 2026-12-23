@@ -162,13 +162,13 @@ func (dcb *dcbCollector) Update() ([]*metric.Data, error) {
 
 			for i, cnt := range pfc.Requests {
 				data = append(data, metric.NewCounterData("pfc_send_total", float64(cnt),
-					"count of the sent pfc frames",
+					"cumulative transmitted priority flow-control frames by device and priority.",
 					map[string]string{"device": ifname, "prio": strconv.Itoa(i)}))
 			}
 
 			for i, cnt := range pfc.Indications {
 				data = append(data, metric.NewCounterData("pfc_received_total", float64(cnt),
-					"count of the received pfc frames",
+					"cumulative received priority flow-control frames by device and priority.",
 					map[string]string{"device": ifname, "prio": strconv.Itoa(i)}))
 			}
 		}
