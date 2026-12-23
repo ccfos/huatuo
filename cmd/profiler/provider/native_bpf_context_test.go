@@ -15,16 +15,21 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/cilium/ebpf"
 
+	"github.com/ccfos/huatuo/internal/profiling/oncpu"
+	"github.com/ccfos/huatuo/internal/profiling/perfetto"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/profiling/profile"
 
@@ -1077,5 +1082,147 @@ func TestExtractNativeEvent(t *testing.T) {
 		if _, _, err := extractNativeEvent(record); err == nil {
 			t.Fatalf("accepted invalid event %T", record)
 		}
+	}
+}
+
+func TestNativeOnCPUPerfettoBatches(t *testing.T) {
+	var buf bytes.Buffer
+	e, err := perfetto.NewOnCPUEncoder(&buf, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := oncpu.Metadata{
+		TaskID: "task", HostID: "host", BootID: "boot", StartNS: 90, EndNS: 200,
+		Clocks: []oncpu.ClockSnapshot{
+			{MonotonicNS: 90, RealtimeBeforeNS: 1700000000000000001, RealtimeAfterNS: 1700000000000000008},
+			{MonotonicNS: 200, RealtimeBeforeNS: 1500, RealtimeAfterNS: 1490},
+		},
+	}
+	frame := types.ProfileFrame{Name: "read", File: "test.c", Line: 27}
+	h := oncpu.Hit{KernelObservedNS: 120, CPU: 7, PID: 10, TID: 17, Comm: "send", Count: 3, KernelFrames: []types.ProfileFrame{frame}}
+	hits := []oncpu.Hit{h}
+	if err := e.WriteBatch(hits, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Reuse both the input storage and the trace IDs with different meanings.
+	hits[0].KernelFrames[0].Name = "released"
+	h.KernelObservedNS, h.CPU, h.Comm, h.Count = 100, 0, "decode", 2
+	h.KernelFrames = nil
+	h.UserFrames = []types.ProfileFrame{frame}
+	hits = []oncpu.Hit{h, h, h, h}
+	hits[1].Comm = "send"
+	hits[1].Count = 1
+	hits[1].KernelFrames = []types.ProfileFrame{frame}
+	hits[2].UserFrames = nil
+	hits[3].UserFrames = []types.ProfileFrame{{Name: "[stack unavailable]"}}
+	if err := e.WriteBatch(hits, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.WriteBatch(nil, 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Finish(&info); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Finish(&info); err == nil {
+		t.Fatal("accepted duplicate footer")
+	}
+	r, err := perfetto.DecodeOnCPU(t.Context(), buf.Bytes(), profiling.MaxRecordingHits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.TaskID != info.TaskID || r.HostID != info.HostID || r.BootID != info.BootID ||
+		r.StartNS != info.StartNS || r.EndNS != info.EndNS || !slices.Equal(r.Clocks, info.Clocks) || r.DroppedSamples != 7 || len(r.Hits) != 5 {
+		t.Fatalf("bad capture metadata: %+v", r)
+	}
+	first := &r.Hits[0]
+	if first.KernelObservedNS != 120 || first.CPU != 7 || first.Count != 3 || first.WeightNS != 60_000_000 ||
+		len(first.UserFrames) != 0 || !slices.Equal(first.KernelFrames, []types.ProfileFrame{frame}) {
+		t.Fatalf("lost initial batch: %+v", first)
+	}
+	for i := range hits {
+		want, got := &hits[i], &r.Hits[i+1]
+		if want.KernelObservedNS != got.KernelObservedNS || want.Comm != got.Comm || want.CPU != got.CPU ||
+			want.TID != got.TID || want.PID != got.PID || want.Count != got.Count || got.WeightNS != want.Count*20_000_000 ||
+			!slices.Equal(want.UserFrames, got.UserFrames) || !slices.Equal(want.KernelFrames, got.KernelFrames) {
+			t.Fatalf("hit %d: want %+v, got %+v", i, want, got)
+		}
+	}
+	raw := buf.Bytes()
+	for _, invalid := range [][]byte{nil, raw[:len(raw)-1], append(slices.Clone(raw), raw...)} {
+		if _, err := perfetto.DecodeOnCPU(t.Context(), invalid, profiling.MaxRecordingHits); err == nil {
+			t.Fatal("accepted partial or concatenated recording")
+		}
+	}
+}
+
+func TestNativeOnCPUPerfettoLossOnly(t *testing.T) {
+	for _, lost := range []uint64{0, 7, math.MaxUint64} {
+		var buf bytes.Buffer
+		e, err := perfetto.NewOnCPUEncoder(&buf, 99)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.WriteBatch(nil, lost); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Finish(&oncpu.Metadata{TaskID: "task", HostID: "host", BootID: "boot", EndNS: 100}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := perfetto.DecodeOnCPU(t.Context(), buf.Bytes(), profiling.MaxRecordingHits)
+		if err != nil || len(r.Hits) != 0 || len(r.Clocks) != 0 || r.DroppedSamples != lost {
+			t.Fatalf("lost=%d: recording %+v, err=%v", lost, r, err)
+		}
+	}
+}
+
+type shortTraceWriter struct{}
+
+func (shortTraceWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestNativeOnCPUPerfettoErrors(t *testing.T) {
+	if _, err := perfetto.NewOnCPUEncoder(io.Discard, 0); err == nil {
+		t.Fatal("accepted zero frequency")
+	}
+	for _, count := range []int64{math.MaxInt64, -1, 0} {
+		e, err := perfetto.NewOnCPUEncoder(io.Discard, 99)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.WriteBatch([]oncpu.Hit{{Count: count}}, 0) == nil || e.Finish(&oncpu.Metadata{TaskID: "t", BootID: "b", HostID: "h"}) == nil {
+			t.Fatalf("accepted invalid count or committed after failure: %d", count)
+		}
+	}
+	loss, err := perfetto.NewOnCPUEncoder(io.Discard, 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loss.WriteBatch(nil, math.MaxUint64); err != nil {
+		t.Fatal(err)
+	}
+	if err := loss.WriteBatch(nil, 1); err == nil {
+		t.Fatal("accepted loss count overflow")
+	}
+	hits := []oncpu.Hit{{KernelObservedNS: 10, Count: 1}}
+	short, err := perfetto.NewOnCPUEncoder(shortTraceWriter{}, 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(short.WriteBatch(hits, 0), io.ErrShortWrite) || !errors.Is(short.Finish(nil), io.ErrShortWrite) {
+		t.Fatal("lost short write failure")
+	}
+	var buf bytes.Buffer
+	e, err := perfetto.NewOnCPUEncoder(&buf, 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.WriteBatch(hits, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := perfetto.DecodeOnCPU(t.Context(), buf.Bytes(), profiling.MaxRecordingHits); err == nil {
+		t.Fatal("accepted a complete batch without a footer")
+	}
+	if err := e.Finish(&oncpu.Metadata{TaskID: "t", HostID: "h", BootID: "b", EndNS: 9}); err == nil {
+		t.Fatal("accepted a hit after capture end")
 	}
 }
