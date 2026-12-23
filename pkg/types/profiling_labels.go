@@ -129,6 +129,14 @@ func ProfileStringLabel(name, value string) ProfileLabel {
 	}
 }
 
+// ProfileProcessLabels keeps the common process identity together. Callers
+// normalize the set after adding any provider-specific labels.
+func ProfileProcessLabels(pid uint32, comm string, extra ...ProfileLabel) []ProfileLabel {
+	labels := make([]ProfileLabel, 0, 2+len(extra))
+	labels = append(labels, ProfileStringLabel(ProfileLabelComm, comm), ProfilePIDLabel(pid))
+	return append(labels, extra...)
+}
+
 func ProfilePIDLabel(pid uint32) ProfileLabel {
 	return ProfileStringLabel(ProfileLabelPID, strconv.FormatUint(uint64(pid), 10))
 }
