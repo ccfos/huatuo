@@ -53,7 +53,7 @@ func TestBuildRangeClausePreservesNumericBounds(t *testing.T) {
 				{"date", "2026-10-07T00:00:00Z", `"2026-10-07T00:00:00Z"`},
 			} {
 				t.Run(test.name, func(t *testing.T) {
-					clause, err := buildRangeClause(driver.Filter{Field: "priority", Op: op, Value: test.value})
+					clause, err := buildRangeClause(op, test.value)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -79,6 +79,18 @@ func TestBackendQueryPreservesIntegerRangeBoundary(t *testing.T) {
 			if _, err := w.Write([]byte(`{}`)); err != nil {
 				t.Errorf("write server info: %v", err)
 			}
+			return
+		}
+		if r.URL.Path == "/_search/scroll" {
+			if r.Method == http.MethodDelete {
+				_ = json.NewEncoder(w).Encode(map[string]any{"succeeded": true, "num_freed": 1})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"_scroll_id": "precision",
+				"_shards":    map[string]int{"total": 1, "successful": 1, "failed": 0},
+				"hits":       map[string]any{"hits": []any{}},
+			})
 			return
 		}
 		if r.URL.Path != "/precision/_search" {
@@ -127,9 +139,10 @@ func TestBackendQueryPreservesIntegerRangeBoundary(t *testing.T) {
 			}
 		}
 		response := map[string]any{
-			"timed_out": false,
-			"_shards":   map[string]int{"total": 1, "successful": 1, "failed": 0},
-			"hits":      map[string]any{"hits": hits},
+			"_scroll_id": "precision",
+			"timed_out":  false,
+			"_shards":    map[string]int{"total": 1, "successful": 1, "failed": 0},
+			"hits":       map[string]any{"hits": hits},
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Errorf("write search response: %v", err)
@@ -147,9 +160,13 @@ func TestBackendQueryPreservesIntegerRangeBoundary(t *testing.T) {
 			t.Errorf("close backend: %v", err)
 		}
 	})
-	records, err := backend.Query(t.Context(), driver.Query{
+	var records []driver.Record
+	err = backend.Query(t.Context(), driver.Query{
 		Filters: []driver.Filter{{Field: "priority", Op: driver.OpGt, Value: boundary}},
 		Limit:   10,
+	}, func(batch []driver.Record) error {
+		records = append(records, batch...)
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

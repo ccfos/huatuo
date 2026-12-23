@@ -357,19 +357,33 @@ components:
           schema:
             $ref: '../components.yaml#/components/schemas/ErrorResponse'
   schemas:
+    CgroupCSSRef:
+      type: object
+      description: A reference to one cgroup subsystem state observed in a single cgroup lifecycle event. The address may be reused after the cgroup is removed; consumers must compare both fields with the current kernel state before attributing samples.
+      additionalProperties: false
+      required: [css_addr, cgroup_id]
+      properties:
+        css_addr:
+          type: string
+          description: Kernel virtual address of the cgroup subsystem state, encoded as a fixed-width hexadecimal string.
+          pattern: '^0x[0-9a-f]{16}$'
+        cgroup_id:
+          type: string
+          description: Full kernel cgroup ID of the cgroup owning this subsystem state, including the kernfs generation, encoded as a fixed-width hexadecimal string.
+          pattern: '^0x[0-9a-f]{16}$'
     ContainerMetadata:
       type: object
       additionalProperties: false
-      required: [id, cgroup_css]
+      required: [id, cgroup_css_refs]
       properties:
         id:
           type: string
           pattern: '^[0-9a-fA-F]{64}$'
-        cgroup_css:
+        cgroup_css_refs:
           type: object
+          description: Subsystem-to-CSS-reference snapshot from this node. Entries are omitted when a complete reference is unavailable; cgroup v1 subsystems may have different cgroup IDs. Kernel addresses are meaningful only on this node; consumers must verify each pair against current kernel state before use.
           additionalProperties:
-            type: string
-            pattern: '^0x[0-9a-f]{16}$'
+            $ref: '#/components/schemas/CgroupCSSRef'
     ContainerResponse:
       type: object
       additionalProperties: false
@@ -392,8 +406,8 @@ components:
               name: json
     ProfilingType:
       type: string
-      enum: [cpu, memory]
-      x-enum-varnames: [ProfilingTypeCPU, ProfilingTypeMemory]
+      enum: [cpu, memory, irq]
+      x-enum-varnames: [ProfilingTypeCPU, ProfilingTypeMemory, ProfilingTypeIRQ]
     ProfilingLanguage:
       type: string
       enum: [c, c++, go, java, python]
@@ -408,6 +422,7 @@ components:
       enum:
         - oncpu
         - offcpu
+        - softirq
         - object_alloc
         - object_usage
         - virtual_alloc
@@ -416,6 +431,7 @@ components:
       x-enum-varnames:
         - ProfilingModeOnCPU
         - ProfilingModeOffCPU
+        - ProfilingModeSoftIRQ
         - ProfilingModeObjectAlloc
         - ProfilingModeObjectUsage
         - ProfilingModeVirtualAlloc
@@ -488,14 +504,19 @@ components:
     ProfilingOperationSpec:
       type: object
       additionalProperties: false
-      required: [type, language, mode]
+      required: [type, mode]
       properties:
         type:
           $ref: '#/components/schemas/ProfilingType'
         language:
+          description: Required for CPU and memory profiling; omit for IRQ profiling.
           $ref: '#/components/schemas/ProfilingLanguage'
         mode:
           $ref: '#/components/schemas/ProfilingMode'
+        host_cpu_list:
+          type: string
+          maxLength: 65536
+          description: Host logical CPU list for both host and container scopes, for example "1,3-10"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.
         binary_match_path:
           type: string
           minLength: 1
@@ -543,11 +564,20 @@ components:
           type: string
         hostname:
           type: string
+        container_id:
+          x-go-name: ContainerID
+          type: string
+        container_type:
+          type: string
+        container_name:
+          type: string
         container_hostname:
           type: string
-        container_host_namespace:
+        container_namespace:
+          x-go-name: ContainerNamespace
           type: string
         container_qos:
+          x-go-name: ContainerQoS
           type: string
         region:
           type: string
@@ -597,13 +627,17 @@ components:
           description: UTC time when the kernel observed the event, when available, emitted with nine fractional digits.
         container_id:
           type: string
+        container_name:
+          type: string
         container_hostname:
           type: string
-        container_host_namespace:
+        container_namespace:
+          x-go-name: ContainerNamespace
           type: string
         container_type:
           type: string
         container_qos:
+          x-go-name: ContainerQoS
           type: string
         tracer_name:
           type: string

@@ -18,7 +18,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +32,7 @@ import (
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
 	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -43,41 +47,46 @@ const (
 	iotracingSamplingIntervalSeconds = 5
 )
 
-// pendingReasons correlates an inflight subprocess invocation with
-// the core-side trigger reason that the subprocess cannot provide.
-var pendingReasons sync.Map
+// pendingIOConditions correlates an inflight subprocess invocation with
+// the core-side condition snapshot that the subprocess cannot provide.
+var pendingIOConditions sync.Map
 
-type pendingIOTracingReason struct {
-	reason           *reasonSnapshot
-	startedTimestamp timeutil.Timestamp
-	received         chan struct{}
-	result           chan error
+type pendingIOTracingCondition struct {
+	conditionSnapshot *types.IOConditionSnapshot
+	startedTimestamp  timeutil.Timestamp
+	received          chan struct{}
+	result            chan error
 }
 
 func init() {
-	tracing.RegisterEventTracing(iotracingToolName, newIOTracing)
-	toolstream.RegisterDefault[*types.IOTracingSnapshot](iotracingToolName, handleIotracingEvent)
+	tracing.RegisterEventTracing(types.TracerNameIOTracing, newIOTracing)
+	toolstream.RegisterDefault[types.IOTracingSnapshot](types.TracerNameIOTracing, handleIotracingEvent)
 }
 
-func handleIotracingEvent(sess *toolstream.Session, ev *types.IOTracingSnapshot) error {
-	var pending *pendingIOTracingReason
-	if v, ok := pendingReasons.LoadAndDelete(sess.TaskID); ok {
-		pending = v.(*pendingIOTracingReason)
+func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.IOTracingSnapshot]) error {
+	if request.Data == nil {
+		return nil
+	}
+	ev := request.Data
+	var pending *pendingIOTracingCondition
+	if v, ok := pendingIOConditions.LoadAndDelete(request.TaskID); ok {
+		pending = v.(*pendingIOTracingCondition)
 		close(pending.received)
 	}
 
 	if pending == nil {
 		return errors.New("iotracing snapshot has no pending request")
 	}
-	reason := pending.reason
+	conditionSnapshot := pending.conditionSnapshot
 
 	err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       iotracingToolName,
+		TracerName:       types.TracerNameIOTracing,
 		StartedTimestamp: pending.startedTimestamp,
-		TracerData: &ioStatusData{
-			Reason:      reason,
-			Processes:   ev.Processes,
-			StallStacks: ev.StallStacks,
+		TracerData: &types.IOPayload{
+			Condition:     conditionSnapshot,
+			FailureReason: ev.FailureReason,
+			Processes:     ev.Processes,
+			StallStacks:   ev.StallStacks,
 		},
 		TracerRunType: types.TracerRunTypeAutotracing,
 	})
@@ -110,32 +119,30 @@ type ioTracing struct {
 	maxFilesPerProcess      int
 }
 
+type diskStatusSnapshot struct {
+	devices map[string]diskMetricStatus
+	order   []string
+}
+
+type rawDiskstatsSnapshot struct {
+	timestamp time.Time
+	devices   map[string]blockdevice.Diskstats
+	order     []string
+}
+
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/iotracing.c -o $BPF_DIR/iotracing.o
 
-type ioStatusData struct {
-	Reason      *reasonSnapshot            `json:"reason_snapshot"`
-	Processes   []types.ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks []types.IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
-}
-
-type diskStatus struct {
-	ReadBPS    uint64 `json:"read_bps"`
-	ReadIOPS   uint64 `json:"read_iops"`
-	ReadAwait  uint64 `json:"read_await"`
-	WriteBPS   uint64 `json:"write_bps"`
-	WriteIOPS  uint64 `json:"write_iops"`
-	WriteAwait uint64 `json:"write_await"`
-	IOUtil     uint64 `json:"io_util"`
-	QueueSize  uint64 `json:"queue_size"`
-}
-
-type reasonSnapshot struct {
-	Type        string     `json:"type"`
-	Device      string     `json:"device"`
-	MajorNumber uint32     `json:"major_num"`
-	MinorNumber uint32     `json:"minor_num"`
-	IOStatus    diskStatus `json:"iostatus"`
-	Summary     string     `json:"summary"`
+// diskMetricStatus preserves fractional values for threshold evaluation.
+// Persisted diagnostics use the integer types.IODiskStatus format.
+type diskMetricStatus struct {
+	ReadBPS    float64
+	ReadIOPS   float64
+	ReadAwait  float64
+	WriteBPS   float64
+	WriteIOPS  float64
+	WriteAwait float64
+	IOUtil     float64
+	QueueSize  float64
 }
 
 type ioThresholds struct {
@@ -157,21 +164,21 @@ const (
 )
 
 func thresholdReasonFor(
-	previous diskStatus,
-	current diskStatus,
+	previous diskMetricStatus,
+	current diskMetricStatus,
 	thresholds ioThresholds,
 	isNVMe bool,
 ) thresholdReason {
-	if previous.IOUtil > thresholds.UtilThreshold &&
-		current.IOUtil > thresholds.UtilThreshold {
+	if previous.IOUtil > float64(thresholds.UtilThreshold) &&
+		current.IOUtil > float64(thresholds.UtilThreshold) {
 		if isNVMe {
 			// https://man7.org/linux/man-pages/man1/iostat.1.html
-			if previous.ReadBPS > thresholds.RBPSThreshold*1024*1024 &&
-				current.ReadBPS > thresholds.RBPSThreshold*1024*1024 {
+			if previous.ReadBPS > float64(thresholds.RBPSThreshold)*1024*1024 &&
+				current.ReadBPS > float64(thresholds.RBPSThreshold)*1024*1024 {
 				return ioReasonReadBPS
 			}
-			if previous.WriteBPS > thresholds.WBPSThreshold*1024*1024 &&
-				current.WriteBPS > thresholds.WBPSThreshold*1024*1024 {
+			if previous.WriteBPS > float64(thresholds.WBPSThreshold)*1024*1024 &&
+				current.WriteBPS > float64(thresholds.WBPSThreshold)*1024*1024 {
 				return ioReasonWriteBPS
 			}
 		} else {
@@ -179,42 +186,42 @@ func thresholdReasonFor(
 		}
 	}
 
-	if previous.ReadAwait > thresholds.AwaitThreshold &&
-		current.ReadAwait > thresholds.AwaitThreshold {
+	if previous.ReadAwait > float64(thresholds.AwaitThreshold) &&
+		current.ReadAwait > float64(thresholds.AwaitThreshold) {
 		return ioReasonReadAwait
 	}
 
-	if previous.WriteAwait > thresholds.AwaitThreshold &&
-		current.WriteAwait > thresholds.AwaitThreshold {
+	if previous.WriteAwait > float64(thresholds.AwaitThreshold) &&
+		current.WriteAwait > float64(thresholds.AwaitThreshold) {
 		return ioReasonWriteAwait
 	}
 
 	return ioReasonNone
 }
 
-func validateIOThresholds(thresholds ioThresholds) error {
-	if thresholds.UtilThreshold == 0 {
+func (t ioThresholds) validate() error {
+	if t.UtilThreshold == 0 {
 		return fmt.Errorf(
 			"io util threshold must be positive, got %d",
-			thresholds.UtilThreshold,
+			t.UtilThreshold,
 		)
 	}
-	if thresholds.AwaitThreshold == 0 {
+	if t.AwaitThreshold == 0 {
 		return fmt.Errorf(
 			"io await threshold must be positive, got %d",
-			thresholds.AwaitThreshold,
+			t.AwaitThreshold,
 		)
 	}
-	if thresholds.RBPSThreshold == 0 {
+	if t.RBPSThreshold == 0 {
 		return fmt.Errorf(
 			"io read bps threshold must be positive, got %d",
-			thresholds.RBPSThreshold,
+			t.RBPSThreshold,
 		)
 	}
-	if thresholds.WBPSThreshold == 0 {
+	if t.WBPSThreshold == 0 {
 		return fmt.Errorf(
 			"io write bps threshold must be positive, got %d",
-			thresholds.WBPSThreshold,
+			t.WBPSThreshold,
 		)
 	}
 	return nil
@@ -229,58 +236,210 @@ func readDiskStats() ([]blockdevice.Diskstats, error) {
 	return fs.ProcDiskstats()
 }
 
-func buildDiskMetric(
-	previous *blockdevice.Diskstats,
-	current *blockdevice.Diskstats,
-	intervalSeconds uint64,
-) diskStatus {
-	if intervalSeconds == 0 {
-		return diskStatus{}
+func readRawDiskstatsSnapshot() (*rawDiskstatsSnapshot, error) {
+	stats, err := readDiskStats()
+	if err != nil {
+		return nil, err
 	}
+
+	snapshot := &rawDiskstatsSnapshot{
+		timestamp: time.Now(),
+		devices:   make(map[string]blockdevice.Diskstats, len(stats)),
+		order:     make([]string, 0, len(stats)),
+	}
+	for i := range stats {
+		current := stats[i]
+		if !isMonitoredDisk(&current) {
+			continue
+		}
+		snapshot.devices[current.DeviceName] = current
+		snapshot.order = append(snapshot.order, current.DeviceName)
+	}
+	return snapshot, nil
+}
+
+func isMonitoredDisk(stat *blockdevice.Diskstats) bool {
+	if stat == nil || stat.DeviceName == "" || isPseudoDisk(stat.DeviceName) {
+		return false
+	}
+
+	devicePath := filepath.Join(
+		procfs.DefaultPathByType("sys"),
+		"dev",
+		"block",
+		fmt.Sprintf("%d:%d", stat.MajorNumber, stat.MinorNumber),
+	)
+	_, err := os.Stat(filepath.Join(devicePath, "partition"))
+	if err == nil {
+		return false
+	}
+	if !os.IsNotExist(err) {
+		return false
+	}
+
+	// Confirm that a concurrent removal did not make the partition file
+	// disappear before treating the entry as a whole device.
+	_, err = os.Stat(devicePath)
+	return err == nil
+}
+
+func isPseudoDisk(name string) bool {
+	for _, prefix := range []string{"loop", "ram", "zram", "fd"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func validDiskstatsWindow(
+	prev *blockdevice.Diskstats,
+	curr *blockdevice.Diskstats,
+) bool {
+	if prev == nil || curr == nil ||
+		prev.MajorNumber != curr.MajorNumber ||
+		prev.MinorNumber != curr.MinorNumber {
+		return false
+	}
+
 	// Kernel counters reset when a device is removed and re-registered
 	// under the same name (hotplug, driver rebind, LVM rebuild). Without
 	// this guard the reset causes uint64 underflow in the delta below,
 	// producing a fake metric that triggers a false IO alert.
-	if current.ReadIOs < previous.ReadIOs || current.WriteIOs < previous.WriteIOs ||
-		current.IOsTotalTicks < previous.IOsTotalTicks ||
-		current.ReadSectors < previous.ReadSectors ||
-		current.WriteSectors < previous.WriteSectors ||
-		current.ReadTicks < previous.ReadTicks ||
-		current.WriteTicks < previous.WriteTicks ||
-		current.WeightedIOTicks < previous.WeightedIOTicks {
-		return diskStatus{}
-	}
-
-	deltaReadIOs := current.ReadIOs - previous.ReadIOs
-	deltaWriteIOs := current.WriteIOs - previous.WriteIOs
-
-	metrics := diskStatus{
-		IOUtil:    (current.IOsTotalTicks - previous.IOsTotalTicks) / (intervalSeconds * 10),
-		QueueSize: (current.WeightedIOTicks - previous.WeightedIOTicks) / (intervalSeconds * 1000),
-		ReadBPS:   ((current.ReadSectors - previous.ReadSectors) * 512) / intervalSeconds,
-		WriteBPS:  ((current.WriteSectors - previous.WriteSectors) * 512) / intervalSeconds,
-		ReadIOPS:  deltaReadIOs / intervalSeconds,
-		WriteIOPS: deltaWriteIOs / intervalSeconds,
-	}
-
-	if deltaReadIOs > 0 {
-		metrics.ReadAwait = (current.ReadTicks - previous.ReadTicks) / deltaReadIOs
-	}
-	if deltaWriteIOs > 0 {
-		metrics.WriteAwait = (current.WriteTicks - previous.WriteTicks) / deltaWriteIOs
-	}
-
-	return metrics
+	return curr.ReadIOs >= prev.ReadIOs &&
+		curr.WriteIOs >= prev.WriteIOs &&
+		curr.IOsTotalTicks >= prev.IOsTotalTicks &&
+		curr.ReadSectors >= prev.ReadSectors &&
+		curr.WriteSectors >= prev.WriteSectors &&
+		curr.ReadTicks >= prev.ReadTicks &&
+		curr.WriteTicks >= prev.WriteTicks &&
+		curr.WeightedIOTicks >= prev.WeightedIOTicks
 }
 
-func waitForDiskEvent(
-	ctx context.Context,
-	intervalSeconds uint64,
+func buildDiskMetric(
+	prev *blockdevice.Diskstats,
+	curr *blockdevice.Diskstats,
+	elapsed time.Duration,
+) (diskMetricStatus, bool) {
+	if elapsed <= 0 || !validDiskstatsWindow(prev, curr) {
+		return diskMetricStatus{}, false
+	}
+
+	elapsedSeconds := elapsed.Seconds()
+	readIOs := curr.ReadIOs - prev.ReadIOs
+	writeIOs := curr.WriteIOs - prev.WriteIOs
+	status := diskMetricStatus{
+		ReadBPS:   float64(curr.ReadSectors-prev.ReadSectors) * 512 / elapsedSeconds,
+		ReadIOPS:  float64(readIOs) / elapsedSeconds,
+		WriteBPS:  float64(curr.WriteSectors-prev.WriteSectors) * 512 / elapsedSeconds,
+		WriteIOPS: float64(writeIOs) / elapsedSeconds,
+		IOUtil:    float64(curr.IOsTotalTicks-prev.IOsTotalTicks) / (elapsedSeconds * 1000) * 100,
+		QueueSize: float64(curr.WeightedIOTicks-prev.WeightedIOTicks) / (elapsedSeconds * 1000),
+	}
+
+	if readIOs > 0 {
+		// milliseconds
+		status.ReadAwait = float64(curr.ReadTicks-prev.ReadTicks) / float64(readIOs)
+	}
+	if writeIOs > 0 {
+		status.WriteAwait = float64(curr.WriteTicks-prev.WriteTicks) / float64(writeIOs)
+	}
+
+	return status, true
+}
+
+func buildDiskStatusSnapshot(
+	previous *rawDiskstatsSnapshot,
+	current *rawDiskstatsSnapshot,
+) *diskStatusSnapshot {
+	snapshot := &diskStatusSnapshot{
+		devices: make(map[string]diskMetricStatus, len(current.devices)),
+		order:   make([]string, 0, len(current.order)),
+	}
+	elapsed := current.timestamp.Sub(previous.timestamp)
+	for _, name := range current.order {
+		currentDisk := current.devices[name]
+		previousDisk, ok := previous.devices[name]
+		if !ok {
+			continue
+		}
+		status, ok := buildDiskMetric(&previousDisk, &currentDisk, elapsed)
+		if !ok {
+			continue
+		}
+		snapshot.devices[name] = status
+		snapshot.order = append(snapshot.order, name)
+	}
+	return snapshot
+}
+
+func evaluateThresholds(
+	raw *rawDiskstatsSnapshot,
+	snapshot *diskStatusSnapshot,
+	lastMetrics map[string]diskMetricStatus,
 	thresholds ioThresholds,
-) (*reasonSnapshot, error) {
-	lastRawStats := make(map[string]*blockdevice.Diskstats)
-	lastMetrics := make(map[string]diskStatus)
-	ticker := time.NewTicker(time.Duration(int64(intervalSeconds)) * time.Second)
+) *types.IOConditionSnapshot {
+	for name := range lastMetrics {
+		if _, valid := snapshot.devices[name]; !valid {
+			delete(lastMetrics, name)
+		}
+	}
+
+	for _, name := range snapshot.order {
+		if strings.HasPrefix(name, "md") {
+			continue
+		}
+
+		status := snapshot.devices[name]
+		log.WithField("device", name).
+			WithField("io_util_percent", status.IOUtil).
+			WithField("queue_size", status.QueueSize).
+			WithField("read_kbps", status.ReadBPS/1024).
+			WithField("write_kbps", status.WriteBPS/1024).
+			WithField("read_iops", status.ReadIOPS).
+			WithField("write_iops", status.WriteIOPS).
+			WithField("read_await_ms", status.ReadAwait).
+			WithField("write_await_ms", status.WriteAwait).
+			Debug("sampled disk io metrics")
+
+		reasonType := thresholdReasonFor(lastMetrics[name], status, thresholds, strings.HasPrefix(name, "nvme"))
+		if reasonType != ioReasonNone {
+			device := raw.devices[name]
+			persisted := persistedDiskStatus(status)
+			return &types.IOConditionSnapshot{
+				Type:        string(reasonType),
+				Device:      device.DeviceName,
+				MajorNumber: device.MajorNumber,
+				MinorNumber: device.MinorNumber,
+				IOStatus:    persisted,
+				Summary: iotracingSummary(reasonType,
+					fmt.Sprintf("%s(%d:%d)", device.DeviceName, device.MajorNumber, device.MinorNumber),
+					persisted, thresholds),
+			}
+		}
+
+		lastMetrics[name] = status
+	}
+	return nil
+}
+
+func persistedDiskStatus(status diskMetricStatus) types.IODiskStatus {
+	return types.IODiskStatus{
+		ReadBPS:    uint64(status.ReadBPS),
+		ReadIOPS:   uint64(status.ReadIOPS),
+		ReadAwait:  uint64(status.ReadAwait),
+		WriteBPS:   uint64(status.WriteBPS),
+		WriteIOPS:  uint64(status.WriteIOPS),
+		WriteAwait: uint64(status.WriteAwait),
+		IOUtil:     uint64(status.IOUtil),
+		QueueSize:  uint64(status.QueueSize),
+	}
+}
+
+func waitForDiskEvent(ctx context.Context, intervalSeconds uint64, thresholds ioThresholds) (*types.IOConditionSnapshot, error) {
+	var previous *rawDiskstatsSnapshot
+	lastMetrics := make(map[string]diskMetricStatus)
+	ticker := time.NewTicker(time.Duration(intervalSeconds) * time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -288,83 +447,27 @@ func waitForDiskEvent(
 		case <-ctx.Done():
 			return nil, types.ErrExitByCancelCtx
 		case <-ticker.C:
-			currentRawStats, err := readDiskStats()
+			current, err := readRawDiskstatsSnapshot()
 			if err != nil {
 				return nil, err
 			}
-
-			currentDevices := make(map[string]struct{}, len(currentRawStats))
-			for i := range currentRawStats {
-				current := &currentRawStats[i]
-
-				if strings.HasPrefix(current.DeviceName, "md") {
-					continue
-				}
-				currentDevices[current.DeviceName] = struct{}{}
-
-				if previous, ok := lastRawStats[current.DeviceName]; ok {
-					metric := buildDiskMetric(previous, current, intervalSeconds)
-
-					log.WithField("device", current.DeviceName).
-						WithField("io_util_percent", metric.IOUtil).
-						WithField("queue_size", metric.QueueSize).
-						WithField("read_kbps", metric.ReadBPS/1024).
-						WithField("write_kbps", metric.WriteBPS/1024).
-						WithField("read_iops", metric.ReadIOPS).
-						WithField("write_iops", metric.WriteIOPS).
-						WithField("read_await_ms", metric.ReadAwait).
-						WithField("write_await_ms", metric.WriteAwait).
-						Debug("sampled disk io metrics")
-
-					reasonType := thresholdReasonFor(
-						lastMetrics[current.DeviceName],
-						metric,
-						thresholds,
-						strings.HasPrefix(current.DeviceName, "nvme"),
-					)
-					if reasonType != ioReasonNone {
-						device := fmt.Sprintf(
-							"%s(%d:%d)",
-							current.DeviceName,
-							current.MajorNumber,
-							current.MinorNumber,
-						)
-						return &reasonSnapshot{
-							Type:        string(reasonType),
-							Device:      current.DeviceName,
-							MajorNumber: current.MajorNumber,
-							MinorNumber: current.MinorNumber,
-							IOStatus:    metric,
-							Summary: iotracingSummary(
-								reasonType,
-								device,
-								metric,
-								thresholds,
-							),
-						}, nil
-					}
-
-					lastMetrics[current.DeviceName] = metric
-				}
-
-				lastRawStats[current.DeviceName] = current
+			if previous == nil {
+				previous = current
+				continue
 			}
-			deleteMissingDiskState(lastRawStats, lastMetrics, currentDevices)
-		}
-	}
-}
 
-func deleteMissingDiskState(
-	rawStats map[string]*blockdevice.Diskstats,
-	metrics map[string]diskStatus,
-	currentDevices map[string]struct{},
-) {
-	for device := range rawStats {
-		if _, ok := currentDevices[device]; ok {
-			continue
+			snapshot := buildDiskStatusSnapshot(previous, current)
+			conditionSnapshot := evaluateThresholds(
+				current,
+				snapshot,
+				lastMetrics,
+				thresholds,
+			)
+			if conditionSnapshot != nil {
+				return conditionSnapshot, nil
+			}
+			previous = current
 		}
-		delete(rawStats, device)
-		delete(metrics, device)
 	}
 }
 
@@ -375,7 +478,7 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 		UtilThreshold:  config.IOTracing.UtilThreshold,
 		AwaitThreshold: config.IOTracing.AwaitThreshold,
 	}
-	if err := validateIOThresholds(thresholds); err != nil {
+	if err := thresholds.validate(); err != nil {
 		return nil, err
 	}
 	if config.IOTracing.RunTracingToolTimeout == 0 {
@@ -404,10 +507,10 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 }
 
 // Start waits for a disk-burst trigger then runs the iotracing tool as a
-// subprocess; results stream back via toolstream. The trigger reason is
+// subprocess; results stream back via toolstream. The condition snapshot is
 // stashed under a generated task ID so handleIotracingEvent can attach it.
 func (i *ioTracing) Start(ctx context.Context) error {
-	reasonSnapshot, err := waitForDiskEvent(
+	conditionSnapshot, err := waitForDiskEvent(
 		ctx,
 		i.samplingIntervalSeconds,
 		i.thresholds,
@@ -416,7 +519,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		return err
 	}
 
-	log.WithField("reason_snapshot", reasonSnapshot).
+	log.WithField("reason_snapshot", conditionSnapshot).
 		Debug("detected disk io event")
 
 	taskID, err := randomid.New()
@@ -424,13 +527,13 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		return fmt.Errorf("allocate iotracing task id: %w", err)
 	}
 
-	pending := &pendingIOTracingReason{
-		reason:           reasonSnapshot,
-		startedTimestamp: timeutil.Now(),
-		received:         make(chan struct{}),
-		result:           make(chan error, 1),
+	pending := &pendingIOTracingCondition{
+		conditionSnapshot: conditionSnapshot,
+		startedTimestamp:  timeutil.Now(),
+		received:          make(chan struct{}),
+		result:            make(chan error, 1),
 	}
-	pendingReasons.Store(taskID, pending)
+	pendingIOConditions.Store(taskID, pending)
 
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
@@ -441,48 +544,60 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		"--max-files-per-process", strconv.Itoa(i.maxFilesPerProcess),
 	}
 
-	process, err := executil.New(executil.Spec{
+	result, runErr := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, iotracingToolName),
 		Args: args,
 	})
-	if err != nil {
-		pendingReasons.Delete(taskID)
-		return fmt.Errorf("build iotracing command: %w", err)
-	}
-	runErr := process.Run(ctx)
-	_, outputErr := process.Stdout()
-	if err := errors.Join(runErr, outputErr); err != nil {
-		pendingReasons.Delete(taskID)
-		if errors.Is(err, executil.ErrStopFailed) {
-			stopErr := process.Stop(ctx)
-			if stopErr == nil {
-				log.Info("iotracing stopped")
-				return nil
-			}
-			err = errors.Join(err, fmt.Errorf("retry stop iotracing: %w", stopErr))
-		} else if ctx.Err() != nil {
+	processErr := runErr
+	if err := processErr; err != nil {
+		if errors.Is(err, executil.ErrRunCanceled) || errors.Is(err, executil.ErrRunTimeout) {
+			pendingIOConditions.Delete(taskID)
 			log.Info("iotracing stopped")
 			return nil
 		}
-		if stderr := process.Stderr(); len(stderr) > 0 {
-			return fmt.Errorf("run iotracing: %w; stderr: %s", err, stderr)
+		if len(result.Stderr) > 0 {
+			processErr = fmt.Errorf("run iotracing: %w; stderr: %s", err, result.Stderr)
+		} else {
+			processErr = fmt.Errorf("run iotracing: %w", err)
 		}
-		return fmt.Errorf("run iotracing: %w", err)
+		// A failed launch has no snapshot. A child exit can still have sent
+		// partial output which arrives after the process is reaped.
+		var exitErr *exec.ExitError
+		if runErr != nil && !errors.As(runErr, &exitErr) {
+			pendingIOConditions.Delete(taskID)
+			return processErr
+		}
 	}
 
-	return waitForSnapshot(
+	return waitForSnapshotAfterExit(
 		ctx,
 		taskID,
 		pending,
+		processErr,
 		iotracingSnapshotTimeout,
 		iotracingSnapshotSaveTimeout,
 	)
 }
 
+func waitForSnapshotAfterExit(
+	ctx context.Context,
+	taskID string,
+	pending *pendingIOTracingCondition,
+	exitErr error,
+	reportTimeout time.Duration,
+	saveTimeout time.Duration,
+) error {
+	snapshotErr := waitForSnapshot(ctx, taskID, pending, reportTimeout, saveTimeout)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return errors.Join(exitErr, snapshotErr)
+}
+
 func waitForSnapshot(
 	ctx context.Context,
 	taskID string,
-	pending *pendingIOTracingReason,
+	pending *pendingIOTracingCondition,
 	reportTimeout time.Duration,
 	saveTimeout time.Duration,
 ) error {
@@ -499,10 +614,10 @@ func waitForSnapshot(
 	case <-pending.received:
 		return waitForSnapshotSave(ctx, pending.result, saveTimeout)
 	case <-ctx.Done():
-		pendingReasons.Delete(taskID)
+		pendingIOConditions.Delete(taskID)
 		return nil
 	case <-timer.C:
-		if _, loaded := pendingReasons.LoadAndDelete(taskID); loaded {
+		if _, loaded := pendingIOConditions.LoadAndDelete(taskID); loaded {
 			return errors.New("iotracing exited without sending a snapshot")
 		}
 		return waitForSnapshotSave(ctx, pending.result, saveTimeout)
@@ -534,7 +649,7 @@ func waitForSnapshotSave(
 func iotracingSummary(
 	reasonType thresholdReason,
 	device string,
-	ioStatus diskStatus,
+	ioStatus types.IODiskStatus,
 	thresholds ioThresholds,
 ) string {
 	switch reasonType {
