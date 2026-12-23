@@ -15,91 +15,64 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"io"
 	"math"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urfave/cli/v2"
 
 	bpfabi "github.com/ccfos/huatuo/internal/bpf/abi"
-	"github.com/ccfos/huatuo/internal/toolstream"
-	"github.com/ccfos/huatuo/internal/version"
+	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
 )
 
 func TestValidateFlags(t *testing.T) {
-	tests := []struct {
+	for _, tc := range []struct {
 		name    string
 		args    []string
 		wantErr string
 	}{
-		{name: "local output"},
-		{name: "JSON output", args: []string{"--output", "json"}},
-		{
-			name: "Toolstream output",
-			args: []string{"--output-storage", "/run/toolstream.sock", "--task-id", "task-1"},
-		},
-		{name: "collapsed output", args: []string{"--output", "collapsed"}},
-		{name: "flame graph output", args: []string{"--output", "flamegraph"}},
-		{name: "SVG output", args: []string{"--output", "svg"}},
-		{
-			name:    "invalid output",
-			args:    []string{"--output", "folded"},
-			wantErr: "want text, collapsed, flamegraph, svg, or json",
-		},
-		{
-			name:    "missing task ID",
-			args:    []string{"--output-storage", "/run/toolstream.sock"},
-			wantErr: "--task-id is required",
-		},
-		{
-			name:    "task ID without Toolstream",
-			args:    []string{"--task-id", "task-1"},
-			wantErr: "--task-id requires --output-storage",
-		},
-		{
-			name:    "unexpected argument",
-			args:    []string{"extra"},
-			wantErr: "unexpected arguments",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := newOutputFlagContext(t, test.args...)
-			err := validateFlags(ctx)
-			if test.wantErr == "" {
+		{name: "both missing", wantErr: "must both be specified"},
+		{name: "format missing", args: []string{"--output-path", "profile"}, wantErr: "must both be specified"},
+		{name: "path missing", args: []string{"--output-format", "collapsed"}, wantErr: "must both be specified"},
+		{name: "empty path", args: []string{"--output-format", "collapsed", "--output-path", ""}, wantErr: "must not be empty"},
+		{name: "blank TUI path", args: []string{"--output-format", "tui", "--output-path", " "}, wantErr: "--output-path must not be empty"},
+		{name: "stdout", args: []string{"--output-format", "collapsed", "--output-path", "stdout"}},
+		{name: "stdout alias", args: []string{"--output-format", "collapsed", "--output-path", "-"}},
+		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
+		{name: "flamegraph", args: []string{"--output-format", "flamegraph", "--output-path", "profile.svg"}},
+		{name: "svg", args: []string{"--output-format", "svg", "--output-path", "profile.svg"}},
+		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile"}},
+		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
+		{name: "remote missing task", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock"}, wantErr: "--task-id must not be empty"},
+		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--task-id", "task"}},
+		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateFlags(newOutputFlagContext(t, tc.args...))
+			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("validateFlags() error = %v", err)
+					t.Fatal(err)
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-				t.Fatalf("validateFlags() error = %v, want containing %q", err, test.wantErr)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
 			}
 		})
 	}
 }
 
-func TestValidateFlagsWarnsWhenStorageOverridesOutput(t *testing.T) {
-	ctx := newOutputFlagContext(
-		t,
-		"--output", "json",
-		"--output-storage", "/run/toolstream.sock",
-		"--task-id", "task-1",
-	)
-	var stderr bytes.Buffer
-	ctx.App.ErrWriter = &stderr
-
-	if err := validateFlags(ctx); err != nil {
-		t.Fatalf("validateFlags() error = %v", err)
-	}
-	if got := stderr.String(); got != "warning: --output is ignored because --output-storage is set\n" {
-		t.Fatalf("warning = %q", got)
+func TestRemovedOutputFlags(t *testing.T) {
+	for _, name := range []string{"output", "output-storage", "target-cpu"} {
+		t.Run(name, func(t *testing.T) {
+			app := &cli.App{Flags: appFlags(), Writer: io.Discard, ErrWriter: io.Discard}
+			err := app.Run([]string{"irqtracing", "--" + name, "value"})
+			if err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+				t.Fatalf("removed flag accepted: %v", err)
+			}
+		})
 	}
 }
 
@@ -107,44 +80,82 @@ func TestLoadConfig(t *testing.T) {
 	ctx := newOutputFlagContext(
 		t,
 		"--bpf-path", "/tmp/irqtracing.o",
-		"--target-cpu", "4",
+		"--cpu-list", "0",
 		"--duration", "5",
 		"--max-events-per-second-per-cpu", "1000",
-		"--output", "json",
+		"--output-format", "svg",
 	)
 
 	cfg, err := loadConfig(ctx)
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
-	if cfg.bpfPath != "/tmp/irqtracing.o" || cfg.targetCPU != 4 ||
+	if cfg.bpfPath != "/tmp/irqtracing.o" || cfg.cpuID != 0 ||
 		cfg.duration != 5 || cfg.maxEventsPerSecondPerCPU != 1000 ||
-		cfg.output != outputJSON {
+		cfg.output != profileroutput.FormatSVG {
 		t.Fatalf("loadConfig() = %+v", cfg)
 	}
 }
 
-func TestValidateTargetCPU(t *testing.T) {
-	tests := []struct {
-		name    string
-		cpu     int64
-		wantErr bool
-	}{
-		{name: "all CPUs", cpu: -1},
-		{name: "CPU zero", cpu: 0},
-		{name: "largest supported CPU", cpu: 1<<31 - 1},
-		{name: "invalid negative CPU", cpu: -2, wantErr: true},
-		{name: "CPU exceeds BPF value", cpu: 1 << 31, wantErr: true},
+func TestDefaultOutputIsCollapsed(t *testing.T) {
+	cfg, err := loadConfig(newOutputFlagContext(t))
+	if err != nil {
+		t.Fatal(err)
 	}
+	if cfg.output != profileroutput.FormatCollapsed {
+		t.Fatalf("default output = %q, want collapsed", cfg.output)
+	}
+}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			err := validateTargetCPU(test.cpu)
-			if test.wantErr && err == nil {
-				t.Fatal("validateTargetCPU() error = nil")
+func TestParseTargetCPU(t *testing.T) {
+	for _, tc := range []struct {
+		name, list string
+		want       int32
+		wantErr    string
+	}{
+		{
+			name: "all",
+			want: allCPUsTarget,
+		},
+		{
+			name: "zero",
+			list: "0",
+		},
+		{
+			name: "deduplicated",
+			list: "0,0-0",
+		},
+		{
+			name:    "multiple",
+			list:    "1,3-10",
+			wantErr: "supports only one",
+		},
+		{
+			name:    "negative",
+			list:    "-1",
+			wantErr: "invalid CPU ID",
+		},
+		{
+			name:    "overflow",
+			list:    "2147483648",
+			wantErr: "between 0 and",
+		},
+		{
+			name:    "offline",
+			list:    "2147483647",
+			wantErr: "not online",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseCPUListID(tc.list)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want %q", err, tc.wantErr)
+				}
+				return
 			}
-			if !test.wantErr && err != nil {
-				t.Fatalf("validateTargetCPU() error = %v", err)
+			if err != nil || got != tc.want {
+				t.Fatalf("parseCPUListID() = %d, %v; want %d", got, err, tc.want)
 			}
 		})
 	}
@@ -194,45 +205,6 @@ func TestValidateDuration(t *testing.T) {
 	}
 }
 
-func TestIRQTracingBPFConstants(t *testing.T) {
-	t.Run("unlimited", func(t *testing.T) {
-		constants := irqTracingBPFConstants(allCPUsTarget, 0)
-		if len(constants) != 1 || constants["target_cpu"] != allCPUsTarget {
-			t.Fatalf("constants = %#v, want only target_cpu", constants)
-		}
-	})
-
-	t.Run("splits per-CPU limit", func(t *testing.T) {
-		constants := irqTracingBPFConstants(3, 1000)
-		if got := constants[sourceRateLimitConstant]; got != uint32(500) {
-			t.Fatalf("source rate = %v, want 500", got)
-		}
-		if got := constants[victimRateLimitConstant]; got != uint32(500) {
-			t.Fatalf("victim rate = %v, want 500", got)
-		}
-	})
-
-	t.Run("keeps odd total", func(t *testing.T) {
-		constants := irqTracingBPFConstants(3, 1001)
-		if got := constants[sourceRateLimitConstant]; got != uint32(501) {
-			t.Fatalf("source rate = %v, want 501", got)
-		}
-		if got := constants[victimRateLimitConstant]; got != uint32(500) {
-			t.Fatalf("victim rate = %v, want 500", got)
-		}
-	})
-
-	t.Run("keeps maximum total", func(t *testing.T) {
-		constants := irqTracingBPFConstants(3, maxEventsPerSecondPerCPULimit)
-		if got := constants[sourceRateLimitConstant]; got != uint32(math.MaxUint32) {
-			t.Fatalf("source rate = %v, want %d", got, uint32(math.MaxUint32))
-		}
-		if got := constants[victimRateLimitConstant]; got != uint32(math.MaxUint32) {
-			t.Fatalf("victim rate = %v, want %d", got, uint32(math.MaxUint32))
-		}
-	})
-}
-
 func TestValidateMaxEventsPerSecondPerCPU(t *testing.T) {
 	for _, limit := range []uint64{0, 2, 1000, maxEventsPerSecondPerCPULimit} {
 		if err := validateMaxEventsPerSecondPerCPU(limit); err != nil {
@@ -245,69 +217,6 @@ func TestValidateMaxEventsPerSecondPerCPU(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "must be 0 or between") {
 			t.Fatalf("validateMaxEventsPerSecondPerCPU(%d) error = %v", limit, err)
 		}
-	}
-}
-
-func TestWriteDroppedSamplesWarning(t *testing.T) {
-	var output bytes.Buffer
-	writeDroppedSamplesWarning(&output, 7)
-
-	if got := output.String(); got != "irqtracing: 7 samples dropped; the flame graph is incomplete\n" {
-		t.Fatalf("warning = %q", got)
-	}
-}
-
-func TestOpenToolstreamSendsResult(t *testing.T) {
-	sockPath := filepath.Join(t.TempDir(), "toolstream.sock")
-	server, err := toolstream.NewServer(sockPath)
-	if err != nil {
-		t.Fatalf("toolstream.NewServer() error = %v", err)
-	}
-	received := make(chan *IRQTracingResult, 1)
-	toolstream.Register(server, irqTracingToolName, func(sess *toolstream.Session, result *IRQTracingResult) error {
-		if sess.TaskID != "task-1" {
-			t.Errorf("TaskID = %q, want task-1", sess.TaskID)
-		}
-		received <- result
-		return nil
-	})
-	if err := server.Start(); err != nil {
-		t.Fatalf("server.Start() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if err := server.Close(); err != nil {
-			t.Errorf("server.Close() error = %v", err)
-		}
-	})
-
-	previousVersion := versionInfo
-	versionInfo = version.Info{Version: "test"}
-	t.Cleanup(func() { versionInfo = previousVersion })
-
-	ctx := newOutputFlagContext(t, "--output-storage", sockPath, "--task-id", "task-1")
-	client, err := openToolstream(ctx)
-	if err != nil {
-		t.Fatalf("openToolstream() error = %v", err)
-	}
-	result := &IRQTracingResult{NMissed: 3}
-	outputWriter, err := newWriter(io.Discard, outputText, client)
-	if err != nil {
-		t.Fatalf("newWriter() error = %v", err)
-	}
-	if err := outputWriter.Write(&irqTracingSnapshot{result: result}); err != nil {
-		t.Fatalf("socket writer error = %v", err)
-	}
-	if err := client.End(); err != nil {
-		t.Fatalf("client.End() error = %v", err)
-	}
-
-	select {
-	case got := <-received:
-		if got.NMissed != 3 {
-			t.Fatalf("received result = %+v", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for Toolstream result")
 	}
 }
 

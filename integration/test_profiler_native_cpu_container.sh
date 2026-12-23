@@ -14,66 +14,53 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Verify native container-ID profiling resolves the target cgroup CSS and
-# restricts samples to the container workload.
-
+# Verify container-ID filtering and target deletion without PID filters.
 set -euo pipefail
-
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
+source "${ROOT_DIR}/integration/lib_profiler_native_container.sh"
 
-is_container && skip "native CPU profiler requires bare-metal cgroup/PMU access"
-
+# Symbolization reads procfs using kernel sample PIDs.
+require_native_pid_profiling
+require_commands jq mkfifo setsid timeout awk findmnt
+require_native_container_profiling
 bpf_tool_setup profiler native_oncpu_profiler profiler-native-container
-readonly PROFILER_BIN=${TOOL_BIN}
-readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c"
-readonly DEFAULT_CONTAINER_IMAGE="${NATIVE_PROFILER_CONTAINER_IMAGE:-busybox:1.36.1}"
-readonly DOCKER_IMAGE="${NATIVE_PROFILER_DOCKER_IMAGE:-${DEFAULT_CONTAINER_IMAGE}}"
-readonly CONTAINERD_IMAGE="${NATIVE_PROFILER_CONTAINERD_IMAGE:-${DEFAULT_CONTAINER_IMAGE}}"
-readonly CONTAINERD_NAMESPACE="k8s.io"
-readonly PROFILER_DURATION=5
-readonly CHAIN_PATTERN=';f1;f2;f3 [0-9]+$'
-
-[[ -r /proc/sys/kernel/perf_event_paranoid ]] \
-	|| skip "perf_event_paranoid not readable: perf unavailable"
-readonly PARANOID=$(cat /proc/sys/kernel/perf_event_paranoid)
-[[ "${PARANOID}" -le 2 ]] \
-	|| skip "kernel.perf_event_paranoid=${PARANOID} (>2) blocks perf sampling"
-
-WORK_DIR=${TOOL_WORK_DIR}
-FIXTURE_BIN="${WORK_DIR}/callchain"
-DOCKER_CONTAINER_ID=""
-CONTAINERD_CONTAINER_ID=""
-RUNTIMES_TESTED=0
+readonly NATIVE_CONTAINER_DOCKER_IMAGE="${NATIVE_PROFILER_DOCKER_IMAGE:-${NATIVE_PROFILER_CONTAINER_IMAGE:-busybox:1.36.1}}"
+readonly NATIVE_CONTAINER_CONTAINERD_IMAGE="${NATIVE_PROFILER_CONTAINERD_IMAGE:-${NATIVE_PROFILER_CONTAINER_IMAGE:-busybox:1.36.1}}"
+readonly NATIVE_CONTAINER_WORK=${TOOL_WORK_DIR}
+readonly NATIVE_CONTAINER_FIXTURE="${NATIVE_CONTAINER_WORK}/callchain"
+native_container_profiler_pid=""
+native_container_runtimes_tested=0
 
 cleanup() {
-	if [[ -n "${DOCKER_CONTAINER_ID}" ]]; then
-		docker rm -f "${DOCKER_CONTAINER_ID}" > /dev/null 2>&1 || true
-	fi
-	if [[ -n "${CONTAINERD_CONTAINER_ID}" ]]; then
-		ctr --namespace "${CONTAINERD_NAMESPACE}" tasks delete --force \
-			"${CONTAINERD_CONTAINER_ID}" > /dev/null 2>&1 || true
-		ctr --namespace "${CONTAINERD_NAMESPACE}" containers delete \
-			"${CONTAINERD_CONTAINER_ID}" > /dev/null 2>&1 || true
-	fi
+	local status=$?
+	trap - EXIT
+	[[ -z $native_container_profiler_pid ]] || stop_by_pid "$native_container_profiler_pid" 5 || true
+	cleanup_running_jobs || status=1
+	native_container_stop || status=1
+	exit "$status"
 }
 trap cleanup EXIT
 
-compile_user_fixture "${FIXTURE_SRC}" "${FIXTURE_BIN}" -static
+compile_user_fixture "${ROOT_DIR}/integration/testdata/test_profiler_callchain.user.c" "$NATIVE_CONTAINER_FIXTURE" -static
+
+readonly NATIVE_CONTAINER_DURATION=5
+readonly NATIVE_CONTAINER_CHAIN_PATTERN=';f1;f2;f3 [0-9]+$'
 
 run_profile_case() {
 	local runtime=$1
 	local container_id=$2
-	local out_dir="${WORK_DIR}/${runtime}"
+	local out_dir="${NATIVE_CONTAINER_WORK}/${runtime}"
 	local folded_file
 
 	mkdir -p "${out_dir}"
 	log_info "profiling native runtime=${runtime} container_id=${container_id}"
-	if ! "${PROFILER_BIN}" \
+	if ! "${TOOL_BIN}" \
 		--type cpu \
 		--language c \
 		--container-id "${container_id}" \
-		--duration "${PROFILER_DURATION}" \
-		--aggr-interval "${PROFILER_DURATION}" \
+		--duration "${NATIVE_CONTAINER_DURATION}" \
+		--aggr-interval "${NATIVE_CONTAINER_DURATION}" \
 		--freq 99 \
 		--output-format collapsed \
 		--output-path "${out_dir}" \
@@ -85,75 +72,59 @@ run_profile_case() {
 		-type f -size +0c -print -quit)
 	[[ -n "${folded_file}" ]] \
 		|| fatal "no folded output for runtime=${runtime} container ID"
-	grep -qE "${CHAIN_PATTERN}" "${folded_file}" \
+	assert_folded_stack present "$NATIVE_CONTAINER_CHAIN_PATTERN" "$folded_file" \
 		|| fatal "native stack missing for runtime=${runtime} container ID"
 }
-
-test_docker() {
-	if ! command -v docker > /dev/null; then
-		log_warn "skipping docker: command is not installed"
-		return
-	fi
-	if ! docker info > /dev/null 2>&1; then
-		log_warn "skipping docker: daemon is unavailable"
-		return
-	fi
-	if ! docker image inspect "${DOCKER_IMAGE}" > /dev/null 2>&1; then
-		log_warn "skipping docker: image is unavailable: ${DOCKER_IMAGE}"
-		return
-	fi
-
-	DOCKER_CONTAINER_ID=$(docker run --detach --rm \
-		--volume "${FIXTURE_BIN}:/work/callchain:ro" \
-		--entrypoint /work/callchain \
-		"${DOCKER_IMAGE}")
-	docker inspect --format '{{.State.Running}}' "${DOCKER_CONTAINER_ID}" | grep -qx true \
-		|| fatal "docker native container exited before profiling: ${DOCKER_CONTAINER_ID}"
-	run_profile_case docker "${DOCKER_CONTAINER_ID}"
-	docker rm -f "${DOCKER_CONTAINER_ID}" > /dev/null
-	DOCKER_CONTAINER_ID=""
-	RUNTIMES_TESTED=$((RUNTIMES_TESTED + 1))
+native_container_samples_ready() {
+	jq -se 'any(.[]; (.profile.sample | length) > 0)' "$1" > /dev/null 2>&1
 }
 
-test_containerd() {
-	local random_id
+run_removed_target_case() {
+	local target_id=${native_container_id}
+	local out_dir="${NATIVE_CONTAINER_WORK}/docker-removed"
+	local output="${out_dir}/windows.json"
+	mkdir -p "${out_dir}"
+	"${TOOL_BIN}" --type cpu --language c --container-id "${target_id}" \
+		--duration 10 --aggr-interval 1 --freq 99 \
+		--output-format json --output-path "${output}" \
+		> "${out_dir}/profiler.out" 2> "${out_dir}/profiler.err" &
+	native_container_profiler_pid=$!
+	wait_until 15 0.2 native_container_samples_ready "${output}" \
+		|| fatal "target produced no samples before container deletion"
 
-	if ! command -v ctr > /dev/null; then
-		log_warn "skipping containerd: ctr is not installed"
-		return
+	native_container_stop || fatal "cannot remove profiled docker target"
+	# A distinct comm exposes samples attributed to the deleted target.
+	native_container_start docker "${NATIVE_CONTAINER_DOCKER_IMAGE}" "${NATIVE_CONTAINER_FIXTURE}" replacement
+	if ! wait "${native_container_profiler_pid}"; then
+		fatal "native profiler failed after target container deletion"
 	fi
-	if ! ctr --namespace "${CONTAINERD_NAMESPACE}" version > /dev/null 2>&1; then
-		log_warn "skipping containerd: daemon is unavailable"
-		return
-	fi
-	if ! ctr --namespace "${CONTAINERD_NAMESPACE}" images list --quiet \
-		| grep -Fqx "${CONTAINERD_IMAGE}"; then
-		log_warn "skipping containerd: image is unavailable: ${CONTAINERD_IMAGE}"
-		return
-	fi
-
-	random_id=$(tr -d '-' < /proc/sys/kernel/random/uuid)
-	CONTAINERD_CONTAINER_ID="${random_id}${random_id}"
-	ctr --namespace "${CONTAINERD_NAMESPACE}" run --detach \
-		--mount "type=bind,src=${FIXTURE_BIN},dst=/work/callchain,options=rbind:ro" \
-		"${CONTAINERD_IMAGE}" \
-		"${CONTAINERD_CONTAINER_ID}" \
-		/work/callchain
-	ctr --namespace "${CONTAINERD_NAMESPACE}" tasks list \
-		| awk -v id="${CONTAINERD_CONTAINER_ID}" \
-			'$1 == id && $3 == "RUNNING" { found = 1 } END { exit !found }' \
-		|| fatal "containerd native container exited before profiling: ${CONTAINERD_CONTAINER_ID}"
-	run_profile_case containerd "${CONTAINERD_CONTAINER_ID}"
-	ctr --namespace "${CONTAINERD_NAMESPACE}" tasks delete --force \
-		"${CONTAINERD_CONTAINER_ID}" > /dev/null 2>&1
-	ctr --namespace "${CONTAINERD_NAMESPACE}" containers delete \
-		"${CONTAINERD_CONTAINER_ID}" > /dev/null 2>&1
-	CONTAINERD_CONTAINER_ID=""
-	RUNTIMES_TESTED=$((RUNTIMES_TESTED + 1))
+	native_container_profiler_pid=""
+	jq -se --arg target "${target_id}" '
+		any(.[]; (.profile.sample | length) > 0) and
+		all(.[]; .container_id == $target) and
+		all(.[]; .profile as $p | $p.sample[].label[]? |
+			select($p.string_table[.key] == "comm") |
+			$p.string_table[.str] != "replacement")
+	' "${output}" > /dev/null \
+		|| fatal "deleted target lost its samples or captured the replacement container"
+	log_info "native profiler preserved deleted target samples without replacement samples"
 }
-
-test_docker
-test_containerd
-
-((RUNTIMES_TESTED > 0)) || skip "no docker or containerd runtime was testable"
-log_info "native container-ID profiling passed for ${RUNTIMES_TESTED} runtime(s)"
+for native_container_runtime in docker containerd; do
+	case $native_container_runtime in
+	docker) native_container_image=$NATIVE_CONTAINER_DOCKER_IMAGE ;;
+	containerd)
+		[[ ${NATIVE_PROFILER_TEST_CONTAINERD:-1} == 1 ]] || continue
+		native_container_image=$NATIVE_CONTAINER_CONTAINERD_IMAGE
+		;;
+	esac
+	native_container_runtime_available "$native_container_runtime" "$native_container_image" || continue
+	native_container_start "$native_container_runtime" "$native_container_image" "$NATIVE_CONTAINER_FIXTURE"
+	run_profile_case "$native_container_runtime" "$native_container_id"
+	if [[ $native_container_runtime == docker ]]; then
+		run_removed_target_case
+	fi
+	native_container_stop || fatal "profiling workload cleanup failed"
+	native_container_runtimes_tested=$((native_container_runtimes_tested + 1))
+done
+((native_container_runtimes_tested > 0)) || skip "no docker or containerd runtime was testable"
+log_info "native container-ID profiling passed for $native_container_runtimes_tested runtime(s)"

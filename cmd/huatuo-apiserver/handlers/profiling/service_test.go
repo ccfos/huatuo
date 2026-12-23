@@ -15,21 +15,34 @@
 package profiling
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
+	"github.com/ccfos/huatuo/internal/storage/driver"
+	_ "github.com/ccfos/huatuo/internal/storage/elasticsearch"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
+	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
 func TestValidateCreateInput(t *testing.T) {
 	valid := CreateInput{
 		Hostname:        "node-1",
 		DurationSeconds: 60,
-		Scope:           observation.ScopeHost,
+		Scope:           observation.ScopeTypeHost,
 		Spec: profilingdomain.Spec{
 			Type:     profilingdomain.TypeCPU,
 			Language: profilingdomain.LanguageGo,
@@ -49,6 +62,35 @@ func TestValidateCreateInput(t *testing.T) {
 			},
 			wantErr: "hostname",
 		},
+		{name: "minimum positive duration", mutate: func(input *CreateInput) { input.DurationSeconds = 1 }},
+		{
+			name: "zero duration",
+			mutate: func(input *CreateInput) {
+				input.DurationSeconds = 0
+			},
+			wantErr: "duration_seconds",
+		},
+		{
+			name: "negative duration",
+			mutate: func(input *CreateInput) {
+				input.DurationSeconds = -1
+			},
+			wantErr: "duration_seconds",
+		},
+		{
+			name: "overflowing duration",
+			mutate: func(input *CreateInput) {
+				input.DurationSeconds = math.MaxInt64
+			},
+			wantErr: "duration_seconds",
+		},
+		{
+			name: "non-positive duration",
+			mutate: func(input *CreateInput) {
+				input.DurationSeconds = 0
+			},
+			wantErr: "duration_seconds",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,10 +109,30 @@ func TestValidateCreateInput(t *testing.T) {
 	}
 }
 
+func TestCreateRejectsInvalidDurationAtServiceBoundary(t *testing.T) {
+	service, err := NewService(&job.Manager{}, nil, Config{})
+	if err != nil {
+		t.Fatalf("NewService() error = %v", err)
+	}
+	input := &CreateInput{
+		Hostname:        "node-1",
+		DurationSeconds: 0,
+		Scope:           observation.ScopeTypeHost,
+		Spec: profilingdomain.Spec{
+			Type:     profilingdomain.TypeCPU,
+			Language: profilingdomain.LanguageGo,
+			Mode:     profilingdomain.ModeOnCPU,
+		},
+	}
+	_, err = service.Create(t.Context(), auth.Principal{}, input)
+	if !errors.Is(err, job.ErrInvalidQuery) {
+		t.Fatalf("Create() error = %v, want ErrInvalidQuery", err)
+	}
+}
+
 func TestResultURLRequiresPublishedCompleteResult(t *testing.T) {
 	service, err := NewService(
 		&job.Manager{},
-		nil,
 		nil,
 		Config{DashboardBaseURL: "https://grafana.example/d"},
 	)
@@ -82,7 +144,7 @@ func TestResultURLRequiresPublishedCompleteResult(t *testing.T) {
 		ID:        "job-1",
 		Kind:      job.KindProfiling,
 		Hostname:  "node+1&debug",
-		Scope:     observation.ScopeHost,
+		Scope:     observation.ScopeTypeHost,
 		Status:    job.StatusTerminal,
 		Terminal:  &job.TerminalResult{Outcome: job.OutcomeCompleted},
 		CreatedAt: base,
@@ -137,22 +199,30 @@ func TestBuildDashboardURL(t *testing.T) {
 		{
 			name:           "host cpu",
 			baseURL:        "https://grafana.example/d/",
-			input:          newJob(observation.ScopeHost, profilingdomain.TypeCPU),
-			wantPath:       "/d/host-cpu-profiling/e5aebf-e4b8bb-e69cba-cpu-profiling",
+			input:          newJob(observation.ScopeTypeHost, profilingdomain.TypeCPU),
+			wantPath:       "/d/continuous-profiling",
+			wantScopeKey:   "var-hostname",
+			wantScopeValue: "node+1&debug",
+		},
+		{
+			name:           "host irq",
+			baseURL:        "https://grafana.example/d/",
+			input:          newJob(observation.ScopeTypeHost, profilingdomain.TypeIRQ),
+			wantPath:       "/d/continuous-profiling",
 			wantScopeKey:   "var-hostname",
 			wantScopeValue: "node+1&debug",
 		},
 		{
 			name:           "container memory",
 			baseURL:        "https://grafana.example/d/",
-			input:          newJob(observation.ScopeContainer, profilingdomain.TypeMemory),
-			wantPath:       "/d/container-memory-profiling/e5aeb9-e599a8-memory-profiling",
+			input:          newJob(observation.ScopeTypeContainer, profilingdomain.TypeMemory),
+			wantPath:       "/d/continuous-profiling",
 			wantScopeKey:   "var-container_id",
 			wantScopeValue: "container+1&debug",
 		},
 		{
 			name:    "missing base url",
-			input:   newJob(observation.ScopeHost, profilingdomain.TypeCPU),
+			input:   newJob(observation.ScopeTypeHost, profilingdomain.TypeCPU),
 			baseURL: "",
 		},
 		{
@@ -167,17 +237,17 @@ func TestBuildDashboardURL(t *testing.T) {
 		{
 			name:    "unsupported scope",
 			baseURL: "https://grafana.example/d",
-			input:   newJob(observation.ScopeUnknown, profilingdomain.TypeCPU),
+			input:   newJob(observation.ScopeTypeUnknown, profilingdomain.TypeCPU),
 		},
 		{
 			name:    "unsupported profile type",
 			baseURL: "https://grafana.example/d",
-			input:   newJob(observation.ScopeHost, profilingdomain.TypeLock),
+			input:   newJob(observation.ScopeTypeHost, profilingdomain.TypeLock),
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildDashboardURL(tt.baseURL, tt.input)
+			got := buildDashboardURL(tt.baseURL, tt.input, "example", "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
 			if tt.wantPath == "" {
 				if got != nil {
 					t.Fatalf("buildDashboardURL() = %q, want nil", *got)
@@ -195,16 +265,26 @@ func TestBuildDashboardURL(t *testing.T) {
 				t.Fatalf("buildDashboardURL() path = %q, want %q", parsed.Path, tt.wantPath)
 			}
 			query := parsed.Query()
+			if query.Get("var-region") != "example" || query.Get("var-type") != "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds" {
+				t.Fatalf("result metadata missing from URL: %v", query)
+			}
+			wantScope := "NOT _exists_:container_id"
+			if tt.input.Scope == observation.ScopeTypeContainer {
+				wantScope = "_exists_:container_id"
+			}
+			if query.Get("var-scope") != wantScope {
+				t.Fatalf("scope = %q, want %q", query.Get("var-scope"), wantScope)
+			}
 			if got := query.Get(tt.wantScopeKey); got != tt.wantScopeValue {
 				t.Errorf("buildDashboardURL() scope = %q, want %q", got, tt.wantScopeValue)
 			}
-			if got := query.Get("var-tracer_id"); got != "job-1" {
+			if got := query.Get("var-task_id"); got != "job-1" {
 				t.Errorf("buildDashboardURL() tracer ID = %q, want %q", got, "job-1")
 			}
-			if got := query.Get("from"); got != "2026-08-24T12:00:00.000Z" {
+			if got := query.Get("from"); got != "1787572800000" {
 				t.Errorf("buildDashboardURL() from = %q", got)
 			}
-			if got := query.Get("to"); got != "2026-08-24T12:01:00.000Z" {
+			if got := query.Get("to"); got != "1787572861000" {
 				t.Errorf("buildDashboardURL() to = %q", got)
 			}
 		})
@@ -224,8 +304,143 @@ func TestNormalizePage(t *testing.T) {
 }
 
 func TestNewServiceRequiresJobManager(t *testing.T) {
-	_, err := NewService(nil, nil, nil, Config{})
+	_, err := NewService(nil, nil, Config{})
 	if err == nil || !strings.Contains(err.Error(), "job manager is required") {
 		t.Fatalf("NewService() error = %v", err)
+	}
+}
+
+func TestNormalizePagePreservesExplicitZero(t *testing.T) {
+	zero := 0
+	limit, offset := NormalizePage(&zero, &zero)
+	if limit != 0 || offset != 0 {
+		t.Fatalf("explicit zero normalized to limit=%d offset=%d", limit, offset)
+	}
+}
+
+func TestNormalizeResultStoreErrorHidesBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cause, want error
+	}{
+		{
+			name:  "window",
+			cause: driver.ErrResultWindowExceeded,
+			want:  ErrResultWindowExceeded,
+		},
+		{
+			name:  "other storage failure",
+			cause: driver.ErrInvalidQuery,
+			want:  ErrResultStoreUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := fmt.Errorf("private-index: private backend diagnostics: %w", tc.cause)
+			err := normalizeResultStoreError(t.Context(), "request-a", cause)
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.cause) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("result error=%v", err)
+			}
+		})
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := normalizeResultStoreError(ctx, "request-a", driver.ErrQueryTimeout); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled result query=%v", err)
+	}
+}
+
+func TestResultURLHidesStorageFailures(t *testing.T) {
+	for _, field := range []string{"region", "profile_type"} {
+		backendField := field
+		if field == "profile_type" {
+			backendField = "profile_data.profile_type"
+		}
+
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+			want   error
+		}{
+			{
+				name:   "window",
+				status: http.StatusBadRequest,
+				body:   `{"error":{"type":"illegal_argument_exception","reason":"Result window is too large; index.max_result_window private-backend-diagnostics"},"status":400}`,
+				want:   ErrResultWindowExceeded,
+			},
+			{
+				name:   "unavailable",
+				status: http.StatusInternalServerError,
+				body:   `{"error":{"type":"search_exception","reason":"private-backend-diagnostics"},"status":500}`,
+				want:   ErrResultStoreUnavailable,
+			},
+		} {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				var failedRead atomic.Bool
+				backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					var response string
+					switch {
+					case r.URL.Path == "/":
+						response = `{"version":{"number":"8.15.5"}}`
+					case strings.Contains(r.URL.Path, "/_doc/"):
+						response = `{"found":true,"_id":"profiling-publication:job-a","_source":{"request_id":"job-a","published_at":"2026-11-01T00:00:00Z"}}`
+					case strings.HasSuffix(r.URL.Path, "/_search"):
+						body, err := io.ReadAll(r.Body)
+						if err != nil {
+							t.Error(err)
+							http.Error(w, "read request", http.StatusBadRequest)
+							return
+						}
+						if bytes.Contains(body, []byte(`"`+backendField+`.keyword"`)) {
+							failedRead.Store(true)
+							w.WriteHeader(tc.status)
+							response = tc.body
+						} else {
+							response = `{"timed_out":false,"_shards":{"failed":0},"aggregations":{"terms":{"buckets":[{"key":"test","doc_count":1}]}}}`
+						}
+					default:
+						t.Errorf("unexpected backend request: %s", r.URL.Path)
+						http.Error(w, "unexpected request", http.StatusBadRequest)
+						return
+					}
+					if _, err := w.Write([]byte(response)); err != nil {
+						t.Error(err)
+					}
+				}))
+				t.Cleanup(backend.Close)
+				store, err := profilingstore.NewFromConfig(t.Context(), profilingstore.Config{
+					Addresses: []string{backend.URL},
+					Index:     "private-index",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := store.Close(context.WithoutCancel(t.Context())); err != nil {
+						t.Error(err)
+					}
+				})
+				service, err := NewService(&job.Manager{}, store, Config{DashboardBaseURL: "https://profiles.example/d"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+				result, err := service.ResultURL(t.Context(), &job.Job{
+					ID:        "job-a",
+					Status:    job.StatusTerminal,
+					Terminal:  &job.TerminalResult{Outcome: job.OutcomeCompleted},
+					CreatedAt: now,
+					EndedAt:   now.Add(time.Minute),
+				})
+				if !failedRead.Load() || result != nil || !errors.Is(err, tc.want) {
+					t.Fatalf("ResultURL()=(%v,%v), fault reached=%v; want %v", result, err, failedRead.Load(), tc.want)
+				}
+				if errors.Is(err, driver.ErrResultWindowExceeded) || strings.Contains(err.Error(), "private-") {
+					t.Fatalf("ResultURL exposed backend error: %v", err)
+				}
+			})
+		}
 	}
 }

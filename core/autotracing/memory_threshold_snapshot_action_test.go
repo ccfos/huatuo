@@ -34,6 +34,7 @@ import (
 	"github.com/ccfos/huatuo/internal/memsnapshot/collector"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -78,7 +79,7 @@ func TestActionRunnerCancellation(t *testing.T) {
 			started := make(chan context.Context, 1)
 			release := make(chan struct{})
 			releaseSnapshot := sync.OnceFunc(func() { close(release) })
-			batch.ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstance, _ collector.Options) (*collector.Result, error) {
+			batch.ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstanceID, _ collector.Options) (*collector.Result, error) {
 				started <- ctx
 				<-ctx.Done()
 				<-release
@@ -143,13 +144,13 @@ func TestActionRunnerCloseRetainsCompletedAttempt(t *testing.T) {
 			batch := newRunnerActionBatchForTest(t)
 			batch.config.MemoryThresholdSnapshot.IntervalTracing = 3600
 			started := make(chan context.Context, 1)
-			batch.ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstance, _ collector.Options) (*collector.Result, error) {
+			batch.ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstanceID, _ collector.Options) (*collector.Result, error) {
 				started <- ctx
 				if canceled {
 					<-ctx.Done()
 					return nil, ctx.Err()
 				}
-				return &collector.Result{SnapshotTime: time.Now()}, nil
+				return &collector.Result{SnapshotStartedAt: time.Now()}, nil
 			}
 			runner := newActionRunner(t.Context(), batch.config, batch.source, batch.ops, &lastAttempt)
 			t.Cleanup(func() { runner.Close() })
@@ -238,7 +239,7 @@ func TestActionRunnerMergedInvalidationsCancelSnapshot(t *testing.T) {
 			started := make(chan context.Context, 1)
 			release := make(chan struct{})
 			releaseSnapshot := sync.OnceFunc(func() { close(release) })
-			ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstance, _ collector.Options) (*collector.Result, error) {
+			ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstanceID, _ collector.Options) (*collector.Result, error) {
 				started <- ctx
 				<-ctx.Done()
 				<-release
@@ -256,7 +257,8 @@ func TestActionRunnerMergedInvalidationsCancelSnapshot(t *testing.T) {
 			}
 			ctx := waitActionContextForTest(t, started)
 			update := applyContainerEventsForTest(t, tracker, pod.ContainerEvent{
-				Kind: pod.ContainerDeleted, Container: containerRefForTest(first),
+				Kind:      pod.ContainerDeleted,
+				Container: containerRefForTest(first),
 			})
 			invalidated := append([]memoryWatchRegistrationID(nil), update.Invalidated...)
 			update, err := tracker.ProcessMemoryEvents(t.Context(), []memoryWatchEvent{
@@ -300,9 +302,9 @@ func TestActionRunnerRevalidatesSubmittedContainer(t *testing.T) {
 		}
 		return nil
 	}
-	batch.ops.snapshotProcessMemory = func(context.Context, memsnapshot.ProcessInstance, collector.Options) (*collector.Result, error) {
+	batch.ops.snapshotProcessMemory = func(context.Context, memsnapshot.ProcessInstanceID, collector.Options) (*collector.Result, error) {
 		snapshotCalls++
-		return &collector.Result{SnapshotTime: time.Now()}, nil
+		return &collector.Result{SnapshotStartedAt: time.Now()}, nil
 	}
 	runner := newActionRunner(t.Context(), batch.config, batch.source, batch.ops, new(time.Time))
 	t.Cleanup(func() { runner.Close() })
@@ -370,9 +372,8 @@ func newRunnerActionBatchForTest(t *testing.T) actionBatch {
 	ops := &actionBatchOps{
 		validateContainer: validateActionContainerForTest,
 		validateProcess:   validateActionProcessForTest,
-		save:              func(*tracing.WriteRequest) error { return nil },
 		selectProcess: func(context.Context, cgroupRef, uint64) (selectedProcess, error) {
-			return selectedProcess{identity: memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}}, nil
+			return selectedProcess{instance: memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}}, nil
 		},
 	}
 	return newActionBatch(t.Context(), config, source, []memoryEventObservation{
@@ -477,20 +478,22 @@ func TestActionBatchSnapshotsFirstAndLogsRemaining(t *testing.T) {
 			third := "/" + strings.Repeat("c", 64)
 			createMemoryCgroupForTest(t, batch.source.root, third, 80)
 			batch.targets = append(batch.targets, memoryEventObservation{
-				RegistrationID: 3, Cgroup: cgroupRefForTest(t, batch.source, third), Container: containerRefForTest(third),
+				RegistrationID: 3,
+				Cgroup:         cgroupRefForTest(t, batch.source, third),
+				Container:      containerRefForTest(third),
 			})
 			var selected []string
 			snapshotCalls := 0
 			batch.ops.selectProcess = func(_ context.Context, group cgroupRef, _ uint64) (selectedProcess, error) {
 				selected = append(selected, group.Path)
-				return selectedProcess{identity: memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}}, nil
+				return selectedProcess{instance: memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}}, nil
 			}
-			batch.ops.snapshotProcessMemory = func(context.Context, memsnapshot.ProcessInstance, collector.Options) (*collector.Result, error) {
+			batch.ops.snapshotProcessMemory = func(context.Context, memsnapshot.ProcessInstanceID, collector.Options) (*collector.Result, error) {
 				snapshotCalls++
 				if failed {
 					return nil, errors.New("capture failed")
 				}
-				return &collector.Result{SnapshotTime: time.Now()}, nil
+				return &collector.Result{SnapshotStartedAt: time.Now()}, nil
 			}
 			var logs bytes.Buffer
 			level := log.GetLevel()
@@ -584,104 +587,100 @@ func TestActionBatchCompletion(t *testing.T) {
 	}
 }
 
+func newMemorySnapshotTestStore(t *testing.T, config tracingstore.Config) *tracingstore.Store {
+	t.Helper()
+	store, err := tracingstore.NewFromConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+		Region:   "test",
+		Hostname: "test-node",
+	})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tracing.DisableDocumentWriter)
+	return store
+}
+
 func TestActionBatchRevalidatesContainerBeforePersistence(t *testing.T) {
 	for _, test := range []struct {
 		name              string
 		hasChangedBinding bool
 		status            memsnapshot.Status
 	}{
-		{name: "complete", status: memsnapshot.StatusComplete},
-		{name: "complete with changed binding", hasChangedBinding: true, status: memsnapshot.StatusComplete},
-		{name: "failed", status: memsnapshot.StatusFailed},
-		{name: "failed with changed binding", hasChangedBinding: true, status: memsnapshot.StatusFailed},
+		{name: "complete", status: memsnapshot.SnapshotStatusComplete},
+		{name: "complete with changed binding", hasChangedBinding: true, status: memsnapshot.SnapshotStatusComplete},
+		{name: "failed", status: memsnapshot.SnapshotStatusFailed},
+		{name: "failed with changed binding", hasChangedBinding: true, status: memsnapshot.SnapshotStatusFailed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			changed := test.hasChangedBinding
 			outputDir := t.TempDir()
-			store, err := tracingstore.NewFromConfig(t.Context(), tracingstore.Config{
+			store := newMemorySnapshotTestStore(t, tracingstore.Config{
 				LocalFile: &tracingstore.LocalFileConfig{
-					Path: outputDir, RotationSizeMiB: 1, MaxRotatedFiles: 1,
+					Path:            outputDir,
+					RotationSizeMiB: 1,
+					MaxRotatedFiles: 1,
 				},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := store.Close(t.Context()); err != nil {
-					t.Error(err)
-				}
-			})
-			if err := tracing.EnableDocumentWriter(store, document.New("test")); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(tracing.DisableDocumentWriter)
 
 			source := newTestCgroupSource(t)
 			id := strings.Repeat("a", 64)
 			original := "/" + id
 			createMemoryCgroupForTest(t, source.root, original, 95)
 			target := cgroupRefForTest(t, source, original)
-			path, saved := original, false
-			identity := memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}
+			path := original
+			boundContainer := containerRefForTest(original)
+			// The cgroup fixture has no container registered with the document writer.
+			boundContainer.Key.ID = ""
+			process := memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}
 			rssBytes := uint64(4096)
 			result := &collector.Result{
-				Identity: identity, Language: memsnapshot.LanguageGo,
+				Process:       process,
+				Language:      memsnapshot.LanguageGo,
 				Snapshot:      &memsnapshot.Snapshot{Status: test.status},
-				ProcessMemory: &memsnapshot.ProcessMemory{Status: memsnapshot.StatusComplete, RSSBytes: &rssBytes},
+				ProcessMemory: &memsnapshot.ProcessMemory{Status: memsnapshot.SnapshotStatusComplete, RSSBytes: &rssBytes},
 			}
-			if test.status == memsnapshot.StatusFailed {
-				result.Snapshot.Reason = "read memory: permission denied"
+			if test.status == memsnapshot.SnapshotStatusFailed {
+				result.Snapshot.StatusReason = "read memory: permission denied"
 			}
 			ops := &actionBatchOps{
 				validateContainer: func(ref pod.ContainerRef) error {
-					if path != original || ref != containerRefForTest(original) {
+					if path != original || ref != boundContainer {
 						return errors.New("container binding changed")
 					}
 					return nil
 				},
 				selectProcess: func(context.Context, cgroupRef, uint64) (selectedProcess, error) {
-					return selectedProcess{identity: identity}, nil
+					return selectedProcess{instance: process}, nil
 				},
-				validateProcess: func(_ context.Context, group cgroupRef, actual memsnapshot.ProcessInstance) error {
-					if !group.SameInstance(target) || actual != identity {
+				validateProcess: func(_ context.Context, group cgroupRef, actual memsnapshot.ProcessInstanceID) error {
+					if !group.SameInstance(target) || actual != process {
 						t.Fatal("selected identity or cgroup was replaced")
 					}
 					return nil
 				},
-				snapshotProcessMemory: func(ctx context.Context, actual memsnapshot.ProcessInstance, options collector.Options) (*collector.Result, error) {
-					if actual != identity {
-						t.Fatalf("collector identity = %+v, want %+v", actual, identity)
+				snapshotProcessMemory: func(ctx context.Context, actual memsnapshot.ProcessInstanceID, options collector.Options) (*collector.Result, error) {
+					if actual != process {
+						t.Fatalf("collector identity = %+v, want %+v", actual, process)
 					}
-					if options.TopK != 7 {
-						t.Fatalf("collector maximum memory object entries = %d, want 7", options.TopK)
+					if options.MaxMemoryObjectEntries != 7 {
+						t.Fatalf("collector maximum memory object entries = %d, want 7", options.MaxMemoryObjectEntries)
 					}
 					if options.SnapshotTimeout != 3*time.Second {
 						t.Fatalf("collector capture timeout = %s, want 3s", options.SnapshotTimeout)
 					}
-					result.SnapshotTime = time.Now().UTC()
+					result.SnapshotStartedAt = time.Now().UTC()
 					if changed {
 						path = "/replacement"
 					}
 					return result, nil
-				},
-				save: func(req *tracing.WriteRequest) error {
-					saved = true
-					if req.TracerName != "memory_threshold_snapshot" {
-						t.Fatalf("tracer name = %q", req.TracerName)
-					}
-					data := req.TracerData.(*memoryThresholdSnapshotData)
-					if data.Snapshot != result.Snapshot || data.Language != result.Language ||
-						data.ProcessMemory != result.ProcessMemory ||
-						!req.ObservedTimestamp.Equal(result.SnapshotTime) {
-						t.Fatalf("saved result = %+v", data)
-					}
-					if req.ContainerID != id {
-						t.Fatalf("saved container = %q, want %q", req.ContainerID, id)
-					}
-					// This filesystem fixture has no runtime container metadata.
-					request := *req
-					request.ContainerID = ""
-					return tracing.Save(&request)
 				},
 			}
 			cfg := &Config{}
@@ -689,17 +688,18 @@ func TestActionBatchRevalidatesContainerBeforePersistence(t *testing.T) {
 			cfg.MemoryThresholdSnapshot.RunTracingToolTimeout = 3
 			before := time.Now().UTC()
 			batch := newActionBatch(t.Context(), cfg, source, nil, ops)
-			err = batch.snapshotCandidate(t.Context(), &memcgCandidate{observation: &memoryEventObservation{Cgroup: target, Container: containerRefForTest(original)}})
-			if changed && (err == nil || saved) {
-				t.Fatalf("changed container path persisted: error=%v saved=%v", err, saved)
+			err := batch.snapshotCandidate(t.Context(), &memcgCandidate{observation: &memoryEventObservation{Cgroup: target, Container: boundContainer}})
+			if changed && (err == nil || !strings.Contains(err.Error(), "validate process before persistence")) {
+				t.Fatalf("changed container error = %v", err)
 			}
-			if !changed && (err != nil || !saved) {
-				t.Fatalf("unchanged container not persisted: error=%v saved=%v", err, saved)
+			if !changed && err != nil {
+				t.Fatalf("save unchanged container: %v", err)
 			}
+
 			if err := store.Close(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(filepath.Join(outputDir, memoryThresholdSnapshotTracer))
+			raw, err := os.ReadFile(filepath.Join(outputDir, types.TracerNameMemoryThresholdSnapshot))
 			if changed {
 				if !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("changed container snapshot exists: error=%v data=%s", err, raw)
@@ -723,16 +723,16 @@ func TestActionBatchRevalidatesContainerBeforePersistence(t *testing.T) {
 				t.Fatalf("tracer type = %q, want autotracing", persisted.TracerRunType)
 			}
 			if persisted.StartedTimestamp == nil || persisted.StartedTimestamp.Before(before) ||
-				persisted.StartedTimestamp.After(result.SnapshotTime) {
+				persisted.StartedTimestamp.After(result.SnapshotStartedAt) {
 				t.Fatalf("started timestamp = %v, want between %s and %s",
-					persisted.StartedTimestamp, before, result.SnapshotTime)
+					persisted.StartedTimestamp, before, result.SnapshotStartedAt)
 			}
-			if persisted.ObservedTimestamp == nil || !persisted.ObservedTimestamp.Equal(result.SnapshotTime) {
-				t.Fatalf("observed timestamp = %v, want %s", persisted.ObservedTimestamp, result.SnapshotTime)
+			if persisted.ObservedTimestamp == nil || !persisted.ObservedTimestamp.Equal(result.SnapshotStartedAt) {
+				t.Fatalf("observed timestamp = %v, want %s", persisted.ObservedTimestamp, result.SnapshotStartedAt)
 			}
-			if persisted.TracerName != memoryThresholdSnapshotTracer || persisted.TracerData.VictimPID != 42 ||
+			if persisted.TracerName != types.TracerNameMemoryThresholdSnapshot || persisted.TracerData.VictimPID != 42 ||
 				persisted.TracerData.Snapshot == nil || persisted.TracerData.Snapshot.Status != test.status ||
-				persisted.TracerData.Snapshot.Reason != result.Snapshot.Reason {
+				persisted.TracerData.Snapshot.StatusReason != result.Snapshot.StatusReason {
 				t.Fatalf("persisted snapshot = %+v", persisted)
 			}
 			memory := persisted.TracerData.ProcessMemory
@@ -749,17 +749,16 @@ func newActionBatchOpsForTest(t *testing.T) (*actionBatchOps, <-chan string) {
 	ops := &actionBatchOps{
 		validateContainer: validateActionContainerForTest,
 		validateProcess:   validateActionProcessForTest,
-		save:              func(*tracing.WriteRequest) error { return nil },
 		selectProcess: func(ctx context.Context, group cgroupRef, _ uint64) (selectedProcess, error) {
 			select {
 			case selected <- group.Path:
-				return selectedProcess{identity: memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}}, nil
+				return selectedProcess{instance: memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}}, nil
 			case <-ctx.Done():
 				return selectedProcess{}, ctx.Err()
 			}
 		},
-		snapshotProcessMemory: func(context.Context, memsnapshot.ProcessInstance, collector.Options) (*collector.Result, error) {
-			return &collector.Result{SnapshotTime: time.Now()}, nil
+		snapshotProcessMemory: func(context.Context, memsnapshot.ProcessInstanceID, collector.Options) (*collector.Result, error) {
+			return &collector.Result{SnapshotStartedAt: time.Now()}, nil
 		},
 	}
 	return ops, selected
@@ -769,7 +768,7 @@ func validateActionContainerForTest(pod.ContainerRef) error {
 	return nil
 }
 
-func validateActionProcessForTest(context.Context, cgroupRef, memsnapshot.ProcessInstance) error {
+func validateActionProcessForTest(context.Context, cgroupRef, memsnapshot.ProcessInstanceID) error {
 	return nil
 }
 
@@ -778,18 +777,23 @@ func TestActionBatchValidatesBoundContainerAndProcess(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			batch := newRunnerActionBatchForTest(t)
 			observation := &batch.targets[1]
+			// The fixture validates the bound cgroup and process without a runtime.
+			observation.Container.Key.ID = ""
 			ref := observation.Container
-			identity := memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}
+			store := newMemorySnapshotTestStore(t, tracingstore.Config{})
+			events, unsubscribe := store.Subscribe()
+			defer unsubscribe()
+			process := memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}
 			selector := &processSelector{source: batch.source, procRoot: snapshotProcRootForTest(t)}
-			writeProcessForTest(t, selector.procRoot, identity, 100, 0)
+			writeProcessForTest(t, selector.procRoot, process, 100, 0)
 			members := filepath.Join(batch.source.memcgDir(observation.Cgroup.Path), "cgroup.procs")
 			writeMemoryEventsForTest(t, members, "42\n")
-			collected, saved := false, false
+			collected := false
 			batch.ops.selectProcess = func(context.Context, cgroupRef, uint64) (selectedProcess, error) {
 				if change == "container deleted" {
 					t.Fatal("deleted container reached process selection")
 				}
-				return selectedProcess{identity: identity}, nil
+				return selectedProcess{instance: process}, nil
 			}
 			batch.ops.validateContainer = func(current pod.ContainerRef) error {
 				if current != ref {
@@ -803,20 +807,20 @@ func TestActionBatchValidatesBoundContainerAndProcess(t *testing.T) {
 				}
 				return nil
 			}
-			batch.ops.validateProcess = func(ctx context.Context, group cgroupRef, actual memsnapshot.ProcessInstance) error {
-				if !group.SameInstance(observation.Cgroup) || actual != identity {
+			batch.ops.validateProcess = func(ctx context.Context, group cgroupRef, actual memsnapshot.ProcessInstanceID) error {
+				if !group.SameInstance(observation.Cgroup) || actual != process {
 					t.Fatal("validation lost selected process identity or cgroup")
 				}
 				return selector.Validate(ctx, group, actual)
 			}
-			batch.ops.snapshotProcessMemory = func(ctx context.Context, actual memsnapshot.ProcessInstance, options collector.Options) (*collector.Result, error) {
-				if actual != identity {
+			batch.ops.snapshotProcessMemory = func(ctx context.Context, actual memsnapshot.ProcessInstanceID, options collector.Options) (*collector.Result, error) {
+				if actual != process {
 					t.Fatal("collector lost selected process identity")
 				}
 				collected = true
 				switch change {
 				case "pid reused":
-					replacement := identity
+					replacement := process
 					replacement.StartTimeTicks++
 					writeProcessForTest(t, selector.procRoot, replacement, 100, 0)
 				case "process moved":
@@ -827,17 +831,16 @@ func TestActionBatchValidatesBoundContainerAndProcess(t *testing.T) {
 					}
 					createMemoryCgroupForTest(t, batch.source.root, observation.Cgroup.Path, 99)
 				}
-				result := &collector.Result{SnapshotTime: time.Now()}
+				result := &collector.Result{SnapshotStartedAt: time.Now()}
 				return result, nil
 			}
-			batch.ops.save = func(req *tracing.WriteRequest) error {
-				saved = true
-				if req.ContainerID != ref.Key.ID {
-					t.Fatalf("saved container = %q; want bound container %q", req.ContainerID, ref.Key.ID)
-				}
-				return nil
-			}
 			err := batch.snapshotCandidate(t.Context(), &memcgCandidate{observation: observation})
+			var saved bool
+			select {
+			case <-events:
+				saved = true
+			default:
+			}
 			if change == "unchanged" {
 				if err != nil || !saved {
 					t.Fatalf("capture = saved:%t error:%v", saved, err)
@@ -861,7 +864,7 @@ func TestActionRunnerDirectoryReplacementCancelsSnapshot(t *testing.T) {
 	}
 	ops, _ := newActionBatchOpsForTest(t)
 	started := make(chan context.Context, 1)
-	ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstance, _ collector.Options) (*collector.Result, error) {
+	ops.snapshotProcessMemory = func(ctx context.Context, _ memsnapshot.ProcessInstanceID, _ collector.Options) (*collector.Result, error) {
 		started <- ctx
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -896,9 +899,15 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			batch := newRunnerActionBatchForTest(t)
 			observation := &batch.targets[1]
+			if stage != "save" {
+				observation.Container.Key.ID = ""
+			}
+			store := newMemorySnapshotTestStore(t, tracingstore.Config{})
+			events, unsubscribe := store.Subscribe()
+			defer unsubscribe()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			identity := memsnapshot.ProcessInstance{TGID: 42, StartTimeTicks: 100}
+			process := memsnapshot.ProcessInstanceID{TGID: 42, StartTimeTicks: 100}
 			failure := errors.New("operation failed")
 			var calls []string
 			var selectionDone <-chan struct{}
@@ -919,9 +928,9 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 				if stage == "select" {
 					return selectedProcess{}, failure
 				}
-				return selectedProcess{identity: identity, comm: "worker", oomScoreAdj: 10}, nil
+				return selectedProcess{instance: process, comm: "worker", oomScoreAdj: 10}, nil
 			}
-			batch.ops.snapshotProcessMemory = func(snapshotCtx context.Context, actual memsnapshot.ProcessInstance,
+			batch.ops.snapshotProcessMemory = func(snapshotCtx context.Context, actual memsnapshot.ProcessInstanceID,
 				_ collector.Options,
 			) (*collector.Result, error) {
 				calls = append(calls, "capture")
@@ -933,7 +942,7 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 				if snapshotCtx != ctx || snapshotCtx.Err() != nil {
 					t.Fatal("selection cancellation propagated to capture")
 				}
-				if actual != identity {
+				if actual != process {
 					t.Fatal("capture lost the selected process identity")
 				}
 				if stage == "capture" {
@@ -942,18 +951,7 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 				if stage == "cancel after capture" {
 					cancel()
 				}
-				return &collector.Result{Identity: identity, SnapshotTime: time.Now()}, nil
-			}
-			batch.ops.save = func(req *tracing.WriteRequest) error {
-				calls = append(calls, "save")
-				data := req.TracerData.(*memoryThresholdSnapshotData)
-				if data.VictimPID != identity.TGID || data.VictimProcessName != "worker" || data.VictimOOMScoreAdj != 10 {
-					t.Fatalf("save lost selected process metadata: %+v", data)
-				}
-				if stage == "save" {
-					return failure
-				}
-				return nil
+				return &collector.Result{Process: process, SnapshotStartedAt: time.Now()}, nil
 			}
 			if stage == "cancel before selection" {
 				cancel()
@@ -965,6 +963,15 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 				default:
 					t.Fatal("selection context was not released after return")
 				}
+			}
+			select {
+			case saved := <-events:
+				calls = append(calls, "save")
+				data := saved.TracerData.(*memoryThresholdSnapshotData)
+				if data.VictimPID != process.TGID || data.VictimProcessName != "worker" || data.VictimOOMScoreAdj != 10 {
+					t.Fatalf("save lost selected process metadata: %+v", data)
+				}
+			default:
 			}
 			wantCalls := []string{"select", "capture", "save"}
 			wantErr := failure
@@ -978,12 +985,64 @@ func TestActionBatchSnapshotSequenceAndFailures(t *testing.T) {
 				wantCalls = wantCalls[:1]
 			case "capture":
 				wantCalls = wantCalls[:2]
+			case "save":
+				wantCalls = wantCalls[:2]
 			case "cancel after capture":
 				wantCalls = wantCalls[:2]
 				wantErr = context.Canceled
 			}
-			if !slices.Equal(calls, wantCalls) || !errors.Is(err, wantErr) {
-				t.Fatalf("calls=%v err=%v, want calls=%v err=%v", calls, err, wantCalls, wantErr)
+			if !slices.Equal(calls, wantCalls) {
+				t.Fatalf("calls=%v, want %v (error=%v)", calls, wantCalls, err)
+			}
+			if stage == "save" {
+				want := "container " + strconv.Quote(observation.Container.Key.ID) + " not found"
+				if err == nil || err.Error() != want {
+					t.Fatalf("write with an unregistered container returned %v, want %q", err, want)
+				}
+			} else if !errors.Is(err, wantErr) {
+				t.Fatalf("error = %v, want %v", err, wantErr)
+			}
+		})
+	}
+}
+
+func TestThresholdRetriesAfterBurstContention(t *testing.T) {
+	for _, outcome := range []string{"released", "pressure recovered", "canceled"} {
+		t.Run(outcome, func(t *testing.T) {
+			batch := newRunnerActionBatchForTest(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			batch.ctx = ctx
+			for i := range batch.targets {
+				batch.targets[i].Container.Key.ID = ""
+			}
+			store := newMemorySnapshotTestStore(t, tracingstore.Config{})
+			events, unsubscribe := store.Subscribe()
+			defer unsubscribe()
+			calls := 0
+			batch.ops.snapshotProcessMemory = func(context.Context, memsnapshot.ProcessInstanceID, collector.Options) (*collector.Result, error) {
+				calls++
+				if calls == 1 {
+					if outcome == "canceled" {
+						cancel()
+					}
+					if outcome == "pressure recovered" {
+						for _, target := range batch.targets {
+							createMemoryCgroupForTest(t, batch.source.root, target.Cgroup.Path, 1)
+						}
+					}
+					return nil, collector.ErrCaptureBusy
+				}
+				return &collector.Result{SnapshotStartedAt: time.Now()}, nil
+			}
+			finished := batch.Run()
+			saves := len(events)
+			if outcome == "released" {
+				if calls != 2 || saves != 1 || finished.IsZero() {
+					t.Fatalf("retry lost: calls=%d saves=%d finished=%v", calls, saves, finished)
+				}
+			} else if calls != 1 || saves != 0 || !finished.IsZero() {
+				t.Fatalf("invalid retry: calls=%d saves=%d", calls, saves)
 			}
 		})
 	}
