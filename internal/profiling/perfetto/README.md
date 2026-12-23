@@ -1,6 +1,8 @@
 # Native OnCPU records
 
 This package encodes short OnCPU captures as Perfetto trace packets.
+The [profiler CLI](../../../docs/reference/profiler-cli_en.md#native-on-cpu-recordings)
+can deliver a recording for later selection and aggregation.
 
 The producer gives `perfetto.NewOnCPUEncoder` an `io.Writer` and a fixed sampling
 rate. The recording task checks each batch's size, frequency and loss reasons
@@ -50,10 +52,28 @@ It includes instructions for regenerating the Go bindings. The reader only
 accepts this producer's layout. Check compatibility independently with
 Trace Processor when changing the projection or packet layout.
 
+The provider tests named `TestNativeOnCPUPerfetto*` check selection, stack
+ownership, clocks, losses and failures. Compare `BenchmarkNativeOnCPUHandoff`
+with `BenchmarkNativeOnCPUPerfetto` using the same batch size and Go version.
+
 ## Agent delivery
 
 An optional [Elasticsearch recording index](../../../docs/configuration/huatuo-bamai-configuration_en.md#61-elasticsearchopensearch)
-enables the Toolstream receiver in `huatuo-bamai`.
+enables the Toolstream receiver in `huatuo-bamai`. The profiler sends only
+windows unless explicitly invoked with `--result-kind recording`.
+
+The native collector bounds capture time immediately before the first attach
+attempt and after detach. Each CPU may be active for a shorter interval.
+The recording includes the hostname visible to the profiler, Linux boot ID,
+and realtime readings bracketing monotonic time at both ends and once per
+second when available. Hostnames alone do not uniquely identify hosts.
+
+A recording task queues at most 32 immutable batches, each holding up to
+256 hits and 1 MiB of accounted text. An overflowing queue, more than
+1,000,000 hits or over 64 MiB of encoded bytes including the footer fails
+the capture before commit. The final batch may contain just loss reports.
+The task drains its queue and commits after a clean stop. The original
+summary path retains blocking delivery.
 
 1. Connect to `profiling_recording_service` with tool `profiler`, business
    version `1` and the platform task's canonical UUID.

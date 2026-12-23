@@ -19,18 +19,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 
 	"github.com/ccfos/huatuo/internal/bpf"
-	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/profiling"
-	"github.com/ccfos/huatuo/pkg/types"
 )
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/native_physical_usage.c -o $BPF_DIR/native_physical_usage.o
@@ -73,12 +70,7 @@ func (p *memNativeProfiler) Finalize(ctx context.Context, enqueue func(*pipeline
 		return fmt.Errorf("stop native sampling: %w", err)
 	}
 
-	return p.ringCtx.drainFinalRingBuffers(
-		ctx,
-		func() any { return &abi.ProfilerEventBase{} },
-		enqueue,
-		p.convertValueToBytes,
-	)
+	return p.ringCtx.drainFinalRingBuffers(ctx, memoryEvents(finalDelivery(ctx, enqueue), p.convertValueToBytes))
 }
 
 func (p *memNativeProfiler) Stop() error {
@@ -326,25 +318,7 @@ func (p *memNativeProfiler) ReadDataLoop(ctx context.Context, enqueue func(*pipe
 		return errors.New("native memory event readers are not initialized; call Start before ReadDataLoop")
 	}
 
-	ticker := time.NewTicker(drainInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-
-		err := ringCtx.swapAndDrainRingBuffer(func() any { return &abi.ProfilerEventBase{} }, enqueue, p.convertValueToBytes)
-		if err != nil {
-			if errors.Is(err, types.ErrExitByCancelCtx) {
-				return nil
-			}
-
-			return fmt.Errorf("drain native samples: %w", err)
-		}
-	}
+	return ringCtx.readDataLoop(ctx, memoryEvents(enqueue, p.convertValueToBytes))
 }
 
 func (p *memNativeProfiler) convertValueToBytes(value int64) (int64, error) {

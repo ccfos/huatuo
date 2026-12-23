@@ -15,16 +15,59 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/oncpu"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
+
+// Bind the event decoder and both delivery paths before the first ring swap.
+// The A/B reader only owns synchronization and loss accounting.
+type ringOutput struct {
+	newEvent      func() any
+	enqueueEvents func(*nativeSampleProcessor, []any) error
+	enqueueLoss   func(uint64) error
+}
+
+func onCPUEvents(frequencyHz int, enqueue func(*pipeline.OnCPUBatch) error) ringOutput {
+	return ringOutput{
+		newEvent: func() any { return &abi.ProfilerOnCPUEvent{} },
+		enqueueEvents: func(p *nativeSampleProcessor, events []any) error {
+			return p.enqueueOnCPU(events, frequencyHz, enqueue)
+		},
+		enqueueLoss: func(n uint64) error {
+			return enqueue(&pipeline.OnCPUBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: n}})
+		},
+	}
+}
+
+func memoryEvents(enqueue func(*pipeline.SampleBatch) error, convert func(int64) (int64, error)) ringOutput {
+	return ringOutput{
+		newEvent: func() any { return &abi.ProfilerEventBase{} },
+		enqueueEvents: func(p *nativeSampleProcessor, events []any) error {
+			return p.enqueueSamples(events, convert, enqueue)
+		},
+		enqueueLoss: func(n uint64) error {
+			return enqueue(&pipeline.SampleBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: n}})
+		},
+	}
+}
+
+func finalDelivery[B pipeline.Batch](ctx context.Context, enqueue func(B) error) func(B) error {
+	return func(batch B) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return enqueue(batch)
+	}
+}
 
 type userStackCacheKey struct {
 	PID     uint32
@@ -57,7 +100,7 @@ func (p *nativeSampleProcessor) enqueueSamples(
 
 		for i := range samples {
 			sample := &samples[i]
-			if err := p.appendSymbolizedSample(&builder, &sample.source, nil, sample.valueBytes, enqueue); err != nil {
+			if err := p.appendMemorySample(&builder, &sample.source, sample.valueBytes, enqueue); err != nil {
 				return err
 			}
 		}
@@ -66,9 +109,9 @@ func (p *nativeSampleProcessor) enqueueSamples(
 	}
 
 	for _, record := range events {
-		base, cpu, err := extractNativeEvent(record)
-		if err != nil {
-			return err
+		base, ok := record.(*abi.ProfilerEventBase)
+		if !ok || base == nil {
+			return fmt.Errorf("unexpected native memory event %T", record)
 		}
 
 		value, err := convert(base.Value)
@@ -76,7 +119,7 @@ func (p *nativeSampleProcessor) enqueueSamples(
 			return err
 		}
 
-		if err := p.appendSymbolizedSample(&builder, base, cpu, value, enqueue); err != nil {
+		if err := p.appendMemorySample(&builder, base, value, enqueue); err != nil {
 			return err
 		}
 	}
@@ -84,64 +127,70 @@ func (p *nativeSampleProcessor) enqueueSamples(
 	return builder.Flush(enqueue)
 }
 
-// extractNativeEvent borrows the decoded event. CPU is present only for on-CPU
-// samples; nil must not be confused with CPU zero.
-func extractNativeEvent(record any) (*abi.ProfilerEventBase, *uint32, error) {
-	switch event := record.(type) {
-	case *abi.ProfilerEventBase:
-		if event != nil {
-			return event, nil, nil
+// Resolve stack IDs while their frozen ring still owns the corresponding map.
+// The frame slices remain read-only across all batches using this cache.
+func (p *nativeSampleProcessor) enqueueOnCPU(
+	events []any,
+	frequencyHz int,
+	enqueue func(*pipeline.OnCPUBatch) error,
+) error {
+	var hits []oncpu.Hit
+	textBytes := 0
+	for i, record := range events {
+		event, ok := record.(*abi.ProfilerOnCPUEvent)
+		if !ok || event == nil {
+			return fmt.Errorf("unexpected native OnCPU event %T", record)
 		}
-	case *abi.ProfilerOnCPUEvent:
-		if event != nil {
-			return &event.Base, &event.CPU, nil
-		}
-	}
 
-	return nil, nil, fmt.Errorf("unexpected native perf event %T", record)
+		user, kernel, err := p.resolveFrames(&event.Base)
+		if err != nil {
+			return err
+		}
+		hit := oncpu.Hit{
+			KernelObservedNS: event.KernelObservedNS,
+			CPU:              event.CPU,
+			PID:              uint32(event.Base.PIDTGID >> 32),
+			TID:              uint32(event.Base.PIDTGID),
+			Comm:             taskCommString(event.Base.Comm),
+			UserFrames:       user,
+			KernelFrames:     kernel,
+			Count:            event.Base.Value,
+		}
+		size, err := pipeline.OnCPUHitTextSize(&hit)
+		if err != nil {
+			return err
+		}
+		if len(hits) == pipeline.MaxBatchSamples || size > pipeline.MaxBatchTextBytes-textBytes {
+			if err := enqueue(&pipeline.OnCPUBatch{FrequencyHz: frequencyHz, Hits: hits}); err != nil {
+				return err
+			}
+			hits = nil
+			textBytes = 0
+		}
+		if hits == nil {
+			hits = make([]oncpu.Hit, 0, min(len(events)-i, pipeline.MaxBatchSamples))
+		}
+		hits = append(hits, hit)
+		textBytes += size
+	}
+	if len(hits) == 0 {
+		return nil
+	}
+	return enqueue(&pipeline.OnCPUBatch{FrequencyHz: frequencyHz, Hits: hits})
 }
 
-func (p *nativeSampleProcessor) appendSymbolizedSample(
+func (p *nativeSampleProcessor) appendMemorySample(
 	builder *pipeline.BatchBuilder,
 	base *abi.ProfilerEventBase,
-	cpu *uint32,
 	value int64,
 	enqueue func(*pipeline.SampleBatch) error,
 ) error {
-	pid := uint32(base.PIDTGID >> 32)
-	userKey := userStackCacheKey{
-		PID:     pid,
-		StackID: base.Userstack,
+	user, kernel, err := p.resolveFrames(base)
+	if err != nil {
+		return err
 	}
-	// Missing IDs preserve the sample weight; malformed data and I/O failures abort collection.
-	user, ok := p.userCache[userKey]
-	if !ok {
-		var err error
-		user, err = p.stacks.resolveUserFrames(base.Userstack, pid)
-		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
-			return err
-		}
-
-		p.userCache[userKey] = user
-	}
-
-	kernel, ok := p.kernelCache[base.Kernstack]
-	if !ok {
-		var err error
-		kernel, err = p.stacks.resolveKernelFrames(base.Kernstack)
-		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
-			return err
-		}
-
-		p.kernelCache[base.Kernstack] = kernel
-	}
-
-	labels := nativeProcessLabels(pid, taskCommString(base.Comm))
-	if cpu != nil {
-		labels = append(labels, types.ProfileCPULabel(*cpu))
-	}
-
-	labels, err := types.NormalizeLabels(labels)
+	labels := nativeProcessLabels(uint32(base.PIDTGID>>32), taskCommString(base.Comm))
+	labels, err = types.NormalizeLabels(labels)
 	if err != nil {
 		return err
 	}
@@ -154,4 +203,36 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 	}
 
 	return builder.Append(&sample, enqueue)
+}
+
+func (p *nativeSampleProcessor) resolveFrames(base *abi.ProfilerEventBase) ([]types.ProfileFrame, []types.ProfileFrame, error) {
+	pid := uint32(base.PIDTGID >> 32)
+	userKey := userStackCacheKey{
+		PID:     pid,
+		StackID: base.Userstack,
+	}
+	// Missing IDs preserve the sample weight; malformed data and I/O failures abort collection.
+	user, ok := p.userCache[userKey]
+	if !ok {
+		var err error
+		user, err = p.stacks.resolveUserFrames(base.Userstack, pid)
+		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
+			return nil, nil, err
+		}
+
+		p.userCache[userKey] = user
+	}
+
+	kernel, ok := p.kernelCache[base.Kernstack]
+	if !ok {
+		var err error
+		kernel, err = p.stacks.resolveKernelFrames(base.Kernstack)
+		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
+			return nil, nil, err
+		}
+
+		p.kernelCache[base.Kernstack] = kernel
+	}
+
+	return user, kernel, nil
 }

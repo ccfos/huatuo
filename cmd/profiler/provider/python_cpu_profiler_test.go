@@ -404,7 +404,7 @@ func TestPythonProfilerCapturesConfiguration(t *testing.T) {
 
 	cfg.Freq = 1
 	cfg.ContainerID = "changed-container"
-	if task.AggregationConfig.ContainerID != "original-container" || task.Impl.(*pythonCPUProfiler).config.Freq != 100 {
+	if task.AggregationConfig.ContainerID != "original-container" || requireCollector[*pythonCPUProfiler](t, task).config.Freq != 100 {
 		t.Fatal("task aliases configuration")
 	}
 }

@@ -149,11 +149,10 @@ func TestMemorySamplesUseBytes(t *testing.T) {
 			}
 
 			var samples []aggregation.Sample
-			err := ringCtx.swapAndDrainRingBuffer(
-				func() any { return &abi.ProfilerEventBase{} },
+			err := ringCtx.swapAndDrainRingBuffer(memoryEvents(
 				func(batch *pipeline.SampleBatch) error { samples = append(samples, batch.Samples...); return nil },
 				profiler.convertValueToBytes,
-			)
+			))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -710,14 +709,14 @@ func TestRetainedCompactionPreservesPerfAccounting(t *testing.T) {
 	accounted, expected, err := r.drainRingBuffer(nativeRingBuffer{
 		reader:         reader,
 		sampleCountIdx: bpfmap.SampleCountAIdx,
-	}, func() any { return &abi.ProfilerEventBase{} }, func(b *pipeline.SampleBatch) error {
+	}, memoryEvents(func(b *pipeline.SampleBatch) error {
 		samples += len(b.Samples)
 		for _, s := range b.Samples {
 			total += s.Value
 		}
 		dropped += b.DroppedSamples["collection"]
 		return nil
-	}, func(v int64) (int64, error) { return v * 4096, nil })
+	}, func(v int64) (int64, error) { return v * 4096, nil }))
 	if err != nil || accounted != 3 || expected != 3 || samples != 1 || total != 8192 || dropped != 1 {
 		t.Fatalf("err=%v accounted=%d expected=%d samples=%d total=%d lost=%d", err, accounted, expected, samples, total, dropped)
 	}

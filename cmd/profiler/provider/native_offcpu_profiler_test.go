@@ -119,9 +119,9 @@ func (*offCPUReaderStub) Close() error {
 	return nil
 }
 
-func newOffCPUReaderProfiler(reader bpf.PerfEventReader) *cpuNativeProfiler {
+func newOffCPUReaderProfiler(reader bpf.PerfEventReader) *offCPUProfiler {
 	obj := stackLookupMissBPF{}
-	return &cpuNativeProfiler{
+	return &offCPUProfiler{&cpuNativeProfiler{
 		bpf:    obj,
 		config: Config{Mode: profiling.ModeOffCPU},
 		ringCtx: &ringBufferContext{
@@ -129,7 +129,7 @@ func newOffCPUReaderProfiler(reader bpf.PerfEventReader) *cpuNativeProfiler {
 			readerA:     reader,
 			stackMapAID: 1,
 		},
-	}
+	}}
 }
 
 func TestReadOffCPUDataLoopReturnsReaderErrors(t *testing.T) {
@@ -185,7 +185,7 @@ func TestReadOffCPUDataLoopContinuesAfterSamplesLost(t *testing.T) {
 	}}
 	profiler := newOffCPUReaderProfiler(reader)
 
-	require.NoError(t, profiler.readOffCPUDataLoop(ctx, func(*pipeline.SampleBatch) error { return nil }))
+	require.NoError(t, profiler.ReadDataLoop(ctx, func(*pipeline.SampleBatch) error { return nil }))
 	require.Equal(t, 2, calls)
 }
 
@@ -212,7 +212,7 @@ func TestReadOffCPUDataLoopTreatsCancellationAsCleanShutdown(t *testing.T) {
 
 			require.NoError(
 				t,
-				profiler.readOffCPUDataLoop(t.Context(), func(*pipeline.SampleBatch) error { return nil }),
+				profiler.ReadDataLoop(t.Context(), func(*pipeline.SampleBatch) error { return nil }),
 			)
 			require.Equal(t, 1, calls)
 		})
@@ -236,7 +236,7 @@ func TestReadOffCPUDataLoopPreservesPartialBatchOnError(t *testing.T) {
 	profiler := newOffCPUReaderProfiler(reader)
 
 	var got []aggregation.Sample
-	err := profiler.readOffCPUDataLoop(
+	err := profiler.ReadDataLoop(
 		t.Context(),
 		func(batch *pipeline.SampleBatch) error { got = append(got, batch.Samples...); return nil },
 	)

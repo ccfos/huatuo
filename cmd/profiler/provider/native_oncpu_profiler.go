@@ -18,17 +18,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
+	"github.com/ccfos/huatuo/internal/profiling/profile"
 
 	"github.com/ccfos/huatuo/internal/bpf"
-	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
-	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/profiling"
-	"github.com/ccfos/huatuo/pkg/types"
 
 	"golang.org/x/sys/unix"
 )
@@ -41,27 +38,29 @@ type cpuNativeProfiler struct {
 	ringCtx            *ringBufferContext
 	dbg                *bpf.BpfDbg
 	offCPUStatsEnabled bool
+	clock              *profile.CaptureClock
 }
 
-func (p *cpuNativeProfiler) Finalize(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+type onCPUProfiler struct{ *cpuNativeProfiler }
+
+func (p *cpuNativeProfiler) detach(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
 	if err := p.bpf.Detach(); err != nil {
 		return fmt.Errorf("stop native sampling: %w", err)
 	}
+	return nil
+}
 
-	if p.config.Mode == profiling.ModeOffCPU {
-		return p.drainOffCPUData(ctx, enqueue)
+func (p *onCPUProfiler) Finalize(ctx context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	if err := p.detach(ctx); err != nil {
+		return err
 	}
-
-	return p.ringCtx.drainFinalRingBuffers(
-		ctx,
-		func() any { return &abi.ProfilerOnCPUEvent{} },
-		enqueue,
-		p.convertCPUValue,
-	)
+	if p.clock != nil {
+		p.clock.End()
+	}
+	return p.ringCtx.drainFinalRingBuffers(ctx, onCPUEvents(p.config.Freq, finalDelivery(ctx, enqueue)))
 }
 
 func (p *cpuNativeProfiler) Stop() error {
@@ -170,6 +169,9 @@ func (p *cpuNativeProfiler) Start(ctx context.Context) error {
 	if offCPU {
 		attachErr = b.AttachWithOptions(nativeOffCPUAttachOptions())
 	} else {
+		if p.clock != nil {
+			p.clock.Begin()
+		}
 		attachErr = attachNativeOnCPU(b.AttachWithOptions, cfg)
 	}
 
@@ -240,56 +242,18 @@ func nativeOnCPUAttachOptions(
 	return []bpf.AttachOption{opt}
 }
 
-func (p *cpuNativeProfiler) ReadDataLoop(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+func (p *cpuNativeProfiler) startDebugLoop(ctx context.Context) (func(), error) {
 	if p.ringCtx == nil {
-		return errors.New("native CPU event readers are not initialized; call Start before ReadDataLoop")
+		return nil, errors.New("native CPU event readers are not initialized; call Start before ReadDataLoop")
 	}
+	return p.dbg.StartDebugEventLoop(ctx, p.bpf, "dbg_native_cpu_dbg_events")
+}
 
-	stopDbg, err := p.dbg.StartDebugEventLoop(ctx, p.bpf, "dbg_native_cpu_dbg_events")
+func (p *onCPUProfiler) ReadDataLoop(ctx context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	stopDbg, err := p.startDebugLoop(ctx)
 	if err != nil {
-		return fmt.Errorf("start native CPU BPF debug loop: %w", err)
+		return err
 	}
-
 	defer stopDbg()
-
-	if p.config.Mode == profiling.ModeOffCPU {
-		return p.readOffCPUDataLoop(ctx, enqueue)
-	}
-
-	return p.readOnCPUDataLoop(ctx, enqueue)
-}
-
-func (p *cpuNativeProfiler) readOnCPUDataLoop(
-	ctx context.Context,
-	enqueue func(*pipeline.SampleBatch) error,
-) error {
-	ringCtx := p.ringCtx
-
-	ticker := time.NewTicker(drainInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-
-		err := ringCtx.swapAndDrainRingBuffer(func() any { return &abi.ProfilerOnCPUEvent{} }, enqueue, p.convertCPUValue)
-		if err != nil {
-			if errors.Is(err, types.ErrExitByCancelCtx) {
-				return nil
-			}
-
-			return fmt.Errorf("drain native samples: %w", err)
-		}
-	}
-}
-
-func (p *cpuNativeProfiler) convertCPUValue(value int64) (int64, error) {
-	if p.config.Freq <= 0 || p.config.Freq > 1000000000 {
-		return 0, fmt.Errorf("invalid CPU sample frequency %d", p.config.Freq)
-	}
-
-	return window.ScaleValue(value, 1000000000/int64(p.config.Freq))
+	return p.ringCtx.readDataLoop(ctx, onCPUEvents(p.config.Freq, enqueue))
 }

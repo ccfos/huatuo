@@ -85,6 +85,7 @@ func TestLoadConfig(t *testing.T) {
 	set.Int("aggr-interval", 10, "")
 	set.Bool("offcpu-stats", true, "")
 	set.Bool("with-hardware-pmu", true, "")
+	set.String("result-kind", "summary", "")
 	cfg, err := loadConfig(cli.NewContext(nil, set, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +93,7 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.Provider.Duration != 30*time.Second || cfg.Provider.AggregationInterval != 10*time.Second {
 		t.Fatalf("incorrect time units: %+v", cfg.Provider)
 	}
-	if cfg.Provider.ToolDir != "/opt/huatuo/tools" || cfg.TaskID != "trace-123" || !cfg.Provider.OffCPUStatsEnabled || !cfg.Provider.RequireHardwarePMU {
+	if cfg.Provider.ToolDir != "/opt/huatuo/tools" || cfg.TaskID != "trace-123" || !cfg.Provider.OffCPUStatsEnabled || !cfg.Provider.RequireHardwarePMU || cfg.Provider.ResultKind != profiling.ResultSummary {
 		t.Fatalf("lost CLI settings: %+v", cfg)
 	}
 	if cfg.Provider.Mode != profiling.ModeOnCPU || cfg.Provider.OffCPUPhase != profiling.OffCPUPhaseAll {
@@ -100,6 +101,17 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if cfg.Provider.PID() != 123 || len(cfg.Provider.PIDs) != 2 || len(cfg.Provider.CPUIDs) != 1 || cfg.Provider.CPUIDs[0] != 0 {
 		t.Fatalf("incorrect target selection: %+v", cfg.Provider)
+	}
+
+	if err := set.Set("result-kind", "recording"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = loadConfig(cli.NewContext(nil, set, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.ResultKind != profiling.ResultRecording || cfg.Provider.AggregationInterval != 0 {
+		t.Fatalf("recording inherited the summary interval: %+v", cfg.Provider)
 	}
 }
 

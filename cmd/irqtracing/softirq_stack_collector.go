@@ -51,7 +51,7 @@ func newIRQProfiler(c *collector) *profile.ProfilerMeta {
 	return &profile.ProfilerMeta{
 		ToolName:          irqTracingToolName,
 		Description:       "softirq profiling",
-		Impl:              c,
+		Impl:              profile.Samples(c),
 		AggregationMode:   pipeline.AggregationModeOneShot,
 		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypeIRQTracingSample},
 	}

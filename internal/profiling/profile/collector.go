@@ -16,6 +16,7 @@ package profile
 
 import (
 	"context"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -28,21 +29,45 @@ type ProfilerMeta struct {
 	Implementation profiling.Implementation
 	Description    string
 
-	Impl              Profiler
+	Impl              Task
 	AggregationMode   pipeline.AggregationMode
 	AggregationConfig pipeline.AggregationConfig
 }
 
-// Profiler owns sampling resources; Run owns finalization policy and the pipeline.
+// Task keeps the batch type inside one run. The collector hands immutable
+// batches to the selected output through the same function during capture and drain.
+type Task interface {
+	run(ctx context.Context, cfg RunConfig, meta *ProfilerMeta, finalizationTimeout time.Duration) error
+}
+
+type Collection[B pipeline.Batch] struct {
+	Collector[B]
+	newPipeline func(*pipeline.PipelineConfig) (*pipeline.Pipeline[B], error)
+}
+
+func Samples(c Collector[*pipeline.SampleBatch]) *Collection[*pipeline.SampleBatch] {
+	return &Collection[*pipeline.SampleBatch]{
+		Collector: c,
+		newPipeline: func(cfg *pipeline.PipelineConfig) (*pipeline.Pipeline[*pipeline.SampleBatch], error) {
+			return pipeline.NewPipeline(cfg), nil
+		},
+	}
+}
+
+func OnCPU(c Collector[*pipeline.OnCPUBatch]) *Collection[*pipeline.OnCPUBatch] {
+	return &Collection[*pipeline.OnCPUBatch]{Collector: c, newPipeline: pipeline.NewOnCPUPipeline}
+}
+
+// Collector owns sampling resources; Run owns finalization policy and the pipeline.
 // Start receives the task context, which survives normal collection stop but
 // is canceled on failure or finalization timeout. ReadDataLoop receives the
 // collection context and returns nil on natural completion or normal stop;
 // real failures must be returned. Finalize stops production and delivers remaining
 // samples under the runner's context. No enqueue may outlive either method.
 // Stop releases resources on success and failure, with bounded external cleanup.
-type Profiler interface {
+type Collector[B pipeline.Batch] interface {
 	Start(ctx context.Context) error
-	ReadDataLoop(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error
-	Finalize(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error
+	ReadDataLoop(ctx context.Context, enqueue func(B) error) error
+	Finalize(ctx context.Context, enqueue func(B) error) error
 	Stop() error
 }

@@ -23,13 +23,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/oncpu"
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -363,7 +366,7 @@ func TestPipelineOwnsAggregationTime(t *testing.T) {
 			p := NewPipeline(cfg)
 			for range 2 {
 				start := time.Now()
-				if err := p.consumeBatch(t.Context(), queuedBatch{
+				if err := p.consumeBatch(t.Context(), queuedBatch[*SampleBatch]{
 					batch:      testBatch(1),
 					enqueuedAt: start,
 				}); err != nil {
@@ -524,7 +527,7 @@ func TestPipelineSnapshotTransfersDroppedSamples(t *testing.T) {
 	p := NewPipeline(pipelineConfig(f))
 	for _, dropped := range []uint64{3, 5} {
 		start := time.Now()
-		if err := p.consumeBatch(t.Context(), queuedBatch{
+		if err := p.consumeBatch(t.Context(), queuedBatch[*SampleBatch]{
 			batch: &SampleBatch{
 				DroppedSamples: map[string]uint64{types.DropReasonCollection: dropped},
 			},
@@ -563,7 +566,7 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 			deltas := []int64{8192, 0, -4096, -4096, -4096, 4096}
 			totals := []int64{8192, 8192, 4096, 0, 0, 0}
 			for i, delta := range deltas {
-				if err := p.consumeBatch(t.Context(), queuedBatch{
+				if err := p.consumeBatch(t.Context(), queuedBatch[*SampleBatch]{
 					batch:      testBatch(delta),
 					enqueuedAt: end,
 				}); err != nil {
@@ -625,5 +628,101 @@ func TestPipelineSnapshotEmitsInitialZeroAndRejectsLoss(t *testing.T) {
 	p.droppedSamples = map[string]uint64{types.DropReasonCollection: 1}
 	if err := p.snapshot(t.Context(), time.Now()); err == nil || len(f.windows) != 1 {
 		t.Fatal("collection loss published a live result")
+	}
+}
+
+func TestNativeOnCPUBatchValidation(t *testing.T) {
+	cfg := pipelineConfig(&captureOutput{})
+	if _, err := NewOnCPUPipeline(cfg); err == nil {
+		t.Fatal("accepted OnCPU input for an IRQ profile")
+	}
+	cfg.ProfileType = profiling.ProfileTypeCpuSample
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewOnCPUPipeline(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := oncpu.Hit{PID: 12345, CPU: 0, Comm: "worker", Count: 1}
+	cpu := &OnCPUBatch{FrequencyHz: 99, Hits: []oncpu.Hit{hit}}
+	for name, batch := range map[string]*OnCPUBatch{
+		"nil":               nil,
+		"invalid drop":      {DroppedSamples: map[string]uint64{"unknown": 2}},
+		"zero frequency":    {Hits: cpu.Hits},
+		"invalid frequency": {FrequencyHz: 1_000_000_001, Hits: cpu.Hits},
+		"too many hits":     {FrequencyHz: 99, Hits: make([]oncpu.Hit, MaxBatchSamples+1)},
+		"too many frames":   {FrequencyHz: 99, Hits: []oncpu.Hit{{UserFrames: make([]types.ProfileFrame, MaxSampleFrames+1)}}},
+		"too much text":     {FrequencyHz: 99, Hits: []oncpu.Hit{{Comm: strings.Repeat("x", MaxBatchTextBytes/2)}, {Comm: strings.Repeat("y", MaxBatchTextBytes/2)}}},
+	} {
+		if err := p.Enqueue(t.Context(), batch); err == nil {
+			t.Fatalf("accepted %s", name)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.Enqueue(ctx, cpu); !errors.Is(err, context.Canceled) || len(p.queue) != 0 {
+		t.Fatalf("enqueue after cancellation: err=%v queued=%d", err, len(p.queue))
+	}
+	if err := p.Enqueue(t.Context(), &OnCPUBatch{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Enqueue(t.Context(), &OnCPUBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	if err := p.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	windows := cfg.Formatter.(*captureOutput).windows
+	if len(windows) != 1 || len(windows[0].Aggregated.Samples) != 0 || windows[0].DroppedSamples[types.DropReasonCollection] != 2 {
+		t.Fatalf("drop-only window: %+v", windows)
+	}
+}
+
+func TestOnCPUHitTextSize(t *testing.T) {
+	hit := oncpu.Hit{
+		Comm: "worker", PID: 12345, CPU: 0,
+		UserFrames:   []types.ProfileFrame{{Name: "main", File: "work.c"}},
+		KernelFrames: []types.ProfileFrame{{Name: "sys_read"}},
+	}
+	for _, cpu := range []uint32{0, 123, math.MaxUint32} {
+		hit.CPU = cpu
+		want, err := SampleTextSize(&aggregation.Sample{
+			UserFrames: hit.UserFrames, KernelFrames: hit.KernelFrames,
+			Labels: []types.ProfileLabel{
+				types.ProfileStringLabel(types.ProfileLabelComm, hit.Comm),
+				types.ProfileCPULabel(cpu), types.ProfilePIDLabel(hit.PID),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := OnCPUHitTextSize(&hit); err != nil || got != want {
+			t.Fatalf("CPU %d: bytes=%d want %d err=%v", cpu, got, want, err)
+		}
+	}
+}
+
+func TestOnCPUWeightOverflow(t *testing.T) {
+	for _, hits := range [][]oncpu.Hit{
+		{{Count: math.MaxInt64}},
+		{{Count: math.MaxInt64 / 2}, {Count: 1}},
+	} {
+		out := &captureOutput{}
+		cfg := pipelineConfig(out)
+
+		cfg.ProfileType = profiling.ProfileTypeCpuSample
+		p, err := NewOnCPUPipeline(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Enqueue(t.Context(), &OnCPUBatch{FrequencyHz: 500_000_000, Hits: hits}); err != nil {
+			t.Fatal(err)
+		}
+		p.Close()
+		if err := p.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "overflows") || len(out.windows) != 0 {
+			t.Fatalf("overflow: err=%v windows=%v", err, out.windows)
+		}
 	}
 }

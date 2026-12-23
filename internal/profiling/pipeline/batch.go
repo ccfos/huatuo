@@ -65,24 +65,38 @@ func (b *BatchBuilder) Flush(enqueue func(*SampleBatch) error) error {
 	return enqueue(&batch)
 }
 
-func validateBatch(batch *SampleBatch) error {
-	if batch == nil {
+// Batch limits the shared queue to the information needed for admission
+// and window accounting. Aggregation is selected once for the task.
+type Batch interface {
+	validate() error
+	counts() (samples int, dropped uint64)
+}
+
+func (b *SampleBatch) counts() (int, uint64) {
+	return len(b.Samples), b.DroppedSamples[types.DropReasonCollection]
+}
+
+func (b *SampleBatch) validate() error {
+	if b == nil {
 		return fmt.Errorf("profiling sample batch is required")
 	}
+	return validateSamples(b.Samples, b.DroppedSamples, SampleTextSize)
+}
 
-	if len(batch.Samples) > MaxBatchSamples {
+func validateSamples[T any](samples []T, dropped map[string]uint64, textSize func(*T) (int, error)) error {
+	if len(samples) > MaxBatchSamples {
 		return fmt.Errorf("profiling batch exceeds %d samples", MaxBatchSamples)
 	}
 
-	for reason := range batch.DroppedSamples {
+	for reason := range dropped {
 		if reason != types.DropReasonCollection {
 			return fmt.Errorf("provider cannot submit drop reason %q", reason)
 		}
 	}
 
 	size := 0
-	for i := range batch.Samples {
-		n, err := SampleTextSize(&batch.Samples[i])
+	for i := range samples {
+		n, err := textSize(&samples[i])
 		if err != nil {
 			return fmt.Errorf("profiling sample %d: %w", i, err)
 		}
@@ -100,25 +114,14 @@ func validateBatch(batch *SampleBatch) error {
 // SampleTextSize also checks per-sample limits. Providers use the same limits
 // when forming batches; Enqueue checks them again at the ownership boundary.
 func SampleTextSize(sample *aggregation.Sample) (int, error) {
-	if len(sample.UserFrames) > MaxSampleFrames ||
-		len(sample.KernelFrames) > MaxSampleFrames ||
-		len(sample.Labels) > MaxSampleLabels {
+	if len(sample.Labels) > MaxSampleLabels {
 		return 0, fmt.Errorf("profiling sample exceeds frame or label limit")
 	}
 
-	size := 0
-	for _, frames := range [][]types.ProfileFrame{sample.UserFrames, sample.KernelFrames} {
-		for i := range frames {
-			for _, s := range []string{frames[i].Name, frames[i].File} {
-				if len(s) > MaxBatchTextBytes-size {
-					return 0, fmt.Errorf("profiling sample text exceeds %d bytes", MaxBatchTextBytes)
-				}
-
-				size += len(s)
-			}
-		}
+	size, err := frameTextSize(sample.UserFrames, sample.KernelFrames, 0)
+	if err != nil {
+		return 0, err
 	}
-
 	for i := range sample.Labels {
 		label := &sample.Labels[i]
 		for _, s := range []string{label.Name, label.StringValue, label.NumberUnit} {
@@ -130,5 +133,25 @@ func SampleTextSize(sample *aggregation.Sample) (int, error) {
 		}
 	}
 
+	return size, nil
+}
+
+func frameTextSize(user, kernel []types.ProfileFrame, size int) (int, error) {
+	if len(user) > MaxSampleFrames ||
+		len(kernel) > MaxSampleFrames {
+		return 0, fmt.Errorf("profiling sample exceeds frame or label limit")
+	}
+
+	for _, frames := range [][]types.ProfileFrame{user, kernel} {
+		for i := range frames {
+			for _, s := range []string{frames[i].Name, frames[i].File} {
+				if len(s) > MaxBatchTextBytes-size {
+					return 0, fmt.Errorf("profiling sample text exceeds %d bytes", MaxBatchTextBytes)
+				}
+
+				size += len(s)
+			}
+		}
+	}
 	return size, nil
 }

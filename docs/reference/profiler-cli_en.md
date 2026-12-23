@@ -19,7 +19,7 @@ Specify `--output-format` explicitly when collecting samples. You can omit `--ou
 | `--pid`, `-p` | None | Collection | Target PID; Java and Python accept comma-separated PIDs, native collection accepts at most one |
 | `--container-id` | None | Collection | Target container ID; native CPU combines it with `--pid` as an AND filter using the host PID; otherwise mutually exclusive with `--pid` |
 | `--duration`, `-d` | `10` | Collection | Total collection duration in seconds, minimum 1 |
-| `--aggr-interval` | `10` | Collection | Aggregation interval in seconds; cannot exceed duration |
+| `--aggr-interval` | `10` | Summary collection | Aggregation interval in seconds; cannot exceed duration |
 | `--freq`, `-F` | `99` | CPU | Samples per second; Java maximum: 1000 |
 | `--output-path` | Optional for TUI | Collection | Local file, directory, or `stdout`. Use a Unix socket for `remote-store`. End new directory paths with `/`. Specify a path explicitly for other formats |
 | `--output-format` | Required | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `chrometrace` or `remote-store`. `chrometrace` requires a time-based profile |
@@ -62,6 +62,7 @@ Native on-CPU and memory collection require Linux `MEMBARRIER_CMD_GLOBAL` suppor
 | `--memory-mode` | None | Native and Java memory | Memory measurement; required with `--type memory` |
 | `--cpu-list` | All CPUs | Native CPU | CPU list or ranges; off-CPU filtering uses the CPU where the task switches out |
 | `--cpu-mode` | `oncpu` | Native CPU | `oncpu` samples by frequency; `offcpu` attributes blocked and runnable scheduling delays |
+| `--result-kind` | `summary` | Native on-CPU for `recording` | Choose `summary` or `recording`. Recording requires `remote-store` and a canonical task UUID |
 | `--with-hardware-pmu` | `false` | Native on-CPU | Require hardware PMU sampling; fail if unavailable without falling back to software CPU clock |
 | `--offcpu-phase` | `all` | Native off-CPU | Accumulate `all`, `blocked`, or `runqueue` time |
 | `--offcpu-min-duration-us` | `1000` | Native off-CPU | Discard phases shorter than this duration in microseconds |
@@ -73,6 +74,28 @@ Native on-CPU and memory collection require Linux `MEMBARRIER_CMD_GLOBAL` suppor
 When the hardware PMU event or sampling is unsupported, the command exits with code `1` and identifies the error on stderr with `Error: hardware_pmu_unavailable:`. Permission and other startup errors do not use this marker.
 
 `--cpu-list` replaces `--cpuid` without an alias. The IRQ tool also uses `--cpu-list`; its former `--target-cpu` option is removed. Upgrade calling scripts together with the tools.
+
+## Native on-CPU recordings
+
+Configure a separate [Agent recording index](../configuration/huatuo-bamai-configuration_en.md#61-elasticsearchopensearch)
+before requesting a recording. For a short capture on the Agent host, set
+`TASK_ID` to a fresh platform task UUID in lowercase hyphenated form.
+
+```sh
+profiler --type cpu --language c --cpu-mode oncpu --freq 99 --duration 10 \
+  --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
+  --task-id "${TASK_ID}" --result-kind recording
+```
+
+A recording task sends timestamped hits over one connection. Omit
+`--aggr-interval`. The queue, 64 MiB byte limit and 1,000,000 hit limit
+protect the platform from oversized captures. Exceeding a limit fails the
+task without publishing a partial result or falling back to a summary.
+Exit 0 requires successful collection, cleanup and publication confirmation.
+A lost confirmation can leave a published recording despite exit 1.
+Omit `--result-kind` to keep the original summary behavior.
+Use the [platform API](profiling-api_en.md#start-a-native-oncpu-recording-from-the-platform)
+to create an authorized Job. A CLI invocation alone does not create one.
 
 ## Logging
 

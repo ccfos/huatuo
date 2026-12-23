@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/pod"
@@ -222,7 +223,11 @@ func validateCommonOptions(ctx *cli.Context) error {
 		}
 	}
 
-	if err := validateAggregationWindow(ctx.Int("duration"), ctx.Int("aggr-interval")); err != nil {
+	if profiling.ResultKind(ctx.String("result-kind")) == profiling.ResultRecording {
+		if ctx.Int("duration") < 1 {
+			return fmt.Errorf("duration must be at least 1 second")
+		}
+	} else if err := validateAggregationWindow(ctx.Int("duration"), ctx.Int("aggr-interval")); err != nil {
 		return err
 	}
 
@@ -289,6 +294,26 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 		if ctx.IsSet("freq") {
 			return fmt.Errorf("--freq is not used with --cpu-mode=offcpu")
 		}
+	}
+	switch profiling.ResultKind(ctx.String("result-kind")) {
+	case profiling.ResultSummary:
+	case profiling.ResultRecording:
+		if ctx.IsSet("aggr-interval") {
+			return fmt.Errorf("--result-kind=recording does not use --aggr-interval")
+		}
+		mode := profiling.Mode(selectedMode(ctx, typ))
+		if !profiling.SupportsRecording(implementation, typ, mode) {
+			return fmt.Errorf("--result-kind=recording requires native on-CPU profiling")
+		}
+		if ctx.String("output-format") != string(output.FormatRemoteStore) {
+			return fmt.Errorf("--result-kind=recording requires --output-format=remote-store")
+		}
+		id, err := uuid.Parse(ctx.String("task-id"))
+		if err != nil || id.String() != ctx.String("task-id") {
+			return fmt.Errorf("--result-kind=recording requires a canonical task UUID in --task-id")
+		}
+	default:
+		return fmt.Errorf("--result-kind must be summary or recording")
 	}
 	if ctx.Bool("with-hardware-pmu") && (!nativeCPU || offCPU) {
 		return fmt.Errorf("--with-hardware-pmu requires native CPU profiling with --cpu-mode=oncpu")

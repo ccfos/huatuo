@@ -77,6 +77,11 @@ var appFlags = []cli.Flag{
 		Usage:   "The number of samples to collect per second",
 		Value:   99,
 	},
+	&cli.StringFlag{
+		Name:  "result-kind",
+		Value: "summary",
+		Usage: "Deliver summary windows or a native on-CPU recording (remote-store and task UUID required for recording)",
+	},
 	&cli.BoolFlag{
 		Name:  "with-hardware-pmu",
 		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",

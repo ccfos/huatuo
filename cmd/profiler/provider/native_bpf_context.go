@@ -21,8 +21,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
 	"github.com/ccfos/huatuo/internal/symbol"
@@ -204,13 +202,31 @@ func (r *ringBufferContext) advanceSwapParity() (nativeRingBuffer, error) {
 	return ring, nil
 }
 
+func (r *ringBufferContext) readDataLoop(ctx context.Context, out ringOutput) error {
+	ticker := time.NewTicker(drainInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+
+		err := r.swapAndDrainRingBuffer(out)
+		if err != nil {
+			if errors.Is(err, types.ErrExitByCancelCtx) {
+				return nil
+			}
+
+			return fmt.Errorf("drain native samples: %w", err)
+		}
+	}
+}
+
 // swapAndDrainRingBuffer preserves the A/B transfer boundary while delivering
 // bounded symbolized batches. Unsupported synchronization uses legacy blocking reads.
-func (r *ringBufferContext) swapAndDrainRingBuffer(
-	newEvent func() any,
-	enqueue func(*pipeline.SampleBatch) error,
-	convert func(int64) (int64, error),
-) error {
+func (r *ringBufferContext) swapAndDrainRingBuffer(out ringOutput) error {
 	ring, err := r.advanceSwapParity()
 	if err != nil {
 		return err
@@ -223,12 +239,7 @@ func (r *ringBufferContext) swapAndDrainRingBuffer(
 		ring.readOptions = []bpf.ReadBatchOption{bpf.WithReadBatchDeadline(time.Now())}
 	}
 
-	accounted, expected, err := r.drainRingBuffer(
-		ring,
-		newEvent,
-		enqueue,
-		convert,
-	)
+	accounted, expected, err := r.drainRingBuffer(ring, out)
 	if err != nil {
 		return err
 	}
@@ -247,9 +258,7 @@ func (r *ringBufferContext) swapAndDrainRingBuffer(
 
 func (r *ringBufferContext) drainRingBuffer(
 	ring nativeRingBuffer,
-	newEvent func() any,
-	enqueue func(*pipeline.SampleBatch) error,
-	convert func(int64) (int64, error),
+	out ringOutput,
 ) (accounted, expected uint64, returnErr error) {
 	processor := nativeSampleProcessor{
 		mode: r.mode,
@@ -263,21 +272,18 @@ func (r *ringBufferContext) drainRingBuffer(
 		userCache:   make(map[userStackCacheKey][]types.ProfileFrame),
 	}
 	for {
-		batch, readErr := ring.reader.ReadBatch(newEvent, ring.readOptions...)
+		batch, readErr := ring.reader.ReadBatch(out.newEvent, ring.readOptions...)
 		if batch.LostSamples > math.MaxUint64-uint64(len(batch.Events)) ||
 			uint64(len(batch.Events))+batch.LostSamples > math.MaxUint64-accounted {
 			return accounted, expected, fmt.Errorf("BPF transfer event count overflows uint64")
 		}
 
 		accounted += uint64(len(batch.Events)) + batch.LostSamples
-		if err := processor.enqueueSamples(batch.Events, convert, enqueue); err != nil {
+		if err := out.enqueueEvents(&processor, batch.Events); err != nil {
 			return accounted, expected, err
 		}
-
 		if batch.LostSamples != 0 {
-			if err := enqueue(&pipeline.SampleBatch{
-				DroppedSamples: map[string]uint64{types.DropReasonCollection: batch.LostSamples},
-			}); err != nil {
+			if err := out.enqueueLoss(batch.LostSamples); err != nil {
 				return accounted, expected, err
 			}
 		}
@@ -305,17 +311,8 @@ func (r *ringBufferContext) drainRingBuffer(
 // for losses not reported by perf, keeping stack maps live during delivery.
 func (r *ringBufferContext) drainFinalRingBuffers(
 	ctx context.Context,
-	newEvent func() any,
-	enqueue func(*pipeline.SampleBatch) error,
-	convert func(int64) (int64, error),
+	out ringOutput,
 ) error {
-	deliver := func(batch *pipeline.SampleBatch) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		return enqueue(batch)
-	}
 	var countIndices [2]uint32
 	for i := range countIndices {
 		if err := ctx.Err(); err != nil {
@@ -331,12 +328,7 @@ func (r *ringBufferContext) drainFinalRingBuffers(
 
 		// Production has stopped: counts include failed perf output attempts
 		// whose loss record may never arrive without another kernel event.
-		accounted, expected, err := r.drainRingBuffer(
-			ring,
-			newEvent,
-			deliver,
-			convert,
-		)
+		accounted, expected, err := r.drainRingBuffer(ring, out)
 		if err != nil {
 			return err
 		}
@@ -349,9 +341,7 @@ func (r *ringBufferContext) drainFinalRingBuffers(
 	}
 
 	if r.sampleAttempts > r.accountedSamples {
-		if err := deliver(&pipeline.SampleBatch{
-			DroppedSamples: map[string]uint64{types.DropReasonCollection: r.sampleAttempts - r.accountedSamples},
-		}); err != nil {
+		if err := out.enqueueLoss(r.sampleAttempts - r.accountedSamples); err != nil {
 			return err
 		}
 	}
