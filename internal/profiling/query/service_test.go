@@ -432,6 +432,16 @@ func TestSelectMergeStacktracesRejectsConflictingProfileTypes(t *testing.T) {
 		selector    string
 	}{
 		{
+			name:        "Pyroscope delta suffix is outside the five-field contract",
+			profileType: cpuType + ":delta",
+			selector:    `{scope="host",hostname="node-1"}`,
+		},
+		{
+			name:        "incomplete period",
+			profileType: "heap:objects:count:space:",
+			selector:    `{scope="host",hostname="node-1"}`,
+		},
+		{
 			name:     "empty request type",
 			selector: `{scope="host",tracer_id="d0000000000000000010"}`,
 		},
@@ -2419,6 +2429,8 @@ func TestProfileQueryLabelValueLimit(t *testing.T) {
 }
 
 func TestProfileQueryDocumentLabelValues(t *testing.T) {
+	const memoryID = "memory:physical_usage:bytes:space:bytes"
+	const periodlessID = "custom:bytes:bytes::"
 	var field atomic.Value
 	field.Store("")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2441,6 +2453,13 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 
 		indexedField := request.Aggregations["terms"].Terms.Field
 		field.Store(indexedField)
+		if indexedField == "profile_data.profile_type.keyword" {
+			fmt.Fprintf(w, `{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[]},
+				"aggregations":{"sterms#terms":{"buckets":[
+					{"key":%q,"doc_count":1},{"key":%q,"doc_count":1}
+				]}}}`, memoryID, periodlessID)
+			return
+		}
 		if indexedField == "" {
 			http.Error(w, "expected indexed aggregation", http.StatusBadRequest)
 			return
@@ -2467,6 +2486,37 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	catalog, err := service.ProfileTypes(t.Context(), &querierv1.ProfileTypesRequest{})
+	if err != nil || len(catalog.GetProfileTypes()) != 2 {
+		t.Fatalf("profile types: %v, error: %v", catalog, err)
+	}
+	for _, item := range catalog.ProfileTypes {
+		switch item.ID {
+		case memoryID:
+			if item.Name != "memory" || item.SampleType != "physical_usage" || item.SampleUnit != "bytes" ||
+				item.PeriodType != "space" || item.PeriodUnit != "bytes" {
+				t.Fatalf("historical memory profile: %v", item)
+			}
+		case periodlessID:
+			if item.Name != "custom" || item.SampleType != "bytes" || item.SampleUnit != "bytes" ||
+				item.PeriodType != "" || item.PeriodUnit != "" {
+				t.Fatalf("periodless profile: %v", item)
+			}
+		default:
+			t.Fatalf("unexpected profile type: %v", item)
+		}
+	}
+
+	// Historical types without registered sample labels still use indexed container metadata.
+	response, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+		Name:     "container_hostname",
+		Matchers: []string{`{tracer_id="d0000000000000000010",__profile_type__="legacy:cpu:nanoseconds:cpu:nanoseconds"}`},
+	})
+	if err != nil || !slices.Equal(response.GetNames(), []string{"indexed-value"}) ||
+		field.Load() != "container_hostname.keyword" {
+		t.Fatalf("legacy container hostname lookup: response=%v field=%v err=%v", response, field.Load(), err)
+	}
+
 	for _, name := range []string{
 		"tracer_id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace",
 		"profile_type", "container_type", "container_qos", "tracer_name", "tracer_id", "tracer_type",
@@ -2480,7 +2530,13 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if !slices.Equal(response.Names, []string{"indexed-value"}) {
+			want := []string{"indexed-value"}
+			if name == "profile_type" {
+				want = []string{memoryID, periodlessID}
+				slices.Sort(want)
+				slices.Sort(response.Names)
+			}
+			if !slices.Equal(response.Names, want) {
 				t.Errorf("values=%v, want indexed values", response.Names)
 			}
 
@@ -2639,6 +2695,19 @@ func queryLabelsForTest(t *testing.T, id string, scope observation.Scope) ([]Que
 }
 
 func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
+	for _, custom := range []string{
+		"process_cpu:cycles:count:cpu:nanoseconds",
+		"process_cpu:cpu:count:cpu:count",
+		"process_cpu:cpu:nanoseconds:space:bytes",
+	} {
+		if _, err := queryLabelsForTest(t, custom, observation.ScopeTypeHost); !errors.Is(err, ErrInvalidQuery) {
+			t.Fatalf("undeclared metric %q inherited sample labels: %v", custom, err)
+		}
+		if keys, err := DefaultFlameGraphGroupingLabelKeys(custom); err != nil || len(keys) != 0 {
+			t.Fatalf("undeclared metric %q inherited groups %v: %v", custom, keys, err)
+		}
+	}
+
 	service := &ProfileQueryService{}
 	names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{})
 	if err != nil {
