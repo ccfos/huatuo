@@ -368,6 +368,9 @@ func writeAndClose(file io.WriteCloser, write func(io.Writer) error) error {
 	return errors.Join(writeErr, fmt.Errorf("close output: %w", closeErr))
 }
 
+// IsDirectory reports whether separate writes create distinct files.
+func (d *Destination) IsDirectory() bool { return d.isDirectory }
+
 // IsStdout reports whether empty output may be written without creating a file.
 func (d *Destination) IsStdout() bool { return d.isStdout }
 

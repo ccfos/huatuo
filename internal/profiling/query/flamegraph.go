@@ -17,6 +17,8 @@ package query
 import (
 	"slices"
 
+	"github.com/ccfos/huatuo/pkg/types"
+
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	phlaremodel "github.com/grafana/pyroscope/pkg/model"
@@ -25,6 +27,7 @@ import (
 func buildFlameGraph(
 	profile *googlev1.Profile,
 	sampleTypeIndex int,
+	compute types.SampleValue,
 	maxNodes int64,
 	grouping flameGraphGrouping,
 ) *querierv1.FlameGraph {
@@ -53,7 +56,7 @@ func buildFlameGraph(
 			continue
 		}
 
-		value := sample.Value[sampleTypeIndex]
+		value := compute.Get(sample.Value, sampleTypeIndex)
 
 		stack := make([]string, 0, len(sample.LocationId)+2)
 		for _, locId := range sample.LocationId {

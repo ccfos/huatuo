@@ -184,7 +184,7 @@ func TestBuildProfilePreservesSampleTypes(t *testing.T) {
 		}
 	}
 	objects := w.SampleTypes[0]
-	view, err := window.SelectMetric(w, objects)
+	view, err := window.SelectMetric(w, objects, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

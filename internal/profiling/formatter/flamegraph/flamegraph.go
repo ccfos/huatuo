@@ -17,12 +17,15 @@ package flamegraph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -34,6 +37,8 @@ type formatter struct {
 	taskID      string
 	destination *localfile.Destination
 	style       Style
+	labels      func(types.SampleType, []types.ProfileLabel) []types.ProfileLabel
+	metrics     profilefmt.MetricSelection
 }
 
 var _ profilefmt.Formatter = (*formatter)(nil)
@@ -46,12 +51,20 @@ func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 		return nil, err
 	}
 
-	return &formatter{
+	f := &formatter{
 		destination: destination,
 		aggregator:  aggregation.New(),
 		taskID:      cfg.TracerTaskID,
 		style:       DefaultStyle,
-	}, nil
+	}
+	if cfg.Display != nil {
+		if len(cfg.Display.SampleTypes) > 1 && !destination.IsDirectory() {
+			return nil, errors.New("multiple SVG views require a directory destination")
+		}
+		f.metrics.Selected = slices.Clone(cfg.Display.SampleTypes)
+		f.labels = cfg.Display.SVGLabels
+	}
+	return f, nil
 }
 
 func (*formatter) Name() output.Format { return output.SVG }
@@ -61,6 +74,12 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 		return err
 	}
 
+	if len(f.metrics.Selected) == 0 && f.labels != nil && len(w.SampleTypes) == 1 {
+		f.metrics.Selected = slices.Clone(w.SampleTypes)
+	}
+	if err := f.metrics.Observe(w); err != nil {
+		return err
+	}
 	return f.aggregator.AddProfile(ctx, &w.Aggregated)
 }
 
@@ -73,13 +92,60 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return nil
 	}
 
-	w := types.AggregationWindow{Aggregated: f.aggregator.Drain()}
+	w := types.AggregationWindow{
+		ProfileName: f.metrics.ProfileName,
+		SampleTypes: f.metrics.SampleTypes,
+		Aggregated:  f.aggregator.Drain(),
+	}
+	if len(f.metrics.Selected) == 0 {
+		return f.write(ctx, &w)
+	}
+
+	// Select metrics after merging so derived values use the totals of all windows.
+	failures := []error{}
+	for _, metric := range f.metrics.Selected {
+		if ctx.Err() != nil {
+			break
+		}
+		compute, err := profilefmt.FlameGraphValue(w.ProfileName, metric, w.SampleTypes)
+		if err != nil {
+			failures = append(failures, err)
+			break
+		}
+		selected, selectErr := window.SelectMetric(&w, metric, compute)
+		if selectErr != nil {
+			failures = append(failures, selectErr)
+			break
+		}
+		if f.labels != nil {
+			selected.Aggregated.LabelSets = make([][]types.ProfileLabel, len(w.Aggregated.LabelSets))
+			for i, labels := range w.Aggregated.LabelSets {
+				if ctx.Err() != nil {
+					break
+				}
+				selected.Aggregated.LabelSets[i] = f.labels(metric, labels)
+			}
+		}
+		if err := f.write(ctx, selected); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := ctx.Err(); err != nil && !slices.Contains(failures, err) {
+		failures = append(failures, err)
+	}
+	if len(failures) == 1 {
+		return failures[0]
+	}
+	return errors.Join(failures...)
+}
+
+func (f *formatter) write(ctx context.Context, w *types.AggregationWindow) error {
 	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
 		return err
 	}
 	var tree processor
 	var total int64
-	if err := profilefmt.WalkWindow(ctx, &w, func(frames []string, value int64) error {
+	if err := profilefmt.WalkWindow(ctx, w, func(frames []string, value int64) error {
 		// Zero identities remain in the aggregate but must not affect graph height.
 		if value == 0 {
 			return nil
@@ -99,6 +165,9 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return err
 	}
 
+	if total == 0 && len(f.metrics.Selected) != 0 {
+		return nil
+	}
 	return f.destination.WriteAndClose(func(w io.Writer) error {
 		return tree.render(w, f.style)
 	})

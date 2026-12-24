@@ -214,9 +214,9 @@ func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
 				format = output.TUI
 			}
 			dst, err := profilefmt.NewLocalDestination(profilefmt.Config{
-				Destination:     path,
-				Format:          format,
-				CheckOutputFile: out.CheckFile,
+				Destination: path,
+				Format:      format,
+				Display:     &profilefmt.DisplayOptions{CheckOutputFile: out.CheckFile},
 			})
 			require.NoError(t, err)
 			old := diagnostic + ".previous"
@@ -279,9 +279,9 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	require.Contains(t, string(before), "first diagnostic after size rotation")
 
 	dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
-		Destination:     result,
-		Format:          output.JSON,
-		CheckOutputFile: out.CheckFile,
+		Destination: result,
+		Format:      output.JSON,
+		Display:     &profilefmt.DisplayOptions{CheckOutputFile: out.CheckFile},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dest.Close()) })
@@ -313,9 +313,9 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 			require.NoError(t, runBefore(ctx, &out))
 			t.Cleanup(func() { log.SetOutput(io.Discard); require.NoError(t, closeLogging(ctx)) })
 			dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
-				Destination:     result,
-				Format:          output.JSON,
-				CheckOutputFile: out.CheckFile,
+				Destination: result,
+				Format:      output.JSON,
+				Display:     &profilefmt.DisplayOptions{CheckOutputFile: out.CheckFile},
 			})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, dest.Close()) })

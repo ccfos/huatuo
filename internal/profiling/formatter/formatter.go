@@ -44,13 +44,21 @@ type Viewer interface {
 	View(ctx context.Context) error
 }
 
+// DisplayOptions configures local output. JSON and storage retain all metrics.
+type DisplayOptions struct {
+	CheckOutputFile localfile.FileCheck
+	SampleTypes     []types.SampleType
+	// SVGLabels borrows the original labels and returns their order for one graph.
+	SVGLabels func(types.SampleType, []types.ProfileLabel) []types.ProfileLabel
+}
+
 // Config selects the representation and its filesystem destination.
 // Existing paths retain their type. A missing path denotes a file unless it
 // ends in a separator, which requests a directory. "stdout" or "-" denotes standard output.
 type Config struct {
-	CheckOutputFile localfile.FileCheck
-	Format          output.Format
-	Destination     string
-	TracerTaskID    string
-	ToolName        string
+	Format       output.Format
+	Destination  string
+	TracerTaskID string
+	ToolName     string
+	Display      *DisplayOptions
 }

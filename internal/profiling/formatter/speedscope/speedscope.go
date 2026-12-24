@@ -34,6 +34,7 @@ type formatter struct {
 	pending      []pendingProfile
 	pendingIndex map[[2]string]int
 	destination  *localfile.Destination
+	metric       profilefmt.MetricSelection
 	sampleType   types.SampleType
 }
 
@@ -50,6 +51,10 @@ var _ profilefmt.Formatter = (*formatter)(nil)
 // NewFormatter initializes speedscope output.
 func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 	cfg.Format = output.Speedscope
+	metric, err := cfg.SingleMetric()
+	if err != nil {
+		return nil, err
+	}
 	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
@@ -57,6 +62,7 @@ func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 
 	return &formatter{
 		destination:  destination,
+		metric:       metric,
 		taskID:       cfg.TracerTaskID,
 		pendingIndex: make(map[[2]string]int),
 	}, nil
@@ -77,13 +83,12 @@ func (f *formatter) Complete(ctx context.Context) error {
 			continue
 		}
 
-		w := types.AggregationWindow{
+		windows = append(windows, types.AggregationWindow{
 			ContainerID: pending.containerID,
 			ProfileName: pending.profileName,
 			SampleTypes: []types.SampleType{f.sampleType},
 			Aggregated:  pending.aggregator.Drain(),
-		}
-		windows = append(windows, w)
+		})
 		profiles = append(profiles, &windows[len(windows)-1].Aggregated)
 	}
 
@@ -120,8 +125,9 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 		return err
 	}
 
-	if len(w.SampleTypes) != 1 {
-		return fmt.Errorf("speedscope requires one sample type")
+	w, err := f.metric.Select(w)
+	if err != nil {
+		return err
 	}
 	sampleType := w.SampleTypes[0]
 	switch sampleType.Unit {

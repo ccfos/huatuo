@@ -16,11 +16,79 @@ package formatter
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/types"
 )
+
+// MetricSelection keeps the sample type order consistent across windows.
+type MetricSelection struct {
+	ProfileName string
+	SampleTypes []types.SampleType
+	Selected    []types.SampleType
+}
+
+// SingleMetric configures a format that can display one metric per output.
+func (c Config) SingleMetric() (MetricSelection, error) {
+	if c.Display == nil || len(c.Display.SampleTypes) == 0 {
+		return MetricSelection{}, nil
+	}
+	if len(c.Display.SampleTypes) != 1 {
+		return MetricSelection{}, fmt.Errorf("%s requires one display metric", c.Format)
+	}
+	return MetricSelection{Selected: slices.Clone(c.Display.SampleTypes)}, nil
+}
+
+// Observe checks that equal positions still refer to the same sample types.
+func (m *MetricSelection) Observe(w *types.AggregationWindow) error {
+	if len(w.SampleTypes) == 0 {
+		return fmt.Errorf("profile %q requires sample types", w.ProfileName)
+	}
+	if len(m.Selected) == 0 {
+		if len(w.SampleTypes) == 1 {
+			return nil
+		}
+		m.Selected = []types.SampleType{types.DefaultSampleType(w.SampleTypes)}
+	}
+	if m.SampleTypes == nil {
+		m.ProfileName = w.ProfileName
+		m.SampleTypes = slices.Clone(w.SampleTypes)
+	} else if m.ProfileName != w.ProfileName || !slices.Equal(m.SampleTypes, w.SampleTypes) {
+		return fmt.Errorf("sample types changed between windows")
+	}
+	return nil
+}
+
+// Select picks the raw value before aggregation for single-metric formats.
+// Flame graphs keep all values until they can compute weights from the totals.
+func (m *MetricSelection) Select(w *types.AggregationWindow) (*types.AggregationWindow, error) {
+	if err := m.Observe(w); err != nil {
+		return nil, err
+	}
+	if len(m.Selected) == 0 {
+		return w, nil
+	}
+	return window.SelectMetric(w, m.Selected[0], nil)
+}
+
+var flameGraphValues = map[string]map[types.SampleType]func([]types.SampleType) (types.SampleValue, error){}
+
+// FlameGraphValue supplies the optional display calculation for both SVG and
+// Grafana. The input values must already be merged by stack and labels.
+func FlameGraphValue(
+	name string,
+	metric types.SampleType,
+	sampleTypes []types.SampleType,
+) (types.SampleValue, error) {
+	if prepare := flameGraphValues[name][metric]; prepare != nil {
+		return prepare(sampleTypes)
+	}
+
+	return nil, nil
+}
 
 // DisplayLabels projects labels only at the presentation boundary. Quoting
 // prevents multi-value and numeric labels from becoming ambiguous prefixes.
