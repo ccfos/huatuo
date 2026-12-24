@@ -589,3 +589,50 @@ func TestDocumentWriterRejectsOversizedProfile(t *testing.T) {
 		t.Fatal("oversized profile was published")
 	}
 }
+
+func TestIOViewsShareOneDocument(t *testing.T) {
+	writer, backend := newPersistentDocumentWriter(t)
+	w := types.AggregationWindow{
+		TracerID:              "d0000000000000000020",
+		TracerStartedUnixNano: time.Second.Nanoseconds(),
+		ProfileName:           profilingapi.ProfileNameIO,
+		SampleTypes:           types.IOProfileSampleTypes(),
+		Aggregated: types.AggregatedProfile{
+			TimeNanos: 2 * time.Second.Nanoseconds(),
+			Cgroups:   map[uint32]types.ProfileCgroup{1: {Subsystem: "cpu", CSSAddr: 9999999999991111, CgroupID: 123}},
+			LabelSets: [][]types.ProfileLabel{{types.ProfilePIDLabel(42)}},
+			Samples:   []types.AggregatedSample{{LabelSet: 1, Value: []int64{2, 4000, 512}}},
+		},
+	}
+	request := windowRequest(t, &w)
+	request.ToolName = "iotracing"
+	request.End, request.Commit = true, true
+	if err := writer.HandleStream(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+
+	var doc profilingstore.Document
+	if err := json.Unmarshal(backend.lastRecord.Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.TracerTaskID != request.ID || doc.TracerID != w.TracerID ||
+		doc.StartedTimestamp == nil || doc.StartedTimestamp.UnixNano() != w.TracerStartedUnixNano ||
+		doc.ObservedTimestamp == nil || doc.ObservedTimestamp.UnixNano() != w.Aggregated.TimeNanos {
+		t.Fatalf("unexpected IO window identity or timestamps: %+v", doc.Document)
+	}
+
+	stored := string(backend.lastRecord.Data)
+	if strings.Contains(stored, "9999999999991111") || strings.Contains(stored, "cgroup_id") ||
+		!slices.Contains(doc.ProfileData.Profile.StringTable, "other") {
+		t.Fatalf("unexpected container metadata in stored profile: %s", stored)
+	}
+	want := []string{
+		"filesystem_io:bytes:bytes::",
+		"filesystem_io:operations:count::",
+		"filesystem_io:duration:nanoseconds::",
+	}
+	if backend.syncWrites != 1 || backend.commits != 1 || !slices.Equal(doc.ProfileData.ProfileTypes, want) ||
+		!slices.Equal(doc.ProfileData.Profile.Sample[0].Value, w.Aggregated.Samples[0].Value) {
+		t.Fatalf("writes=%d commits=%d data=%v", backend.syncWrites, backend.commits, doc.ProfileData)
+	}
+}
