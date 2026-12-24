@@ -318,7 +318,7 @@ func TestOffCPUStatsFlag(t *testing.T) {
 }
 
 func TestValidateOutputFormat(t *testing.T) {
-	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "remote-store"} {
+	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "pprof", "remote-store"} {
 		require.NoError(t, validateOutputFormat(format, profiling.TypeCPU))
 	}
 	require.NoError(t, validateOutputFormat("chrometrace", profiling.TypeCPU))
@@ -328,7 +328,7 @@ func TestValidateOutputFormat(t *testing.T) {
 		"--output-format=chrometrace needs a time-based profile and is not supported by --type=memory",
 	)
 	require.NoError(t, validateOutputFormat("speedscope", profiling.TypeMemory))
-	require.EqualError(t, validateOutputFormat("pprof", profiling.TypeCPU), `unsupported output format "pprof"`)
+	require.EqualError(t, validateOutputFormat("unknown", profiling.TypeCPU), `unsupported output format "unknown"`)
 }
 
 func TestValidateCommonOptionsOutputFormat(t *testing.T) {

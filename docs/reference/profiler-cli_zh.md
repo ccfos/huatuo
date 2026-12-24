@@ -22,7 +22,7 @@ weight: 6
 | `--aggr-interval` | `10` | 采集 | 聚合周期，单位为秒，不得大于采集时长 |
 | `--freq`, `-F` | `99` | CPU | 每秒采样次数；Java 最大为 1000 |
 | `--output-path` | TUI 可省略 | 采集 | 本地文件、目录或 `stdout`，`remote-store` 时为 Unix socket。新目录路径以 `/` 结尾。其他格式需显式指定路径 |
-| `--output-format` | 必填 | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`chrometrace` 或 `remote-store`。`chrometrace` 需要带时间单位的采集 |
+| `--output-format` | 必填 | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`pprof`、`chrometrace` 或 `remote-store`。`chrometrace` 需要带时间单位的采集 |
 | `--tui-open FILE` | 无 | 报告回看 | 打开已保存的终端火焰图报告 |
 | `--max-concurrent-procs` | `0` | Java、Python | 并发采集子进程上限；`0` 表示不限制 |
 | `--tool-path` | 无 | Java、Python | 外部采集工具统一根目录，必填 |
@@ -34,6 +34,8 @@ weight: 6
 | `--version`, `-v` | - | 全部 | 显示版本与构建信息 |
 
 这些 pprof 接口描述 profiler 进程自身的 Go runtime，不是 `--pid` 指定的目标或 Java/Python 采集子进程。监听范围由所有网卡收紧为 loopback；端口被占用时启动失败。
+
+使用 `--output-format pprof --output-path ./cpu.pprof.gz` 导出本地 gzip 压缩的 profile。采集成功且有样本时才写入文件。重叠窗口累加采样值，时间范围取各窗口的起止边界。运行 `go tool pprof -top ./cpu.pprof.gz` 查看结果。若指定输出目录，文件名自动生成，后缀为 `.pprof.gz`。
 
 ## 终端火焰图和回看
 

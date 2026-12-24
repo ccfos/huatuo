@@ -23,6 +23,7 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/formatter/collapsed"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/flamegraph"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/json"
+	"github.com/ccfos/huatuo/internal/profiling/formatter/pprof"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/speedscope"
 	tuioutput "github.com/ccfos/huatuo/internal/profiling/formatter/tui"
@@ -43,6 +44,8 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		return speedscope.NewFormatter(cfg)
 	case output.FormatChromeTrace:
 		return chrometrace.NewFormatter(cfg)
+	case output.FormatPprof:
+		return pprof.NewFormatter(cfg)
 	case output.FormatRemoteStore:
 		return remotestore.NewFormatter(cfg)
 	default:

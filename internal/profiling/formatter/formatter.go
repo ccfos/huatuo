@@ -32,6 +32,7 @@ const (
 	FormatTUI         OutputFormat = "tui"
 	FormatJSON        OutputFormat = "json"
 	FormatSpeedscope  OutputFormat = "speedscope"
+	FormatPprof       OutputFormat = "pprof"
 	FormatChromeTrace OutputFormat = "chrometrace"
 	FormatRemoteStore OutputFormat = "remote-store" // upload to a remote storage backend
 )

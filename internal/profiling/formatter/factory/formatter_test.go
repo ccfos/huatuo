@@ -15,13 +15,18 @@
 package factory_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	pprofprofile "github.com/google/pprof/profile"
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/chrometrace"
@@ -69,6 +74,11 @@ func TestNewFormatterFormats(t *testing.T) {
 			format: output.FormatSpeedscope,
 			name:   output.FormatSpeedscope,
 			suffix: ".speedscope.json",
+		},
+		{
+			format: output.FormatPprof,
+			name:   output.FormatPprof,
+			suffix: ".pprof.gz",
 		},
 		{
 			format: output.FormatChromeTrace,
@@ -430,5 +440,89 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 				t.Fatalf("weight changed: %s", data)
 			}
 		})
+	}
+}
+
+func TestLocalPprofRoundTrip(t *testing.T) {
+	for _, tc := range []struct{ typ, unit string }{{"cpu", "nanoseconds"}, {"memory", "bytes"}} {
+		t.Run(tc.typ, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "local.pprof.gz")
+			f, err := factory.NewFormatter(output.Config{Format: output.FormatPprof, Destination: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := f.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			w := &types.AggregationWindow{
+				ProfileType: "profiler:" + tc.typ + ":" + tc.unit + ":cpu:nanoseconds",
+				Aggregated: types.AggregatedProfile{
+					TimeNanos: 100, DurationNanos: 20,
+					Frames:  []types.ProfileFrame{{Name: "root"}, {Name: "leaf"}},
+					Stacks:  [][]uint32{{0, 1}},
+					Samples: []types.AggregatedSample{{UserStack: 1, Value: 7}},
+				},
+			}
+			for _, start := range []int64{100, 110} {
+				w.Aggregated.TimeNanos = start
+				if err := f.Add(t.Context(), w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("premature output: %v", err)
+			}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := f.Complete(canceled); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if err := f.Complete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+				t.Fatal("missing gzip header")
+			}
+			p, err := pprofprofile.ParseData(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.SampleType) != 1 || p.SampleType[0].Unit != tc.unit || p.SampleType[0].Type != tc.typ ||
+				p.TimeNanos != 100 || p.DurationNanos != 30 || len(p.Sample) != 1 || p.Sample[0].Value[0] != 14 {
+				t.Fatalf("unexpected merged profile: %v", p)
+			}
+			locations := p.Sample[0].Location
+			if len(locations) != 2 || locations[0].Line[0].Function.Name != "leaf" {
+				t.Fatalf("unexpected stack: %v", locations)
+			}
+			cmd := exec.CommandContext(t.Context(), "go", "tool", "pprof", "-top", path)
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "leaf") {
+				t.Fatalf("go tool pprof: %v: %s", err, out)
+			}
+		})
+	}
+}
+
+func TestLocalPprofEmptyCollectCreatesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	f, err := factory.NewFormatter(output.Config{Format: output.FormatPprof, Destination: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("empty collection: %v, %v", files, err)
 	}
 }

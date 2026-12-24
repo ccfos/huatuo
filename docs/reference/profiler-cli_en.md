@@ -22,7 +22,7 @@ Specify `--output-format` explicitly when collecting samples. You can omit `--ou
 | `--aggr-interval` | `10` | Collection | Aggregation interval in seconds; cannot exceed duration |
 | `--freq`, `-F` | `99` | CPU | Samples per second; Java maximum: 1000 |
 | `--output-path` | Optional for TUI | Collection | Local file, directory, or `stdout`. Use a Unix socket for `remote-store`. End new directory paths with `/`. Specify a path explicitly for other formats |
-| `--output-format` | Required | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `chrometrace` or `remote-store`. `chrometrace` requires a time-based profile |
+| `--output-format` | Required | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `pprof`, `chrometrace` or `remote-store`. `chrometrace` requires a time-based profile |
 | `--tui-open FILE` | None | Report replay | Open a saved terminal flame graph report |
 | `--max-concurrent-procs` | `0` | Java, Python | Maximum concurrent collection child processes; `0` is unlimited |
 | `--tool-path` | None | Java, Python | Shared root directory for external tools; required |
@@ -34,6 +34,8 @@ Specify `--output-format` explicitly when collecting samples. You can omit `--ou
 | `--version`, `-v` | - | All | Show version and build information |
 
 These pprof endpoints describe the profiler process's own Go runtime, not the `--pid` target or Java/Python collector subprocesses. The listener is now restricted to loopback rather than all interfaces; an occupied port fails startup.
+
+Use `--output-format pprof --output-path ./cpu.pprof.gz` for a local gzip-compressed profile. The file is published after collection succeeds with samples. Overlapping windows contribute their measured weights and share one time span. Inspect it with `go tool pprof -top ./cpu.pprof.gz`. An output directory gets a generated `.pprof.gz` file.
 
 ## Terminal flame graph and replay
 
