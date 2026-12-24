@@ -53,6 +53,12 @@ const (
 	ProfileLabelPythonEntry  = "python_entry"
 )
 
+// ProfileLabelSampleContainerID keeps sample ownership separate from the document's container_id.
+const (
+	ProfileLabelSampleContainerID = "sample_container_id"
+	ProfileLabelAttribution       = "attribution"
+)
+
 // ProfileLabelDefinition describes sample data independently of query protocols.
 type ProfileLabelDefinition struct {
 	Name string
@@ -118,6 +124,47 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 			Kind: ProfileLabelString,
 			Help: "Python entry point",
 		},
+	}
+}
+
+// ProfileContainerSampleLabels describes container identity within a host profile.
+func ProfileContainerSampleLabels() ([]ProfileLabelDefinition, error) {
+	fields, err := observation.MetadataLabels(observation.ScopeTypeContainer)
+	if err != nil {
+		return nil, err
+	}
+	labels := []ProfileLabelDefinition{
+		{
+			Name: ProfileLabelAttribution,
+			Kind: ProfileLabelString,
+			Help: "Sample ownership in a host profile (container or other)",
+		},
+		{
+			Name: ProfileLabelSampleContainerID,
+			Kind: ProfileLabelString,
+			Help: "Container ID attributed to a sample in a host profile",
+		},
+	}
+	for i := range fields {
+		if IsSampleContainerMetadata(fields[i].Name) {
+			labels = append(labels, ProfileLabelDefinition{
+				Name: fields[i].Name,
+				Kind: ProfileLabelString,
+				Help: fields[i].Help,
+			})
+		}
+	}
+	return labels, nil
+}
+
+// IsSampleContainerMetadata identifies container fields that can also be sample labels.
+func IsSampleContainerMetadata(name string) bool {
+	switch name {
+	case observation.FieldContainerHostname, observation.FieldContainerNamespace,
+		observation.FieldContainerType, observation.FieldContainerQoS:
+		return true
+	default:
+		return false
 	}
 }
 

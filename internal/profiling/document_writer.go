@@ -191,6 +191,12 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 				return err
 			}
 
+			if len(window.Aggregated.Cgroups) != 0 {
+				if err := resolveSampleContainers(ctx, &window.Aggregated, newContainerLookup()); err != nil {
+					return err
+				}
+			}
+
 			var err error
 			legacy.Data, err = profilewindow.Encode(ctx, &window)
 			if err != nil {

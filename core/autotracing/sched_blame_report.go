@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
@@ -411,22 +412,17 @@ func schedBlameShortID(value string) string {
 	return value[:schedBlameContainerIDPrefixLength]
 }
 
+var schedBlameContainerIDByCSSRef = pod.ContainerIDByCSSRef
+
 func schedBlameResolveCSSAddr(
 	ref pod.CgroupCSSRef,
 	css map[uint64]string,
 	containers map[string]*pod.Container,
 ) (string, string) {
-	unknown := func() (string, string) {
+	containerID, err := schedBlameContainerIDByCSSRef(ref, css, subsystem.SubsystemCPU)
+	if err != nil || containerID == "" {
 		label := fmt.Sprintf("css-%016x-%016x", ref.CSSAddr, ref.CgroupID)
 		return label, label
-	}
-	containerID, exists := css[ref.CSSAddr]
-	if !exists || ref.CSSAddr == 0 || ref.CgroupID == 0 {
-		return unknown()
-	}
-	liveRef, err := schedBlameContainerCSSRef(containerID, "cpu")
-	if err != nil || liveRef != ref {
-		return unknown()
 	}
 	name := containerID
 	if container, exists := containers[containerID]; exists {
@@ -444,7 +440,7 @@ func schedBlameLiveContainers() (
 		log.Warnf("sched-blame: Containers: %v", err)
 		containers = make(map[string]*pod.Container)
 	}
-	return pod.BuildCssContainersID(containers, "cpu"), containers
+	return pod.BuildCssContainersID(containers, subsystem.SubsystemCPU), containers
 }
 
 type schedBlameUpload struct {

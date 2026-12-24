@@ -55,13 +55,22 @@ type ProfileFrame struct {
 	Line int64  `json:"line,omitempty"`
 }
 
+// ProfileCgroup identifies the sampled cgroup until bamai resolves its container.
+// Keep kernel addresses out of labels and the pprof string table.
+type ProfileCgroup struct {
+	Subsystem string `json:"subsystem"`
+	CSSAddr   uint64 `json:"css_addr"`
+	CgroupID  uint64 `json:"cgroup_id"`
+}
+
 type AggregatedProfile struct {
-	TimeNanos     int64              `json:"time_nanos"`
-	DurationNanos int64              `json:"duration_nanos"`
-	Frames        []ProfileFrame     `json:"frames"`
-	Stacks        [][]uint32         `json:"stacks"`
-	LabelSets     [][]ProfileLabel   `json:"label_sets"`
-	Samples       []AggregatedSample `json:"samples"`
+	TimeNanos     int64                    `json:"time_nanos"`
+	DurationNanos int64                    `json:"duration_nanos"`
+	Frames        []ProfileFrame           `json:"frames"`
+	Stacks        [][]uint32               `json:"stacks"`
+	Cgroups       map[uint32]ProfileCgroup `json:"cgroups,omitempty"` // keyed by label set ID
+	LabelSets     [][]ProfileLabel         `json:"label_sets"`
+	Samples       []AggregatedSample       `json:"samples"`
 }
 
 // Stack and label IDs are one-based; zero denotes empty content.

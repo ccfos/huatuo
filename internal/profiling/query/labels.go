@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
@@ -54,9 +55,33 @@ type QueryLabel struct {
 	Level LabelQueryLevel
 }
 
+func documentLabels(
+	scope observation.Scope,
+	samples []types.ProfileLabelDefinition,
+) ([]observation.LabelDefinition, error) {
+	fields, err := profilingstore.QueryLabels(scope)
+	if err != nil || len(samples) == 0 || scope == observation.ScopeTypeHost {
+		return fields, err
+	}
+
+	return slices.DeleteFunc(fields, func(field observation.LabelDefinition) bool {
+		if !types.IsSampleContainerMetadata(field.Name) {
+			return false
+		}
+		return slices.ContainsFunc(samples, func(sample types.ProfileLabelDefinition) bool {
+			return sample.Name == field.Name
+		})
+	}), nil
+}
+
 // QueryLabels composes owned document and sample declarations for catalog and matching.
 func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, error) {
-	documents, err := profilingstore.QueryLabels(scope)
+	var samples []types.ProfileLabelDefinition
+	var sampleErr error
+	if profileTypeID != "" {
+		samples, sampleErr = profiling.SampleLabels(profileTypeID)
+	}
+	documents, err := documentLabels(scope, samples)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 	}
@@ -73,27 +98,24 @@ func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, e
 			Level:           LabelQueryLevelDocument,
 		})
 	}
-	if profileTypeID != "" {
-		samples, err := profiling.SampleLabels(profileTypeID)
-		if err != nil {
-			return result, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
+	if sampleErr != nil {
+		return result, fmt.Errorf("%w: %w", ErrInvalidQuery, sampleErr)
+	}
+	for i := range samples {
+		sample := &samples[i]
+		if seen[sample.Name] {
+			return nil, fmt.Errorf("%w: conflicting label definition %q", ErrInvalidQuery, sample.Name)
 		}
-		for i := range samples {
-			sample := &samples[i]
-			if seen[sample.Name] {
-				return nil, fmt.Errorf("%w: conflicting label definition %q", ErrInvalidQuery, sample.Name)
-			}
-			seen[sample.Name] = true
-			result = append(result, QueryLabel{
-				LabelDefinition: observation.LabelDefinition{
-					Name:      sample.Name,
-					Help:      sample.Help,
-					ValueKind: "string",
-					Operators: []string{"eq", "regex"},
-				},
-				Level: LabelQueryLevelSample,
-			})
-		}
+		seen[sample.Name] = true
+		result = append(result, QueryLabel{
+			LabelDefinition: observation.LabelDefinition{
+				Name:      sample.Name,
+				Help:      sample.Help,
+				ValueKind: "string",
+				Operators: []string{"eq", "regex"},
+			},
+			Level: LabelQueryLevelSample,
+		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
@@ -304,9 +326,20 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		return nil, fmt.Errorf("%w: request is required", ErrInvalidQuery)
 	}
 
-	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
-	if err != nil {
-		return nil, err
+	var selector *Selector
+	var err error
+	var definitions []observation.LabelDefinition
+	if len(req.Matchers) != 0 {
+		selector, err = parseLabelSelector(req.Matchers, req.Start, req.End)
+		if err != nil {
+			return nil, err
+		}
+		definitions = selector.documentLabels
+	} else {
+		definitions, err = profilingstore.QueryLabels(observation.ScopeTypeUnknown)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var documentNames []string
 	for i := range definitions {
@@ -322,13 +355,8 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		}
 		documentNames = append(documentNames, name)
 	}
-	if len(req.Matchers) == 0 {
+	if selector == nil {
 		return &typesv1.LabelNamesResponse{Names: documentNames}, nil
-	}
-
-	selector, err := parseLabelSelector(req.Matchers, req.Start, req.End)
-	if err != nil {
-		return nil, err
 	}
 
 	names, err := s.collectSampleLabels(ctx, selector, "")
@@ -364,10 +392,6 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 		return &typesv1.LabelValuesResponse{Names: []string{string(observation.ScopeTypeHost), string(observation.ScopeTypeContainer)}}, nil
 	}
 
-	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
-	if err != nil {
-		return nil, err
-	}
 	name := req.Name
 	switch name {
 	case "id":
@@ -375,14 +399,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 	case "__profile_type__":
 		name = "profile_type"
 	}
-	documentLabel := false
-	for i := range definitions {
-		if definitions[i].Name == name {
-			documentLabel = definitions[i].Level == LabelQueryLevelDocument
-			break
-		}
-	}
-	if documentLabel {
+	if selector.isDocumentLabel(name) {
 		if len(selector.SampleMatchers) != 0 {
 			return nil, fmt.Errorf("%w: document label values cannot be constrained by sample labels", ErrInvalidQuery)
 		}
@@ -411,16 +428,12 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 // collectSampleLabels discovers names when name is empty, otherwise values of name.
 func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector *Selector, name string) ([]string, error) {
 	values := make(map[string]struct{})
-	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
-	if err != nil {
-		return nil, err
-	}
-	documentNames := make(map[string]bool, len(definitions)+2)
-	for i := range definitions {
-		documentNames[definitions[i].Name] = true
+	documentNames := make(map[string]bool, len(selector.documentLabels)+1)
+	for i := range selector.documentLabels {
+		documentNames[selector.documentLabels[i].Name] = true
 	}
 	documentNames["id"] = true
-	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
+	err := s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
 		profileType := document.ProfileData.ProfileTypes[0]
 		for _, matcher := range selector.SampleMatchers {
 			if !profiling.SupportsStoredSampleLabel(profileType, matcher.Name) {

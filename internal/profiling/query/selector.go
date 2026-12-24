@@ -24,11 +24,22 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type Selector struct {
 	DocumentFilter profilingstore.Filter
 	SampleMatchers []*labels.Matcher
+	documentLabels []observation.LabelDefinition
+}
+
+func (s *Selector) isDocumentLabel(name string) bool {
+	for i := range s.documentLabels {
+		if s.documentLabels[i].Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func ParseSelector(expression, profileType string) (*Selector, error) {
@@ -38,13 +49,23 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 	}
 
 	selector := &Selector{}
-	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
+	// The type matcher may follow a label whose level depends on that type.
+	if profileType == "" {
+		for _, matcher := range matchers {
+			if matcher.Name == "__profile_type__" || matcher.Name == "profile_type" {
+				profileType = matcher.Value
+				break
+			}
+		}
+	}
+	var samples []types.ProfileLabelDefinition
+	if profileType != "" {
+		// Historical profiles without a declaration keep all document labels.
+		samples, _ = profiling.SampleLabels(profileType)
+	}
+	selector.documentLabels, err = documentLabels(observation.ScopeTypeUnknown, samples)
 	if err != nil {
 		return nil, err
-	}
-	documentNames := make(map[string]bool, len(definitions))
-	for i := range definitions {
-		documentNames[definitions[i].Name] = definitions[i].Level == LabelQueryLevelDocument
 	}
 	var documentMatchers []*labels.Matcher
 	for _, matcher := range matchers {
@@ -56,10 +77,7 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 		case "tracer_name", "tracer_type":
 			return nil, fmt.Errorf("%w: unsupported document label %q", ErrInvalidQuery, matcher.Name)
 		}
-		if documentNames[matcher.Name] {
-			if matcher.Name == "profile_type" && profileType == "" {
-				profileType = matcher.Value
-			}
+		if selector.isDocumentLabel(matcher.Name) {
 			documentMatchers = append(documentMatchers, matcher)
 			continue
 		}

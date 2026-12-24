@@ -94,13 +94,19 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 		}
 	}
 
+	for id, ref := range a.Cgroups {
+		if id == 0 || uint64(id) > uint64(len(a.LabelSets)) || ref.Subsystem == "" {
+			return fmt.Errorf("invalid profiling cgroup for label set %d", id)
+		}
+	}
+
 	for i, labels := range a.LabelSets {
 		if i%checkInterval == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		if len(labels) == 0 {
+		if len(labels) == 0 && a.Cgroups[uint32(i+1)].Subsystem == "" {
 			return fmt.Errorf("profiling label set %d is empty; use id zero", i+1)
 		}
 
