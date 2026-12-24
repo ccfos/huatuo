@@ -43,12 +43,13 @@ type storagePayload struct {
 	ContainerID     string `json:"container_id,omitempty"`
 	Spec            Spec   `json:"spec"`
 
-	Status    Status          `json:"status"`
-	Terminal  *TerminalResult `json:"terminal,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	StartedAt time.Time       `json:"started_at,omitempty"`
-	EndedAt   time.Time       `json:"ended_at,omitempty"`
+	Status        Status          `json:"status"`
+	Terminal      *TerminalResult `json:"terminal,omitempty"`
+	TracingResult json.RawMessage `json:"tracing_result,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	StartedAt     time.Time       `json:"started_at,omitempty"`
+	EndedAt       time.Time       `json:"ended_at,omitempty"`
 
 	PendingDeadline         time.Time  `json:"pending_deadline,omitempty"`
 	ExecutionDeadline       time.Time  `json:"execution_deadline,omitempty"`
@@ -80,6 +81,7 @@ func (recordMapper) Encode(job *Job) ([]byte, error) {
 		Spec:                    job.Spec,
 		Status:                  job.Status,
 		Terminal:                job.Terminal,
+		TracingResult:           job.TracingResult,
 		CreatedAt:               job.CreatedAt,
 		UpdatedAt:               job.UpdatedAt,
 		StartedAt:               job.StartedAt,
@@ -123,6 +125,7 @@ func (recordMapper) Decode(record driver.Record) (*Job, error) {
 		Spec:                    payload.Spec,
 		Status:                  payload.Status,
 		Terminal:                payload.Terminal,
+		TracingResult:           payload.TracingResult,
 		CreatedAt:               payload.CreatedAt,
 		UpdatedAt:               payload.UpdatedAt,
 		StartedAt:               payload.StartedAt,

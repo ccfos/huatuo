@@ -16,7 +16,9 @@
 package operation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -89,6 +91,7 @@ type Operation struct {
 	Kind       Kind
 	Status     Status
 	Terminal   *TerminalResult
+	Result     json.RawMessage
 	CreatedAt  time.Time
 	StartedAt  *time.Time
 	FinishedAt *time.Time
@@ -108,6 +111,12 @@ type Executor interface {
 	Wait() error
 	Stop(ctx context.Context) error
 	Finalize(ctx context.Context, mode FinalizeMode) error
+}
+
+// ResultProvider is an optional interface implemented by executors that retain
+// a JSON result during Finalize(FinalizePublish).
+type ResultProvider interface {
+	Result() json.RawMessage
 }
 
 // LifecyclePolicy defines independent limits for Node-local lifecycle phases.
@@ -144,6 +153,9 @@ func cloneOperation(operation *Operation) *Operation {
 	if operation.Terminal != nil {
 		terminal := *operation.Terminal
 		clone.Terminal = &terminal
+	}
+	if len(operation.Result) > 0 {
+		clone.Result = bytes.Clone(operation.Result)
 	}
 	if operation.StartedAt != nil {
 		startedAt := *operation.StartedAt

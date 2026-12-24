@@ -16,16 +16,18 @@ package job
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
-
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 func openTestStore(t *testing.T) Store {
@@ -307,5 +309,67 @@ func TestIRQJobRoundTripAndNodeRequest(t *testing.T) {
 	})
 	if err != nil || len(listed) != 1 || listed[0].ID != source.ID {
 		t.Fatalf("IRQ job query = %+v, error %v", listed, err)
+	}
+}
+
+func TestTracingJobRoundTripResultAndNodeRequest(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	source := &Job{
+		ID:       "tracing-job",
+		Kind:     KindTracing,
+		UserID:   "user-1",
+		Hostname: "node-1",
+		Duration: 30 * time.Second,
+		Scope:    observation.ScopeTypeHost,
+		Spec: Spec{Tracing: &tracingdomain.Spec{
+			Command: "dropwatch",
+			Args:    []string{"--limit", "5"},
+		}},
+		Status:    StatusPending,
+		CreatedAt: now,
+		UpdatedAt: now,
+		revision:  1,
+	}
+	if err := store.Create(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Get(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := buildStartOperationRequest(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := request.Spec.AsTracingOperationSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Command != "dropwatch" || !slices.Equal(spec.Args, []string{"--limit", "5"}) {
+		t.Fatalf("node tracing spec = %+v", spec)
+	}
+
+	completed := cloneJob(got)
+	completed.Status = StatusTerminal
+	completed.Terminal = &TerminalResult{Outcome: OutcomeCompleted}
+	completed.TracingResult = json.RawMessage(`{"ok":true}`)
+	completed.EndedAt = now.Add(5 * time.Second)
+	completed.UpdatedAt = completed.EndedAt
+	if _, err := store.Save(t.Context(), completed); err != nil {
+		t.Fatalf("Save(completed) error = %v", err)
+	}
+	reloaded, err := store.Get(t.Context(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(reloaded.TracingResult) != `{"ok":true}` {
+		t.Fatalf("reloaded TracingResult = %q, want %q", reloaded.TracingResult, `{"ok":true}`)
+	}
+
+	invalidResult := cloneJob(got)
+	invalidResult.TracingResult = json.RawMessage(`{"unexpected":true}`)
+	if _, err := store.Save(t.Context(), invalidResult); err == nil {
+		t.Fatal("Save(pending with TracingResult) error = nil, want rejection")
 	}
 }

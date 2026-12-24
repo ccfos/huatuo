@@ -152,9 +152,6 @@ type ClientInterface interface {
 
 	CreateTracingJob(ctx context.Context, body CreateTracingJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetTracingCapabilities request
-	GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetTracingJob request
 	GetTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -356,18 +353,6 @@ func (c *Client) CreateTracingJobWithBody(ctx context.Context, contentType strin
 
 func (c *Client) CreateTracingJob(ctx context.Context, body CreateTracingJobJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateTracingJobRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) GetTracingCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetTracingCapabilitiesRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1002,33 +987,6 @@ func NewCreateTracingJobRequestWithBody(server string, contentType string, body 
 	return req, nil
 }
 
-// NewGetTracingCapabilitiesRequest generates requests for GetTracingCapabilities
-func NewGetTracingCapabilitiesRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/tracing/capabilities")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetTracingJobRequest generates requests for GetTracingJob
 func NewGetTracingJobRequest(server string, requestID RequestID) (*http.Request, error) {
 	var err error
@@ -1188,9 +1146,6 @@ type ClientWithResponsesInterface interface {
 	CreateTracingJobWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTracingJobResponse, error)
 
 	CreateTracingJobWithResponse(ctx context.Context, body CreateTracingJobJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTracingJobResponse, error)
-
-	// GetTracingCapabilitiesWithResponse request
-	GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error)
 
 	// GetTracingJobWithResponse request
 	GetTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error)
@@ -1717,39 +1672,6 @@ func (r CreateTracingJobResponse) ContentType() string {
 	return ""
 }
 
-type GetTracingCapabilitiesResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *TracingCapabilitiesResponse
-	JSON401      *Unauthenticated
-	JSON403      *PermissionDenied
-	JSON500      *InternalError
-}
-
-// Status returns HTTPResponse.Status
-func (r GetTracingCapabilitiesResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetTracingCapabilitiesResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetTracingCapabilitiesResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
 type GetTracingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1968,15 +1890,6 @@ func (c *ClientWithResponses) CreateTracingJobWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseCreateTracingJobResponse(rsp)
-}
-
-// GetTracingCapabilitiesWithResponse request returning *GetTracingCapabilitiesResponse
-func (c *ClientWithResponses) GetTracingCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetTracingCapabilitiesResponse, error) {
-	rsp, err := c.GetTracingCapabilities(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetTracingCapabilitiesResponse(rsp)
 }
 
 // GetTracingJobWithResponse request returning *GetTracingJobResponse
@@ -2854,53 +2767,6 @@ func ParseCreateTracingJobResponse(rsp *http.Response) (*CreateTracingJobRespons
 			return nil, err
 		}
 		response.JSON503 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetTracingCapabilitiesResponse parses an HTTP response from a GetTracingCapabilitiesWithResponse call
-func ParseGetTracingCapabilitiesResponse(rsp *http.Response) (*GetTracingCapabilitiesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetTracingCapabilitiesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest TracingCapabilitiesResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthenticated
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest PermissionDenied
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
-		var dest InternalError
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON500 = &dest
 
 	}
 

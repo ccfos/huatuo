@@ -17,6 +17,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
@@ -64,7 +66,13 @@ func startOperations(d *Daemon) (func(context.Context) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create profiling operation service: %w", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("resolve bamai executable for tracing: %w", err)
+	}
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		BinDir: filepath.Dir(executable),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create tracing operation service: %w", err)
 	}

@@ -22,6 +22,9 @@ import (
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 )
 
+// Allow a 64 MiB tracing JSON result plus Operation envelope overhead.
+const maxNodeOperationSuccessBodyBytes = 64<<20 + 1<<20
+
 type nodeSuccessResponseMode uint8
 
 const (
@@ -39,7 +42,7 @@ func parseNodeOperationResponse(
 	limit := int64(maxNodeErrorBodyBytes)
 	if response.StatusCode == http.StatusOK ||
 		successMode == nodeSuccessResponseOKOrAccepted && response.StatusCode == http.StatusAccepted {
-		limit = maxNodeSuccessBodyBytes
+		limit = maxNodeOperationSuccessBodyBytes
 	}
 	body, err := readNodeResponseBody(response, limit)
 	if err != nil {
@@ -101,6 +104,17 @@ func validateNodeOperation(statusCode int, operation *nodeapi.Operation, request
 			statusCode,
 			fmt.Sprintf("operation status %q contains terminal details", operation.Status),
 		)
+	}
+	if len(operation.Result) > 0 {
+		if operation.Kind != nodeapi.OperationKindTracing ||
+			operation.Status != nodeapi.OperationStatusTerminal ||
+			operation.Terminal == nil ||
+			operation.Terminal.Outcome != nodeapi.OperationOutcomeCompleted {
+			return newNodeProtocolError(
+				statusCode,
+				"operation result is allowed only for completed tracing operations",
+			)
+		}
 	}
 	return nil
 }

@@ -437,13 +437,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     OperationKind:
       type: string
       enum: [profiling, tracing]
@@ -501,6 +494,10 @@ components:
           type: string
           format: date-time
           nullable: true
+        result:
+          description: Raw JSON output produced by a completed tracing command.
+          x-go-type: json.RawMessage
+          x-go-type-skip-optional-pointer: true
     ProfilingOperationSpec:
       type: object
       additionalProperties: false
@@ -523,10 +520,17 @@ components:
     TracingOperationSpec:
       type: object
       additionalProperties: false
-      required: [type]
+      required: [command, args]
       properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
+        command:
+          type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$'
+        args:
+          type: array
+          items:
+            type: string
     StartOperationRequest:
       type: object
       additionalProperties: false

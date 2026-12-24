@@ -15,7 +15,9 @@
 package operation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/ccfos/huatuo/internal/log"
@@ -107,7 +109,13 @@ func (m *Manager) runOperation(managed *managedOperation) {
 	if failure != nil {
 		terminalOutcome = OutcomeFailed
 	}
-	m.finishOperation(managed, runtime, terminalOutcome, failure)
+	var result json.RawMessage
+	if terminalOutcome == OutcomeCompleted {
+		if provider, ok := runtime.executor.(ResultProvider); ok {
+			result = bytes.Clone(provider.Result())
+		}
+	}
+	m.finishOperation(managed, runtime, terminalOutcome, failure, result)
 }
 
 func (m *Manager) finishStartFailure(
@@ -122,7 +130,7 @@ func (m *Manager) finishStartFailure(
 
 	if stopRequested && errors.Is(startErr, context.Canceled) &&
 		!errors.Is(launchContextErr, context.DeadlineExceeded) {
-		m.commitTerminalLocked(managed, runtime, OutcomeStopped, nil)
+		m.commitTerminalLocked(managed, runtime, OutcomeStopped, nil, nil)
 		m.mu.Unlock()
 		return
 	}
@@ -139,7 +147,7 @@ func (m *Manager) finishStartFailure(
 		failure.message = messageLaunchTimeout
 		failure.phase = "launch"
 	}
-	m.commitTerminalLocked(managed, runtime, OutcomeFailed, failure)
+	m.commitTerminalLocked(managed, runtime, OutcomeFailed, failure, nil)
 	requestID := managed.state.RequestID
 	kind := managed.state.Kind
 	m.mu.Unlock()
@@ -197,9 +205,10 @@ func (m *Manager) finishOperation(
 	runtime *executionRuntime,
 	outcome Outcome,
 	failure *lifecycleFailure,
+	result json.RawMessage,
 ) {
 	m.mu.Lock()
-	m.commitTerminalLocked(managed, runtime, outcome, failure)
+	m.commitTerminalLocked(managed, runtime, outcome, failure, result)
 	requestID := managed.state.RequestID
 	kind := managed.state.Kind
 	m.mu.Unlock()
@@ -213,6 +222,7 @@ func (m *Manager) commitTerminalLocked(
 	runtime *executionRuntime,
 	outcome Outcome,
 	failure *lifecycleFailure,
+	result json.RawMessage,
 ) {
 	if isTerminal(managed.state.Status) {
 		return
@@ -228,6 +238,9 @@ func (m *Manager) commitTerminalLocked(
 			Reason:  failure.reason,
 			Message: failure.message,
 		}
+	}
+	if outcome == OutcomeCompleted && managed.state.Kind == KindTracing && len(result) > 0 {
+		managed.state.Result = result
 	}
 	managed.isFinalizing = false
 	managed.expiresAt = finishedAt.Add(m.lifecycle.TerminalRetentionPeriod)

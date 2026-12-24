@@ -16,6 +16,7 @@ package operation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -541,6 +542,73 @@ func TestManagerShutdownCallerTimeoutDoesNotCancelShutdown(t *testing.T) {
 	operation, err := manager.GetByID("request")
 	if err != nil || operation.Status != StatusTerminal || operation.Terminal == nil || operation.Terminal.Outcome != OutcomeStopped {
 		t.Fatalf("operation after Shutdown() = (%+v, %v), want stopped terminal", operation, err)
+	}
+}
+
+type resultExecutor struct {
+	fakeExecutor
+	result json.RawMessage
+}
+
+func (e *resultExecutor) Result() json.RawMessage {
+	return e.result
+}
+
+func TestManagerRetainsResultOnlyForCompletedTracingOperations(t *testing.T) {
+	manager := newTestManager(t, testConfig())
+
+	tracingCompleted := &resultExecutor{result: json.RawMessage(`{"ok":true}`)}
+	if _, _, err := manager.Start(StartRequest{
+		RequestID: "tracing-completed",
+		Kind:      KindTracing,
+		Executor:  tracingCompleted,
+	}); err != nil {
+		t.Fatalf("Start(tracing-completed) error = %v", err)
+	}
+	completed := waitForStatus(t, manager, KindTracing, "tracing-completed", StatusTerminal)
+	if string(completed.Result) != `{"ok":true}` {
+		t.Fatalf("completed tracing Result = %q, want %q", completed.Result, `{"ok":true}`)
+	}
+	completed.Result[0] = 'X'
+	again, err := manager.GetByID("tracing-completed")
+	if err != nil {
+		t.Fatalf("GetByID(tracing-completed) error = %v", err)
+	}
+	if string(again.Result) != `{"ok":true}` {
+		t.Fatalf("GetByID() returned aliased Result %q", again.Result)
+	}
+
+	tracingFailed := &resultExecutor{
+		fakeExecutor: fakeExecutor{
+			finalizeFn: func(context.Context, FinalizeMode) error {
+				return errors.New("invalid json")
+			},
+		},
+		result: json.RawMessage(`{"ignored":true}`),
+	}
+	if _, _, err := manager.Start(StartRequest{
+		RequestID: "tracing-failed",
+		Kind:      KindTracing,
+		Executor:  tracingFailed,
+	}); err != nil {
+		t.Fatalf("Start(tracing-failed) error = %v", err)
+	}
+	failed := waitForStatus(t, manager, KindTracing, "tracing-failed", StatusTerminal)
+	if len(failed.Result) != 0 {
+		t.Fatalf("failed tracing Result = %q, want empty", failed.Result)
+	}
+
+	profilingCompleted := &resultExecutor{result: json.RawMessage(`{"ignored":true}`)}
+	if _, _, err := manager.Start(StartRequest{
+		RequestID: "profiling-completed",
+		Kind:      KindProfiling,
+		Executor:  profilingCompleted,
+	}); err != nil {
+		t.Fatalf("Start(profiling-completed) error = %v", err)
+	}
+	profilingOp := waitForStatus(t, manager, KindProfiling, "profiling-completed", StatusTerminal)
+	if len(profilingOp.Result) != 0 {
+		t.Fatalf("completed profiling Result = %q, want empty", profilingOp.Result)
 	}
 }
 

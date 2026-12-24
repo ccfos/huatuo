@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # Verify asynchronous stop and discard, the global Node Operation limit, and
-# the stable response for a Tracing service without an executor.
+# tracing command lookup in the deployed bin directory.
 
 set -euo pipefail
 
@@ -84,8 +84,35 @@ start_control_stack() {
 		write_config_apiserver_profiling_control
 }
 
-exercise_unimplemented_tracing() {
-	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-not-implemented.json"
+tracing_job_terminal() {
+	curl -fsS "${CURL_TIMEOUT[@]}" -o "$2" \
+		-H "Authorization: Bearer ${API_TOKEN}" \
+		"${APISERVER_ADDR}/v1/tracing/$1" \
+		&& jq -e '.data.status == "terminal"' "$2" > /dev/null
+}
+
+exercise_bundled_tracing_command() {
+	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-bundled-command.json"
+	local status request_id
+
+	# Version output exercises the packaged binary without requiring packet drops.
+	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
+		-w '%{http_code}' -X POST \
+		-H "Authorization: Bearer ${API_TOKEN}" \
+		-H 'Content-Type: application/json' \
+		"${APISERVER_ADDR}/v1/tracing" \
+		-d '{"hostname":"127.0.0.1","command":"dropwatch","args":["--version","--version-format=json"],"duration_seconds":30}')
+	assert_eq "${status}" "201" "create bundled tracing job" \
+		|| fatal "create tracing job failed: $(< "${response_file}")"
+	request_id=$(jq -er '.data.request_id' "${response_file}") || fatal "missing tracing request ID"
+	wait_until 20 1 tracing_job_terminal "${request_id}" "${response_file}" \
+		|| fatal "tracing job did not finish: $(< "${response_file}")"
+	jq -e '.data.terminal.outcome == "completed" and .data.result.name == "dropwatch"' \
+		"${response_file}" > /dev/null || fatal "unexpected tracing result: $(< "${response_file}")"
+}
+
+exercise_missing_tracing_command() {
+	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-missing-command.json"
 	local status
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
@@ -93,18 +120,18 @@ exercise_unimplemented_tracing() {
 		-H 'Authorization: Bearer integration-node-token' \
 		-H 'Content-Type: application/json' \
 		"${HUATUO_BAMAI_ADDR}/v1/operations" \
-		-d '{"request_id":"tracing-not-implemented","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"type":"tcp_retransmit"}}')
-	assert_eq "${status}" "501" "Node Tracing without executor" \
-		|| fatal "Node Tracing status ${status}, want 501"
-	jq -e '.error.code == "service_not_implemented"' "${response_file}" \
-		> /dev/null || fatal "Node Tracing did not return service_not_implemented"
+		-d '{"request_id":"tracing-missing-command","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"command":"nonexistent-command","args":[]}}')
+	assert_eq "${status}" "422" "Node Tracing with missing command" \
+		|| fatal "Node Tracing status ${status}, want 422"
+	jq -e '.error.code == "execution_environment_unsupported"' "${response_file}" \
+		> /dev/null || fatal "Node Tracing did not return execution_environment_unsupported"
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
 		-w '%{http_code}' \
 		-H 'Authorization: Bearer integration-node-token' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-not-implemented")
-	assert_eq "${status}" "404" "unimplemented Tracing Operation lookup" \
-		|| fatal "unimplemented Tracing created an Operation"
+		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-missing-command")
+	assert_eq "${status}" "404" "rejected Tracing Operation lookup" \
+		|| fatal "rejected Tracing created an Operation"
 	jq -e '.error.code == "operation_not_found"' "${response_file}" \
 		> /dev/null || fatal "missing Tracing Operation returned an invalid error"
 }
@@ -185,7 +212,8 @@ stop_running_profile() {
 }
 
 start_control_stack
-exercise_unimplemented_tracing
+exercise_bundled_tracing_command
+exercise_missing_tracing_command
 continuous_profiling_start_native_cpu_fixture TARGET_PID
 
 # Duration expiry must still publish: API abort must not turn every stop into discard.

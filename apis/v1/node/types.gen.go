@@ -177,27 +177,6 @@ func (e ProfilingType) Valid() bool {
 	}
 }
 
-// Defines values for TracingType.
-const (
-	TracingTypeIO             TracingType = "io_tracing"
-	TracingTypeNetworkingDrop TracingType = "networking_drop"
-	TracingTypeTCPRetransmit  TracingType = "tcp_retransmit"
-)
-
-// Valid indicates whether the value is a known member of the TracingType enum.
-func (e TracingType) Valid() bool {
-	switch e {
-	case TracingTypeIO:
-		return true
-	case TracingTypeNetworkingDrop:
-		return true
-	case TracingTypeTCPRetransmit:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for WatchEventSpecVersion.
 const (
 	WatchEventSpecVersion10 WatchEventSpecVersion = "1.0"
@@ -236,13 +215,16 @@ type ContainerResponse struct {
 
 // Operation defines model for Operation.
 type Operation struct {
-	CreatedAt  time.Time          `json:"created_at"`
-	FinishedAt *time.Time         `json:"finished_at,omitempty"`
-	Kind       OperationKind      `json:"kind"`
-	RequestID  string             `json:"request_id"`
-	StartedAt  *time.Time         `json:"started_at,omitempty"`
-	Status     OperationStatus    `json:"status"`
-	Terminal   *OperationTerminal `json:"terminal,omitempty"`
+	CreatedAt  time.Time     `json:"created_at"`
+	FinishedAt *time.Time    `json:"finished_at,omitempty"`
+	Kind       OperationKind `json:"kind"`
+	RequestID  string        `json:"request_id"`
+
+	// Result Raw JSON output produced by a completed tracing command.
+	Result    json.RawMessage    `json:"result,omitempty"`
+	StartedAt *time.Time         `json:"started_at,omitempty"`
+	Status    OperationStatus    `json:"status"`
+	Terminal  *OperationTerminal `json:"terminal,omitempty"`
 }
 
 // OperationKind defines model for OperationKind.
@@ -305,11 +287,9 @@ type StartOperationRequest_Spec struct {
 
 // TracingOperationSpec defines model for TracingOperationSpec.
 type TracingOperationSpec struct {
-	Type TracingType `json:"type"`
+	Args    []string `json:"args"`
+	Command string   `json:"command"`
 }
-
-// TracingType defines model for TracingType.
-type TracingType string
 
 // UpdateConfigRequest defines model for UpdateConfigRequest.
 type UpdateConfigRequest struct {

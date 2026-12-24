@@ -97,13 +97,31 @@ func TestMapTracingJobUsesIndependentDomainState(t *testing.T) {
 		Status:   job.StatusTerminal,
 		Terminal: &job.TerminalResult{Outcome: job.OutcomeUnknown},
 		Spec: job.Spec{Tracing: &tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
+			Command: "dropwatch",
+			Args:    []string{"--limit", "10"},
 		}},
+		TracingResult: json.RawMessage(`{"ignored":true}`),
 	}
-	got := mapTracingJob(input)
+	got := mapTracingJob(input, true)
 	if got.Status != serverapi.JobStatusTerminal || got.Terminal == nil ||
-		got.Terminal.Outcome != serverapi.JobOutcomeUnknown {
+		got.Terminal.Outcome != serverapi.JobOutcomeUnknown ||
+		got.Command != "dropwatch" || len(got.Args) != 2 {
 		t.Fatalf("mapTracingJob() = %+v", got)
+	}
+	if len(got.Result) != 0 {
+		t.Fatalf("non-completed mapTracingJob() Result = %q, want empty", got.Result)
+	}
+
+	input.Terminal = &job.TerminalResult{Outcome: job.OutcomeCompleted}
+	input.TracingResult = json.RawMessage(`{"ok":true}`)
+
+	detail := mapTracingJob(input, true)
+	if string(detail.Result) != `{"ok":true}` {
+		t.Fatalf("detail mapTracingJob() Result = %q, want %q", detail.Result, `{"ok":true}`)
+	}
+	listed := mapTracingJob(input, false)
+	if len(listed.Result) != 0 {
+		t.Fatalf("list mapTracingJob() Result = %q, want empty", listed.Result)
 	}
 }
 
