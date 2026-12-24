@@ -21,5 +21,6 @@ type Sample struct {
 	UserFrames   []types.ProfileFrame
 	KernelFrames []types.ProfileFrame
 	Labels       []types.ProfileLabel
+	Cgroup       types.ProfileCgroup
 	Value        []int64
 }
