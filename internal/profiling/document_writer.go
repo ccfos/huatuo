@@ -125,6 +125,12 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 		return err
 	}
 
+	if len(window.Aggregated.Cgroups) != 0 {
+		if err := resolveSampleContainers(ctx, &window.Aggregated, newContainerLookup()); err != nil {
+			return err
+		}
+	}
+
 	profile, err := profilewindow.BuildProfile(ctx, &window)
 	if err != nil {
 		return err

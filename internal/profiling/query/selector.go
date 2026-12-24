@@ -33,6 +33,16 @@ type Selector struct {
 	ProfileName    string
 	SampleType     types.SampleType
 	profileID      string
+	documentLabels []observation.LabelDefinition
+}
+
+func (s *Selector) isDocumentLabel(name string) bool {
+	for i := range s.documentLabels {
+		if s.documentLabels[i].Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // NewSelector resolves the metric once, keeping the original ID for the ES filter.
@@ -89,13 +99,16 @@ func (s *Selector) WithLabels(expression string) (*Selector, error) {
 	}
 	selector.DocumentFilter.ProfileType = selector.profileID
 
-	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
+	var samples []types.ProfileLabelDefinition
+	if selector.ProfileName != "" {
+		samples, err = profiling.SampleLabels(selector.ProfileName, selector.SampleType)
+		if err != nil {
+			return nil, err
+		}
+	}
+	selector.documentLabels, err = documentLabels(observation.ScopeTypeUnknown, samples)
 	if err != nil {
 		return nil, err
-	}
-	documentNames := make(map[string]bool, len(definitions))
-	for i := range definitions {
-		documentNames[definitions[i].Name] = true
 	}
 	var documentMatchers []*labels.Matcher
 	for _, matcher := range matchers {
@@ -105,7 +118,7 @@ func (s *Selector) WithLabels(expression string) (*Selector, error) {
 		case "tracer_name", "tracer_type":
 			return nil, fmt.Errorf("%w: unsupported document label %q", ErrInvalidQuery, matcher.Name)
 		}
-		if documentNames[matcher.Name] {
+		if selector.isDocumentLabel(matcher.Name) {
 			documentMatchers = append(documentMatchers, matcher)
 			continue
 		}
