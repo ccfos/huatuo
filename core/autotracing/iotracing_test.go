@@ -177,9 +177,6 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 					ContainerHostname: "container", Stack: []string{"io_schedule"},
 				}},
 			}
-			if test.exitErr != nil {
-				report.FailureReason = types.IOTracingFailureReader
-			}
 			waitDone := make(chan error, 1)
 			go func() {
 				waitDone <- waitForSnapshotAfterExit(t.Context(), taskID, pending, test.exitErr, time.Second, time.Second)
@@ -244,10 +241,9 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
 			wantData := types.IOPayload{
-				Condition:     pending.conditionSnapshot,
-				FailureReason: report.FailureReason,
-				Processes:     report.Processes,
-				StallStacks:   report.StallStacks,
+				Condition:   pending.conditionSnapshot,
+				Processes:   report.Processes,
+				StallStacks: report.StallStacks,
 			}
 			if !reflect.DeepEqual(document.TracerData, wantData) {
 				t.Fatalf("saved snapshot = %+v, want %+v", document.TracerData, wantData)

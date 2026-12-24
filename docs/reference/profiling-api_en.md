@@ -304,6 +304,7 @@ The JSON response lists `default_grouping_label_keys` in display priority order.
 | On-CPU, including Java CPU | `["comm","pid","java_entry"]` |
 | Off-CPU | `["comm","pid","offcpu_reason"]` |
 | Dload | `["stack_scope","comm","pid"]` |
+| File IO (bytes, operations, duration) | `["comm","pid","sample_container_id","container_hostname","direction"]` |
 | Other types | `[]` |
 
 The root `total` shows the total weight for the query. Label groups use
@@ -322,7 +323,7 @@ profiles with `stack_scope` still support filtering by collection scope.
 
 Grafana uses the `huatuo-apiserver` data source to request links for published Autotracing profiles
 from `GET /v1/profiling/flamegraph/autotracing-views`. The request requires administrator access,
-`tracer_name` (`cpuidle`, `cpusys`, `dload`, or `irqtracing`), and `from` and `to` in Unix milliseconds.
+`tracer_name` (`cpuidle`, `cpusys`, `dload`, `irqtracing`, or `iotracing`), and `from` and `to` in Unix milliseconds.
 Optional repeated `var-region` and `var-hostname` parameters narrow the selection.
 The response contains up to 500 `rows` with event document `_id` and a Grafana-relative `view_url`.
 Links use the event's `started_timestamp` and `uploaded_timestamp`. The response skips individual
@@ -351,6 +352,8 @@ Repeating a label with the same value is accepted, while contradictory duplicate
 `{hostname="host-a",hostname="host-b"}` are rejected with `400` and the error reports both
 values, because one query cannot select two hosts. A document matcher that uses any operator other
 than `=` is rejected as well, including `hostname!="*"`.
+
+For file IO, use `scope="host"`. In pprof and MCP, `duration` is total elapsed time in nanoseconds. `SelectMergeStacktraces` divides total duration by total operations for each matching stack and label set to display mean latency. Select reads or writes using `direction="read"` or `direction="write"`. Filter individual samples by `sample_container_id`, `container_namespace`, `container_hostname`, `container_type`, or `container_qos`.
 
 Sample labels `pid`, `comm`, `cpu`, and extension labels support `=` and `=~`, combined with AND.
 For example, `{scope="host",tracer_task_id="d5v5b8m4r3c2f1a0k010",pid="1234",cpu="0"}` filters by host PID and CPU 0.

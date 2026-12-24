@@ -21,6 +21,7 @@ import (
 	"strconv"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -74,7 +75,9 @@ func (m *MetricSelection) Select(w *types.AggregationWindow) (*types.Aggregation
 	return window.SelectMetric(w, m.Selected[0], nil)
 }
 
-var flameGraphValues = map[string]map[types.SampleType]func([]types.SampleType) (types.SampleValue, error){}
+var flameGraphValues = map[string]map[types.SampleType]func([]types.SampleType) (types.SampleValue, error){
+	profiling.ProfileNameIO: {types.IODuration: types.IOMeanLatency},
+}
 
 // FlameGraphValue supplies the optional display calculation for both SVG and
 // Grafana. The input values must already be merged by stack and labels.

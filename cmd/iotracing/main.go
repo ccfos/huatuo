@@ -19,13 +19,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"time"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
@@ -108,8 +111,16 @@ func mainAction(c *cli.Context) (returnErr error) {
 		return err
 	}
 
+	profileOptions, err := loadIOProfileOptions(c, out)
+	if err != nil {
+		return err
+	}
+
+	ctx, signals, stopSignals := profile.SubscribeRunSignals(c.Context, nil)
+	defer stopSignals()
+
 	if c.Bool(cliFlagEnablePProf) {
-		server, err := serverpprof.StartDefault(c.Context)
+		server, err := serverpprof.StartDefault(ctx)
 		if err != nil {
 			return err
 		}
@@ -126,7 +137,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	filters[bpfRequestPartBlockDevice] = blockDevice
 
-	client, err := openToolstream(c, out, tracingdomain.StreamMetadata{
+	client, err := openToolstream(out, profileOptions.output.ID, tracingdomain.StreamMetadata{
 		TracerType:            tracerType,
 		TracerStartedUnixNano: tracerStartedUnixNano,
 	})
@@ -145,23 +156,63 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	result, err := runTrace(c.Context, toolcli.BPFObjectPath(c, "iotracing.o"), cfg, filters)
-	if client != nil {
-		return writeToolstreamReport(c.Context, client, result, err, out.SyncMode)
+	session := traceSession{
+		cfg:     cfg,
+		options: profileOptions,
+		bpfPath: toolcli.BPFObjectPath(c, "iotracing.o"),
+		filters: filters,
+	}
+	if client == nil {
+		session.writeLocal = func(snapshot *types.IOTracingSnapshot) error {
+			w, closeOutput, err := out.OpenLocal(c.App.Writer, iotracingToolName, localfile.Replace)
+			if err != nil {
+				return err
+			}
+			var sink writer = &textWriter{w: w}
+			if out.Format == output.JSON {
+				sink = &jsonWriter{w: w}
+			}
+			return errors.Join(writeReport(sink, snapshot, nil), closeOutput())
+		}
 	}
 
-	if result == nil {
-		return err
+	session.options.output.TracerStartedUnixNano = tracerStartedUnixNano
+	session.options.output.Duration = time.Duration(cfg.durationSecond) * time.Second
+	session.options.output.Signals = signals
+	err = profile.Run(ctx, &session.options.output, session.profiler())
+	if err != nil && ctx.Err() != nil {
+		// Cancellation during finalization is not an optional output failure.
+		return errors.Join(err, session.writeErr)
 	}
-	w, closeOutput, openErr := out.OpenLocal(c.App.Writer, iotracingToolName, localfile.Replace)
-	if openErr != nil {
-		return errors.Join(err, openErr)
+
+	if client != nil {
+		if !session.options.isProfileDisabled {
+			err = session.finishRemote(err)
+		}
+
+		return writeToolstreamReport(
+			ctx,
+			client,
+			session.diagnostics,
+			err,
+			out.SyncMode,
+		)
 	}
-	var sink writer = &textWriter{w: w}
-	if out.Format == output.JSON {
-		sink = &jsonWriter{w: w}
+
+	return session.finishLocal(c.App.ErrWriter, err)
+}
+
+func (s *traceSession) finishLocal(stderr io.Writer, err error) error {
+	if d := s.diagnostics; d != nil {
+		if d.IOProfileError != "" {
+			fmt.Fprintf(stderr, "%s: IO profile error: %s\n", iotracingToolName, d.IOProfileError)
+		}
+		if err != nil && s.stopErr == nil && !s.options.isProfileDisabled {
+			fmt.Fprintf(stderr, "%s: IO profile error: %v\n", iotracingToolName, err)
+			err = nil
+		}
 	}
-	return errors.Join(writeReport(sink, result, err), closeOutput())
+	return errors.Join(err, s.writeErr)
 }
 
 func writeToolstreamReport(
@@ -204,14 +255,13 @@ func writeReport(sink writer, result *types.IOTracingSnapshot, traceErr error) e
 
 // openToolstream returns a connected client when stream output is set.
 // The caller owns the connection and sends End during report finalization.
-func openToolstream(c *cli.Context, out toolcli.OutputOptions, streamMetadata tracingdomain.StreamMetadata) (*toolstream.Client, error) {
+func openToolstream(
+	out toolcli.OutputOptions,
+	taskID string,
+	streamMetadata tracingdomain.StreamMetadata,
+) (*toolstream.Client, error) {
 	if out.Format != output.Stream {
 		return nil, nil
-	}
-
-	id, err := toolcli.TaskIDForStream(streamMetadata.TracerType, c.String(toolcli.TracerTaskIDFlagName))
-	if err != nil {
-		return nil, err
 	}
 
 	metadata, err := json.Marshal(streamMetadata)
@@ -224,7 +274,7 @@ func openToolstream(c *cli.Context, out toolcli.OutputOptions, streamMetadata tr
 		SyncMode:    out.SyncMode,
 		ToolName:    iotracingToolName,
 		Version:     versionInfo.Version,
-		ID:          id,
+		ID:          taskID,
 		Metadata:    metadata,
 	})
 	if err != nil {
