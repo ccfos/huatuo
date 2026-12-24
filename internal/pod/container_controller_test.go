@@ -690,3 +690,49 @@ func TestContainerControllerReconcilesWithoutHint(t *testing.T) {
 		t.Fatalf("missing deletion event: update=%+v, err=%v", update, err)
 	}
 }
+
+func TestReleaseManagerClearsPreviousKubeletRecords(t *testing.T) {
+	store := newContainerStore()
+	store.records["old"] = &containerRecord{}
+	controller := newContainerController(store, nil)
+	entered := make(chan struct{})
+	controller.fetch = func(ctx context.Context) (corev1.PodList, error) {
+		close(entered)
+		<-ctx.Done()
+		return corev1.PodList{}, ctx.Err()
+	}
+
+	containerManagerMu.Lock()
+	if containerManager != nil {
+		containerManagerMu.Unlock()
+		t.Fatal("another container manager is running")
+	}
+	containerManager = controller
+	previous := kubeletPodListRunningEnabled.Swap(true)
+	controller.start()
+	containerManagerMu.Unlock()
+	t.Cleanup(func() {
+		ReleaseManager()
+		kubeletPodListRunningEnabled.Store(previous)
+	})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("controller did not start fetching pods")
+	}
+
+	ReleaseManager()
+	select {
+	case <-controller.done:
+	default:
+		t.Fatal("release returned before the pending fetch exited")
+	}
+	if KubeletPodListRunningEnabled() {
+		t.Fatal("kubelet discovery remained enabled after release")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.isActive || len(store.records) != 0 || !errors.Is(store.err, ErrContainerManagerDisabled) {
+		t.Fatalf("released store: active=%t, records=%d, err=%v", store.isActive, len(store.records), store.err)
+	}
+}
