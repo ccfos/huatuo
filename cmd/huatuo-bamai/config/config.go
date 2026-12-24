@@ -156,6 +156,11 @@ func Load(path string, startup Options) error {
 	return nil
 }
 
+// FineGrainedRecordingIndex returns the index selected at Toolstream startup.
+func (c *Config) FineGrainedRecordingIndex() string {
+	return c.profilingStorage.FineGrainedRecordingIndex
+}
+
 // ProfilingStoreConfig resolves the Toolstream storage configuration selected at startup.
 func (c *Config) ProfilingStoreConfig() *profilingstore.Config {
 	storage := c.profilingStorage

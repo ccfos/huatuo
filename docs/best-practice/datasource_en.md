@@ -42,6 +42,9 @@ Data sources are loaded automatically from `build/docker/grafana/datasources/`:
 | `huatuo-bamai-es` | Elasticsearch | `huatuo-bamai-es` |
 | `huatuo-bamai-infinity` | Infinity | `huatuo-bamai-infinity-auto-flamegraph` |
 | `huatuo-apiserver-pyroscope` | Pyroscope | `huatuo-apiserver-pyroscope` |
+| `huatuo-apiserver` | Infinity | `huatuo-apiserver` |
+| `huatuo-profile-options` | Infinity | `huatuo-profile-options` |
+| `HuaTuo MCP Metrics` | Infinity | `huatuo-mcp-metrics` |
 
 ### Preconfigured Dashboards
 
@@ -50,13 +53,23 @@ Dashboards are loaded automatically from `build/docker/grafana/dashboards/`:
 - **v2.3.0 Metric Dashboard - Host View**, with continuous disk I/O monitoring in the **IO** section
 - **v2.3.0 Metric Dashboard - Container View**
 - **v2.3.0 HuaTuo AutoTracing Event**
-- Continuous Profiling (host)
-- Continuous Profiling (container)
+- **Continuous Profiling** for both hosts and containers. Use **Scope** to switch between them.
+- **MCP**
 - AutoTracing Flame Redirect
 
 In **Metric Dashboard - Host View**, disk trends and `blk_iotrace` use the **region** and **hostname** selectors. The **blk_iotrace** section groups the interval, latency, and size charts with their shared filters. The disk list follows the selected regions, hosts, and time range.
 
-Docker Compose requires no manual data source configuration or dashboard import.
+Compose loads the dashboard and the data sources above. Configure the API tokens in
+`build/docker/grafana/datasources/pyroscope.yaml` before starting Grafana.
+Even for summaries alone, the dashboard uses `huatuo-profile-options` to list hosts,
+profile types and tasks. Its token needs `GET /v1/grafana/profiling/options`.
+
+**Optional OnCPU recordings.** After [enabling recording storage and access](/docs/reference/profiling-api_en.md#select-a-time-range-in-grafana),
+mount `build/docker/grafana/recording/datasource.yaml` as a separate file in
+`/etc/grafana/provisioning/datasources/` in the Grafana container and pass
+`HUATUO_RECORDING_TOKEN` to the container. This adds the Pyroscope data source
+`huatuo-oncpu-recordings`. Use the same non-admin task owner for this source
+and `huatuo-profile-options`. Keep the summary and AutoTracing credentials separate.
 
 ## Kubernetes
 
@@ -212,7 +225,9 @@ Docker Compose loads the repository's dashboards automatically. For an external 
 1. Open **Dashboards** -> **Import** in Grafana.
 2. Upload or paste `build/docker/grafana/dashboards/*.json`.
 3. Click **Load**.
-4. Select the `huatuo-bamai-prom` and `huatuo-bamai-es` data sources.
+4. Match the data source UIDs to the dashboard. For Continuous Profiling, install Infinity,
+   provision the sources in `pyroscope.yaml` and set the URLs to your apiserver.
+   Add the optional recording source if you use **OnCPU · Recording**.
 5. Click **Import**.
 
 You can also export dashboards from the HUATUO console:

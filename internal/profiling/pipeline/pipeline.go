@@ -33,14 +33,15 @@ const (
 	pipelineQueueCapacity = 16
 )
 
-type queuedBatch struct {
-	batch      *SampleBatch
+type queuedBatch[B Batch] struct {
+	batch      B
 	enqueuedAt time.Time
 }
 
 // Pipeline is a single-use processor. Run exclusively owns aggregation and output.
 // The caller stops and waits for the producer before closing input.
-type Pipeline struct {
+type Pipeline[B Batch] struct {
+	aggregate           func(context.Context, *aggregation.Aggregator, B) error
 	formatter           output.Formatter
 	aggregationMode     AggregationMode
 	aggregationInterval time.Duration
@@ -48,7 +49,7 @@ type Pipeline struct {
 	containerID         string
 	profileType         string
 
-	queue chan queuedBatch
+	queue chan queuedBatch[B]
 
 	aggregator     *aggregation.Aggregator
 	windowStart    time.Time
@@ -56,20 +57,25 @@ type Pipeline struct {
 }
 
 // NewPipeline requires configuration validated by the runner before collection.
-func NewPipeline(config *PipelineConfig) *Pipeline {
+func NewPipeline(config *PipelineConfig) *Pipeline[*SampleBatch] {
+	return newPipeline(config, aggregateSamples)
+}
+
+func newPipeline[B Batch](config *PipelineConfig, aggregate func(context.Context, *aggregation.Aggregator, B) error) *Pipeline[B] {
 	interval := config.AggregationInterval
 	if interval == 0 {
 		interval = defaultAggregationInterval
 	}
 
-	p := &Pipeline{
+	p := &Pipeline[B]{
+		aggregate:           aggregate,
 		formatter:           config.Formatter,
 		aggregationMode:     config.AggregationMode,
 		aggregationInterval: interval,
 		tracerID:            randomid.NewIfEmpty(config.TracerID),
 		containerID:         config.ContainerID,
 		profileType:         config.ProfileType,
-		queue:               make(chan queuedBatch, pipelineQueueCapacity),
+		queue:               make(chan queuedBatch[B], pipelineQueueCapacity),
 		aggregator:          aggregation.New(),
 	}
 
@@ -81,8 +87,8 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 // Errors leave the entire batch with the caller. The caller must cancel ctx if
 // the consumer exits before input is closed.
 // The producer must finish all Enqueue calls before Close.
-func (p *Pipeline) Enqueue(ctx context.Context, batch *SampleBatch) error {
-	if err := validateBatch(batch); err != nil {
+func (p *Pipeline[B]) Enqueue(ctx context.Context, batch B) error {
+	if err := batch.validate(); err != nil {
 		return err
 	}
 
@@ -90,7 +96,7 @@ func (p *Pipeline) Enqueue(ctx context.Context, batch *SampleBatch) error {
 		return err
 	}
 
-	item := queuedBatch{
+	item := queuedBatch[B]{
 		batch:      batch,
 		enqueuedAt: time.Now(),
 	}
@@ -104,12 +110,12 @@ func (p *Pipeline) Enqueue(ctx context.Context, batch *SampleBatch) error {
 
 // Close closes input after the producer has exited. It must be called exactly once.
 // It does not wait for Run or close the formatter.
-func (p *Pipeline) Close() { close(p.queue) }
+func (p *Pipeline[B]) Close() { close(p.queue) }
 
 // Run processes batches synchronously until input is drained, processing fails,
 // or ctx is canceled. The caller invokes Run exactly once and owns completion
 // and cleanup of the formatter after Run returns.
-func (p *Pipeline) Run(ctx context.Context) error {
+func (p *Pipeline[B]) Run(ctx context.Context) error {
 	var tick <-chan time.Time
 	if p.aggregationMode == AggregationModeStreaming {
 		ticker := time.NewTicker(p.aggregationInterval)
@@ -141,10 +147,10 @@ func (p *Pipeline) Run(ctx context.Context) error {
 	}
 }
 
-func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
+func (p *Pipeline[B]) consumeBatch(ctx context.Context, item queuedBatch[B]) error {
 	batch := item.batch
-	dropped := batch.DroppedSamples[types.DropReasonCollection]
-	if len(batch.Samples) == 0 && dropped == 0 {
+	count, dropped := batch.counts()
+	if count == 0 && dropped == 0 {
 		return nil
 	}
 
@@ -160,12 +166,19 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 		p.droppedSamples[types.DropReasonCollection] += dropped
 	}
 
+	if count == 0 {
+		return nil
+	}
+	return p.aggregate(ctx, p.aggregator, batch)
+}
+
+func aggregateSamples(ctx context.Context, aggregator *aggregation.Aggregator, batch *SampleBatch) error {
 	for i := range batch.Samples {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if err := p.aggregator.Add(&batch.Samples[i]); err != nil {
+		if err := aggregator.Add(&batch.Samples[i]); err != nil {
 			return fmt.Errorf("aggregate sample %d: %w", i, err)
 		}
 	}
@@ -173,7 +186,7 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 	return nil
 }
 
-func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
+func (p *Pipeline[B]) snapshot(ctx context.Context, end time.Time) error {
 	// Remote storage currently needs live totals; future snapshot destinations
 	// can reuse this state while local summary formats continue receiving deltas.
 	retain := p.profileType == profiling.ProfileTypePhysicalUsage && p.formatter.Name() == output.FormatRemoteStore

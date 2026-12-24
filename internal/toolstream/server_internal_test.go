@@ -37,9 +37,10 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 		return nil
 	})
 	session := &transport.Session{Context: t.Context(), ServiceName: "test", ToolName: "source", TaskID: "task", Version: "v1"}
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("1")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("bad json")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true})
+	handle := server.bind(session)
+	handle(transport.ChunkMsg{Data: []byte("1")})
+	handle(transport.ChunkMsg{Data: []byte("bad json")})
+	handle(transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true})
 	if len(requests) != 3 {
 		t.Fatalf("handler received %d frames", len(requests))
 	}
@@ -85,10 +86,40 @@ func TestRequestDecodeFailureDiscardsPartialData(t *testing.T) {
 			})
 
 			session := &transport.Session{Context: t.Context(), ServiceName: "test"}
-			server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
+			server.bind(session)(transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
 			if !called || session.Err == nil {
 				t.Fatalf("called=%v, session error=%v", called, session.Err)
 			}
 		})
+	}
+}
+
+func TestServiceBindingLastsUntilDisconnect(t *testing.T) {
+	server, err := NewServer(t.TempDir() + "/binding.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func() *transport.Session {
+		return &transport.Session{Context: t.Context(), ServiceName: "test"}
+	}
+	unregistered := session()
+	unknown := server.bind(unregistered)
+	var first, second int
+	Register(server, "test", func(_ context.Context, _ *Request[int]) error {
+		first++
+		return nil
+	})
+	old := server.bind(session())
+	old(transport.ChunkMsg{Data: []byte("1")})
+	Register(server, "test", func(_ context.Context, _ *Request[int]) error {
+		second++
+		return nil
+	})
+	end := transport.ChunkMsg{End: true, Commit: true}
+	unknown(end)
+	old(end)
+	server.bind(session())(end)
+	if unregistered.Err == nil || first != 2 || second != 1 {
+		t.Fatalf("unknown service error %v, original calls %d, replacement calls %d", unregistered.Err, first, second)
 	}
 }

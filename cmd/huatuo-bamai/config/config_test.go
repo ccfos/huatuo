@@ -358,6 +358,7 @@ EnableProfiling = true
 Address = "http://127.0.0.1:9200"
 Username = "elastic"
 Password = "secret"
+FineGrainedRecordingIndex = "test_recordings"
 `)
 
 	if err := Load(path, Options{}); err != nil {
@@ -380,14 +381,15 @@ Password = "secret"
 	if Get().Storage.Elasticsearch.Enabled() {
 		t.Error("updated Elasticsearch settings did not take effect in the config snapshot")
 	}
-	if store := Get().ProfilingStoreConfig(); store == nil || !slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) {
+	if store := Get().ProfilingStoreConfig(); store == nil || Get().FineGrainedRecordingIndex() != "test_recordings" ||
+		!slices.Equal(store.Addresses, []string{"http://127.0.0.1:9200"}) {
 		t.Error("config update changed the profiling storage selected at startup")
 	}
 
 	if err := Load(path, Options{DisableStorage: true}); err != nil {
 		t.Fatalf("Load() with storage disabled: %v", err)
 	}
-	if !Get().Storage.Elasticsearch.Enabled() || Get().ProfilingStoreConfig() != nil {
+	if !Get().Storage.Elasticsearch.Enabled() || Get().ProfilingStoreConfig() != nil || Get().FineGrainedRecordingIndex() != "" {
 		t.Error("--disable-storage did not override the Elasticsearch settings for profiling")
 	}
 	if !Get().AutoTracing.Dload.EnableProfiling {

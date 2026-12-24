@@ -180,7 +180,10 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, sampleType)
 	}
 
-	graph := buildFlameGraph(profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
+	graph, err := buildFlameGraph(ctx, profile, sampleTypeIndex, req.GetMaxNodes(), grouping)
+	if err != nil {
+		return nil, err
+	}
 	return &querierv1.SelectMergeStacktracesResponse{Flamegraph: graph}, nil
 }
 

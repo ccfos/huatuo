@@ -171,7 +171,7 @@ curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
 - 切换目标、任务或 Profile type 时清空标签条件。调整全局时间范围时保留条件，打开控件时检查已选值是否仍匹配。
 - 候选值受当前任务、类型、时间和其他条件约束，编辑时排除该条件自身。
 
-标签过滤只影响火焰图，窗口曲线不变。将 **Container ID** 设为 **all** 时，任务仍限定到一个目标。
+OnCPU 录制按相同的标签筛选趋势图和火焰图。汇总的标签只影响火焰图，窗口曲线不变。将 **Container ID** 设为 **all** 时，任务仍限定到一个目标。
 `physical_usage` 始终要求单个任务并只取最新快照。
 
 本地试用结束后，可在仓库根目录运行 `docker compose --project-directory ./build/docker down` 停止并移除本次 Compose 服务。

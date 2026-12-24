@@ -285,3 +285,23 @@ func TestParseHostCPUList(t *testing.T) {
 		})
 	}
 }
+
+func TestSpecValidateRecording(t *testing.T) {
+	for _, capability := range Capabilities() {
+		for _, mode := range capability.Modes {
+			spec := Spec{Type: capability.Type, Language: capability.Language, Mode: mode}
+			spec.ResultKind = "both"
+			require.ErrorContains(t, spec.Validate(), "result_kind")
+			spec.ResultKind = ResultSummary
+			require.NoError(t, spec.Validate())
+			spec.ResultKind = ResultRecording
+			switch {
+			case spec.Type == TypeCPU && mode == ModeOnCPU &&
+				(spec.Language == LanguageC || spec.Language == LanguageCPP || spec.Language == LanguageGo):
+				require.NoError(t, spec.Validate())
+			default:
+				require.ErrorContains(t, spec.Validate(), "result_kind")
+			}
+		}
+	}
+}

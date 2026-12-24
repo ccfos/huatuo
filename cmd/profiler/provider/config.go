@@ -28,6 +28,7 @@ type Config struct {
 	AggregationInterval  time.Duration
 	CPUIDs               []int
 	RequireHardwarePMU   bool
+	ResultKind           profiling.ResultKind
 
 	ContainerID               string
 	Type                      profiling.Type

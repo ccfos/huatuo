@@ -164,6 +164,20 @@ func (*unimplementedStrictServer) GetFlameGraphMetadata(
 	return nil, errNotImplemented
 }
 
+func (*unimplementedStrictServer) SelectRecordingSeries(
+	context.Context,
+	SelectRecordingSeriesRequestObject,
+) (SelectRecordingSeriesResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (*unimplementedStrictServer) SelectRecordingStacktraces(
+	context.Context,
+	SelectRecordingStacktracesRequestObject,
+) (SelectRecordingStacktracesResponseObject, error) {
+	return nil, errNotImplemented
+}
+
 func (*unimplementedStrictServer) SelectMergeStacktraces(
 	context.Context,
 	SelectMergeStacktracesRequestObject,
@@ -196,6 +210,20 @@ func (*unimplementedStrictServer) GetProfilingJob(
 	context.Context,
 	GetProfilingJobRequestObject,
 ) (GetProfilingJobResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (*unimplementedStrictServer) GetRecordingFlameGraph(
+	context.Context,
+	GetRecordingFlameGraphRequestObject,
+) (GetRecordingFlameGraphResponseObject, error) {
+	return nil, errNotImplemented
+}
+
+func (*unimplementedStrictServer) GetPublishedRecording(
+	context.Context,
+	GetPublishedRecordingRequestObject,
+) (GetPublishedRecordingResponseObject, error) {
 	return nil, errNotImplemented
 }
 

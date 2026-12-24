@@ -946,3 +946,106 @@ func TestClientDefaultSendTimeout(t *testing.T) {
 		t.Fatal("zero SendTimeout did not select the default")
 	}
 }
+
+func TestByteReceiverBelongsToOneConnection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frames.sock")
+	server, err := toolstream.NewServer(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte{0, 255, '"', 0, 133}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var receivers atomic.Int32
+	toolstream.RegisterBytes(server, "bytes", func() toolstream.ByteHandler {
+		index := receivers.Add(1)
+		var received []byte
+		return func(_ context.Context, frame *toolstream.Request[[]byte]) error {
+			if frame.TaskID != "task" || frame.Version != "v1" || frame.ToolName != "tool" {
+				return errors.New("wrong session")
+			}
+			if frame.Data != nil {
+				received = append(received, *frame.Data...)
+			}
+			if index == 1 && !frame.End {
+				close(entered)
+				<-release
+				return errors.New("write failed")
+			}
+			if !frame.End {
+				return nil
+			}
+			if !frame.Commit || (frame.PriorErr != nil) != (index == 1) {
+				return errors.New("unexpected frame or prior error")
+			}
+			if index != 1 && !bytes.Equal(received, payload) {
+				return fmt.Errorf("unexpected raw data %x", received)
+			}
+			return nil
+		}
+	})
+	toolstream.Register(server, "json", func(_ context.Context, frame *toolstream.Request[[]byte]) error {
+		if frame.Data == nil || !bytes.Equal(*frame.Data, payload) {
+			return errors.New("JSON byte slice changed")
+		}
+		return nil
+	})
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	connect := func(service string) *toolstream.Client {
+		t.Helper()
+		client, err := toolstream.NewClient(&toolstream.ClientOptions{
+			SockPath: path, ServiceName: service, ToolName: "tool", TaskID: "task", Version: "v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	commit := toolstream.SendOptions{End: true, Commit: true}
+	owner := connect("bytes")
+	if err := owner.SendBytes(ctx, []byte("partial"), toolstream.SendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := connect("bytes").SendBytes(ctx, nil, commit); err == nil || !strings.Contains(err.Error(), "already belongs") {
+		t.Fatalf("duplicate connection: %v", err)
+	}
+	if receivers.Load() != 1 {
+		t.Fatal("rejected connection allocated a receiver")
+	}
+	if err := connect("json").Send(ctx, payload, commit); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	if err := owner.SendBytes(ctx, nil, commit); err == nil || !strings.Contains(err.Error(), "write failed") {
+		t.Fatalf("missing first error: %v", err)
+	}
+	// The ACK may reach the client just before the server releases ownership.
+	for {
+		retry := connect("bytes")
+		if err := retry.SendBytes(ctx, payload[:2], toolstream.SendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		err := retry.SendBytes(ctx, payload[2:], commit)
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "already belongs") {
+			t.Fatal(err)
+		}
+	}
+	if receivers.Load() != 2 {
+		t.Fatalf("got %d receivers", receivers.Load())
+	}
+}

@@ -1,0 +1,130 @@
+// Copyright 2026 The HuaTuo Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+
+// Wire-compatible subset of Perfetto v59.1 protos/perfetto/trace.
+// Keep the original field numbers and use a private namespace so that a full
+// Perfetto descriptor can coexist with this reader in the same process.
+// Regenerate with protoc-gen-go v1.36.10 in this directory:
+//   protoc --go_out=. --go_opt=paths=source_relative trace.proto
+//   mv trace.pb.go trace.gen.go
+syntax = "proto3";
+
+package huatuo.perfetto;
+option go_package = "github.com/ccfos/huatuo/internal/profiling/perfetto/internal/tracepb";
+
+// trace.proto and trace_packet.proto
+message Trace {
+  repeated TracePacket packet = 1;
+}
+message TracePacket {
+  optional uint64 timestamp = 8;
+  uint32 timestamp_clock_id = 58;
+  uint32 trusted_packet_sequence_id = 10;
+  uint32 sequence_flags = 13;
+  InternedData interned_data = 12;
+  TracePacketDefaults trace_packet_defaults = 59;
+  oneof data {
+    ProcessTree process_tree = 2;
+    ClockSnapshot clock_snapshot = 6;
+    TraceAttributes trace_attributes = 126;
+    StackSample stack_sample = 135;
+  }
+}
+message TracePacketDefaults {
+  StackSampleDefaults stack_sample_defaults = 100;
+}
+
+// profiling/stack_sample.proto
+message StackSampleDefaults {
+  string source = 1;
+  CounterDescriptor primary_descriptor = 2;
+  repeated CounterDescriptor follower_descriptors = 3;
+}
+message CounterDescriptor {
+  string name = 2;
+  uint32 unit = 3;
+  uint32 scope = 7;
+}
+message StackSample {
+  uint64 task_context_iid = 2;
+  uint64 execution_context_iid = 4;
+  uint64 callstack_iid = 6;
+  uint64 primary_weight = 11;
+  repeated uint64 follower_weights = 14;
+}
+message TaskContext {
+  uint64 iid = 1;
+  uint32 pid = 2;
+  uint32 tid = 3;
+}
+message ExecutionContext {
+  uint64 iid = 1;
+  optional uint32 cpu = 2;
+}
+
+// interned_data/interned_data.proto and profiling/profile_common.proto
+message InternedData {
+  repeated InternedString function_names = 5;
+  repeated Frame frames = 6;
+  repeated Callstack callstacks = 7;
+  repeated InternedString source_paths = 18;
+  repeated TaskContext stack_sample_task_contexts = 48;
+  repeated ExecutionContext stack_sample_execution_contexts = 49;
+}
+message InternedString {
+  uint64 iid = 1;
+  bytes str = 2;
+}
+message Frame {
+  uint64 iid = 1;
+  uint64 function_name_id = 2;
+  uint64 source_path_iid = 5;
+  uint32 line_number = 6;
+  uint32 kind = 7;
+}
+message Callstack {
+  uint64 iid = 1;
+  repeated uint64 frame_ids = 2 [packed = false];
+}
+
+// ps/process_tree.proto
+message ProcessTree {
+  repeated Thread threads = 2;
+}
+message Thread {
+  int32 tid = 1;
+  optional string name = 2;
+  int32 tgid = 3;
+}
+
+// clock_snapshot.proto
+message ClockSnapshot {
+  repeated Clock clocks = 1;
+  uint32 primary_trace_clock = 2;
+}
+message Clock {
+  uint32 clock_id = 1;
+  optional uint64 timestamp = 2;
+}
+
+// common/trace_attributes.proto
+message TraceAttributes {
+  repeated Attribute attribute = 1;
+}
+message Attribute {
+  string key = 1;
+  optional int64 long_value = 2;
+  optional string string_value = 3;
+}

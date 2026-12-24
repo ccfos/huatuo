@@ -44,6 +44,9 @@ Grafana 默认账号为 `admin/admin`。首次登录后应立即修改密码。
 | `huatuo-bamai-es` | Elasticsearch | `huatuo-bamai-es` |
 | `huatuo-bamai-infinity` | Infinity | `huatuo-bamai-infinity-auto-flamegraph` |
 | `huatuo-apiserver-pyroscope` | Pyroscope | `huatuo-apiserver-pyroscope` |
+| `huatuo-apiserver` | Infinity | `huatuo-apiserver` |
+| `huatuo-profile-options` | Infinity | `huatuo-profile-options` |
+| `HuaTuo MCP Metrics` | Infinity | `huatuo-mcp-metrics` |
 
 ### 已预配置的仪表盘
 
@@ -52,13 +55,23 @@ Grafana 默认账号为 `admin/admin`。首次登录后应立即修改密码。
 - **v2.3.0 Metric Dashboard - Host View**，**IO** 分组包含磁盘 I/O 持续监控
 - **v2.3.0 Metric Dashboard - Container View**
 - **v2.3.0 HuaTuo AutoTracing Event**
-- Continuous Profiling（宿主机）
-- Continuous Profiling（容器）
+- **Continuous Profiling**，通过 **Scope** 在宿主机和容器之间切换
+- **MCP**
 - AutoTracing Flame Redirect
 
 在 **Metric Dashboard - Host View** 中，磁盘趋势和 `blk_iotrace` 共用顶部的 **region** 和 **hostname** 筛选项。**blk_iotrace** 分组将区间、延时、大小三张图及其共用筛选栏放在一起。磁盘列表随区域、主机和时间范围更新。
 
-使用 Docker Compose 时不需要手动配置数据源或导入仪表盘。
+Compose 自动加载仪表盘和上表中的数据源。启动 Grafana 前，请在
+`build/docker/grafana/datasources/pyroscope.yaml` 中配置 API 令牌。
+即使只查看汇总，仪表盘也需要通过 `huatuo-profile-options` 查询主机、剖析类型和任务。
+该数据源的令牌需要 `GET /v1/grafana/profiling/options` 权限。
+
+**可选的 OnCPU 录制。** [配置录制存储和访问权限](/docs/reference/profiling-api_zh.md#在-grafana-拖选时间范围)后，
+将 `build/docker/grafana/recording/datasource.yaml` 作为单独的文件挂载到 Grafana 容器的
+`/etc/grafana/provisioning/datasources/` 目录，并向容器传入 `HUATUO_RECORDING_TOKEN`。
+这样会增加一个 UID 为 `huatuo-oncpu-recordings` 的 Pyroscope 数据源。
+该数据源与 `huatuo-profile-options` 使用同一个非管理员任务所有者的身份。
+汇总和 AutoTracing 数据源的凭据单独配置。
 
 ## Kubernetes
 
@@ -214,7 +227,9 @@ Docker Compose 会自动加载仓库内置仪表盘。外部 Grafana 按以下�
 1. 打开 Grafana 的 **Dashboards** -> **Import**
 2. 上传或粘贴 `build/docker/grafana/dashboards/*.json`
 3. 点击 **Load**
-4. 选择 `huatuo-bamai-prom` 和 `huatuo-bamai-es` 数据源
+4. 核对数据源 UID 与仪表盘一致。使用 Continuous Profiling 时，安装 Infinity 插件，
+   按 `pyroscope.yaml` 配置数据源，将 URL 指向实际的 apiserver。
+   查看 **OnCPU · Recording** 时还需配置上述可选录制数据源。
 5. 点击 **Import**
 
 也可以从 HUATUO 控制台导出仪表盘：

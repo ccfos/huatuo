@@ -40,9 +40,13 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	interval, err := parseSeconds("aggr-interval", cliCtx.Int("aggr-interval"))
-	if err != nil {
-		return nil, err
+	resultKind := profiling.ResultKind(cliCtx.String("result-kind"))
+	var interval time.Duration
+	if resultKind != profiling.ResultRecording {
+		interval, err = parseSeconds("aggr-interval", cliCtx.Int("aggr-interval"))
+		if err != nil {
+			return nil, err
+		}
 	}
 	outputFormat := output.OutputFormat(cliCtx.String("output-format"))
 
@@ -67,13 +71,7 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	modeValue := cliCtx.String("cpu-mode")
-	if typ == profiling.TypeMemory {
-		modeValue = cliCtx.String("memory-mode")
-	} else if modeValue == "" {
-		modeValue = string(profiling.ModeOnCPU)
-	}
-	mode, err := profiling.ParseMode(modeValue)
+	mode, err := profiling.ParseMode(selectedMode(cliCtx, typ))
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +92,7 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 			AggregationInterval:  interval,
 			CPUIDs:               cpuIDs,
 			RequireHardwarePMU:   cliCtx.Bool("with-hardware-pmu"),
+			ResultKind:           resultKind,
 
 			Type:                      typ,
 			ContainerID:               cliCtx.String("container-id"),
@@ -112,6 +111,16 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 		TaskID:   cliCtx.String("task-id"),
 	}
 	return cfg, nil
+}
+
+func selectedMode(ctx *cli.Context, typ profiling.Type) string {
+	if typ == profiling.TypeMemory {
+		return ctx.String("memory-mode")
+	}
+	if mode := ctx.String("cpu-mode"); mode != "" {
+		return mode
+	}
+	return string(profiling.ModeOnCPU)
 }
 
 // parsePIDs parses a comma-separated list of positive process IDs.

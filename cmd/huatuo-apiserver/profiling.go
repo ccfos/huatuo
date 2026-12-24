@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ccfos/huatuo/internal/log"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
@@ -34,15 +35,13 @@ func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Cont
 
 	elasticsearch := d.opts.Config.Elasticsearch
 	addresses := strutil.SplitCommaList(elasticsearch.Address)
-	profileStorage, err := profilingstore.NewFromConfig(
-		ctx,
-		profilingstore.Config{
-			Addresses: addresses,
-			Username:  elasticsearch.Username,
-			Password:  elasticsearch.Password,
-			Index:     elasticsearch.Index,
-		},
-	)
+	cfg := profilingstore.Config{
+		Addresses: addresses,
+		Username:  elasticsearch.Username,
+		Password:  elasticsearch.Password,
+		Index:     elasticsearch.Index,
+	}
+	profileStorage, err := profilingstore.NewFromConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("initialize profile storage: %w", err)
 	}
@@ -63,11 +62,22 @@ func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Cont
 		return nil, errors.Join(fmt.Errorf("initialize autotracing view storage: %w", err), profileStorage.Close(ctx))
 	}
 
+	if index := strings.TrimSpace(elasticsearch.FineGrainedRecordingIndex); index != "" {
+		d.recordingStorage, err = profilingstore.NewRecordingStore(ctx, cfg, index)
+		if err != nil {
+			log.WithError(err).Warn("profiling recording reads disabled")
+		}
+	}
+
 	d.profileStorage = profileStorage
 	d.profileQueryService = profileQueryService
 	d.tracingStorage = tracingStorage
 
 	return func(ctx context.Context) error {
-		return errors.Join(profileStorage.Close(ctx), tracingStorage.Close(ctx))
+		var recordingErr error
+		if d.recordingStorage != nil {
+			recordingErr = d.recordingStorage.Close(ctx)
+		}
+		return errors.Join(profileStorage.Close(ctx), tracingStorage.Close(ctx), recordingErr)
 	}, nil
 }

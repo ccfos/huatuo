@@ -20,6 +20,7 @@ import (
 
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
+	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 func buildStartOperationRequest(job *Job) (*nodeapi.StartOperationRequest, error) {
@@ -41,6 +42,10 @@ func buildStartOperationRequest(job *Job) (*nodeapi.StartOperationRequest, error
 		if spec.Language != "" {
 			language := nodeapi.ProfilingLanguage(spec.Language)
 			profilingSpec.Language = &language
+		}
+		if spec.ResultKind == profiling.ResultRecording {
+			kind := nodeapi.ProfilingResultKindRecording
+			profilingSpec.ResultKind = &kind
 		}
 		if spec.BinaryMatchPath != "" {
 			profilingSpec.BinaryMatchPath = &spec.BinaryMatchPath

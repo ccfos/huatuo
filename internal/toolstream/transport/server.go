@@ -35,17 +35,18 @@ type Server struct {
 	connections map[net.Conn]struct{}
 	tasks       map[[2]string]*Session
 	listener    net.Listener
-	handler     func(*Session, ChunkMsg)
+	bind        func(*Session) func(ChunkMsg)
 	cancel      context.CancelFunc
 	closing     bool
 }
 
 // Serve starts accepting connections from l in the background.
-func Serve(l net.Listener, handler func(*Session, ChunkMsg)) (*Server, error) {
+// bind runs once per accepted session after the task ownership check.
+func Serve(l net.Listener, bind func(*Session) func(ChunkMsg)) (*Server, error) {
 	srv := &Server{
 		listener:    l,
 		connections: make(map[net.Conn]struct{}),
-		handler:     handler,
+		bind:        bind,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -161,6 +162,11 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 	}
 
+	var handle func(ChunkMsg)
+	if ownershipErr == nil {
+		handle = s.bind(sess)
+	}
+
 	log.Debugf("connected service=%s version=%s task_id=%s",
 		sess.ServiceName, sess.Version, sess.TaskID)
 	defer log.Debugf("disconnected service=%s task_id=%s",
@@ -190,8 +196,8 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			chunk.Err = "commit requires end and no tool error"
 			chunk.End = true
 		}
-		if ownershipErr == nil {
-			s.handler(sess, chunk)
+		if handle != nil {
+			handle(chunk)
 		}
 		if chunk.Commit {
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {

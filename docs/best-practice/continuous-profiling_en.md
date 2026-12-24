@@ -175,7 +175,8 @@ filtering by `offcpu_reason`; see the [sample label reference](/docs/reference/p
 - Suggestions use the current task, type, time range, and other conditions, excluding the condition
   being edited.
 
-Label filters affect only the flame graph; the window timeline is unchanged.
+For OnCPU recordings, label filters apply to both the trend and the flame graph.
+For summaries, they affect only the flame graph.
 With **Container ID** set to **all**, the task still identifies one target. Physical usage always requires
 one task and selects only the latest snapshot.
 

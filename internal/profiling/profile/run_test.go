@@ -17,6 +17,8 @@ package profile
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,15 +26,20 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/oncpu"
 
 	"github.com/ccfos/huatuo/internal/log"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/perfetto"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -60,7 +67,7 @@ func newMeta(implementation profiling.Implementation, typ profiling.Type) *Profi
 		Type:              typ,
 		Implementation:    implementation,
 		Description:       "fake",
-		Impl:              fakeProfiler{},
+		Impl:              Samples(fakeProfiler{}),
 		AggregationConfig: testAggregationConfig(),
 	}
 }
@@ -139,7 +146,7 @@ func TestRunPropagatesFailures(t *testing.T) {
 				ctx,
 				cfg,
 				&ProfilerMeta{
-					Impl:              provider,
+					Impl:              Samples(provider),
 					AggregationConfig: testAggregationConfig(),
 				},
 			)
@@ -221,7 +228,7 @@ func TestRunPropagatesOutputFailure(t *testing.T) {
 		OutputFormat:      output.FormatJSON,
 		OutputDestination: path,
 	}, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationConfig: testAggregationConfig(),
 	})
 	var pathErr *os.PathError
@@ -413,7 +420,7 @@ func TestRunCompletion(t *testing.T) {
 			}
 
 			err := Run(ctx, cfg, &ProfilerMeta{
-				Impl:              collector,
+				Impl:              Samples(collector),
 				AggregationMode:   mode,
 				AggregationConfig: testAggregationConfig(),
 			})
@@ -471,7 +478,7 @@ func TestRunRejectsInvalidFormatterBeforeCollection(t *testing.T) {
 		OutputDestination: "",
 	}
 	err := Run(ctx, cfg, &ProfilerMeta{
-		Impl:              failingProfiler{startErr: startErr},
+		Impl:              Samples(failingProfiler{startErr: startErr}),
 		AggregationConfig: testAggregationConfig(),
 	})
 	if err == nil || !strings.Contains(err.Error(), "--output-path must not be empty") {
@@ -496,7 +503,7 @@ func TestRunClosesRemoteOutputOnCollectionFailure(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			failure := errors.New("collection failed")
-			var collector Profiler = &loopProfiler{
+			var collector Collector[*pipeline.SampleBatch] = &loopProfiler{
 				read: func(context.Context, func(*pipeline.SampleBatch) error) error { return failure },
 			}
 			if phase == "start" {
@@ -514,7 +521,7 @@ func TestRunClosesRemoteOutputOnCollectionFailure(t *testing.T) {
 			}
 			cfg.ID = "task-1"
 			err = Run(ctx, cfg, &ProfilerMeta{
-				Impl:              collector,
+				Impl:              Samples(collector),
 				AggregationConfig: testAggregationConfig(),
 			})
 			if !errors.Is(err, failure) {
@@ -567,7 +574,7 @@ func TestRunNormalStopPreservesCollectorErrors(t *testing.T) {
 				t.Context(),
 				cfg,
 				&ProfilerMeta{
-					Impl:              collector,
+					Impl:              Samples(collector),
 					AggregationMode:   pipeline.AggregationModeOneShot,
 					AggregationConfig: testAggregationConfig(),
 				},
@@ -662,7 +669,7 @@ func TestRunAggregationFailureStopsCollectionWithoutCommit(t *testing.T) {
 		},
 	}
 	err := Run(ctx, cfg, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationConfig: testAggregationConfig(),
 	})
 	if err == nil || !strings.Contains(err.Error(), "aggregate sample 0") || !errors.Is(err, stopFailure) {
@@ -689,7 +696,7 @@ func TestRunFinalFormatFailurePreventsPublication(t *testing.T) {
 		OutputFormat:      output.FormatSVG,
 		OutputDestination: path,
 	}, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationMode:   pipeline.AggregationModeOneShot,
 		AggregationConfig: testAggregationConfig(),
 	})
@@ -701,6 +708,53 @@ func TestRunFinalFormatFailurePreventsPublication(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed task published output: %v", err)
+	}
+}
+
+type onCPUCollector struct {
+	frequency int
+	tailOnly  bool
+}
+
+func (*onCPUCollector) Start(context.Context) error { return nil }
+func (*onCPUCollector) Stop() error                 { return nil }
+
+func (c *onCPUCollector) ReadDataLoop(_ context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	if c.tailOnly {
+		return nil
+	}
+	return enqueue(&pipeline.OnCPUBatch{FrequencyHz: c.frequency, Hits: []oncpu.Hit{{Count: 1, Comm: "worker", PID: 42, TID: 17}}})
+}
+
+func (c *onCPUCollector) Finalize(_ context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	return enqueue(&pipeline.OnCPUBatch{FrequencyHz: c.frequency, Hits: []oncpu.Hit{{Count: 1, Comm: "worker", PID: 42, TID: 18}}})
+}
+
+func TestRunOnCPUIndependentTasks(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		frequency int
+		tailOnly  bool
+		wantNS    int64
+	}{
+		{"regular and tail", 50, false, 40_000_000},
+		{"tail only", 100, true, 10_000_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, received := newRunOutput(t)
+			meta := &ProfilerMeta{
+				Impl:              OnCPU(&onCPUCollector{frequency: tc.frequency, tailOnly: tc.tailOnly}),
+				AggregationMode:   pipeline.AggregationModeOneShot,
+				AggregationConfig: testAggregationConfig(),
+			}
+			if err := Run(t.Context(), cfg, meta); err != nil {
+				t.Fatal(err)
+			}
+			if received.commits.Load() != 1 || received.records.Load() != tc.wantNS {
+				t.Fatalf("commits=%d weight=%d, want one commit and %d ns", received.commits.Load(), received.records.Load(), tc.wantNS)
+			}
+		})
 	}
 }
 
@@ -738,7 +792,7 @@ func TestRunRequestedStopPublishesFinalSamples(t *testing.T) {
 			return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 7}}})
 		},
 	}
-	err := Run(ctx, cfg, &ProfilerMeta{Impl: collector, AggregationMode: pipeline.AggregationModeOneShot, AggregationConfig: testAggregationConfig()})
+	err := Run(ctx, cfg, &ProfilerMeta{Impl: Samples(collector), AggregationMode: pipeline.AggregationModeOneShot, AggregationConfig: testAggregationConfig()})
 	if err != nil || received.commits.Load() != 1 || received.records.Load() != 7 {
 		t.Fatalf("error=%v commits=%d samples=%d", err, received.commits.Load(), received.records.Load())
 	}
@@ -778,7 +832,7 @@ func TestRunFailureDuringNormalFinalizationForbidsCommit(t *testing.T) {
 			}
 		},
 	}
-	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: collector, AggregationConfig: testAggregationConfig()})
+	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: Samples(collector), AggregationConfig: testAggregationConfig()})
 	if err == nil || !strings.Contains(err.Error(), "overflow") || received.commits.Load() != 0 {
 		t.Fatalf("error=%v commits=%d", err, received.commits.Load())
 	}
@@ -821,7 +875,7 @@ func TestRunRejectsCallerDeadline(t *testing.T) {
 				OutputFormat:      output.FormatJSON,
 				OutputDestination: destination,
 			}, &ProfilerMeta{
-				Impl:              collector,
+				Impl:              Samples(collector),
 				AggregationConfig: testAggregationConfig(),
 			})
 			if err == nil || err.Error() != "profiling context must not have a deadline; use RunConfig.Duration" {
@@ -854,7 +908,7 @@ func TestRunSkipsStartupAfterCancellation(t *testing.T) {
 		OutputFormat:      output.FormatJSON,
 		OutputDestination: path + string(os.PathSeparator),
 	}, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationConfig: testAggregationConfig(),
 	})
 	if !errors.Is(err, errTerminationRequested) {
@@ -896,7 +950,7 @@ func TestRunDurationStartsAfterInitialization(t *testing.T) {
 
 		return ctx.Err()
 	}
-	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: collector, AggregationConfig: testAggregationConfig()})
+	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: Samples(collector), AggregationConfig: testAggregationConfig()})
 	if err != nil || received.commits.Load() != 1 {
 		t.Fatalf("error=%v commits=%d", err, received.commits.Load())
 	}
@@ -918,7 +972,7 @@ func TestRunNaturalCompletionStopsDurationTimerBeforeCleanup(t *testing.T) {
 		default:
 		}
 	}}
-	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: collector, AggregationConfig: testAggregationConfig()})
+	err := Run(t.Context(), cfg, &ProfilerMeta{Impl: Samples(collector), AggregationConfig: testAggregationConfig()})
 	if err != nil || received.commits.Load() != 1 {
 		t.Fatalf("error=%v commits=%d", err, received.commits.Load())
 	}
@@ -1012,7 +1066,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 		OutputDestination:   path,
 		AggregationInterval: time.Millisecond,
 	}, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationMode:   pipeline.AggregationModeStreaming,
 		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypePhysicalUsage},
 	})
@@ -1053,7 +1107,7 @@ func TestRunStopDuringFinalDelivery(t *testing.T) {
 				},
 			}
 			err := Run(ctx, cfg, &ProfilerMeta{
-				Impl:              collector,
+				Impl:              Samples(collector),
 				AggregationMode:   pipeline.AggregationModeOneShot,
 				AggregationConfig: testAggregationConfig(),
 			})
@@ -1119,7 +1173,7 @@ func TestRunFinalizationTimeout(t *testing.T) {
 				t.Context(),
 				cfg,
 				&ProfilerMeta{
-					Impl:              collector,
+					Impl:              Samples(collector),
 					AggregationConfig: testAggregationConfig(),
 				},
 				5*time.Millisecond,
@@ -1205,7 +1259,7 @@ func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
 			AggregationInterval: time.Millisecond,
 		},
 		&ProfilerMeta{
-			Impl:              collector,
+			Impl:              Samples(collector),
 			AggregationConfig: testAggregationConfig(),
 		},
 		500*time.Millisecond,
@@ -1273,7 +1327,7 @@ func TestRunTaskContextInterruptsReading(t *testing.T) {
 				ctx,
 				cfg,
 				&ProfilerMeta{
-					Impl:              collector,
+					Impl:              Samples(collector),
 					AggregationConfig: testAggregationConfig(),
 				},
 				5*time.Millisecond,
@@ -1300,7 +1354,7 @@ func TestRunFinalLossPreventsPhysicalUsagePublication(t *testing.T) {
 		},
 	}
 	err := Run(t.Context(), cfg, &ProfilerMeta{
-		Impl:              collector,
+		Impl:              Samples(collector),
 		AggregationMode:   pipeline.AggregationModeOneShot,
 		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypePhysicalUsage},
 	})
@@ -1350,8 +1404,8 @@ func TestRunViewerOutlivesFinalizationBudget(t *testing.T) {
 			}
 		},
 	}
-	err := executeProfiling(ctx, RunConfig{ID: "tui"}, &ProfilerMeta{
-		Impl: collector, AggregationConfig: testAggregationConfig(),
+	err := Samples(collector).executeProfiling(ctx, RunConfig{ID: "tui"}, &ProfilerMeta{
+		AggregationConfig: testAggregationConfig(),
 	}, budget, f)
 	if err != nil || !viewed {
 		t.Fatalf("viewed=%t error=%v", viewed, err)
@@ -1397,5 +1451,321 @@ func TestCompleteOutputRejectsExpiredTransition(t *testing.T) {
 	err := completeOutput(t.Context(), f, func() error { return context.DeadlineExceeded })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("transition error = %v, want deadline exceeded", err)
+	}
+}
+
+type recordingCollector struct {
+	clock   *CaptureClock
+	failure string
+}
+
+func (c *recordingCollector) Start(context.Context) error {
+	c.clock.Begin()
+	return nil
+}
+
+func (c *recordingCollector) ReadDataLoop(_ context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	hit := oncpu.Hit{
+		KernelObservedNS: c.clock.start, Count: 1, PID: 41, TID: 42, Comm: "test",
+		UserFrames: []types.ProfileFrame{{Name: "read"}},
+	}
+	switch c.failure {
+	case "read":
+		return errors.New("read failed")
+	case "invalid":
+		return enqueue(nil)
+	case "encoding":
+		hit.UserFrames[0].Line = math.MaxUint32 + 1
+	case "loss only", "empty":
+		return nil
+	case "large":
+		hit.UserFrames[0].Name = strings.Repeat("f", 2*profiling.MaxRecordingFrameBytes)
+	}
+	return enqueue(&pipeline.OnCPUBatch{FrequencyHz: 100, Hits: []oncpu.Hit{hit}})
+}
+
+func (c *recordingCollector) Finalize(_ context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	c.clock.End()
+	if c.failure == "finalize" {
+		return errors.New("finalize failed")
+	}
+	if c.failure == "empty" {
+		return nil
+	}
+	if c.failure != "loss only" {
+		tail := oncpu.Hit{
+			KernelObservedNS: c.clock.end, Count: 2, PID: 41, TID: 43, Comm: "test",
+			KernelFrames: []types.ProfileFrame{{Name: "tail"}},
+		}
+		if err := enqueue(&pipeline.OnCPUBatch{FrequencyHz: 100, Hits: []oncpu.Hit{tail}}); err != nil {
+			return err
+		}
+	}
+	return enqueue(&pipeline.OnCPUBatch{DroppedSamples: map[string]uint64{types.DropReasonCollection: 7}})
+}
+
+func (c *recordingCollector) Stop() error {
+	if c.failure == "stop" {
+		return errors.New("stop failed")
+	}
+	return nil
+}
+
+func TestRecordingPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		commits   int
+		wantError string
+	}{
+		{"success", 1, ""},
+		{"loss only", 1, ""},
+		{"empty", 1, ""},
+		{"large", 1, ""},
+		{"encoding", 0, "encode OnCPU batch"},
+		{"read", 0, "read failed"},
+		{"invalid", 0, "batch is required"},
+		{"finalize", 0, "finalize failed"},
+		{"stop", 0, "stop failed"},
+		{"rejected", 1, "publication rejected"},
+		{"lost ack", 1, "unconfirmed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "s")
+			server, err := toolstream.NewServer(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data bytes.Buffer
+			var commit profiling.RecordingCommit
+			var summaryConnections, recordingConnections, summaryCommits atomic.Int64
+			var recordingCommits int
+			connected := make(chan struct{})
+			release := make(chan struct{})
+			// Bind a per-connection handler even for the unused summary service.
+			toolstream.RegisterBytes(server, profiling.StoreServiceName, func() toolstream.ByteHandler {
+				summaryConnections.Add(1)
+				return func(_ context.Context, req *toolstream.Request[[]byte]) error {
+					if req.Commit {
+						summaryCommits.Add(1)
+					}
+					return nil
+				}
+			})
+			toolstream.RegisterBytes(server, profiling.RecordingServiceName, func() toolstream.ByteHandler {
+				if recordingConnections.Add(1) == 1 {
+					close(connected)
+				}
+				return func(_ context.Context, req *toolstream.Request[[]byte]) error {
+					if req.Data == nil || len(*req.Data) > profiling.MaxRecordingFrameBytes {
+						return errors.New("invalid frame")
+					}
+					if !req.Commit {
+						data.Write(*req.Data)
+						return nil
+					}
+					recordingCommits++
+
+					if tc.name == "lost ack" {
+						<-release
+					}
+					if err := json.Unmarshal(*req.Data, &commit); err != nil {
+						return err
+					}
+					if tc.name == "rejected" {
+						return errors.New("publication rejected")
+					}
+					return nil
+				}
+			})
+			if err := server.Start(); err != nil {
+				t.Fatal(err)
+			}
+			collector := &recordingCollector{clock: &CaptureClock{}, failure: tc.name}
+			meta := &ProfilerMeta{
+				ToolName: "profiler", Impl: OnCPURecording(collector, 100, collector.clock),
+			}
+			timeout := 5 * time.Second
+			if tc.name == "lost ack" {
+				timeout = 300 * time.Millisecond
+			}
+			const id = "8c82875e-d75a-487f-959b-29dbcb40400c"
+			err = run(t.Context(), RunConfig{ID: id, OutputFormat: output.FormatRemoteStore, OutputDestination: path}, meta, timeout)
+			close(release)
+			// Connect has no acknowledgement. An invalid first batch can
+			// end the run before the server has processed the handshake.
+			select {
+			case <-connected:
+			case <-time.After(2 * time.Second):
+				t.Error("recording handshake not received")
+			}
+			if closeErr := server.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if (tc.wantError == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("run = %v, want %q", err, tc.wantError)
+			}
+			if tc.name == "lost ack" && (!errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, toolstream.ErrCommitUnconfirmed)) {
+				t.Fatalf("lost acknowledgement: %v", err)
+			}
+			if summaryConnections.Load() != 0 || summaryCommits.Load() != 0 || recordingConnections.Load() != 1 || recordingCommits != tc.commits {
+				t.Fatalf("connections/commits: summary=%d/%d, recording=%d/%d", summaryConnections.Load(), summaryCommits.Load(), recordingConnections.Load(), recordingCommits)
+			}
+			if tc.commits == 0 {
+				return
+			}
+			wantHits, wantLost := 2, uint64(7)
+			switch tc.name {
+			case "empty":
+				wantHits, wantLost = 0, 0
+			case "loss only":
+				wantHits = 0
+			}
+			if commit.TotalBytes != int64(data.Len()) || commit.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data.Bytes())) {
+				t.Fatalf("bad commit: %+v", commit)
+			}
+			r, err := perfetto.DecodeOnCPU(t.Context(), data.Bytes(), profiling.MaxRecordingHits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(commit.TimeRange, r.UnixTimeRange()) {
+				t.Fatalf("published range %+v disagrees with capture %+v", commit.TimeRange, r.UnixTimeRange())
+			}
+			if r.TaskID != id || r.FrequencyHz != 100 || len(r.Hits) != wantHits || r.DroppedSamples != wantLost {
+				t.Fatalf("recording task=%s frequency=%d hits=%d dropped=%d", r.TaskID, r.FrequencyHz, len(r.Hits), r.DroppedSamples)
+			}
+			if wantHits != 0 && (r.Hits[0].TID != 42 || r.Hits[wantHits-1].KernelFrames[0].Name != "tail") {
+				t.Fatal("incorrect ordinary or final hit")
+			}
+		})
+	}
+}
+
+func TestRecordingUnavailableDestination(t *testing.T) {
+	c := &recordingCollector{clock: &CaptureClock{}}
+	meta := &ProfilerMeta{
+		ToolName: "profiler", Impl: OnCPURecording(c, 100, c.clock), AggregationConfig: testAggregationConfig(),
+	}
+	err := Run(t.Context(), RunConfig{
+		ID: uuid.NewString(), OutputFormat: output.FormatRemoteStore, OutputDestination: filepath.Join(t.TempDir(), "absent"),
+	}, meta)
+	if err == nil || !strings.Contains(err.Error(), "connect OnCPU recording service") || c.clock.start != 0 {
+		t.Fatalf("start=%d, error=%v", c.clock.start, err)
+	}
+}
+
+func TestRecordingBounds(t *testing.T) {
+	batch := &pipeline.OnCPUBatch{FrequencyHz: 100, Hits: []oncpu.Hit{{Count: 2, Comm: "worker"}}}
+	r := &recordingOutput{
+		task: &recordingTask{frequencyHz: 100}, batches: make(chan *pipeline.OnCPUBatch, 1),
+		hits: profiling.MaxRecordingHits - 1,
+	}
+	for _, invalid := range []*pipeline.OnCPUBatch{
+		nil,
+		{FrequencyHz: 99, Hits: batch.Hits},
+		{DroppedSamples: map[string]uint64{"unknown": 1}},
+		{FrequencyHz: 100, Hits: make([]oncpu.Hit, pipeline.MaxBatchSamples+1)},
+		{FrequencyHz: 100, Hits: []oncpu.Hit{{UserFrames: make([]types.ProfileFrame, pipeline.MaxSampleFrames+1)}}},
+	} {
+		if err := r.enqueue(t.Context(), invalid); err == nil {
+			t.Fatal("queued invalid recording batch")
+		}
+	}
+	if err := r.enqueue(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.enqueue(t.Context(), batch); err == nil || !strings.Contains(err.Error(), "hits") {
+		t.Fatalf("extra hit: %v", err)
+	}
+	if err := r.enqueue(t.Context(), &pipeline.OnCPUBatch{}); err == nil || !strings.Contains(err.Error(), "queue full") {
+		t.Fatalf("full queue: %v", err)
+	}
+	if <-r.batches != batch {
+		t.Fatal("queued batch replaced")
+	}
+	// Account for already sent bytes and an unflushed final frame.
+	w := &recordingWriter{pending: make([]byte, 1, 16), total: profiling.MaxRecordingBytes - 2}
+	if n, err := w.Write([]byte{1}); n != 1 || err != nil {
+		t.Fatalf("last byte: %d, %v", n, err)
+	}
+	if n, err := w.Write([]byte{2}); n != 0 || err == nil {
+		t.Fatalf("extra byte: %d, %v", n, err)
+	}
+}
+
+type onCPUBurst struct {
+	batches []*pipeline.OnCPUBatch
+}
+
+func (*onCPUBurst) Start(context.Context) error                                      { return nil }
+func (*onCPUBurst) Stop() error                                                      { return nil }
+func (*onCPUBurst) Finalize(context.Context, func(*pipeline.OnCPUBatch) error) error { return nil }
+
+func (c *onCPUBurst) ReadDataLoop(_ context.Context, enqueue func(*pipeline.OnCPUBatch) error) error {
+	for _, batch := range c.batches {
+		if err := enqueue(batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Compare identical resolved hits through real Toolstream connections. Include
+// the receiver and commit acknowledgement, excluding sampling and storage.
+func BenchmarkOnCPUResult(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "s")
+	server, err := toolstream.NewServer(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	toolstream.Register(server, profiling.StoreServiceName, func(context.Context, *toolstream.Request[types.AggregationWindow]) error {
+		return nil
+	})
+	toolstream.RegisterBytes(server, profiling.RecordingServiceName, func() toolstream.ByteHandler {
+		return func(context.Context, *toolstream.Request[[]byte]) error { return nil }
+	})
+	if err := server.Start(); err != nil {
+		b.Fatal(err)
+	}
+	defer server.Close()
+	defer log.SetLevel(log.GetLevel().String())
+	log.SetLevel("error")
+	cfg := RunConfig{OutputFormat: output.FormatRemoteStore, OutputDestination: path}
+	for _, tc := range []struct{ cpus, hz, stacks int }{{64, 99, 1}, {512, 99, 1}, {256, 199, 512}} {
+		burst := &onCPUBurst{}
+		n := (tc.cpus*tc.hz + 5) / 10
+		for i := range n {
+			if i%pipeline.MaxBatchSamples == 0 {
+				burst.batches = append(burst.batches, &pipeline.OnCPUBatch{FrequencyHz: tc.hz})
+			}
+			batch := burst.batches[len(burst.batches)-1]
+			batch.Hits = append(batch.Hits, oncpu.Hit{
+				CPU: uint32(i % tc.cpus), PID: 17, TID: uint32(17 + i%2), Comm: "bench",
+				KernelObservedNS: uint64(i + 1), Count: 1,
+				UserFrames: []types.ProfileFrame{{Name: "main"}, {Name: fmt.Sprintf("work%d", i%tc.stacks)}},
+			})
+		}
+		for _, mode := range []string{"summary", "recording"} {
+			b.Run(fmt.Sprintf("%dcpu-%dHz-%dstacks/%s", tc.cpus, tc.hz, tc.stacks, mode), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					// Each iteration opens a new task. The previous connection
+					// may still own its session after the reply reaches us.
+					cfg.ID = uuid.NewString()
+					meta := &ProfilerMeta{
+						ToolName: "profiler", AggregationMode: pipeline.AggregationModeOneShot, AggregationConfig: testAggregationConfig(),
+					}
+					if mode == "summary" {
+						meta.Impl = OnCPU(burst)
+					} else {
+						meta.Impl = OnCPURecording(burst, tc.hz, &CaptureClock{end: uint64(n + 1)})
+					}
+					if err := Run(b.Context(), cfg, meta); err != nil {
+						b.Fatal(err)
+					}
+				}
+				b.ReportMetric(float64(n), "hits/op")
+				b.ReportMetric(float64(len(burst.batches)), "batches/op")
+			})
+		}
 	}
 }

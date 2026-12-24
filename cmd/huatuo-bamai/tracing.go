@@ -48,8 +48,9 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 		return nil, fmt.Errorf("start: %w", err)
 	}
 	cleanup := func(context.Context) error { return nil }
-	if cfg := config.Get().ProfilingStoreConfig(); cfg != nil {
-		cleanup, err = profiling.Register(context.Background(), srv, *cfg, &d.metadata)
+	cfg := config.Get()
+	if store := cfg.ProfilingStoreConfig(); store != nil {
+		cleanup, err = profiling.Register(context.Background(), srv, *store, cfg.FineGrainedRecordingIndex(), &d.metadata)
 		if err != nil {
 			return nil, err
 		}

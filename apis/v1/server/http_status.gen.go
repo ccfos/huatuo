@@ -45,6 +45,8 @@ func HTTPStatusForErrorCode(code apiv1.ErrorCode) (int, bool) {
 		return 502, true
 	case ErrorCodeQuotaExceeded:
 		return 429, true
+	case ErrorCodeRecordingClockUncertain:
+		return 409, true
 	case ErrorCodeResultNotFound:
 		return 404, true
 	case ErrorCodeResultNotReady:
@@ -53,6 +55,8 @@ func HTTPStatusForErrorCode(code apiv1.ErrorCode) (int, bool) {
 		return 413, true
 	case ErrorCodeResultUnavailable:
 		return 409, true
+	case ErrorCodeSelectionOutsideRecording:
+		return 400, true
 	case ErrorCodeStartTimeout:
 		return 500, true
 	case ErrorCodeStopTimeout:

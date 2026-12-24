@@ -29,10 +29,12 @@ const (
 	ErrorCodeOperationLost             apiv1.ErrorCode = "operation_lost"
 	ErrorCodeProtocolError             apiv1.ErrorCode = "protocol_error"
 	ErrorCodeQuotaExceeded             apiv1.ErrorCode = "quota_exceeded"
+	ErrorCodeRecordingClockUncertain   apiv1.ErrorCode = "recording_clock_uncertain"
 	ErrorCodeResultNotFound            apiv1.ErrorCode = "result_not_found"
 	ErrorCodeResultNotReady            apiv1.ErrorCode = "result_not_ready"
 	ErrorCodeResultTooLarge            apiv1.ErrorCode = "result_too_large"
 	ErrorCodeResultUnavailable         apiv1.ErrorCode = "result_unavailable"
+	ErrorCodeSelectionOutsideRecording apiv1.ErrorCode = "selection_outside_recording"
 	ErrorCodeStartTimeout              apiv1.ErrorCode = "start_timeout"
 	ErrorCodeStopTimeout               apiv1.ErrorCode = "stop_timeout"
 )

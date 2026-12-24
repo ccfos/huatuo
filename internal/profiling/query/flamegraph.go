@@ -15,6 +15,7 @@
 package query
 
 import (
+	"context"
 	"slices"
 
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
@@ -23,11 +24,12 @@ import (
 )
 
 func buildFlameGraph(
+	ctx context.Context,
 	profile *googlev1.Profile,
 	sampleTypeIndex int,
 	maxNodes int64,
 	grouping flameGraphGrouping,
-) *querierv1.FlameGraph {
+) (*querierv1.FlameGraph, error) {
 	tree := new(phlaremodel.Tree)
 
 	locationMap := make(map[uint64]*googlev1.Location, len(profile.Location))
@@ -49,6 +51,9 @@ func buildFlameGraph(
 	}
 
 	for _, sample := range profile.Sample {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if sample == nil || len(sample.Value) <= sampleTypeIndex {
 			continue
 		}
@@ -81,8 +86,13 @@ func buildFlameGraph(
 			stack = append(stack, funcName)
 		}
 
+		// Give a genuinely missing stack a display name only after aggregation.
+		// Invalid location references must never acquire a synthetic frame.
 		if len(stack) == 0 {
-			continue
+			if len(sample.LocationId) != 0 || grouping.missingStack == "" {
+				continue
+			}
+			stack = append(stack, grouping.missingStack)
 		}
 
 		if len(grouping.keys) != 0 {
@@ -94,5 +104,12 @@ func buildFlameGraph(
 		tree.InsertStack(value, stack...)
 	}
 
-	return phlaremodel.NewFlameGraph(tree, maxNodes)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	graph := phlaremodel.NewFlameGraph(tree, maxNodes)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return graph, nil
 }

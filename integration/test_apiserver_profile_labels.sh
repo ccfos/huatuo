@@ -174,17 +174,23 @@ assert_profile_labels LabelNames \
 	"$(jq -nc --argjson names "$PROFILE_LABEL_DOCUMENT_NAMES" '$names + ["pid","comm","cpu","future_label"] | sort')"
 
 # The Grafana panel context must select the same task and exact-value filters.
-profile_label_dashboard_selector=$(jq -r --arg type "$PROFILE_LABEL_TYPE" '
+profile_dashboard="${ROOT_DIR}/build/docker/grafana/dashboards/continuous-profiling.json"
+source_query=$(jq -er '.templating.list[] | select(.name == "flame_source") | .query.infinityQuery.root_selector' "$profile_dashboard")
+summary_source=$(jq -nc --arg kind "$PROFILE_LABEL_TYPE" '{kind:$kind,id:"sample-task-a"}' | jq -ec "$source_query | .[0]")
+assert_eq "$(jq -r .value <<< "$summary_source")" huatuo-apiserver-pyroscope "summary data source" || fatal "unexpected summary source"
+profile_label_dashboard_selector=$(jq -er --argjson source "$summary_source" '
  .panels[] | select(.id == 5) | .targets[0].data | fromjson | .[0]
+ | {__profile_type__:.profile_type,region,hostname,scope,id,container_id}
  | with_entries(.value |= (
-   if . == "${type:percentencode}" then $type
+   if . == "${flame_source:text}" then $source.text
    elif . == "${region:percentencode}" then "east"
    elif . == "${hostname:percentencode}" then "host-a"
    elif . == "${scope:text}" then "host"
    elif . == "${task_id:percentencode}" then "sample-task-a"
-   else "*" end)) | del(.filters) | .__profile_type__ = .profile_type | del(.profile_type)
+   elif . == "${container_id:percentencode}" then "*"
+   else error("unexpected label binding") end))
  | "{" + (to_entries | map(.key + "=" + (.value | tojson)) | join(",")) + "}"
-' "${ROOT_DIR}/build/docker/grafana/dashboards/continuous-profiling.json")
+' "$profile_dashboard")
 assert_profile_labels LabelValues \
 	"$(jq -nc --arg s "$profile_label_dashboard_selector" '{name:"pid",matchers:[$s]}')" '["123","456"]'
 assert_profile_labels LabelValues \

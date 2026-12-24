@@ -51,6 +51,12 @@ $ docker compose --project-directory ./build/docker up
 
 See the [installation guide](https://docs.docker.com/compose/install/linux/) to install Docker Compose.
 
+Compose keeps the default SQLite job database (`jobs.db`) in the `apiserver-jobs` volume
+so that replacing the API server container preserves job history. If you change
+`Jobs.StoreDSN`, keep the database on persistent storage. Removing the volume
+with `docker compose down -v` or `make compose-dev-down` deletes job history.
+Opening a recording also requires its data in Elasticsearch.
+
 Compose installs Business Charts (`volkovlabs-echarts-panel`) for the IO
 interval overview and profiling label filters. Install this plugin when using an existing Grafana instance.
 

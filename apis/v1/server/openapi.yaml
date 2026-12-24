@@ -192,6 +192,98 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /v1/profiling/{request_id}/results/recording:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      operationId: getPublishedRecording
+      description: Read the verified Perfetto trace for a native OnCPU recording job once published, regardless of terminal state.
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Native OnCPU Perfetto recording.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/profiling/{request_id}/results/recording/flamegraph:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      operationId: getRecordingFlameGraph
+      description: Aggregate native OnCPU hits in a half-open interval from the authorized recording.
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: time_basis
+          in: query
+          required: true
+          description: Nanoseconds elapsed since the monotonic capture start or Unix milliseconds.
+          schema:
+            type: string
+            enum: [elapsed_ns, unix_ms]
+        - name: start
+          in: query
+          required: true
+          description: Inclusive lower bound in the selected time basis.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: end
+          in: query
+          required: true
+          description: Exclusive upper bound in the selected time basis. Must exceed start.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: max_nodes
+          in: query
+          description: Pyroscope flame graph node target. Omit or use zero to disable trimming.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+      responses:
+        '200':
+          $ref: '#/components/responses/ProtobufResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/profiling/flamegraph/metadata:
     get:
       operationId: getFlameGraphMetadata
@@ -218,6 +310,74 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/profiling/recordings/querier.v1.QuerierService/SelectMergeStacktraces:
+    post:
+      operationId: selectRecordingStacktraces
+      description: Query one authorized native OnCPU recording by exact job ID and Unix millisecond range.
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/proto:
+            schema:
+              $ref: '#/components/schemas/ProtobufPayload'
+      responses:
+        '200':
+          $ref: '#/components/responses/ProtobufResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/profiling/recordings/querier.v1.QuerierService/SelectSeries:
+    post:
+      operationId: selectRecordingSeries
+      description: Query one authorized native OnCPU recording by exact job ID and Unix millisecond range.
+      tags: [profiling]
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/proto:
+            schema:
+              $ref: '#/components/schemas/ProtobufPayload'
+      responses:
+        '200':
+          $ref: '#/components/responses/ProtobufResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
   /v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces:
@@ -492,6 +652,9 @@ x-error-codes:
   quota_exceeded:
     httpStatus: 429
     description: The request exceeds the caller's Job quota.
+  recording_clock_uncertain:
+    httpStatus: 409
+    description: The recording cannot reliably place the selected interval on the wall clock.
   result_not_ready:
     httpStatus: 409
     description: The Job state does not permit result access.
@@ -504,6 +667,9 @@ x-error-codes:
   result_unavailable:
     httpStatus: 409
     description: The Job terminal state does not guarantee a complete result.
+  selection_outside_recording:
+    httpStatus: 400
+    description: The requested time range does not intersect this recording.
   start_timeout:
     httpStatus: 500
     description: The Job did not start before its pending deadline.
@@ -637,6 +803,13 @@ components:
         - ProfilingLanguageGo
         - ProfilingLanguageJava
         - ProfilingLanguagePython
+    ProfilingResultKind:
+      type: string
+      description: Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+      enum: [summary, recording]
+      x-enum-varnames:
+        - ProfilingResultKindSummary
+        - ProfilingResultKindRecording
     ProfilingMode:
       type: string
       enum:
@@ -715,6 +888,8 @@ components:
           $ref: '#/components/schemas/ProfilingLanguage'
         mode:
           $ref: '#/components/schemas/ProfilingMode'
+        result_kind:
+          $ref: '#/components/schemas/ProfilingResultKind'
         host_cpu_list:
           type: string
           maxLength: 65536
@@ -736,6 +911,8 @@ components:
               $ref: '#/components/schemas/ProfilingLanguage'
             mode:
               $ref: '#/components/schemas/ProfilingMode'
+            result_kind:
+              $ref: '#/components/schemas/ProfilingResultKind'
             host_cpu_list:
               type: string
               maxLength: 65536

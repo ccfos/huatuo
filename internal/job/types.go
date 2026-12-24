@@ -127,6 +127,7 @@ type CreateRequest struct {
 
 // Query filters persistent Jobs through derived storage indexes.
 type Query struct {
+	IDs         []string
 	ID          string
 	UserID      string
 	IsAdmin     bool

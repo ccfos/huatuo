@@ -36,7 +36,7 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 )
 
-func benchmarkWindowAggregator(b *testing.B, size, depth int) *Pipeline {
+func benchmarkWindowAggregator(b *testing.B, size, depth int) *Pipeline[*SampleBatch] {
 	b.Helper()
 	a := aggregationPipeline()
 	for i := 0; i < size; i++ {
@@ -411,8 +411,8 @@ func BenchmarkPipelineQueuedBurst(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				// No worker runs: measure a full queue at a stalled consumption boundary.
-				p := &Pipeline{
-					queue: make(chan queuedBatch, capacity),
+				p := &Pipeline[*SampleBatch]{
+					queue: make(chan queuedBatch[*SampleBatch], capacity),
 				}
 				for range capacity {
 					batch := &SampleBatch{Samples: make([]aggregation.Sample, MaxBatchSamples)}
@@ -436,7 +436,7 @@ func BenchmarkPipelineQueuedBurst(b *testing.B) {
 	}
 }
 
-func aggregationPipeline() *Pipeline {
+func aggregationPipeline() *Pipeline[*SampleBatch] {
 	return NewPipeline(&PipelineConfig{AggregationConfig: AggregationConfig{
 		ContainerID: "original-container",
 		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",

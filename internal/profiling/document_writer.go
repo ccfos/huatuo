@@ -181,7 +181,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 				return err
 			}
 
-			profile, err := profilewindow.BuildProfile(ctx, &window)
+			profile, err := profilewindow.BuildProfile(ctx, window.ProfileType, &window.Aggregated)
 			if err != nil {
 				return err
 			}

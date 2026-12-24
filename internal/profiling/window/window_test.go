@@ -60,7 +60,7 @@ func TestBuildProfilePreservesSamplesAndMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got, err := window.BuildProfile(t.Context(), w)
+		got, err := window.BuildProfile(t.Context(), w.ProfileType, &w.Aggregated)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestValidateRejectsInvalidWindows(t *testing.T) {
 func TestBuildProfileCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := window.BuildProfile(ctx, &types.AggregationWindow{ProfileType: profiling.ProfileTypeCpuSample})
+	_, err := window.BuildProfile(ctx, profiling.ProfileTypeCpuSample, &types.AggregatedProfile{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v", err)
 	}

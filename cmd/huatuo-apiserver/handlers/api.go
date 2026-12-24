@@ -36,6 +36,7 @@ import (
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 
+	"github.com/gin-gonic/gin"
 	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
 	"google.golang.org/protobuf/proto"
@@ -119,7 +120,7 @@ func (h *APIHandler) CreateProfilingJob(
 	ctx context.Context,
 	request serverapi.CreateProfilingJobRequestObject,
 ) (serverapi.CreateProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	createdJob, err := h.profiling.Create(ctx, principal, &profilinghandler.CreateInput{
 		Hostname:        request.Body.Hostname,
 		DurationSeconds: request.Body.DurationSeconds,
@@ -131,6 +132,7 @@ func (h *APIHandler) CreateProfilingJob(
 			Mode:            profilingdomain.Mode(request.Body.Mode),
 			BinaryMatchPath: optionalValue(request.Body.BinaryMatchPath),
 			HostCPUList:     optionalValue(request.Body.HostCPUList),
+			ResultKind:      profilingdomain.ResultKind(optionalValue(request.Body.ResultKind)),
 		},
 	})
 	if err != nil {
@@ -150,7 +152,7 @@ func (h *APIHandler) ListProfilingJobs(
 	ctx context.Context,
 	request serverapi.ListProfilingJobsRequestObject,
 ) (serverapi.ListProfilingJobsResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := profilinghandler.NormalizePage(request.Params.Limit, request.Params.Offset)
 	page, err := h.profiling.List(ctx, principal, limit, offset)
 	if err != nil {
@@ -296,7 +298,7 @@ func (h *APIHandler) GetProfilingJob(
 	ctx context.Context,
 	request serverapi.GetProfilingJobRequestObject,
 ) (serverapi.GetProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	currentJob, err := h.profiling.Get(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -316,7 +318,7 @@ func (h *APIHandler) StopProfilingJob(
 	ctx context.Context,
 	request serverapi.StopProfilingJobRequestObject,
 ) (serverapi.StopProfilingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	updatedJob, err := h.profiling.Stop(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -332,7 +334,7 @@ func (h *APIHandler) GetRawProfiles(
 	ctx context.Context,
 	request serverapi.GetRawProfilesRequestObject,
 ) (serverapi.GetRawProfilesResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := profilinghandler.NormalizeRawProfilePage(
 		request.Params.Limit,
 		request.Params.Offset,
@@ -361,12 +363,55 @@ func (h *APIHandler) GetRawProfiles(
 	}), nil
 }
 
+// GetPublishedRecording writes the original trace only after full validation.
+func (h *APIHandler) GetPublishedRecording(
+	ctx context.Context,
+	request serverapi.GetPublishedRecordingRequestObject,
+) (serverapi.GetPublishedRecordingResponseObject, error) {
+	ctx, principal := jobRequestContext(ctx)
+	data, err := h.profiling.PublishedRecording(ctx, principal, request.RequestID)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	return serverapi.GetPublishedRecording200ApplicationOctetStreamResponse{
+		Body:          bytes.NewReader(data),
+		ContentLength: int64(len(data)),
+	}, nil
+}
+
+// GetRecordingFlameGraph serves a task-scoped Pyroscope response from recorded hits.
+func (h *APIHandler) GetRecordingFlameGraph(
+	ctx context.Context,
+	request serverapi.GetRecordingFlameGraphRequestObject,
+) (serverapi.GetRecordingFlameGraphResponseObject, error) {
+	ctx, principal := jobRequestContext(ctx)
+	selection := profilequery.OnCPUSelection{
+		TimeBasis: string(request.Params.TimeBasis),
+		Start:     request.Params.Start,
+		End:       request.Params.End,
+	}
+	if request.Params.MaxNodes != nil {
+		selection.MaxNodes = *request.Params.MaxNodes
+	}
+	graph, err := h.profiling.RecordingFlameGraph(ctx, principal, request.RequestID, selection)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	data, err := proto.Marshal(graph)
+	if err != nil {
+		return nil, fmt.Errorf("encode recording flame graph: %w", err)
+	}
+	return serverapi.GetRecordingFlameGraph200ApplicationProtoResponse{
+		ProtobufResponseApplicationProtoResponse: protobufResponse(data),
+	}, nil
+}
+
 // CreateTracingJob creates one independent Tracing Job.
 func (h *APIHandler) CreateTracingJob(
 	ctx context.Context,
 	request serverapi.CreateTracingJobRequestObject,
 ) (serverapi.CreateTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	createdJob, err := h.tracing.Create(ctx, principal, tracehandler.CreateInput{
 		Hostname:        request.Body.Hostname,
 		DurationSeconds: request.Body.DurationSeconds,
@@ -393,7 +438,7 @@ func (h *APIHandler) ListTracingJobs(
 	ctx context.Context,
 	request serverapi.ListTracingJobsRequestObject,
 ) (serverapi.ListTracingJobsResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	limit, offset := tracehandler.NormalizePage(request.Params.Limit, request.Params.Offset)
 	page, err := h.tracing.List(ctx, principal, limit, offset)
 	if err != nil {
@@ -432,7 +477,7 @@ func (h *APIHandler) GetTracingJob(
 	ctx context.Context,
 	request serverapi.GetTracingJobRequestObject,
 ) (serverapi.GetTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	currentJob, err := h.tracing.Get(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -448,7 +493,7 @@ func (h *APIHandler) StopTracingJob(
 	ctx context.Context,
 	request serverapi.StopTracingJobRequestObject,
 ) (serverapi.StopTracingJobResponseObject, error) {
-	principal := requestPrincipal(ctx)
+	ctx, principal := jobRequestContext(ctx)
 	updatedJob, err := h.tracing.Stop(ctx, principal, request.RequestID)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -461,7 +506,7 @@ func (h *APIHandler) StopTracingJob(
 
 func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 	common := mapCommonJob(source)
-	return serverapi.ProfilingJob{
+	payload := serverapi.ProfilingJob{
 		RequestID:       common.RequestID,
 		Hostname:        common.Hostname,
 		DurationSeconds: common.DurationSeconds,
@@ -479,6 +524,12 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 		BinaryMatchPath: optionalString(source.Spec.Profiling.BinaryMatchPath),
 		HostCPUList:     optionalString(source.Spec.Profiling.HostCPUList),
 	}
+	kind := serverapi.ProfilingResultKind(source.Spec.Profiling.ResultKind)
+	if kind == "" {
+		kind = serverapi.ProfilingResultKindSummary
+	}
+	payload.ResultKind = &kind
+	return payload
 }
 
 func mapTracingJob(source *job.Job) serverapi.TracingJob {
@@ -620,7 +671,7 @@ func rawProfiles(
 }
 
 func (h *APIHandler) authorizeProfileQuery(ctx context.Context) error {
-	principal := requestPrincipal(ctx)
+	principal, _ := auth.PrincipalFromContext(ctx)
 	if !principal.IsAdmin {
 		return response.NewAPIError(
 			apiv1.ErrorCodePermissionDenied,
@@ -636,24 +687,31 @@ func (h *APIHandler) authorizeProfileQuery(ctx context.Context) error {
 	return nil
 }
 
+func readProtobufRequest(body io.Reader, request proto.Message) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return response.ErrInvalidRequest.WithMessage("read protobuf request: " + err.Error())
+	}
+	if err := proto.Unmarshal(data, request); err != nil {
+		return response.ErrInvalidRequest.WithMessage("invalid protobuf request")
+	}
+	return nil
+}
+
 func invokeProfileQuery[Request, Result proto.Message](
 	ctx context.Context,
 	body io.Reader,
 	request Request,
 	invoke func(context.Context, Request) (Result, error),
 ) ([]byte, error) {
-	data, err := io.ReadAll(body)
-	if err != nil {
-		return nil, response.ErrInvalidRequest.WithMessage("read protobuf request: " + err.Error())
-	}
-	if err := proto.Unmarshal(data, request); err != nil {
-		return nil, response.ErrInvalidRequest.WithMessage("invalid protobuf request")
+	if err := readProtobufRequest(body, request); err != nil {
+		return nil, err
 	}
 	result, err := invoke(ctx, request)
 	if err != nil {
 		return nil, profileQueryError(err)
 	}
-	data, err = proto.Marshal(result)
+	data, err := proto.Marshal(result)
 	if err != nil {
 		return nil, fmt.Errorf("encode protobuf response: %w", err)
 	}
@@ -684,13 +742,25 @@ func protobufResponse(data []byte) serverapi.ProtobufResponseApplicationProtoRes
 	}
 }
 
-func requestPrincipal(ctx context.Context) auth.Principal {
+// Strict Gin handlers receive a pooled *gin.Context. Database workers may
+// still check cancellation after the handler returns and Gin reuses it.
+// Authentication and cancellation both live on the underlying HTTP request.
+func jobRequestContext(ctx context.Context) (context.Context, auth.Principal) {
+	if c, ok := ctx.(*gin.Context); ok {
+		ctx = c.Request.Context()
+	}
 	principal, _ := auth.PrincipalFromContext(ctx)
-	return principal
+	return ctx, principal
 }
 
 func serverAPIError(err error) error {
 	switch {
+	case errors.Is(err, profilequery.ErrOutsideRecording):
+		return response.NewAPIError(serverapi.ErrorCodeSelectionOutsideRecording, "Time range is outside the recording")
+	case errors.Is(err, profilequery.ErrClockUncertain):
+		return response.NewAPIError(serverapi.ErrorCodeRecordingClockUncertain, "Wall clock alignment is uncertain. Use elapsed_ns")
+	case errors.Is(err, profilequery.ErrInvalidQuery):
+		return response.ErrInvalidRequest.WithMessage(err.Error())
 	case errors.Is(err, profilinghandler.ErrResultWindowExceeded):
 		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
@@ -716,6 +786,8 @@ func serverAPIError(err error) error {
 			serverapi.ErrorCodeResultUnavailable,
 			"Job state does not provide a complete Profiling result",
 		)
+	case errors.Is(err, profilinghandler.ErrRecordingTooLarge):
+		return response.NewAPIError(serverapi.ErrorCodeResultTooLarge, "Profiling recording exceeds the read limit")
 	case errors.Is(err, errRawProfileResponseTooLarge):
 		return response.NewAPIError(
 			serverapi.ErrorCodeResultTooLarge,

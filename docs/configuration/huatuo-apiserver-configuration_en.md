@@ -278,10 +278,14 @@ Elasticsearch/OpenSearch provides queries for profiling data written by nodes. T
     # Index containing huatuo-bamai profiling data.
     # Default: "huatuo_bamai"
     #
+    # - FineGrainedRecordingIndex
+    # Optional separate index for native OnCPU recordings.
+    #
     # Address = "http://127.0.0.1:9200"
     # Username = "elastic"
     # Password = "REPLACE_WITH_PASSWORD"
     # Index = "huatuo_bamai"
+    # FineGrainedRecordingIndex = "huatuo_fine_grained_recordings"
 ```
 
 | Field | Description |
@@ -290,6 +294,7 @@ Elasticsearch/OpenSearch provides queries for profiling data written by nodes. T
 | `Username` | String. Empty by default. Required when the query backend is enabled. |
 | `Password` | String. Empty by default. Required when the query backend is enabled. Replace the example placeholder. |
 | `Index` | String. Default: `"huatuo_bamai"`. Must not be empty when the query backend is enabled. Must match the index to which nodes write profiling data. |
+| `FineGrainedRecordingIndex` | Optional index for native OnCPU recordings. Match the Agent's [dedicated index](huatuo-bamai-configuration_en.md) and grant read access by document ID. An empty value or reuse of `Index` disables recording reads only. This setting does not start collection. |
 
 When the backend is disabled, the endpoints remain registered, but raw Profile and flame graph data cannot be queried.
 

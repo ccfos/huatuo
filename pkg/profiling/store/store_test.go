@@ -103,7 +103,7 @@ func TestBuildProfileAggregationQueryPreservesTargetMatchers(t *testing.T) {
 		ContainerNamespace: "team-a",
 		ContainerType:      "normal",
 		ContainerQoS:       "burstable",
-	})
+	}, types.DocumentFieldUploadedTimestamp)
 	want := []driver.Filter{
 		{
 			Field: types.DocumentFieldTracerType + ".keyword",
@@ -158,7 +158,7 @@ func TestBuildProfileAggregationQueryPreservesTargetMatchers(t *testing.T) {
 }
 
 func TestBuildProfileAggregationQueryAddsTracerIDOnce(t *testing.T) {
-	query := buildAggregationQuery(&Filter{TracerID: "task-20260722-8f6a"})
+	query := buildAggregationQuery(&Filter{TracerID: "task-20260722-8f6a"}, types.DocumentFieldUploadedTimestamp)
 	want := []driver.Filter{
 		{
 			Field: types.DocumentFieldTracerType + ".keyword",
@@ -181,7 +181,7 @@ func TestBuildProfileAggregationQueryFiltersByRegion(t *testing.T) {
 	query := buildAggregationQuery(&Filter{
 		Region:   "cn-beijing",
 		Hostname: "node-1",
-	})
+	}, types.DocumentFieldUploadedTimestamp)
 
 	found := false
 	for _, f := range query.Filters {
@@ -197,6 +197,7 @@ func TestBuildProfileAggregationQueryFiltersByRegion(t *testing.T) {
 
 type recordingBackend struct {
 	valueField string
+	valueQuery driver.Query
 	asyncSaves int
 	syncSaves  int
 }
@@ -232,7 +233,8 @@ func (*recordingBackend) Query(context.Context, driver.Query, func([]driver.Reco
 
 func (*recordingBackend) Count(context.Context, driver.Query) (int64, error) { return 0, nil }
 
-func (b *recordingBackend) Values(_ context.Context, field string, _ driver.Query, _ int) ([]string, error) {
+func (b *recordingBackend) Values(_ context.Context, field string, query driver.Query, _ int) ([]string, error) {
+	b.valueQuery = query
 	b.valueField = field
 	return nil, nil
 }
@@ -272,7 +274,7 @@ func validDocument() *Document {
 
 func TestBuildAggregationQueryTimestampFormat(t *testing.T) {
 	start := time.Date(2026, 9, 17, 8, 0, 0, 123000000, time.FixedZone("local", 8*60*60))
-	query := buildAggregationQuery(&Filter{StartTime: start, EndTime: start.Add(time.Second)})
+	query := buildAggregationQuery(&Filter{StartTime: start, EndTime: start.Add(time.Second)}, types.DocumentFieldUploadedTimestamp)
 	want := []driver.Filter{
 		{
 			Field: types.DocumentFieldTracerType + ".keyword",
@@ -288,7 +290,7 @@ func TestBuildAggregationQueryTimestampFormat(t *testing.T) {
 }
 
 func TestBuildProfileHostQueryUsesMissingContainer(t *testing.T) {
-	query := buildAggregationQuery(&Filter{Scope: observation.ScopeTypeHost, Hostname: "host-a"})
+	query := buildAggregationQuery(&Filter{Scope: observation.ScopeTypeHost, Hostname: "host-a"}, types.DocumentFieldUploadedTimestamp)
 	want := []driver.Filter{
 		{
 			Field: types.DocumentFieldTracerType + ".keyword",
@@ -324,6 +326,36 @@ func TestPhysicalUsageQueryUsesObservationTime(t *testing.T) {
 	}
 }
 
+func TestPhysicalUsageDashboardUsesUploadTime(t *testing.T) {
+	store, backend := newTestStore(t)
+	filter := &Filter{StartTime: time.Unix(100, 0), EndTime: time.Unix(101, 0)}
+	check := func(want string) {
+		t.Helper()
+		var got []string
+		for _, f := range backend.valueQuery.Filters {
+			if f.Op == driver.OpGte || f.Op == driver.OpLte {
+				got = append(got, f.Field)
+			}
+		}
+		if !reflect.DeepEqual(got, []string{want, want}) {
+			t.Fatalf("time fields = %v, want both %s", got, want)
+		}
+	}
+	if _, err := store.UploadedValues(t.Context(), filter, "profile_type"); err != nil {
+		t.Fatal(err)
+	}
+	check(types.DocumentFieldUploadedTimestamp)
+	filter.ProfileType = "memory:physical_usage:bytes:space:bytes"
+	if _, err := store.UploadedValues(t.Context(), filter, "id"); err != nil {
+		t.Fatal(err)
+	}
+	check(types.DocumentFieldUploadedTimestamp)
+	if _, err := store.Values(t.Context(), filter, "id"); err != nil {
+		t.Fatal(err)
+	}
+	check(types.DocumentFieldStartedTimestamp)
+}
+
 func TestBuildProfileScopeAndNodeFilters(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -347,7 +379,7 @@ func TestBuildProfileScopeAndNodeFilters(t *testing.T) {
 				Region:   "example",
 				Hostname: "node-1",
 				Scope:    tc.scope,
-			})
+			}, types.DocumentFieldUploadedTimestamp)
 			want := []driver.Filter{
 				{
 					Field: types.DocumentFieldTracerType + ".keyword",

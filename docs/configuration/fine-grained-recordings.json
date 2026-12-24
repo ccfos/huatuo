@@ -1,0 +1,23 @@
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "region":      { "type": "keyword" },
+      "hostname":    { "type": "keyword" },
+      "task_id":     { "type": "keyword" },
+      "source":      { "type": "keyword" },
+      "version":     { "type": "integer" },
+      "block_no":    { "type": "integer" },
+      "payload":     { "type": "binary" },
+      "block_count": { "type": "integer" },
+      "total_bytes": { "type": "long" },
+      "sha256":      { "type": "keyword" },
+      "time_range": {
+        "properties": {
+          "start_unix_ns": { "type": "long" },
+          "end_unix_ns":   { "type": "long" }
+        }
+      }
+    }
+  }
+}

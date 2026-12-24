@@ -156,6 +156,24 @@ func (e ProfilingMode) Valid() bool {
 	}
 }
 
+// Defines values for ProfilingResultKind.
+const (
+	ProfilingResultKindRecording ProfilingResultKind = "recording"
+	ProfilingResultKindSummary   ProfilingResultKind = "summary"
+)
+
+// Valid indicates whether the value is a known member of the ProfilingResultKind enum.
+func (e ProfilingResultKind) Valid() bool {
+	switch e {
+	case ProfilingResultKindRecording:
+		return true
+	case ProfilingResultKindSummary:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProfilingType.
 const (
 	ProfilingTypeCPU    ProfilingType = "cpu"
@@ -280,8 +298,14 @@ type ProfilingOperationSpec struct {
 	HostCPUList *string            `json:"host_cpu_list,omitempty"`
 	Language    *ProfilingLanguage `json:"language,omitempty"`
 	Mode        ProfilingMode      `json:"mode"`
-	Type        ProfilingType      `json:"type"`
+
+	// ResultKind Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+	ResultKind *ProfilingResultKind `json:"result_kind,omitempty"`
+	Type       ProfilingType        `json:"type"`
 }
+
+// ProfilingResultKind Deliver one result. Omit for window summaries. Recording requires native OnCPU.
+type ProfilingResultKind string
 
 // ProfilingType defines model for ProfilingType.
 type ProfilingType string

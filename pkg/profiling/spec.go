@@ -21,13 +21,22 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 )
 
+// ResultKind selects the single result a task delivers. Older jobs omit it.
+type ResultKind string
+
+const (
+	ResultSummary   ResultKind = "summary"
+	ResultRecording ResultKind = "recording"
+)
+
 // Spec contains stable profiling service parameters.
 type Spec struct {
-	HostCPUList     string   `json:"host_cpu_list,omitempty"`
-	Type            Type     `json:"type"`
-	Language        Language `json:"language,omitempty"`
-	Mode            Mode     `json:"mode"`
-	BinaryMatchPath string   `json:"binary_match_path,omitempty"`
+	ResultKind      ResultKind `json:"result_kind,omitempty"`
+	HostCPUList     string     `json:"host_cpu_list,omitempty"`
+	Type            Type       `json:"type"`
+	Language        Language   `json:"language,omitempty"`
+	Mode            Mode       `json:"mode"`
+	BinaryMatchPath string     `json:"binary_match_path,omitempty"`
 }
 
 // Validate checks the profiling parameter combination against static capabilities.
@@ -64,6 +73,12 @@ func (s *Spec) Validate() error {
 			s.Type,
 			s.Language,
 		)
+	}
+	if s.ResultKind != "" && s.ResultKind != ResultSummary && s.ResultKind != ResultRecording {
+		return fmt.Errorf("invalid result_kind %q", s.ResultKind)
+	}
+	if s.ResultKind == ResultRecording && !SupportsRecording(capability.implementation, s.Type, s.Mode) {
+		return fmt.Errorf("result_kind=recording requires native on-CPU profiling")
 	}
 	if s.BinaryMatchPath != "" && !capability.SupportsBinaryMatch {
 		return fmt.Errorf(

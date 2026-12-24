@@ -25,6 +25,8 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
+
+	"github.com/google/uuid"
 )
 
 func validateConfig(config *Config) error {
@@ -58,6 +60,12 @@ func validateRequest(request *StartRequest) error {
 	}
 	if err := request.Spec.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	if request.Spec.ResultKind == profilingdomain.ResultRecording {
+		id, err := uuid.Parse(request.RequestID)
+		if err != nil || id.String() != request.RequestID {
+			return fmt.Errorf("%w: recording requires a canonical request UUID", ErrInvalidRequest)
+		}
 	}
 	if !profilingdomain.SupportsScope(request.Spec.Language, request.Spec.Type, request.Scope) {
 		return fmt.Errorf(

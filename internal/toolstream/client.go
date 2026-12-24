@@ -29,6 +29,8 @@ import (
 const DefaultSendTimeout = 5 * time.Second
 
 var (
+	// ErrCommitUnconfirmed indicates a missing or invalid reply after a commit.
+	ErrCommitUnconfirmed = transport.ErrCommitUnconfirmed
 	// ErrOutputTimeout indicates output interrupted by an expired deadline.
 	ErrOutputTimeout = errors.New("toolstream: output timed out")
 	// ErrOutputCanceled indicates output interrupted by cancellation.
@@ -111,6 +113,15 @@ type SendOptions = transport.SendOptions
 // I/O failure prevents further sends; the caller must still Close the connection.
 // Use errors.Is with ErrOutputTimeout or ErrOutputCanceled to distinguish causes.
 func (c *Client) Send(ctx context.Context, event any, opts SendOptions) error {
+	return c.send(ctx, event, nil, opts)
+}
+
+// SendBytes sends a frame verbatim. Send retains its JSON encoding for []byte.
+func (c *Client) SendBytes(ctx context.Context, payload []byte, opts SendOptions) error {
+	return c.send(ctx, nil, payload, opts)
+}
+
+func (c *Client) send(ctx context.Context, event any, payload []byte, opts SendOptions) error {
 	started := time.Now()
 	if c.terminalErr != nil {
 		return c.terminalErr
@@ -123,7 +134,6 @@ func (c *Client) Send(ctx context.Context, event any, opts SendOptions) error {
 		return errors.New("toolstream: commit requires end")
 	}
 
-	var payload []byte
 	if event != nil {
 		var err error
 		payload, err = json.Marshal(event)

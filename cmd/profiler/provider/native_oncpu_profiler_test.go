@@ -28,7 +28,7 @@ import (
 )
 
 func TestNativeCPUReadDataLoopRequiresStart(t *testing.T) {
-	err := (&cpuNativeProfiler{}).ReadDataLoop(t.Context(), func(*pipeline.SampleBatch) error { return nil })
+	err := (&onCPUProfiler{&cpuNativeProfiler{}}).ReadDataLoop(t.Context(), func(*pipeline.OnCPUBatch) error { return nil })
 	require.EqualError(t, err, "native CPU event readers are not initialized; call Start before ReadDataLoop")
 }
 

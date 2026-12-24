@@ -310,7 +310,7 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 	if totals["redis-cache"] != 8 || totals["host"] != 1 {
 		t.Fatalf("scope weights = %v", totals)
 	}
-	profile, err := profilewindow.BuildProfile(t.Context(), w)
+	profile, err := profilewindow.BuildProfile(t.Context(), w.ProfileType, &w.Aggregated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestDloadProfileTaskLabels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := profilewindow.BuildProfile(t.Context(), w)
+	profile, err := profilewindow.BuildProfile(t.Context(), w.ProfileType, &w.Aggregated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -903,7 +903,7 @@ func BenchmarkDloadProfile(b *testing.B) {
 						b.ReportMetric(float64(len(w.Aggregated.Samples)), "samples")
 						if encoded != nil {
 							b.ReportMetric(float64(len(encoded)), "bytes")
-							profile, err := profilewindow.BuildProfile(b.Context(), w)
+							profile, err := profilewindow.BuildProfile(b.Context(), w.ProfileType, &w.Aggregated)
 							if err != nil {
 								b.Fatal(err)
 							}

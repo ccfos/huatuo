@@ -264,6 +264,8 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
     [Storage.Elasticsearch]
         # Address = "http://127.0.0.1:9200"
         # Index = "huatuo_bamai"
+        # Optional OnCPU receiver. Create the separate index before enabling it.
+        # FineGrainedRecordingIndex = "huatuo_fine_grained_recordings"
         # Username = "elastic"
         # Password = "REPLACE_WITH_PASSWORD"
 ```
@@ -271,9 +273,23 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 | 字段 | 说明 |
 | --- | --- |
 | `Address` | Elasticsearch/OpenSearch 服务地址，支持 HTTP/HTTPS，默认为空。`Address`、`Username`、`Password` 全部为空时禁用该存储后端；启用时必须同时配置，缺少任一项会导致启动失败。 |
-| `Index` | 保存追踪与事件数据的索引名称，默认 `huatuo_bamai`。 |
+| `Index` | 保存追踪事件、Profiling 汇总窗口及汇总发布标记，默认 `huatuo_bamai`。 |
+| `FineGrainedRecordingIndex` | 原生 OnCPU 明细块和发布记录的独立索引。默认留空，关闭明细接收。 |
 | `Username` | Basic Auth 用户名，默认为空。 |
 | `Password` | Basic Auth 密码，默认为空。生产环境建议使用强密码并启用 HTTPS。 |
+
+启用前请按[明细映射](fine-grained-recordings.json)创建独立索引，保留 `_source`。
+发布记录的可选 `time_range` 保存采集范围，`start_unix_ns` 和 `end_unix_ns` 都使用 `long` 类型。
+索引名应避开 `huatuo_bamai*` 等现有事件查询范围。连接地址和凭据与 `Index` 共用，
+需要创建文档和按 ID 读取文档的权限。将新索引名填入 `FineGrainedRecordingIndex` 后重启 Agent。
+若与 `Index` 同名，Agent 会停用明细接收。单独启用接收器不会让现有采集任务上传明细或增加看板入口。
+
+在无认证的本地测试集群中，可从仓库根目录执行以下命令。
+
+```sh
+curl -f -X PUT http://127.0.0.1:9200/huatuo_fine_grained_recordings \
+  -H 'Content-Type: application/json' --data-binary @docs/configuration/fine-grained-recordings.json
+```
 
 #### 6.2 本地文件
 

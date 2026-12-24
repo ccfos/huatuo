@@ -17,6 +17,7 @@ package provider
 import (
 	"bytes"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/pod"
@@ -47,5 +48,11 @@ func taskCommString(comm [bpf.TaskCommLen]byte) string {
 	if length == -1 {
 		length = len(comm)
 	}
-	return string(comm[:length])
+	name := string(comm[:length])
+	// Linux can truncate comm inside a code point. Preserve every byte in a
+	// label longer than TASK_COMM_LEN so no literal task name can collide.
+	if !utf8.ValidString(name) {
+		return fmt.Sprintf("[comm bytes: 0x%x]", name)
+	}
+	return name
 }

@@ -158,10 +158,25 @@ func microsecondsToNanoseconds(value uint64) uint64 {
 	return value * nsPerMicrosecond
 }
 
-func (p *cpuNativeProfiler) readOffCPUDataLoop(
+type offCPUProfiler struct{ *cpuNativeProfiler }
+
+func (p *offCPUProfiler) Finalize(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+	if err := p.detach(ctx); err != nil {
+		return err
+	}
+	return p.drainOffCPUData(ctx, enqueue)
+}
+
+func (p *offCPUProfiler) ReadDataLoop(
 	ctx context.Context,
 	enqueue func(*pipeline.SampleBatch) error,
 ) error {
+	stopDbg, err := p.startDebugLoop(ctx)
+	if err != nil {
+		return err
+	}
+	defer stopDbg()
+
 	for ctx.Err() == nil {
 		if _, err := p.ringCtx.readOffCPUBatch(enqueue); err != nil {
 			if errors.Is(err, types.ErrExitByCancelCtx) {
@@ -175,7 +190,7 @@ func (p *cpuNativeProfiler) readOffCPUDataLoop(
 	return nil
 }
 
-func (p *cpuNativeProfiler) drainOffCPUData(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+func (p *offCPUProfiler) drainOffCPUData(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

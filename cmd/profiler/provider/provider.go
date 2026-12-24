@@ -33,6 +33,21 @@ func New(implementation profiling.Implementation, config *Config) (*profile.Prof
 		Type:           cfg.Type,
 		Implementation: implementation,
 	}
+	// Resolve delivery first. Only a summary needs a window or sample type.
+	switch cfg.ResultKind {
+	case profiling.ResultRecording:
+		if !profiling.SupportsRecording(implementation, cfg.Type, cfg.Mode) {
+			return nil, fmt.Errorf("recording unavailable for implementation=%q type=%q mode=%q", implementation, cfg.Type, cfg.Mode)
+		}
+		meta.Description = "Native CPU recording using eBPF"
+		cpu := &cpuNativeProfiler{config: cfg, clock: &profile.CaptureClock{}}
+		meta.Impl = profile.OnCPURecording(&onCPUProfiler{cpu}, cfg.Freq, cpu.clock)
+		return meta, nil
+	case "", profiling.ResultSummary:
+	default:
+		return nil, fmt.Errorf("unknown profiling result %q", cfg.ResultKind)
+	}
+
 	var err error
 	meta.AggregationConfig.ContainerID = cfg.ContainerID
 	meta.AggregationConfig.ProfileType, err = sampleType(&cfg)
@@ -43,23 +58,28 @@ func New(implementation profiling.Implementation, config *Config) (*profile.Prof
 	switch {
 	case implementation == profiling.ImplementationNative && cfg.Type == profiling.TypeCPU:
 		meta.Description = "Native CPU profiler using eBPF"
-		meta.Impl = &cpuNativeProfiler{config: cfg}
+		cpu := &cpuNativeProfiler{config: cfg}
+		if cfg.Mode == profiling.ModeOffCPU {
+			meta.Impl = profile.Samples(&offCPUProfiler{cpu})
+		} else {
+			meta.Impl = profile.OnCPU(&onCPUProfiler{cpu})
+		}
 	case implementation == profiling.ImplementationNative && cfg.Type == profiling.TypeMemory:
 		if _, err := resolveMemMode(cfg.Mode); err != nil {
 			return nil, err
 		}
 
 		meta.Description = "Native memory profiler using eBPF"
-		meta.Impl = &memNativeProfiler{config: cfg}
+		meta.Impl = profile.Samples(&memNativeProfiler{config: cfg})
 	case implementation == profiling.ImplementationJava && cfg.Type == profiling.TypeCPU:
 		meta.Description = "Java CPU profiler using async-profiler"
-		meta.Impl = &javaProfiler{config: cfg}
+		meta.Impl = profile.Samples(&javaProfiler{config: cfg})
 	case implementation == profiling.ImplementationJava && cfg.Type == profiling.TypeMemory:
 		meta.Description = "Java memory profiler using async-profiler"
-		meta.Impl = &javaProfiler{config: cfg}
+		meta.Impl = profile.Samples(&javaProfiler{config: cfg})
 	case implementation == profiling.ImplementationPython && cfg.Type == profiling.TypeCPU:
 		meta.Description = "Python CPU profiler using py-spy"
-		meta.Impl = &pythonCPUProfiler{config: cfg}
+		meta.Impl = profile.Samples(&pythonCPUProfiler{config: cfg})
 		meta.AggregationMode = pipeline.AggregationModeOneShot
 	default:
 		return nil, fmt.Errorf("no profiler for implementation=%q type=%q", implementation, cfg.Type)

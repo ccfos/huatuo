@@ -156,6 +156,9 @@ func buildStorageQuery(query *Query) (driver.Query, error) {
 		}
 	}
 	appendEqual(storageKeyFieldID, query.ID)
+	if len(query.IDs) > 0 {
+		filters = append(filters, driver.Filter{Field: storageKeyFieldID, Op: driver.OpIn, Value: query.IDs})
+	}
 	if query.lastReadID != "" {
 		filters = append(filters, driver.Filter{Field: storageKeyFieldID, Op: driver.OpGt, Value: query.lastReadID})
 	}

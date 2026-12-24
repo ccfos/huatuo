@@ -19,7 +19,7 @@ weight: 6
 | `--pid`, `-p` | 无 | 采集 | 目标 PID；Java、Python 可使用逗号分隔多个 PID，原生采集最多一个 PID |
 | `--container-id` | 无 | 采集 | 目标容器 ID；原生 CPU 采集可与 `--pid`（宿主机 PID）组合，两个过滤条件同时生效；其他采集类型与 `--pid` 互斥 |
 | `--duration`, `-d` | `10` | 采集 | 总采集时长，单位为秒，最小为 1 |
-| `--aggr-interval` | `10` | 采集 | 聚合周期，单位为秒，不得大于采集时长 |
+| `--aggr-interval` | `10` | 汇总采集 | 聚合周期，单位为秒，不得大于采集时长 |
 | `--freq`, `-F` | `99` | CPU | 每秒采样次数；Java 最大为 1000 |
 | `--output-path` | TUI 可省略 | 采集 | 本地文件、目录或 `stdout`，`remote-store` 时为 Unix socket。新目录路径以 `/` 结尾。其他格式需显式指定路径 |
 | `--output-format` | 必填 | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`chrometrace` 或 `remote-store`。`chrometrace` 需要带时间单位的采集 |
@@ -62,6 +62,7 @@ profiler --tui-open p.gob
 | `--memory-mode` | 无 | 原生内存、Java 内存 | 内存观测维度；使用 `--type memory` 时必填 |
 | `--cpu-list` | 全部 CPU | 原生 CPU | CPU 列表或范围；off-CPU 样本按任务切出时所在 CPU 过滤 |
 | `--cpu-mode` | `oncpu` | 原生 CPU | `oncpu` 按频率采样，`offcpu` 归因阻塞与可运行调度延迟 |
+| `--result-kind` | `summary` | 原生 on-CPU 可选 `recording` | 选择汇总或录制。录制要求 `remote-store` 和规范的任务 UUID |
 | `--with-hardware-pmu` | `false` | 原生 on-CPU | 强制使用硬件 PMU 采样；不可用时失败，不回退软件 CPU clock |
 | `--offcpu-phase` | `all` | 原生 off-CPU | 累计 `all`、`blocked` 或 `runqueue` 时间 |
 | `--offcpu-min-duration-us` | `1000` | 原生 off-CPU | 丢弃持续时间小于该微秒数的阶段 |
@@ -73,6 +74,22 @@ profiler --tui-open p.gob
 硬件 PMU 事件或采样不受支持时，命令退出码为 `1`，标准错误以 `Error: hardware_pmu_unavailable:` 标识该错误；权限及其他启动错误不使用此标识。
 
 `--cpu-list` 替代原 `--cpuid`，不保留旧入口。IRQ 工具同样改用 `--cpu-list`，原 `--target-cpu` 已移除；调用脚本与工具需配套升级。
+
+## 原生 on-CPU 采样明细
+
+先配置独立的 [Agent 明细索引](../configuration/huatuo-bamai-configuration_zh.md#61-elasticsearchopensearch)。
+在 Agent 所在主机做短时采集时，将 `TASK_ID` 设为本次平台任务的新 UUID，使用带连字符的小写形式。
+
+```sh
+profiler --type cpu --language c --cpu-mode oncpu --freq 99 --duration 10 \
+  --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
+  --task-id "${TASK_ID}" --result-kind recording
+```
+
+录制任务通过一条连接交付带时间戳的命中，不能指定 `--aggr-interval`。省略 `--result-kind` 时沿用原有汇总行为。
+队列装不下下一批、超过 64 MiB 或超过 100 万条命中时，录制失败，不发布残缺结果，也不回退到汇总。
+采集、清理和发布确认都成功才返回 0。确认丢失时即使返回 1，明细也可能已经发布。
+要在平台查看，请用[平台 API](profiling-api_zh.md#从平台发起原生-oncpu-录制)创建任务。单独运行 CLI 不会创建平台 Job。
 
 ## 日志参数
 
