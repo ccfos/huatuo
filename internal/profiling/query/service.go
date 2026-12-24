@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -164,9 +165,14 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, metric.Type)
 	}
 
+	compute, err := formatter.FlameGraphValue(selector.ProfileName, metric, sampleTypes)
+	if err != nil {
+		return nil, err
+	}
 	graph := buildFlameGraph(
 		profile,
 		sampleIndex,
+		compute,
 		req.GetMaxNodes(),
 		grouping,
 	)

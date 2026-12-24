@@ -19,6 +19,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // RunConfig identifies the task and configures collection, window scheduling, and output.
@@ -32,6 +33,8 @@ type RunConfig struct {
 	AggregationInterval time.Duration
 	OutputFormat        output.Format
 	OutputDestination   string
+	// SampleTypes overrides the collector defaults for this run.
+	SampleTypes []types.SampleType
 	// Signals is the command-owned signal subscription for this capture.
 	Signals *RunSignals
 }

@@ -201,7 +201,9 @@ func Labels(a *types.AggregatedProfile, sample *types.AggregatedSample) []types.
 }
 
 // SelectMetric keeps one metric and shares the source window's immutable dictionaries.
-func SelectMetric(w *types.AggregationWindow, metric types.SampleType) (*types.AggregationWindow, error) {
+func SelectMetric(
+	w *types.AggregationWindow, metric types.SampleType, compute types.SampleValue,
+) (*types.AggregationWindow, error) {
 	index := slices.Index(w.SampleTypes, metric)
 	if index < 0 {
 		return nil, fmt.Errorf("no sample type for %q with unit %q", metric.Type, metric.Unit)
@@ -212,7 +214,7 @@ func SelectMetric(w *types.AggregationWindow, metric types.SampleType) (*types.A
 	view.Aggregated.Samples = slices.Clone(w.Aggregated.Samples)
 	for i := range view.Aggregated.Samples {
 		row := &view.Aggregated.Samples[i]
-		row.Value = []int64{row.Value[index]}
+		row.Value = []int64{compute.Get(row.Value, index)}
 	}
 	return &view, nil
 }

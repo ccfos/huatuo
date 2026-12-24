@@ -17,6 +17,7 @@ package profile
 import (
 	"context"
 
+	"github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -27,6 +28,7 @@ type ProfilerMeta struct {
 	Type           profiling.Type
 	Implementation profiling.Implementation
 	Description    string
+	DefaultDisplay formatter.DisplayOptions
 
 	Impl              Profiler
 	AggregationMode   pipeline.AggregationMode

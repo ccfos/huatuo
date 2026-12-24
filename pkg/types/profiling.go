@@ -47,6 +47,17 @@ func DefaultSampleType(sampleTypes []SampleType) SampleType {
 	return sampleTypes[len(sampleTypes)-1]
 }
 
+// SampleValue computes a display value from a merged pprof sample and the selected metric index.
+type SampleValue func(values []int64, index int) int64
+
+// Get uses the raw metric unless the display defines a derived value.
+func (f SampleValue) Get(values []int64, index int) int64 {
+	if f != nil {
+		return f(values, index)
+	}
+	return values[index]
+}
+
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
 	// The producer assigns TracerID once before submitting a window to remote storage.

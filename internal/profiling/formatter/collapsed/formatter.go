@@ -27,6 +27,7 @@ import (
 // formatter accumulates windows and writes folded stack weights at completion.
 type formatter struct {
 	aggregator  *aggregation.Aggregator
+	metric      profilefmt.MetricSelection
 	taskID      string
 	destination *localfile.Destination
 }
@@ -36,6 +37,10 @@ var _ profilefmt.Formatter = (*formatter)(nil)
 // NewFormatter initializes collapsed output.
 func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 	cfg.Format = output.Collapsed
+	metric, err := cfg.SingleMetric()
+	if err != nil {
+		return nil, err
+	}
 	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
@@ -44,6 +49,7 @@ func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 	return &formatter{
 		destination: destination,
 		aggregator:  aggregation.New(),
+		metric:      metric,
 		taskID:      cfg.TracerTaskID,
 	}, nil
 }
@@ -55,6 +61,10 @@ func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 		return err
 	}
 
+	w, err := f.metric.Select(w)
+	if err != nil {
+		return err
+	}
 	return f.aggregator.AddProfile(ctx, &w.Aggregated)
 }
 

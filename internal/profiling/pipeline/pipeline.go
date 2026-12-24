@@ -23,7 +23,6 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
-	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -254,15 +253,5 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	if remote {
 		sealed.TracerID = observation.NewID()
 	}
-	// Single-metric formats render the profile's primary metric.
-	w := &sealed
-	if format := p.formatter.Name(); len(p.sampleTypes) > 1 &&
-		format != output.JSON && format != output.Stream {
-		var err error
-		w, err = window.SelectMetric(w, types.DefaultSampleType(p.sampleTypes))
-		if err != nil {
-			return err
-		}
-	}
-	return p.formatter.Add(outputCtx, w)
+	return p.formatter.Add(outputCtx, &sealed)
 }

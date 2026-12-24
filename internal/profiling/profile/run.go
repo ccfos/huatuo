@@ -66,12 +66,18 @@ func run(
 		execution.ID = observation.NewID()
 	}
 
+	display := p.DefaultDisplay
+	display.CheckOutputFile = cfg.CheckOutputFile
+	if len(cfg.SampleTypes) != 0 {
+		display.SampleTypes = cfg.SampleTypes
+	}
+
 	formatter, err := factory.NewFormatter(profilefmt.Config{
-		CheckOutputFile: cfg.CheckOutputFile,
-		Format:          cfg.OutputFormat,
-		Destination:     cfg.OutputDestination,
-		TracerTaskID:    execution.ID,
-		ToolName:        p.ToolName,
+		Format:       cfg.OutputFormat,
+		Destination:  cfg.OutputDestination,
+		TracerTaskID: execution.ID,
+		ToolName:     p.ToolName,
+		Display:      &display,
 	})
 	if err != nil {
 		return fmt.Errorf("create profiling formatter: %w", err)

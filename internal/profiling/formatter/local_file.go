@@ -42,6 +42,8 @@ func NewLocalDestination(cfg Config) (*localfile.Destination, error) {
 	if err != nil {
 		return nil, err
 	}
-	destination.CheckFile = cfg.CheckOutputFile
+	if cfg.Display != nil {
+		destination.CheckFile = cfg.Display.CheckOutputFile
+	}
 	return destination, nil
 }

@@ -36,6 +36,7 @@ import (
 // tuiFormatter keeps signed samples until the final window has been processed.
 type tuiFormatter struct {
 	aggregator  *aggregation.Aggregator
+	metric      profilefmt.MetricSelection
 	taskID      string
 	destination *localfile.Destination // nil for terminal-only output
 	profile     tuiProfile
@@ -50,7 +51,12 @@ func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 		return nil, err
 	}
 
+	metric, err := cfg.SingleMetric()
+	if err != nil {
+		return nil, err
+	}
 	f := &tuiFormatter{
+		metric:     metric,
 		aggregator: aggregation.New(),
 		taskID:     cfg.TracerTaskID,
 	}
@@ -73,6 +79,10 @@ func (f *tuiFormatter) Add(ctx context.Context, w *types.AggregationWindow) erro
 		return err
 	}
 
+	w, err := f.metric.Select(w)
+	if err != nil {
+		return err
+	}
 	f.profile.ProfileName = w.ProfileName
 	f.profile.SampleType = w.SampleTypes[0]
 	for reason, count := range w.DroppedSamples {
