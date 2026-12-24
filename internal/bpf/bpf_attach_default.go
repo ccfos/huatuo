@@ -449,9 +449,24 @@ func (b *defaultBPF) DetachOnContextDone(ctx context.Context) func() error {
 func (b *defaultBPF) detach() error {
 	var detachErrs []error
 
-	for _, program := range b.programsByID {
-		for linkKey, l := range program.links {
-			if l != nil {
+	if b.perfEvent != nil {
+		if err := b.perfEvent.detach(); err != nil {
+			detachErrs = append(detachErrs, fmt.Errorf("detach perf event: %w", err))
+		}
+		b.perfEvent = nil
+	}
+
+	detachPrograms := func(onlyKretprobes bool) {
+		for _, program := range b.programsByID {
+			isKretprobe := program.sectionPrefix == "kretprobe"
+			if isKretprobe != onlyKretprobes {
+				continue
+			}
+
+			for linkKey, l := range program.links {
+				if l == nil {
+					continue
+				}
 				if err := l.Close(); err != nil {
 					detachErrs = append(detachErrs, fmt.Errorf(
 						"detach link %q from program %q: %w",
@@ -461,16 +476,13 @@ func (b *defaultBPF) detach() error {
 					))
 				}
 			}
+			program.links = make(map[string]link.Link)
 		}
-		program.links = make(map[string]link.Link)
 	}
 
-	if b.perfEvent != nil {
-		if err := b.perfEvent.detach(); err != nil {
-			detachErrs = append(detachErrs, fmt.Errorf("detach perf event: %w", err))
-		}
-		b.perfEvent = nil
-	}
+	// Keep return probes active until entry probes stop creating pending calls.
+	detachPrograms(false)
+	detachPrograms(true)
 
 	return errors.Join(detachErrs...)
 }
