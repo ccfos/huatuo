@@ -30,6 +30,7 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 
@@ -475,6 +476,26 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 			},
 		},
 		{
+			name:    "misordered IO count",
+			version: "4",
+			modify: func(w *types.AggregationWindow) {
+				w.ProfileType = profiling.ProfileTypeIOBytes
+				w.SampleTypes = types.IOProfileSampleTypes()
+				w.SampleTypes[0], w.SampleTypes[2] = w.SampleTypes[2], w.SampleTypes[0]
+				w.Aggregated.Samples[0].Value = []int64{512, 4000, 2}
+			},
+		},
+		{
+			name:    "wrong IO duration unit",
+			version: "4",
+			modify: func(w *types.AggregationWindow) {
+				w.ProfileType = profiling.ProfileTypeIOBytes
+				w.SampleTypes = types.IOProfileSampleTypes()
+				w.SampleTypes[1].Unit = "seconds"
+				w.Aggregated.Samples[0].Value = []int64{2, 4, 512}
+			},
+		},
+		{
 			name:    "missing frame",
 			version: "4",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Stacks = [][]uint32{{3}} },
@@ -521,5 +542,52 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 				t.Fatal("invalid aggregate reached storage")
 			}
 		})
+	}
+}
+
+func TestIOViewsShareOneDocument(t *testing.T) {
+	writer, backend := newPersistentDocumentWriter(t)
+	w := types.AggregationWindow{
+		ProfileType: profiling.ProfileTypeIOBytes,
+		SampleTypes: []types.SampleType{
+			{Type: "operations", Unit: "count"},
+			{Type: "duration", Unit: "nanoseconds"},
+			{Type: "bytes", Unit: "bytes"},
+		},
+		Aggregated: types.AggregatedProfile{
+			TimeNanos: 1,
+			Cgroups:   map[uint32]types.ProfileCgroup{1: {Subsystem: "cpu", CSSAddr: 9999999999991111, CgroupID: 123}},
+			LabelSets: [][]types.ProfileLabel{{types.ProfilePIDLabel(42)}},
+			Samples:   []types.AggregatedSample{{LabelSet: 1, Value: []int64{2, 4000, 512}}},
+		},
+	}
+	raw, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := json.RawMessage(raw)
+	if err := writer.HandleStream(t.Context(), &toolstream.Request[json.RawMessage]{
+		ToolName: "iotracing",
+		TaskID:   "io",
+		Version:  "4",
+		Data:     &data,
+		End:      true,
+		Commit:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var doc profilingstore.Document
+	if err := json.Unmarshal(backend.lastRecord.Data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	stored := string(backend.lastRecord.Data)
+	if strings.Contains(stored, "9999999999991111") || strings.Contains(stored, "cgroup_id") ||
+		!slices.Contains(doc.ProfileData.Profile.StringTable, "other") {
+		t.Fatalf("unexpected container metadata in stored profile: %s", stored)
+	}
+	want := []string{profiling.ProfileTypeIOBytes, profiling.ProfileTypeIOLatency}
+	if backend.syncWrites != 1 || backend.commits != 1 || !slices.Equal(doc.ProfileData.ProfileTypes, want) ||
+		!slices.Equal(doc.ProfileData.Profile.Sample[0].Value, w.Aggregated.Samples[0].Value) {
+		t.Fatalf("writes=%d commits=%d data=%v", backend.syncWrites, backend.commits, doc.ProfileData)
 	}
 }

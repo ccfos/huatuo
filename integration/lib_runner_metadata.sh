@@ -116,6 +116,8 @@ declare -A runner_shared_storage_tests=(
 	["integration/test_apiserver_continuous_profiling_concurrent_jobs.sh"]=1
 	["integration/test_apiserver_job_recovery.sh"]=1
 	["integration/test_apiserver_profile_filters.sh"]=1
+	["integration/test_autotracing_iotracing_profile.sh"]=1
+	["integration/test_autotracing_iotracing_profile_container.sh"]=1
 	["integration/test_autotracing_irqtracing.sh"]=1
 	["integration/test_basic_storage_elasticsearch_values.sh"]=1
 )

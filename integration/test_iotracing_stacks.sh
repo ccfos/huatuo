@@ -206,7 +206,7 @@ capture_stacks() {
 	defer_interrupts
 	setsid timeout --kill-after=5s 20s "${TOOL_BIN}" \
 		--bpf-path "${TOOL_BPF}" --duration "${STACKS_DURATION}" \
-		--schedule-threshold "${STACKS_THRESHOLD_MS}" --max-stack "${maximum}" --output json \
+		--schedule-threshold "${STACKS_THRESHOLD_MS}" --max-stack "${maximum}" --output json --no-io-profile-svg \
 		> "${output}" 2> "${TOOL_WORK_DIR}/${name}.err" &
 	stacks_tracer_pid=$!
 	record_resources
