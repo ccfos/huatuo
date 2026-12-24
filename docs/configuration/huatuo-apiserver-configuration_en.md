@@ -108,7 +108,7 @@ HTTP read timeouts and request size limits use built-in values and are not confi
 
 | Field | Description |
 | --- | --- |
-| `StoreDSN` | String. Default: `"jobs.db"`. Must not be empty. Specifies the SQLite data source for persistent job state. Plain relative paths are resolved against the directory specified by `--config-dir`; `file:` URIs are passed through unchanged. |
+| `StoreDSN` | String. Default: `"jobs.db"`. Must not be empty. Specifies the SQLite data source for persistent job state. Relative paths, including `file:jobs.db?mode=rwc`, are resolved against `--config-dir`. Absolute paths and in-memory URIs are preserved. |
 
 Job records must conform to the current storage format and include a valid revision number. Incompatible records cannot be read. Check database compatibility before upgrading.
 
