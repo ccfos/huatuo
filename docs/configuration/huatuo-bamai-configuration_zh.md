@@ -923,6 +923,8 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 | `ExcludedContainerQos` | 排除的容器 QoS 列表，内置默认值为 `[]`；配置文件显式设置为 `["besteffort"]`。支持 `guaranteed`、`burstable`、`besteffort`，大小写不敏感。 |
 | `ExcludedHostNetnamespace` | 是否排除宿主机网络命名空间中的数据包延迟，默认 `true`。 |
 
+以上三个延迟阈值均须为正整数毫秒，换算成纳秒后须在 `uint64` 范围内。
+
 #### 8.4 网卡事件
 
 ```toml

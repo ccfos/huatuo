@@ -924,6 +924,8 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 | `ExcludedContainerQos` | Container QoS classes to exclude. The built-in default is `[]`; the configuration file explicitly sets `["besteffort"]`. Supports `guaranteed`, `burstable`, and `besteffort`, case-insensitively. |
 | `ExcludedHostNetnamespace` | Whether to exclude packet latency in the host network namespace. Default: `true`. |
 
+All three latency thresholds must be positive integers in milliseconds and fit in a `uint64` after conversion to nanoseconds.
+
 #### 8.4 Network interface events
 
 ```toml
