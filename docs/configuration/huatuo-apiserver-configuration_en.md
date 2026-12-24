@@ -307,7 +307,7 @@ When the backend is disabled, the endpoints remain registered, but raw Profile a
 
 | Field | Description |
 | --- | --- |
-| `DashboardBaseURL` | String, empty by default. Base URL for task result links, MCP `flamegraph_view_url`, and `metrics_view_url`. Move this setting from `[Profiling]` to `[Grafana]` when upgrading an existing configuration. Use an HTTP or HTTPS URL with a host. A host-only URL gets the `/d` prefix. An explicit dashboard prefix such as `/grafana/d` can also be supplied. Links are omitted when unconfigured. |
+| `DashboardBaseURL` | String, empty by default. Base URL for task result links, MCP `flamegraph_view_url`, and `metrics_view_url`. Move this setting from `[Profiling]` to `[Grafana]` when upgrading an existing configuration. Use an HTTP or HTTPS URL with a host and no credentials, query or fragment. A host-only URL gets the `/d` prefix. An explicit dashboard prefix such as `/grafana/d` can also be supplied. Links are omitted when unconfigured. |
 
 Profiling task result links are generated only when a job has ended with a completed or unknown outcome and the query backend confirms that its data has been published. Profiler execution and aggregation settings are maintained in the node configuration.
 
