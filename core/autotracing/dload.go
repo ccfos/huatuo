@@ -37,6 +37,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
+	cadvisorV1 "github.com/google/cadvisor/info/v1"
 	"github.com/google/cadvisor/utils/cpuload/netlink"
 	"github.com/prometheus/procfs"
 	"github.com/shirou/gopsutil/v4/process"
@@ -179,8 +180,17 @@ func (d *dloadTracing) selectTraceTarget(
 	}
 	defer n.Stop()
 
+	return d.selectTraceTargetFromSamples(sampledAt, n.GetCpuLoad)
+}
+
+func (d *dloadTracing) selectTraceTargetFromSamples(
+	sampledAt time.Time,
+	getCpuLoad func(string, string) (cadvisorV1.LoadStats, error),
+) (*containerDloadInfo, *DloadLoadStats, error) {
+	var selected *containerDloadInfo
+	var selectedStats cadvisorV1.LoadStats
 	for _, container := range d.containers {
-		stats, err := n.GetCpuLoad(container.cgroupName, container.cpuPath)
+		stats, err := getCpuLoad(container.cgroupName, container.cpuPath)
 		if err != nil {
 			log.WithError(err).
 				WithField("container_id", container.container.ID).
@@ -194,23 +204,29 @@ func (d *dloadTracing) selectTraceTarget(
 			continue
 		}
 
-		log.WithField("container_id", container.container.ID).
-			WithField("threshold", d.threshold.load).
-			WithField("load_average", container.loadAvg[0]).
-			WithField("dload_average", container.dLoad[0]).
-			Info("dload threshold exceeded")
-		return container, &DloadLoadStats{
-			NrSleeping:        stats.NrSleeping,
-			NrRunning:         stats.NrRunning,
-			NrStopped:         stats.NrStopped,
-			NrUninterruptible: stats.NrUninterruptible,
-			NrIoWait:          stats.NrIoWait,
-			LoadAvg:           container.loadAvg[0],
-			DLoadAvg:          container.dLoad[0],
-		}, nil
+		// Keep every rolling average current, even when a previous sample qualified.
+		if selected == nil || container.dLoad[0] > selected.dLoad[0] ||
+			(container.dLoad[0] == selected.dLoad[0] && container.container.ID < selected.container.ID) {
+			selected, selectedStats = container, stats
+		}
 	}
-
-	return nil, nil, nil
+	if selected == nil {
+		return nil, nil, nil
+	}
+	log.WithField("container_id", selected.container.ID).
+		WithField("threshold", d.threshold.load).
+		WithField("load_average", selected.loadAvg[0]).
+		WithField("dload_average", selected.dLoad[0]).
+		Info("dload threshold exceeded")
+	return selected, &DloadLoadStats{
+		NrSleeping:        selectedStats.NrSleeping,
+		NrRunning:         selectedStats.NrRunning,
+		NrStopped:         selectedStats.NrStopped,
+		NrUninterruptible: selectedStats.NrUninterruptible,
+		NrIoWait:          selectedStats.NrIoWait,
+		LoadAvg:           selected.loadAvg[0],
+		DLoadAvg:          selected.dLoad[0],
+	}, nil
 }
 
 func (d *dloadTracing) traceDebugContainer(
