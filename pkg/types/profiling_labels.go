@@ -45,12 +45,19 @@ const (
 	ProfileLabelComm         = "comm"
 	ProfileLabelOffCPUReason = "offcpu_reason"
 	ProfileLabelLockAddress  = "lock_address"
+	ProfileLabelIODirection  = "direction"
 	ProfileLabelIRQContext   = "irq_context"
 	ProfileLabelIRQType      = "irq_type"
 	ProfileLabelIRQVector    = "irq_vector"
 	ProfileLabelStackScope   = "stack_scope"
 	ProfileLabelJavaEntry    = "java_entry"
 	ProfileLabelPythonEntry  = "python_entry"
+)
+
+// ProfileLabelSampleContainerID keeps sample ownership separate from the document's container_id.
+const (
+	ProfileLabelSampleContainerID = "sample_container_id"
+	ProfileLabelAttribution       = "attribution"
 )
 
 // ProfileLabelDefinition describes sample data independently of query protocols.
@@ -89,6 +96,11 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 			Help: "Lock address as hexadecimal",
 		},
 		{
+			Name: ProfileLabelIODirection,
+			Kind: ProfileLabelString,
+			Help: "File IO direction",
+		},
+		{
 			Name: ProfileLabelIRQContext,
 			Kind: ProfileLabelString,
 			Help: "IRQ source or victim role",
@@ -121,12 +133,61 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 	}
 }
 
+// ProfileContainerSampleLabels describes container identity within a host profile.
+func ProfileContainerSampleLabels() ([]ProfileLabelDefinition, error) {
+	fields, err := observation.MetadataLabels(observation.ScopeTypeContainer)
+	if err != nil {
+		return nil, err
+	}
+	labels := []ProfileLabelDefinition{
+		{
+			Name: ProfileLabelAttribution,
+			Kind: ProfileLabelString,
+			Help: "Sample ownership in a host profile (container or other)",
+		},
+		{
+			Name: ProfileLabelSampleContainerID,
+			Kind: ProfileLabelString,
+			Help: "Container ID attributed to a sample in a host profile",
+		},
+	}
+	for i := range fields {
+		if IsSampleContainerMetadata(fields[i].Name) {
+			labels = append(labels, ProfileLabelDefinition{
+				Name: fields[i].Name,
+				Kind: ProfileLabelString,
+				Help: fields[i].Help,
+			})
+		}
+	}
+	return labels, nil
+}
+
+// IsSampleContainerMetadata identifies container fields that can also be sample labels.
+func IsSampleContainerMetadata(name string) bool {
+	switch name {
+	case observation.FieldContainerHostname, observation.FieldContainerNamespace,
+		observation.FieldContainerType, observation.FieldContainerQoS:
+		return true
+	default:
+		return false
+	}
+}
+
 func ProfileStringLabel(name, value string) ProfileLabel {
 	return ProfileLabel{
 		Name:        name,
 		Kind:        ProfileLabelString,
 		StringValue: value,
 	}
+}
+
+// ProfileProcessLabels keeps the common process identity together. Callers
+// normalize the set after adding any provider-specific labels.
+func ProfileProcessLabels(pid uint32, comm string, extra ...ProfileLabel) []ProfileLabel {
+	labels := make([]ProfileLabel, 0, 2+len(extra))
+	labels = append(labels, ProfileStringLabel(ProfileLabelComm, comm), ProfilePIDLabel(pid))
+	return append(labels, extra...)
 }
 
 func ProfilePIDLabel(pid uint32) ProfileLabel {

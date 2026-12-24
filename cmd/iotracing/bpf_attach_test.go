@@ -89,7 +89,7 @@ func TestAttachAndEventPipeReaderOwnership(t *testing.T) {
 			if test.isSectionInvalid {
 				b.extra = []bpf.ProgramInfo{{Name: "test_invalid", SectionName: "invalid"}}
 			}
-			reader, err := attachAndEventPipe(context.Background(), b)
+			reader, err := attachAndEventPipe(context.Background(), b, true)
 			switch {
 			case test.pipeErr != nil:
 				require.ErrorIs(t, err, test.pipeErr)
@@ -110,4 +110,46 @@ func TestAttachAndEventPipeReaderOwnership(t *testing.T) {
 			require.Equal(t, test.closes, b.reader.closes)
 		})
 	}
+}
+
+func TestIOProfilePairsFilesystemProbes(t *testing.T) {
+	filesystemProbes := []bpf.AttachOption{
+		{ProgramName: "bpf_anyfs_file_read_iter", Symbol: "ext4_file_read_iter"},
+		{ProgramName: "bpf_anyfs_file_write_iter", Symbol: "ext4_file_write_iter"},
+		{ProgramName: "bpf_anyfs_filemap_page_mkwrite", Symbol: "ext4_page_mkwrite"},
+		{ProgramName: "bpf_anyfs_file_read_iter", Symbol: "xfs_file_read_iter"},
+		{ProgramName: "bpf_anyfs_file_write_iter", Symbol: "xfs_file_write_iter"},
+		{ProgramName: "bpf_anyfs_filemap_page_mkwrite", Symbol: "xfs_filemap_page_mkwrite"},
+	}
+	programs := []bpf.ProgramInfo{
+		{Name: "io_profile_return", SectionName: "kretprobe/anyfs_file_read_write_iter"},
+		{Name: "bpf_anyfs_file_read_iter", SectionName: "kprobe/anyfs_file_read_iter"},
+		{Name: "bpf_anyfs_file_write_iter", SectionName: "kprobe/anyfs_file_write_iter"},
+		{Name: "bpf_anyfs_filemap_page_mkwrite", SectionName: "kprobe/anyfs_filemap_page_mkwrite"},
+	}
+	options, err := buildAttachOptions(programs, filesystemProbes, false)
+	require.NoError(t, err)
+	require.Equal(t, filesystemProbes, options)
+
+	options, err = buildAttachOptions(programs, filesystemProbes, true)
+	require.NoError(t, err)
+	returns := []bpf.AttachOption{
+		{ProgramName: "io_profile_return", Symbol: "ext4_file_read_iter"},
+		{ProgramName: "io_profile_return", Symbol: "ext4_file_write_iter"},
+		{ProgramName: "io_profile_return", Symbol: "xfs_file_read_iter"},
+		{ProgramName: "io_profile_return", Symbol: "xfs_file_write_iter"},
+	}
+	require.Equal(t, append(returns, filesystemProbes...), options)
+
+	// Request the paired probes even if the supplied object is missing the
+	// return program. AttachWithOptions must surface that error.
+	options, err = buildAttachOptions(programs[1:], filesystemProbes, true)
+	require.NoError(t, err)
+	require.Equal(t, append(returns, filesystemProbes...), options)
+
+	options, err = buildAttachOptions(append(programs, bpf.ProgramInfo{
+		Name: "bpf_io_schedule", SectionName: "kprobe/io_schedule",
+	}), nil, true)
+	require.NoError(t, err)
+	require.Equal(t, []bpf.AttachOption{{ProgramName: "bpf_io_schedule", Symbol: "io_schedule"}}, options)
 }

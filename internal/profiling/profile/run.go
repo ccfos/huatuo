@@ -65,6 +65,7 @@ func run(
 		Destination: cfg.OutputDestination,
 		TaskID:      cfg.ID,
 		ToolName:    p.ToolName,
+		SVG:         p.SVG,
 	})
 	if err != nil {
 		return fmt.Errorf("create profiling formatter: %w", err)

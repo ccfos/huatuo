@@ -37,7 +37,7 @@ func BenchmarkAppendProfiles(b *testing.B) {
 				w.Aggregated.Samples = append(w.Aggregated.Samples, types.AggregatedSample{
 					UserStack: uint32(i + 1),
 					LabelSet:  uint32(i%labelCount + 1),
-					Value:     1,
+					Value:     []int64{1},
 				})
 			}
 			b.ReportAllocs()
@@ -79,7 +79,7 @@ func BenchmarkAppendSharedFrames(b *testing.B) {
 					sample := types.AggregatedSample{
 						UserStack: uint32(i + 1),
 						LabelSet:  uint32(i%labelCount + 1),
-						Value:     1,
+						Value:     []int64{1},
 					}
 					if kernel {
 						sample.KernelStack = 1

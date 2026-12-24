@@ -72,7 +72,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		ServiceName: profiling.StoreServiceName,
 		ToolName:    cfg.ToolName,
 		TaskID:      cfg.TaskID,
-		Version:     "3",
+		Version:     "4",
 		SendTimeout: 30 * time.Second,
 	})
 	if err != nil {

@@ -665,6 +665,56 @@ func (l detachTestLink) Close() error {
 	return l.close()
 }
 
+func TestDefaultBPF_DetachKretprobesLast(t *testing.T) {
+	for _, operation := range []string{"detach", "close", "attach rollback"} {
+		t.Run(operation, func(t *testing.T) {
+			b := &defaultBPF{
+				programsByID: make(map[uint32]*loadedProgram),
+				perfEvent:    &perfEventAttach{fds: []int{-1}},
+			}
+			closed := []string{}
+			entryErr := errors.New("entry close failed")
+			returnErr := errors.New("return close failed")
+			record := func(prefix string, err error) link.Link {
+				return detachTestLink{close: func() error {
+					assert.Nil(t, b.perfEvent)
+					closed = append(closed, prefix)
+					return err
+				}}
+			}
+			for i, prefix := range []string{"kprobe", "tracepoint", "raw_tracepoint", "kretprobe"} {
+				b.programsByID[uint32(i+1)] = &loadedProgram{
+					sectionPrefix: prefix,
+					links:         map[string]link.Link{"first": record(prefix, nil)},
+				}
+			}
+			b.programsByID[1].links["second"] = record("kprobe", entryErr)
+			b.programsByID[4].links["second"] = record("kretprobe", returnErr)
+
+			var err error
+			switch operation {
+			case "detach":
+				err = b.Detach()
+			case "close":
+				err = b.Close()
+			case "attach rollback":
+				err = b.AttachWithOptions([]AttachOption{{ProgramName: "missing"}})
+			}
+			if operation == "attach rollback" {
+				require.ErrorContains(t, err, "unknown BPF program")
+			} else {
+				require.ErrorIs(t, err, unix.EBADF)
+				require.ErrorIs(t, err, entryErr)
+				require.ErrorIs(t, err, returnErr)
+			}
+			require.NoError(t, b.Close())
+			require.Len(t, closed, 6)
+			require.ElementsMatch(t, []string{"kprobe", "kprobe", "tracepoint", "raw_tracepoint"}, closed[:4])
+			require.Equal(t, []string{"kretprobe", "kretprobe"}, closed[4:])
+		})
+	}
+}
+
 func TestDefaultBPF_DetachOnContextDone(t *testing.T) {
 	failure := errors.New("detach failed")
 	for _, tc := range []struct {

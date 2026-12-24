@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"hash/maphash"
+	"maps"
 	"slices"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
@@ -68,11 +69,15 @@ func (a *Aggregator) CopyProfile() types.AggregatedProfile {
 	profile := a.profile
 	profile.Frames = slices.Clone(profile.Frames)
 	profile.Samples = slices.Clone(profile.Samples)
+	for i := range profile.Samples {
+		profile.Samples[i].Value = slices.Clone(profile.Samples[i].Value)
+	}
 	profile.Stacks = slices.Clone(profile.Stacks)
 	for i := range profile.Stacks {
 		profile.Stacks[i] = slices.Clone(profile.Stacks[i])
 	}
 
+	profile.Cgroups = maps.Clone(profile.Cgroups)
 	profile.LabelSets = slices.Clone(profile.LabelSets)
 	for i := range profile.LabelSets {
 		profile.LabelSets[i] = slices.Clone(profile.LabelSets[i])
@@ -109,13 +114,23 @@ func (a *Aggregator) Add(sample *Sample) error {
 		return fmt.Errorf("profiling sample is required")
 	}
 
+	if len(sample.Value) == 0 {
+		return fmt.Errorf("profiling sample has no values")
+	}
+	if !a.Empty() && len(sample.Value) != len(a.profile.Samples[0].Value) {
+		return fmt.Errorf("profiling sample has %d values, want %d", len(sample.Value), len(a.profile.Samples[0].Value))
+	}
+
+	if sample.Cgroup.Subsystem == "" && sample.Cgroup != (types.ProfileCgroup{}) {
+		return fmt.Errorf("profiling cgroup requires a subsystem")
+	}
 	if err := types.ValidateLabels(sample.Labels); err != nil {
 		return err
 	}
 
 	userStackID, userStackHash := a.findStackID(sample.UserFrames)
 	kernelStackID, kernelStackHash := a.findStackID(sample.KernelFrames)
-	labelSetID, labelSetHash := a.findLabelSetID(sample.Labels)
+	labelSetID, labelSetHash := a.findLabelSetID(sample.Labels, sample.Cgroup)
 	key := sampleKey{
 		userStack:   userStackID,
 		kernelStack: kernelStackID,
@@ -123,16 +138,21 @@ func (a *Aggregator) Add(sample *Sample) error {
 	}
 	knownUserStack := userStackID != 0 || len(sample.UserFrames) == 0
 	knownKernelStack := kernelStackID != 0 || len(sample.KernelFrames) == 0
-	knownLabelSet := labelSetID != 0 || len(sample.Labels) == 0
+	hasLabels := len(sample.Labels) > 0 || sample.Cgroup.Subsystem != ""
+	knownLabelSet := labelSetID != 0 || !hasLabels
 	profile := &a.profile
 	if knownUserStack && knownKernelStack && knownLabelSet {
 		if index, ok := a.sampleIndexByKey[key]; ok {
-			value, err := window.AddValues(profile.Samples[index].Value, sample.Value)
-			if err != nil {
-				return err
+			dst := profile.Samples[index].Value
+			// Validate the whole row before changing any column.
+			for i, v := range sample.Value {
+				if _, err := window.AddValues(dst[i], v); err != nil {
+					return err
+				}
 			}
-
-			profile.Samples[index].Value = value
+			for i, v := range sample.Value {
+				dst[i] += v
+			}
 
 			return nil
 		}
@@ -152,8 +172,8 @@ func (a *Aggregator) Add(sample *Sample) error {
 		}
 	}
 
-	if labelSetID == 0 && len(sample.Labels) > 0 {
-		key.labelSet = a.insertLabelSet(sample.Labels, labelSetHash)
+	if labelSetID == 0 && hasLabels {
+		key.labelSet = a.insertLabelSet(sample.Labels, sample.Cgroup, labelSetHash)
 	}
 
 	if a.sampleIndexByKey == nil {
@@ -165,7 +185,7 @@ func (a *Aggregator) Add(sample *Sample) error {
 		UserStack:   key.userStack,
 		KernelStack: key.kernelStack,
 		LabelSet:    key.labelSet,
-		Value:       sample.Value,
+		Value:       slices.Clone(sample.Value),
 	})
 
 	return nil
@@ -191,6 +211,7 @@ func (a *Aggregator) AddProfile(ctx context.Context, profile *types.AggregatedPr
 			UserFrames:   frames[:kernelStart],
 			KernelFrames: frames[kernelStart:],
 			Labels:       window.Labels(profile, sample),
+			Cgroup:       profile.Cgroups[sample.LabelSet],
 			Value:        sample.Value,
 		}); err != nil {
 			return err

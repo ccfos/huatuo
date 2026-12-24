@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
@@ -34,14 +33,6 @@ import (
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 )
 
-// mapSnapshotter is the narrow backend surface used to detach the probes and
-// read the final drop counters.
-type mapSnapshotter interface {
-	Detach() error
-	MapIDByName(name string) uint32
-	ReadMap(mapID uint32, key []byte) ([]byte, error)
-}
-
 // droppedSamplesMap is the per-CPU ARRAY map counting samples discarded by each
 // stream's first-N budget (0: source, 1: victim) in bpf/irqtracing.c.
 const droppedSamplesMap = "dropped_samples"
@@ -51,60 +42,19 @@ const droppedSamplesMap = "dropped_samples"
 // first-N budget or by a full counts map) and the flame graph is incomplete.
 // A read failure means the drop count is unknowable, not zero: the caller
 // must fail loudly instead of saving a result that claims to be complete.
-func readDroppedSamples(b mapSnapshotter) (uint64, error) {
-	mapID := b.MapIDByName(droppedSamplesMap)
-	if mapID == 0 {
-		return 0, fmt.Errorf("map %s not found in loaded object", droppedSamplesMap)
+func readDroppedSamples(b bpf.BPF) (uint64, error) {
+	var counts [bpfabi.IrqtracingStreamMax]uint64
+	if err := bpfmap.ReadPerCPUCounters(b, droppedSamplesMap, counts[:]); err != nil {
+		return 0, err
 	}
 
 	var total uint64
-	for stream := bpfabi.IrqtracingStreamSource; stream < bpfabi.IrqtracingStreamMax; stream++ {
-		key := make([]byte, 4)
-		binary.LittleEndian.PutUint32(key, uint32(stream))
-		raw, err := b.ReadMap(mapID, key)
-		if err != nil {
-			return 0, fmt.Errorf(
-				"read %s[%d]: %w",
-				droppedSamplesMap,
-				stream,
-				err,
-			)
-		}
-
-		count, err := sumUint64Slots(raw)
-		if err != nil {
-			return 0, fmt.Errorf(
-				"decode %s[%d]: %w",
-				droppedSamplesMap,
-				stream,
-				err,
-			)
-		}
-
+	for _, count := range counts {
 		if count > math.MaxUint64-total {
 			return 0, fmt.Errorf("IRQ dropped sample count overflows uint64")
 		}
 
 		total += count
-	}
-
-	return total, nil
-}
-
-func sumUint64Slots(raw []byte) (uint64, error) {
-	if len(raw) == 0 || len(raw)%8 != 0 {
-		return 0, fmt.Errorf("value size %d is not a non-empty sequence of u64", len(raw))
-	}
-
-	var total uint64
-	for len(raw) > 0 {
-		count := binary.LittleEndian.Uint64(raw)
-		if count > math.MaxUint64-total {
-			return 0, fmt.Errorf("IRQ per-CPU count overflows uint64")
-		}
-
-		total += count
-		raw = raw[8:]
 	}
 
 	return total, nil
@@ -148,7 +98,7 @@ func enqueueStackMap(
 				return err
 			}
 
-			user = irqFrames(stack[:], u.UsymStackStrsReversed(key.PID, stack[:], len(stack)))
+			user = bpfmap.StackFrames(stack[:], u.UsymStackStrsReversed(key.PID, stack[:], len(stack)))
 		}
 
 		if key.KstackID != uint32(bpfabi.IrqtracingStackIDNone) {
@@ -157,7 +107,7 @@ func enqueueStackMap(
 				return err
 			}
 
-			kernel = irqFrames(stack[:], symbol.KsymStackStrsReversed(stack[:], len(stack)))
+			kernel = bpfmap.StackFrames(stack[:], symbol.KsymStackStrsReversed(stack[:], len(stack)))
 		}
 
 		for offset := 0; offset < len(item.Value); offset += 8 {
@@ -170,13 +120,15 @@ func enqueueStackMap(
 				return fmt.Errorf("IRQ %s count exceeds int64", role)
 			}
 
-			labels, err := types.NormalizeLabels([]types.ProfileLabel{
-				types.ProfilePIDLabel(key.PID), types.ProfileCPULabel(uint32(offset / 8)),
-				types.ProfileStringLabel(types.ProfileLabelComm, bytesutil.ToStr(key.Comm[:])),
+			labels := types.ProfileProcessLabels(
+				key.PID,
+				bytesutil.ToStr(key.Comm[:]),
+				types.ProfileCPULabel(uint32(offset/8)),
 				types.ProfileStringLabel(types.ProfileLabelIRQContext, role),
 				types.ProfileStringLabel(types.ProfileLabelIRQType, "softirq"),
 				types.ProfileStringLabel(types.ProfileLabelIRQVector, strconv.FormatUint(uint64(key.Vec), 10)),
-			})
+			)
+			labels, err := types.NormalizeLabels(labels)
 			if err != nil {
 				return err
 			}
@@ -185,7 +137,7 @@ func enqueueStackMap(
 				UserFrames:   user,
 				KernelFrames: kernel,
 				Labels:       labels,
-				Value:        int64(count),
+				Value:        []int64{int64(count)},
 			}
 			if err := builder.Append(&sample, enqueue); err != nil {
 				return err
@@ -196,22 +148,9 @@ func enqueueStackMap(
 	return builder.Flush(enqueue)
 }
 
-func irqFrames(addresses []uint64, names []string) []types.ProfileFrame {
-	frames := make([]types.ProfileFrame, len(names))
-	for i, name := range names {
-		if name == "" || name == "unknown" || strings.HasPrefix(name, "unknown ") || strings.HasPrefix(name, "[unknown]/") {
-			name = fmt.Sprintf("0x%x", addresses[len(names)-1-i])
-		}
-
-		frames[i] = types.ProfileFrame{Name: name}
-	}
-
-	return frames
-}
-
 // detachAndReadDroppedSamples freezes the collection point before reading the
 // drop counter so it describes the same cut-off as the stack maps.
-func detachAndReadDroppedSamples(b mapSnapshotter) (uint64, error) {
+func detachAndReadDroppedSamples(b bpf.BPF) (uint64, error) {
 	if err := b.Detach(); err != nil {
 		return 0, fmt.Errorf("detach: %w", err)
 	}

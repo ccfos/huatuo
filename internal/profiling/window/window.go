@@ -19,8 +19,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -92,13 +94,19 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 		}
 	}
 
+	for id, ref := range a.Cgroups {
+		if id == 0 || uint64(id) > uint64(len(a.LabelSets)) || ref.Subsystem == "" {
+			return fmt.Errorf("invalid profiling cgroup for label set %d", id)
+		}
+	}
+
 	for i, labels := range a.LabelSets {
 		if i%checkInterval == 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 		}
-		if len(labels) == 0 {
+		if len(labels) == 0 && a.Cgroups[uint32(i+1)].Subsystem == "" {
 			return fmt.Errorf("profiling label set %d is empty; use id zero", i+1)
 		}
 
@@ -114,6 +122,9 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 			}
 		}
 		s := &a.Samples[i]
+		if len(s.Value) == 0 {
+			return fmt.Errorf("profiling sample %d has no values", i)
+		}
 		missingUserStack := uint64(s.UserStack) > uint64(len(a.Stacks))
 		missingKernelStack := uint64(s.KernelStack) > uint64(len(a.Stacks))
 		missingLabels := uint64(s.LabelSet) > uint64(len(a.LabelSets))
@@ -189,4 +200,22 @@ func Labels(a *types.AggregatedProfile, sample *types.AggregatedSample) []types.
 	}
 
 	return a.LabelSets[sample.LabelSet-1]
+}
+
+// Project keeps one metric and shares the source window's immutable dictionaries.
+func Project(w *types.AggregationWindow, profileType string) (*types.AggregationWindow, error) {
+	column, ok := profiling.SampleColumn(profileType, w.SampleTypes)
+	if !ok {
+		return nil, fmt.Errorf("no sample column for %q", profileType)
+	}
+
+	view := *w
+	view.ProfileType = profileType
+	view.SampleTypes = nil
+	view.Aggregated.Samples = slices.Clone(w.Aggregated.Samples)
+	for i := range view.Aggregated.Samples {
+		row := &view.Aggregated.Samples[i]
+		row.Value = []int64{column.Weight(row.Value)}
+	}
+	return &view, nil
 }

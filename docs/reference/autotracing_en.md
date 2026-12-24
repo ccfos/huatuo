@@ -223,7 +223,11 @@ Tracer: `iotracing`.
 
 Reads `/proc/diskstats` every 5 seconds. A trigger condition must hold for two consecutive intervals. Non-NVMe devices check utilization; NVMe devices require both utilization and either read or write throughput to exceed thresholds. Each device also checks mean read and write wait times independently. Results include process and file I/O rates and I/O scheduling wait stacks.
 
+The same trace profiles synchronous ext4 and XFS reads and writes. Failure to load or attach BPF probes prevents the entire trace from starting. Each thread samples independently for each CPU cgroup and I/O direction. It captures the first successful call and, by default, refreshes the stack every 100 successful calls thereafter. A read that returns zero at EOF counts as one call and adds no bytes. Calls between samples reuse that thread's last stack. Flame graphs still group by process, and bytes and mean latency per stack are approximate.
+
 When running `iotracing` directly, `--enable-pprof` (disabled by default) serves profiles at `http://127.0.0.1:6000/debug/pprof/`; if the address is already in use, the command fails to start. These profiles describe only the `iotracing` process's Go runtime, not `huatuo-bamai` or the application processes performing disk I/O. Automatic tracing does not enable this option.
+
+During a standalone run, press Ctrl+C once to finish early and export the results. `SIGTERM` cancels collection. Standalone runs save graphs as `flamegraph_*.svg` in the working directory. The byte and mean latency graphs each group reads and writes by `direction`. Only metrics with positive values produce a graph. Reads that only reach EOF can produce a latency graph without a byte graph. With `--output json`, only the original diagnostics go to stdout. Profiling warnings go to stderr. Use `--no-io-profile-svg` to run the original diagnostics without file I/O profiling or SVG export. Use `--io-stack-mode io_count --io-stack-period 200` to sample by operation count, or `--io-stack-mode io_time --io-stack-period 0.001` to set an interval in seconds.
 
 Example with some common fields omitted:
 
@@ -295,6 +299,14 @@ Example with some common fields omitted:
 | `total_files` / `total_file_count` | A subset of file details and the untruncated total file count for the window; `*_bps` in file details uses bytes/s, and `*_us` uses microseconds |
 | `io_schedule_timeout_stacks` | I/O scheduling wait events with PID, TID, CPU, process name, and container hostname |
 | `schedule_latency_us` / `stack` | I/O scheduling wait duration (microseconds) and kernel stack frames |
+| `profile_status` | `ready` means the file IO profile was published and can be queried using the same event ID. With no samples, only the original diagnostics are saved. |
+| `io_profile_error` | Collection or publication warning. A stack map collision or a full stack or thread sampling map leaves affected IO under an unknown stack. When the aggregation table fills, existing groups keep accumulating. Calls that need a new group count only as dropped operations. |
+
+In Continuous Profiling, select bytes or mean latency and filter by `direction` (`read` or `write`). Width represents returned bytes or mean call latency in nanoseconds per process, direction, and complete stack. Parent frames sum the stack means. Samples with matching stacks and labels combine their durations and counts before computing the mean. The host view includes containers and other processes.
+
+Samples without a container match go to `other`. Container metadata and cgroup identity lookup errors are logged at debug level.
+
+The profile preserves function names resolved during capture. Unresolved stack frames retain their addresses.
 
 ### Host Anonymous Memory
 

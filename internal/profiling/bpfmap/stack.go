@@ -18,10 +18,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/cilium/ebpf"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // StackTraceLen matches PERF_MAX_STACK_DEPTH used when allocating BPF stack maps.
@@ -60,4 +63,30 @@ func ReadStackTrace(b bpf.BPF, mapID, stackID uint32) ([StackTraceLen]uint64, er
 	}
 
 	return stack, nil
+}
+
+// StackFrames pairs a leaf-first BPF stack with root-first symbol names.
+// Resolvers stop at the first zero. With no resolver, retain the same prefix
+// as hexadecimal addresses so unrelated unresolved stacks stay distinct.
+func StackFrames(addresses []uint64, names []string) []types.ProfileFrame {
+	depth := len(names)
+	if names == nil {
+		depth = slices.Index(addresses, 0)
+		if depth < 0 {
+			depth = len(addresses)
+		}
+	}
+
+	frames := make([]types.ProfileFrame, depth)
+	for i := range frames {
+		var name string
+		if names != nil {
+			name = names[i]
+		}
+		if name == "" || name == "unknown" || strings.HasPrefix(name, "unknown ") || strings.HasPrefix(name, "[unknown]/") {
+			name = fmt.Sprintf("0x%x", addresses[depth-1-i])
+		}
+		frames[i].Name = name
+	}
+	return frames
 }

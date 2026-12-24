@@ -257,7 +257,7 @@ func (s *Service) RawProfiles(
 			ContainerHostname: document.ContainerHostname,
 			ContainerType:     document.ContainerType,
 			ContainerQoS:      document.ContainerQoS,
-			ProfileType:       document.ProfileData.ProfileType,
+			ProfileType:       document.ProfileData.ProfileTypes[0],
 			Profile:           document.ProfileData.Profile,
 			DroppedSamples:    droppedSamples,
 		})

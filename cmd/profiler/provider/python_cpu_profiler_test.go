@@ -162,7 +162,7 @@ func TestPythonCPUProfilerReadDataLoopUsesOnlyMemfdSamples(t *testing.T) {
 					File: "app.py",
 					Line: 10,
 				}}, sample.UserFrames)
-				require.Equal(t, int64(3*(1000000000/99)), sample.Value)
+				require.Equal(t, int64(3*(1000000000/99)), sample.Value[0])
 			}
 		})
 	}
@@ -314,8 +314,8 @@ func TestPythonSamplesKeepProcessLabels(t *testing.T) {
 	require.Len(t, samples, 2)
 	require.Equal(t, "100", samples[0].Labels[0].StringValue)
 	require.Equal(t, "200", samples[1].Labels[0].StringValue)
-	require.Equal(t, int64(30000000), samples[0].Value)
-	require.Equal(t, int64(40000000), samples[1].Value)
+	require.Equal(t, int64(30000000), samples[0].Value[0])
+	require.Equal(t, int64(40000000), samples[1].Value[0])
 }
 
 func TestPythonCPUProfilerReadDataLoopExcludesStatusSamples(t *testing.T) {
@@ -372,7 +372,7 @@ RAW
 				),
 			)
 			require.Len(t, samples, 2)
-			require.Equal(t, int64(50000000), samples[0].Value+samples[1].Value)
+			require.Equal(t, int64(50000000), samples[0].Value[0]+samples[1].Value[0])
 			for i, sample := range samples {
 				require.Len(t, sample.UserFrames, 1)
 				expected := []types.ProfileFrame{{

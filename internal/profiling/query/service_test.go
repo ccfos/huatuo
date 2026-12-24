@@ -321,7 +321,7 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 						Stacks:        [][]uint32{{0}},
 						Samples: []types.AggregatedSample{{
 							UserStack: 1,
-							Value:     value,
+							Value:     []int64{value},
 						}},
 					},
 				})
@@ -363,8 +363,8 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 					"started_timestamp":  "2026-10-08T00:00:00Z",
 					"tracer_type":        "profiling",
 					"profile_data": profilingstore.ProfileData{
-						ProfileType: declaredType,
-						Profile:     profile,
+						ProfileTypes: profilingstore.ProfileTypes{declaredType},
+						Profile:      profile,
 					},
 				})
 				if err != nil {
@@ -1200,8 +1200,8 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				Frames: []types.ProfileFrame{{Name: function}, {Name: "source"}, {Name: "victim"}},
 				Stacks: [][]uint32{{0}, {0}},
 				Samples: []types.AggregatedSample{
-					{UserStack: 1, Value: 7},
-					{UserStack: 2, Value: 11},
+					{UserStack: 1, Value: []int64{7}},
+					{UserStack: 2, Value: []int64{11}},
 				},
 			}
 			if tc.existingRoots {
@@ -1218,13 +1218,16 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			if tc.distinct {
 				roles = append(roles, "victim")
 				aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
-				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: 13})
+				aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: 3, Value: []int64{13}})
 			}
 			if tc.splitSources {
 				for _, weight := range []int64{13, 17, 19} {
 					roles = append(roles, "source")
 					aggregated.Stacks = append(aggregated.Stacks, []uint32{0})
-					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{UserStack: uint32(len(roles)), Value: weight})
+					aggregated.Samples = append(aggregated.Samples, types.AggregatedSample{
+						UserStack: uint32(len(roles)),
+						Value:     []int64{weight},
+					})
 				}
 			}
 			if !tc.missingContext {
@@ -1280,8 +1283,11 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			document, err := json.Marshal(map[string]any{
 				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z",
-				"tracer_type":  "profiling",
-				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
+				"tracer_type": "profiling",
+				"profile_data": profilingstore.ProfileData{
+					ProfileTypes: profilingstore.ProfileTypes{profileType},
+					Profile:      profile,
+				},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1432,7 +1438,7 @@ func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			samples := make([]types.AggregatedSample, len(tc.labelSets))
 			for i := range samples {
-				samples[i] = types.AggregatedSample{UserStack: 1, LabelSet: uint32(i + 1), Value: int64(i + 1)}
+				samples[i] = types.AggregatedSample{UserStack: 1, LabelSet: uint32(i + 1), Value: []int64{int64(i + 1)}}
 			}
 			profile, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
 				ProfileType: tc.profileType,
@@ -1657,13 +1663,13 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 							UserStack:   userStack,
 							KernelStack: 3,
 							LabelSet:    1,
-							Value:       3,
+							Value:       []int64{3},
 						},
 						{
 							UserStack:   2,
 							KernelStack: 3,
 							LabelSet:    2,
-							Value:       5,
+							Value:       []int64{5},
 						},
 					},
 				},
@@ -1688,7 +1694,7 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				} {
 					a.LabelSets = append(a.LabelSets, append(task.labels, types.ProfileStringLabel(labelName, "container")))
 					a.Samples = append(a.Samples, types.AggregatedSample{
-						UserStack: 1, KernelStack: 3, LabelSet: uint32(len(a.LabelSets)), Value: task.weight,
+						UserStack: 1, KernelStack: 3, LabelSet: uint32(len(a.LabelSets)), Value: []int64{task.weight},
 					})
 				}
 			}
@@ -1705,8 +1711,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				"started_timestamp":  "2026-10-08T00:00:00Z",
 				"tracer_type":        "profiling",
 				"profile_data": profilingstore.ProfileData{
-					ProfileType: profileType,
-					Profile:     profile,
+					ProfileTypes: profilingstore.ProfileTypes{profileType},
+					Profile:      profile,
 				},
 			})
 			if err != nil {
@@ -1909,8 +1915,8 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 		"started_timestamp":  "2026-10-08T00:00:00Z",
 		"tracer_type":        "profiling",
 		"profile_data": profilingstore.ProfileData{
-			ProfileType: profileType,
-			Profile:     profile,
+			ProfileTypes: profilingstore.ProfileTypes{profileType},
+			Profile:      profile,
 		},
 	})
 	if err != nil {
@@ -2414,6 +2420,16 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Historical types without registered sample labels still use indexed container metadata.
+	response, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+		Name:     "container_hostname",
+		Matchers: []string{`{id="job-1",__profile_type__="legacy:cpu:nanoseconds:cpu:nanoseconds"}`},
+	})
+	if err != nil || !slices.Equal(response.GetNames(), []string{"indexed-value"}) ||
+		field.Load() != "container_hostname.keyword" {
+		t.Fatalf("legacy container hostname lookup: response=%v field=%v err=%v", response, field.Load(), err)
+	}
+
 	for _, name := range []string{
 		"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace",
 		"profile_type", "container_type", "container_qos", "tracer_name", "tracer_id", "tracer_type",
@@ -2704,6 +2720,193 @@ func TestHotspotsMergeLinesWithoutCountingRecursionTwice(t *testing.T) {
 	}
 }
 
+func TestSelectMergeStacktracesIODirections(t *testing.T) {
+	var document profilingstore.Document
+	if err := json.Unmarshal(labelQueryDocument(t, profiling.ProfileTypeIOBytes, 1), &document); err != nil {
+		t.Fatal(err)
+	}
+	document.ProfileData.ProfileTypes = profilingstore.ProfileTypes{
+		profiling.ProfileTypeIOBytes, profiling.ProfileTypeIOLatency,
+	}
+	p := document.ProfileData.Profile
+	key := int64(len(p.StringTable))
+	p.StringTable = append(p.StringTable, "direction", "read", "write", "operations", "count", "duration")
+	p.SampleType = []*googlev1.ValueType{
+		{Type: key + 3, Unit: key + 4},
+		{Type: key + 5, Unit: 2},
+		{Type: 17, Unit: 17},
+	}
+	p.Sample = p.Sample[:2]
+	pid, comm := p.Sample[0].Label[0], p.Sample[0].Label[1]
+	for i, sample := range p.Sample {
+		sample.Label = []*googlev1.Label{pid, comm, {Key: key, Str: key + 1 + int64(i)}}
+	}
+	p.Sample[0].Value = []int64{2, 20, 7}
+	p.Sample[1].Value = []int64{3, 120, 11}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hotspots, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second observation of the same read stack changes its mean to (20+70)/(2+1).
+	p.Sample = p.Sample[:1]
+	p.Sample[0].Value = []int64{1, 70, 9}
+	next, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, 2, false, raw, next))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		profileType string
+		read, write int64
+		weight      float64
+	}{
+		{profiling.ProfileTypeIOBytes, 16, 11, 18},
+		{profiling.ProfileTypeIOLatency, 30, 40, 50},
+	} {
+		t.Run(tc.profileType, func(t *testing.T) {
+			selector := &Selector{DocumentFilter: profilingstore.Filter{
+				ProfileType: tc.profileType,
+				Window:      &observation.TimeRange{Start: time.Unix(1, 0), End: time.Unix(2, 0)},
+			}}
+			stacks, err := hotspots.SelectStacks(t.Context(), selector)
+			if err != nil || stacks.TotalWeight != tc.weight {
+				t.Fatalf("hotspots weight = %v, want %v, error %v", stacks.TotalWeight, tc.weight, err)
+			}
+			for filter, want := range map[string]map[string]int64{
+				"":                   {"[direction=read]": tc.read, "[direction=write]": tc.write},
+				`,direction="read"`:  {"[direction=read]": tc.read},
+				`,direction="write"`: {"[direction=write]": tc.write},
+			} {
+				response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+					ProfileTypeID: tc.profileType,
+					LabelSelector: `{scope="host",id="job-1"` + filter + `}`,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				graph := response.Flamegraph
+				if len(graph.Levels) != 4 || len(graph.Levels[1].Values) != 4 ||
+					graph.Names[graph.Levels[1].Values[3]] != "[comm=worker,pid=123]" {
+					t.Fatalf("expected one process above the direction groups: %v", graph)
+				}
+				got := map[string]int64{}
+				values := graph.Levels[2].Values
+				for i := 0; i < len(values); i += 4 {
+					got[graph.Names[values[i+3]]] += values[i+1]
+				}
+				if !maps.Equal(got, want) {
+					t.Fatalf("filter %q returned %v, want %v", filter, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestIOContainerSampleLabels(t *testing.T) {
+	const profileType = profiling.ProfileTypeIOBytes
+	var document profilingstore.Document
+	if err := json.Unmarshal(labelQueryDocument(t, profileType, 1), &document); err != nil {
+		t.Fatal(err)
+	}
+	p := document.ProfileData.Profile
+	p.SampleType = []*googlev1.ValueType{{Type: 17, Unit: 17}}
+	// Two container writers and a third sample without container metadata.
+	fields := []struct{ name, first, second string }{
+		{"sample_container_id", "id-a", "id-b"},
+		{"container_hostname", "worker-a", "worker-b"},
+		{"container_namespace", "batch", "online"},
+		{"container_type", "normal", "sidecar"},
+		{"container_qos", "burstable", "guaranteed"},
+	}
+	for _, field := range fields {
+		key := int64(len(p.StringTable))
+		p.StringTable = append(p.StringTable, field.name, field.first, field.second)
+		for i := range 2 {
+			p.Sample[i].Label = append(p.Sample[i].Label, &googlev1.Label{Key: key, Str: key + 1 + int64(i)})
+		}
+	}
+	// Older IO documents can still carry labels that new samples no longer emit.
+	key := int64(len(p.StringTable))
+	p.StringTable = append(p.StringTable, "result", "success")
+	p.Sample[0].Label = append(p.Sample[0].Label, &googlev1.Label{
+		Key: key,
+		Str: key + 1,
+	})
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"attribution", "comm", "container_hostname", "container_namespace", "container_qos",
+		"container_type", "direction", "pid", "sample_container_id",
+	}
+	for _, id := range []string{profileType, profiling.ProfileTypeIOLatency} {
+		catalog, err := QueryLabels(id, observation.ScopeTypeHost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for i := range catalog {
+			if catalog[i].Level == LabelQueryLevelSample {
+				names = append(names, catalog[i].Name)
+			}
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("%s sample labels = %v, want %v", id, names, want)
+		}
+	}
+
+	const suffix = `scope="host",id="job-1",__profile_type__="` + profileType + `"}`
+	discover := func(pid string) []string {
+		t.Helper()
+		names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{
+			Matchers: []string{`{pid="` + pid + `",` + suffix},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names.Names
+	}
+	present, absent := discover("123"), discover("789")
+	if !slices.Contains(present, "result") || slices.Contains(absent, "result") {
+		t.Fatal("only stored samples carrying the result label should expose it")
+	}
+	for _, field := range fields {
+		t.Run(field.name, func(t *testing.T) {
+			if !slices.Contains(present, field.name) || slices.Contains(absent, field.name) {
+				t.Fatalf("wrong container label metadata: present=%v absent=%v", present, absent)
+			}
+			values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+				Name:     field.name,
+				Matchers: []string{`{container_namespace=~"batch|online",` + suffix},
+			})
+			if err != nil || !slices.Equal(values.GetNames(), []string{field.first, field.second}) {
+				t.Fatalf("values=%v, err=%v", values, err)
+			}
+			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+				ProfileTypeID: profileType,
+				LabelSelector: fmt.Sprintf(`{scope="host",id="job-1",%s=%q}`, field.name, field.second),
+				Start:         1,
+				End:           2,
+			})
+			if err != nil || response.GetFlamegraph().GetTotal() != 11 {
+				t.Fatalf("filtered flame graph=%v, err=%v", response, err)
+			}
+		})
+	}
+}
+
 func TestBuildAutotracingViewURLs(t *testing.T) {
 	started := timeutil.Timestamp{Time: time.Unix(1_770_000_000, 400_000)}
 	for _, tc := range []struct {
@@ -2725,6 +2928,18 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 		{
 			name:   "unpublished Dload",
 			tracer: types.TracerNameDLoad,
+			data:   `{"profile_status":"failed"}`,
+		},
+		{
+			name:        "published IO",
+			tracer:      types.TracerNameIOTracing,
+			data:        `{"profile_status":"ready"}`,
+			panel:       ViewPanelContinuousProfiling,
+			profileType: profiling.ProfileTypeIOBytes,
+		},
+		{
+			name:   "unpublished IO",
+			tracer: types.TracerNameIOTracing,
 			data:   `{"profile_status":"failed"}`,
 		},
 		{
@@ -2846,7 +3061,15 @@ func TestBuildIRQDocumentViewURL(t *testing.T) {
 	}
 
 	base := &url.URL{Path: "/d"}
-	viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
+	build := func() (string, error) {
+		return BuildDocumentViewURL(
+			base,
+			document,
+			ViewPanelContinuousProfiling,
+			profiling.ProfileTypeIRQTracingSample,
+		)
+	}
+	viewURL, err := build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2860,13 +3083,17 @@ func TestBuildIRQDocumentViewURL(t *testing.T) {
 		t.Fatalf("unexpected delayed upload range: %s", view)
 	}
 
+	document.UploadedTimestamp = timeutil.Timestamp{}
+	if link, err := build(); !errors.Is(err, ErrInvalidQuery) || link != "" {
+		t.Fatalf("missing upload timestamp: link=%q error=%v", link, err)
+	}
 	document.UploadedTimestamp.Time = start.Add(-time.Nanosecond)
-	if viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample); !errors.Is(err, ErrInvalidQuery) || viewURL != "" {
-		t.Fatalf("reversed range: link=%q error=%v", viewURL, err)
+	if link, err := build(); !errors.Is(err, ErrInvalidQuery) || link != "" {
+		t.Fatalf("reversed range: link=%q error=%v", link, err)
 	}
 	document.StartedTimestamp = nil
-	if viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample); !errors.Is(err, ErrInvalidQuery) || viewURL != "" {
-		t.Fatalf("missing start timestamp: link=%q error=%v", viewURL, err)
+	if link, err := build(); !errors.Is(err, ErrInvalidQuery) || link != "" {
+		t.Fatalf("missing start timestamp: link=%q error=%v", link, err)
 	}
 }
 

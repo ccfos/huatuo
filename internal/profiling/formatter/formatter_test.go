@@ -37,8 +37,8 @@ func TestFormatterCollapsedOutput(t *testing.T) {
 			Frames: []types.ProfileFrame{{Name: "source"}, {Name: "raise;net\nrx"}, {Name: "raise:net rx"}},
 			Stacks: [][]uint32{{0, 1}, {0, 2}},
 			Samples: []types.AggregatedSample{
-				{UserStack: 1, Value: 3},
-				{UserStack: 2, Value: 2},
+				{UserStack: 1, Value: []int64{3}},
+				{UserStack: 2, Value: []int64{2}},
 			},
 		},
 	}
@@ -74,6 +74,97 @@ func TestFormatterFlameGraphOutput(t *testing.T) {
 			if got := string(readDestination(t, destination)); !strings.Contains(got, "<svg") ||
 				!strings.Contains(got, "raise_softirq_[k]") {
 				t.Fatalf("output does not contain an SVG flame graph: %q", got)
+			}
+		})
+	}
+}
+
+func TestSVGPrimaryViewWithImplicitColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "primary.svg")
+	w := sampleWindow(3, "work")
+	f, err := factory.NewFormatter(output.Config{
+		Format:      output.FormatSVG,
+		Destination: path,
+		SVG:         &output.SVGOptions{ProfileTypes: []string{w.ProfileType}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := f.Add(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readDestination(t, path)), "work (3 samples,") {
+		t.Fatal("primary SVG view lost its implicit sample column")
+	}
+}
+
+func TestSVGViewErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cancelAt int
+	}{
+		{name: "cancel first view", cancelAt: 1},
+		{name: "write failure then cancellation", cancelAt: 2},
+		{name: "write failure then missing column"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			w := sampleWindow(3, "work")
+			w.Aggregated.LabelSets = [][]types.ProfileLabel{{types.ProfilePIDLabel(42)}}
+			w.Aggregated.Samples[0].LabelSet = 1
+			views := []string{w.ProfileType, w.ProfileType}
+			if tc.cancelAt == 0 {
+				views[1] = profiling.ProfileTypeCpuSample
+			}
+			calls := 0
+			f, err := factory.NewFormatter(output.Config{
+				Format:      output.FormatSVG,
+				Destination: dir,
+				SVG: &output.SVGOptions{
+					ProfileTypes: views,
+					Labels: func(_ string, labels []types.ProfileLabel) []types.ProfileLabel {
+						calls++
+						if calls == tc.cancelAt {
+							cancel()
+						}
+						return labels
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.Close() })
+			if err := f.Add(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancelAt != 1 {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = f.Complete(ctx)
+			if tc.cancelAt == 1 {
+				//nolint:errorlint // The formatter must return a lone cancellation unwrapped.
+				if err != context.Canceled || calls != 1 {
+					t.Fatalf("Complete() = %v, label callbacks = %d", err, calls)
+				}
+				return
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing first write failure: %v", err)
+			}
+			if tc.cancelAt == 2 && !errors.Is(err, context.Canceled) {
+				t.Fatalf("missing cancellation: %v", err)
+			}
+			if tc.cancelAt == 0 && !strings.Contains(err.Error(), "no sample column") {
+				t.Fatalf("missing projection failure: %v", err)
 			}
 		})
 	}
@@ -294,7 +385,7 @@ func TestFormatterOwnsAccumulatedValues(t *testing.T) {
 			}
 
 			window.Aggregated.Frames[0].Name = "mutated"
-			window.Aggregated.Samples[0].Value = 1
+			window.Aggregated.Samples[0].Value[0] = 1
 			if err := f.Complete(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -324,7 +415,7 @@ func sampleWindow(value int64, names ...string) *types.AggregationWindow {
 		Aggregated: types.AggregatedProfile{
 			Frames:  frames,
 			Stacks:  [][]uint32{stack},
-			Samples: []types.AggregatedSample{{UserStack: 1, Value: value}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{value}}},
 		},
 	}
 }
@@ -349,7 +440,7 @@ func TestSummaryFormattersAccumulateSignedFullIdentities(t *testing.T) {
 			}
 
 			w.Aggregated.Frames[0].File = "negative.go"
-			w.Aggregated.Samples[0].Value = -4096
+			w.Aggregated.Samples[0].Value = []int64{-4096}
 			if err := f.Add(t.Context(), w); err != nil {
 				t.Fatal(err)
 			}

@@ -17,6 +17,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/gob"
 	"fmt"
 	"io"
 	"os"
@@ -37,12 +38,11 @@ func TestTUICombinesSignedWindows(t *testing.T) {
 	w := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
 		Frames:  []types.ProfileFrame{{Name: "main"}},
 		Stacks:  [][]uint32{{0}},
-		Samples: []types.AggregatedSample{{UserStack: 1}},
+		Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{10}}},
 	}}
-	w.Aggregated.Samples[0].Value = 10
 	require.NoError(t, f.Add(t.Context(), w))
 	require.False(t, f.aggregator.Empty(), "positive window must be collected")
-	w.Aggregated.Samples[0].Value = -10
+	w.Aggregated.Samples[0].Value = []int64{-10}
 	require.NoError(t, f.Add(t.Context(), w))
 	require.NoError(t, f.Complete(t.Context()))
 	require.Nil(t, f.model, "balanced windows must produce no viewer")
@@ -73,7 +73,7 @@ func TestTUICompletionPreservesFrames(t *testing.T) {
 	for _, name := range []string{"foo;bar", "foo:bar", "foo\nbar", "foo\rbar", "foo bar"} {
 		require.NoError(t, f.aggregator.Add(&aggregation.Sample{
 			UserFrames: []types.ProfileFrame{{Name: "main"}, {Name: name}},
-			Value:      10,
+			Value:      []int64{10},
 		}))
 	}
 	require.NoError(t, f.Complete(t.Context()))
@@ -108,9 +108,9 @@ func TestTUIGobReplay(t *testing.T) {
 				{types.ProfileStringLabel("comm", "api"), types.ProfileCPULabel(7), types.ProfilePIDLabel(11)},
 			},
 			Samples: []types.AggregatedSample{
-				{UserStack: 1, LabelSet: 1, Value: 2},
-				{UserStack: 1, LabelSet: 2, Value: 3},
-				{UserStack: 2, Value: 1},
+				{UserStack: 1, LabelSet: 1, Value: []int64{2}},
+				{UserStack: 1, LabelSet: 2, Value: []int64{3}},
+				{UserStack: 2, Value: []int64{1}},
 			},
 		},
 	}
@@ -118,6 +118,17 @@ func TestTUIGobReplay(t *testing.T) {
 	path := filepath.Join(dir, "profile.gob")
 	var data bytes.Buffer
 	require.NoError(t, writeTUIGob(t.Context(), &data, &profile))
+	// An older viewer must still be able to decode each weight as a scalar.
+	var legacy struct {
+		Aggregated struct {
+			Samples []struct{ Value int64 }
+		}
+	}
+	require.NoError(t, gob.NewDecoder(bytes.NewReader(data.Bytes()[len(tuiGobMagic):])).Decode(&legacy))
+	require.Len(t, legacy.Aggregated.Samples, len(profile.Aggregated.Samples))
+	for i, sample := range legacy.Aggregated.Samples {
+		require.Equal(t, profile.Aggregated.Samples[i].Value[0], sample.Value)
+	}
 	require.NoError(t, os.WriteFile(path, data.Bytes(), 0o600))
 	saved, err := readTUIGob(t.Context(), path)
 	require.NoError(t, err)
@@ -219,7 +230,7 @@ func TestTUIGobRetainsIRQLabelsAndDroppedSamples(t *testing.T) {
 				Frames:    []types.ProfileFrame{{Name: "work"}},
 				Stacks:    [][]uint32{{0}},
 				LabelSets: [][]types.ProfileLabel{{types.ProfileStringLabel("irq_context", role), types.ProfileStringLabel("irq_type", "softirq"), types.ProfileStringLabel("irq_vector", []string{"2", "3"}[i])}},
-				Samples:   []types.AggregatedSample{{UserStack: 1, LabelSet: 1, Value: int64(i + 1)}},
+				Samples:   []types.AggregatedSample{{UserStack: 1, LabelSet: 1, Value: []int64{int64(i + 1)}}},
 			},
 		}
 		require.NoError(t, f.Add(t.Context(), w))
@@ -299,7 +310,7 @@ func BenchmarkLargeTUIProfile(b *testing.B) {
 		profile.Aggregated.Frames = append(profile.Aggregated.Frames, types.ProfileFrame{Name: fmt.Sprintf("leaf_%05d", i)})
 		profile.Aggregated.Stacks[i] = stack
 		profile.Aggregated.Samples[i] = types.AggregatedSample{
-			UserStack: uint32(i + 1), LabelSet: uint32(i%64 + 1), Value: int64(i + 1),
+			UserStack: uint32(i + 1), LabelSet: uint32(i%64 + 1), Value: []int64{int64(i + 1)},
 		}
 	}
 	for i := range 64 {

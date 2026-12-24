@@ -36,23 +36,23 @@ func TestBuildProfilePreservesSamplesAndMetadata(t *testing.T) {
 				Stacks:        [][]uint32{{0, 1}, {1}, {0}, {2}},
 				Samples: []types.AggregatedSample{{
 					UserStack: 1,
-					Value:     7 * multiplier,
+					Value:     []int64{7 * multiplier},
 				}, {
 					UserStack: 2,
-					Value:     3 * multiplier,
+					Value:     []int64{3 * multiplier},
 				}, {
 					UserStack:   3,
 					KernelStack: 2,
-					Value:       2 * multiplier,
+					Value:       []int64{2 * multiplier},
 				}, {
 					UserStack: 4,
-					Value:     -4,
+					Value:     []int64{-4},
 				}, {
 					UserStack: 4,
-					Value:     4,
+					Value:     []int64{4},
 				}, {
 					UserStack: 1,
-					Value:     0,
+					Value:     []int64{0},
 				}},
 			},
 		}
@@ -66,8 +66,8 @@ func TestBuildProfilePreservesSamplesAndMetadata(t *testing.T) {
 		}
 
 		for i, sample := range got.Sample {
-			if sample.Value[0] != w.Aggregated.Samples[i].Value {
-				t.Fatalf("value %v", sample.Value)
+			if sample.Value[0] != w.Aggregated.Samples[i].Value[0] {
+				t.Fatalf("value %v", sample.Value[0])
 			}
 
 			var names []string
@@ -94,8 +94,10 @@ func TestValidateRejectsInvalidWindows(t *testing.T) {
 		modify func(*types.AggregationWindow)
 	}{
 		{
-			name:   "missing stack",
-			modify: func(w *types.AggregationWindow) { w.Aggregated.Samples = []types.AggregatedSample{{UserStack: 1}} },
+			name: "missing stack",
+			modify: func(w *types.AggregationWindow) {
+				w.Aggregated.Samples = []types.AggregatedSample{{UserStack: 1, Value: []int64{0}}}
+			},
 		},
 		{
 			name:   "duration",

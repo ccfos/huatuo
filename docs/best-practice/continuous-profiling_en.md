@@ -427,7 +427,10 @@ After the collection duration or SIGINT (Ctrl+C), the CLI stops collection, read
 
 API stop requests abort tasks without publishing a result completion marker. See [Stop a Task](/docs/reference/profiling-api_en.md#stop-a-task) for result rules. Output is not transactional: windows or local data written before failure may remain.
 
-Remote results receive a completion marker only after `remote-store` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success. Upgrade receivers before senders in the remote collection path. Unified windows use application protocol version 3; legacy versions 1/2 support only the older complete pprof payloads.
+Remote results receive a completion marker only after `remote-store` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success.
+
+Remote collection uses application protocol v4 for windows with one or more metrics.
+Use the same version of the profiling tool and `huatuo-bamai`.
 
 ### Sample Loss
 

@@ -44,7 +44,7 @@ type fakeProfiler struct{}
 
 func (fakeProfiler) Start(context.Context) error { return nil }
 func (fakeProfiler) ReadDataLoop(_ context.Context, enqueue func(*pipeline.SampleBatch) error) error {
-	return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 1}}})
+	return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{1}}}})
 }
 
 func (fakeProfiler) Finalize(context.Context, func(*pipeline.SampleBatch) error) error { return nil }
@@ -189,7 +189,7 @@ func newRunOutput(t *testing.T) (RunConfig, *runOutput) {
 		}
 		if request.Data != nil {
 			for _, sample := range request.Data.Aggregated.Samples {
-				received.records.Add(sample.Value)
+				received.records.Add(sample.Value[0])
 			}
 		}
 		return nil
@@ -215,7 +215,7 @@ func TestRunPropagatesOutputFailure(t *testing.T) {
 		if err := os.Mkdir(path, 0o755); err != nil {
 			return err
 		}
-		return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 1}}})
+		return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{1}}}})
 	}}
 	err := Run(t.Context(), RunConfig{
 		OutputFormat:      output.FormatJSON,
@@ -385,7 +385,7 @@ func TestRunCompletion(t *testing.T) {
 					if tc.finalBatch {
 						// A read already in progress can deliver its partial batch.
 						for range 8 {
-							if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 1}}}); err != nil {
+							if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{1}}}}); err != nil {
 								return err
 							}
 						}
@@ -399,7 +399,7 @@ func TestRunCompletion(t *testing.T) {
 						return err
 					}
 
-					return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 7}}})
+					return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{7}}}})
 				},
 			}
 			if tc.cancelDuringStop {
@@ -583,6 +583,72 @@ func TestRunNormalStopPreservesCollectorErrors(t *testing.T) {
 	}
 }
 
+func TestRunSVGViews(t *testing.T) {
+	const (
+		space   = "heap:space:bytes:space:bytes"
+		objects = "heap:objects:count:space:bytes"
+	)
+	for _, multi := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multi=%t", multi), func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := RunConfig{OutputFormat: output.FormatSVG, OutputDestination: dir}
+			collector := &loopProfiler{
+				read: func(context.Context, func(*pipeline.SampleBatch) error) error { return nil },
+				final: func(_ context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+					var batch pipeline.BatchBuilder
+					for range pipeline.MaxBatchSamples + 1 {
+						sample := aggregation.Sample{
+							UserFrames: []types.ProfileFrame{{Name: "allocate"}},
+							Value:      []int64{1, 32},
+						}
+						if err := batch.Append(&sample, enqueue); err != nil {
+							return err
+						}
+					}
+					return batch.Flush(enqueue)
+				},
+			}
+			meta := &ProfilerMeta{
+				Impl:            collector,
+				AggregationMode: pipeline.AggregationModeOneShot,
+				AggregationConfig: pipeline.AggregationConfig{
+					ProfileType: space,
+					SampleTypes: []types.SampleType{{Type: "objects", Unit: "count"}, {Type: "space", Unit: "bytes"}},
+				},
+			}
+			if multi {
+				meta.SVG = &output.SVGOptions{ProfileTypes: []string{objects, space}}
+			}
+			if err := Run(t.Context(), cfg, meta); err != nil {
+				t.Fatal(err)
+			}
+			paths, err := filepath.Glob(filepath.Join(dir, "*.svg"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[int]bool{(pipeline.MaxBatchSamples + 1) * 32: true}
+			if multi {
+				want[pipeline.MaxBatchSamples+1] = true
+			}
+			count := len(want)
+			for _, path := range paths {
+				svg, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for count := range want {
+					if bytes.Contains(svg, []byte(fmt.Sprintf("allocate (%d samples,", count))) {
+						delete(want, count)
+					}
+				}
+			}
+			if len(want) != 0 || len(paths) != count {
+				t.Fatalf("unexpected SVGs %v, missing weights %v", paths, want)
+			}
+		})
+	}
+}
+
 func TestRunRemoteTaskIdentity(t *testing.T) {
 	for _, taskID := range []string{"scheduled-task", ""} {
 		t.Run("task="+taskID, func(t *testing.T) {
@@ -648,7 +714,7 @@ func TestRunAggregationFailureStopsCollectionWithoutCommit(t *testing.T) {
 		read: func(_ context.Context, enqueue func(*pipeline.SampleBatch) error) error {
 			if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{
 				Labels: []types.ProfileLabel{{Name: "invalid"}},
-				Value:  1,
+				Value:  []int64{1},
 			}}}); err != nil {
 				return err
 			}
@@ -680,8 +746,8 @@ func TestRunFinalFormatFailurePreventsPublication(t *testing.T) {
 			// Distinct stacks fit int64 individually but overflow the SVG total.
 			// Complete must reject the result before publishing any file.
 			return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{
-				{UserFrames: []types.ProfileFrame{{Name: "accepted"}}, Value: 1},
-				{UserFrames: []types.ProfileFrame{{Name: "rejected"}}, Value: math.MaxInt64},
+				{UserFrames: []types.ProfileFrame{{Name: "accepted"}}, Value: []int64{1}},
+				{UserFrames: []types.ProfileFrame{{Name: "rejected"}}, Value: []int64{math.MaxInt64}},
 			}})
 		},
 	}
@@ -724,18 +790,18 @@ func TestRunRequestedStopPublishesFinalSamples(t *testing.T) {
 			}
 			// Final delivery can exceed the queue capacity after collection stops.
 			for range 128 {
-				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 4096}}}); err != nil {
+				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{4096}}}}); err != nil {
 					return err
 				}
 			}
 
 			for range 128 {
-				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: -4096}}}); err != nil {
+				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{-4096}}}}); err != nil {
 					return err
 				}
 			}
 
-			return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 7}}})
+			return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{7}}}})
 		},
 	}
 	err := Run(ctx, cfg, &ProfilerMeta{Impl: collector, AggregationMode: pipeline.AggregationModeOneShot, AggregationConfig: testAggregationConfig()})
@@ -758,7 +824,10 @@ func TestRunFailureDuringNormalFinalizationForbidsCommit(t *testing.T) {
 		},
 		final: func(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
 			// Streaming aggregation rejects overflow while the collector is finalizing.
-			if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: math.MaxInt64}, {Value: 1}}}); err != nil {
+			batch := &pipeline.SampleBatch{Samples: []aggregation.Sample{
+				{Value: []int64{math.MaxInt64}}, {Value: []int64{1}},
+			}}
+			if err := enqueue(batch); err != nil {
 				return err
 			}
 
@@ -954,7 +1023,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 
 		var total int64
 		for _, sample := range w.Aggregated.Samples {
-			total += sample.Value
+			total += sample.Value[0]
 		}
 
 		select {
@@ -990,7 +1059,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 			return err
 		}
 
-		if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 8192}}}); err != nil {
+		if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{8192}}}}); err != nil {
 			return err
 		}
 
@@ -1001,7 +1070,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 			}
 		}
 
-		if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: -8192}}}); err != nil {
+		if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{-8192}}}}); err != nil {
 			return err
 		}
 
@@ -1041,7 +1110,7 @@ func TestRunStopDuringFinalDelivery(t *testing.T) {
 							<-ctx.Done()
 						}
 
-						if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 1}}}); err != nil {
+						if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{1}}}}); err != nil {
 							return err
 						}
 
@@ -1170,7 +1239,7 @@ func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
 		read: func(context.Context, func(*pipeline.SampleBatch) error) error { return nil },
 		final: func(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
 			if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{
-				Value:      1,
+				Value:      []int64{1},
 				UserFrames: largeFrames,
 			}}}); err != nil {
 				return err
@@ -1184,7 +1253,7 @@ func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
 
 			for range 128 {
 				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{
-					Value:      1,
+					Value:      []int64{1},
 					UserFrames: largeFrames,
 				}}}); err != nil {
 					return err

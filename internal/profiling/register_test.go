@@ -61,7 +61,7 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				})
 				version := "2"
 				if tool == "profiler" {
-					version = "3"
+					version = "4"
 				}
 
 				client, err := toolstream.NewClient(&toolstream.ClientOptions{
@@ -93,7 +93,7 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 								Stacks:    [][]uint32{{0, 1}},
 								Samples: []types.AggregatedSample{{
 									UserStack: 1,
-									Value:     70000000,
+									Value:     []int64{70000000},
 								}},
 							},
 						}

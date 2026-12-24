@@ -122,8 +122,8 @@ sudo ./_output/bin/irqtracing \
 独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_id`。
 通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询 profile。
 [宿主机 IRQ 事件字段](../reference/autotracing_zh.md#宿主机-irq)描述事件内容。
-历史 tracing 文档仍可通过 tracing 查询读取。协议版本 3 替换了
-`flamedata`/`nmissed` 传输格式，要求 CLI 和守护进程版本匹配。
+历史 tracing 文档仍可通过 tracing 查询读取。
+远端采集使用业务协议 v4。`irqtracing` 与 `huatuo-bamai` 应使用相同版本。
 
 ### Grafana
 

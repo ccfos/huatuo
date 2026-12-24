@@ -32,10 +32,28 @@ const (
 	ProfileTypeObjectUsage      = "memory:object_usage:bytes:space:bytes"
 	ProfileTypeLockCountSample  = "process_lock:lock:count:lock:count"
 	ProfileTypeLockTimeSample   = "process_lock:lock:nanoseconds:lock:nanoseconds"
+	ProfileTypeIOBytes          = "filesystem_io:bytes:bytes:bytes:bytes"
+	ProfileTypeIOLatency        = "filesystem_io:mean_latency:nanoseconds:mean_latency:nanoseconds"
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
 	ProfileTypeDloadSample      = "dload:tasks:count:tasks:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
 )
+
+// Additional metrics share the primary pprof. For a mean, the first
+// column is the count and meanOf names the column holding the total.
+var additionalMetrics = []struct {
+	primary string
+	columns []types.SampleType
+	id      string
+	meanOf  string
+}{
+	{
+		primary: ProfileTypeIOBytes,
+		columns: types.IOProfileSampleTypes(),
+		id:      ProfileTypeIOLatency,
+		meanOf:  types.IOProfileDuration,
+	},
+}
 
 var dloadSampleLabels = [...]string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelStackScope}
 
@@ -45,9 +63,33 @@ func SupportsStoredSampleLabel(profileTypeID, name string) bool {
 	return profileTypeID != ProfileTypeDloadSample || slices.Contains(dloadSampleLabels[:], name)
 }
 
+// QueryTypes lists the metrics served by one pprof in registration order.
+func QueryTypes(primary string, columns []types.SampleType) ([]string, error) {
+	ids := []string{primary}
+	if len(columns) <= 1 {
+		return ids, nil
+	}
+	for _, metric := range additionalMetrics {
+		if metric.primary != primary {
+			continue
+		}
+		if !slices.Equal(columns, metric.columns) {
+			return nil, fmt.Errorf(
+				"profile %q requires ordered sample columns %v, got %v",
+				primary,
+				metric.columns,
+				columns,
+			)
+		}
+		ids = append(ids, metric.id)
+	}
+	return ids, nil
+}
+
 // SampleLabels selects producer-defined labels for a stored profile type.
 func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) {
 	var names []string
+	var containers []types.ProfileLabelDefinition
 	switch profileTypeID {
 	case ProfileTypeCpuSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelJavaEntry, types.ProfileLabelPythonEntry}
@@ -59,6 +101,13 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm}
 	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
+	case ProfileTypeIOBytes, ProfileTypeIOLatency:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelIODirection}
+		var err error
+		containers, err = types.ProfileContainerSampleLabels()
+		if err != nil {
+			return nil, err
+		}
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileTypeDloadSample:
@@ -72,7 +121,48 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 			result = append(result, definition)
 		}
 	}
-	return result, nil
+	return append(result, containers...), nil
+}
+
+// Column selects a pprof value. A mean uses the first column as the event count.
+type Column struct {
+	Index   int
+	useMean bool
+}
+
+func (c Column) Weight(values []int64) int64 {
+	value := values[c.Index]
+	if c.useMean {
+		if values[0] == 0 {
+			return 0
+		}
+		value /= values[0]
+	}
+	return value
+}
+
+// SampleColumn prefers a stored metric over a derived one.
+func SampleColumn(id string, columns []types.SampleType) (Column, bool) {
+	_, _, name, unit, err := DescribeType(id)
+	if err != nil {
+		return Column{}, false
+	}
+	metric := types.SampleType{
+		Type: name,
+		Unit: unit,
+	}
+	if index := slices.Index(columns, metric); index >= 0 {
+		return Column{Index: index}, true
+	}
+
+	for _, view := range additionalMetrics {
+		if view.id == id && view.meanOf != "" {
+			metric.Type = view.meanOf
+			index := slices.Index(columns, metric)
+			return Column{Index: index, useMean: true}, index >= 0
+		}
+	}
+	return Column{}, false
 }
 
 // DescribeType returns only metadata that is unambiguous in the persisted type.

@@ -39,7 +39,7 @@ func BenchmarkAggregatorAdd(b *testing.B) {
 			s := Sample{
 				UserFrames: benchmarkStackFrames("user", depth),
 				Labels:     []types.ProfileLabel{types.ProfileStringLabel("comm", "worker"), types.ProfilePIDLabel(123)},
-				Value:      1,
+				Value:      []int64{1},
 			}
 			b.ReportAllocs()
 			for b.Loop() {
@@ -57,7 +57,7 @@ func BenchmarkAggregatorAdd(b *testing.B) {
 		s := Sample{
 			UserFrames:   benchmarkStackFrames("user", 32),
 			KernelFrames: benchmarkStackFrames("kernel", 32),
-			Value:        1,
+			Value:        []int64{1},
 		}
 		b.ReportAllocs()
 		for b.Loop() {
@@ -71,7 +71,7 @@ func BenchmarkAggregatorAdd(b *testing.B) {
 		for i := range samples {
 			samples[i] = Sample{
 				UserFrames: benchmarkStackFrames(strconv.Itoa(i), 32),
-				Value:      1,
+				Value:      []int64{1},
 			}
 		}
 
@@ -97,7 +97,7 @@ func BenchmarkAggregatorWindows(b *testing.B) {
 				samples[i] = Sample{
 					UserFrames: benchmarkStackFrames(strconv.Itoa(i), 5),
 					Labels:     []types.ProfileLabel{types.ProfileStringLabel("key", strconv.Itoa(i))},
-					Value:      1,
+					Value:      []int64{1},
 				}
 			}
 			a := New()
@@ -126,7 +126,7 @@ func BenchmarkAggregatorRetainedIndexes(b *testing.B) {
 				samples[i] = Sample{
 					UserFrames: benchmarkStackFrames(strconv.Itoa(i), 1),
 					Labels:     []types.ProfileLabel{types.ProfileStringLabel("key", strconv.Itoa(i))},
-					Value:      1,
+					Value:      []int64{1},
 				}
 			}
 			var retained int64
@@ -158,7 +158,7 @@ func BenchmarkAggregatorNewKernel(b *testing.B) {
 			samples := make([]Sample, 256)
 			for i := range samples {
 				samples[i].KernelFrames = benchmarkStackFrames(strconv.Itoa(i), 32)
-				samples[i].Value = 1
+				samples[i].Value = []int64{1}
 				switch mode {
 				case "distinct":
 					samples[i].UserFrames = benchmarkStackFrames("user"+strconv.Itoa(i), 32)
@@ -187,7 +187,7 @@ func BenchmarkAggregatorCopyProfile(b *testing.B) {
 		add(b, a, &Sample{
 			UserFrames: frames("main", strconv.Itoa(i)),
 			Labels:     []types.ProfileLabel{types.ProfilePIDLabel(uint32(i))},
-			Value:      4096,
+			Value:      []int64{4096},
 		})
 	}
 

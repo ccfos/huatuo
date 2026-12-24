@@ -44,7 +44,7 @@ func testWindow(unit string, weight int64) *types.AggregationWindow {
 			Stacks: [][]uint32{{0, 1}},
 			Samples: []types.AggregatedSample{{
 				UserStack: 1,
-				Value:     weight,
+				Value:     []int64{weight},
 			}},
 		},
 	}
@@ -95,7 +95,7 @@ func TestFormatterWeightsAndOwnership(t *testing.T) {
 	}
 
 	window.Aggregated.Frames[0].Name = "mutated"
-	window.Aggregated.Samples[0].Value = 1
+	window.Aggregated.Samples[0].Value = []int64{1}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("output created before completion")
 	}
@@ -272,7 +272,7 @@ func TestAggregatedZeroWeightsCreateEmptyOutput(t *testing.T) {
 		Aggregated: types.AggregatedProfile{
 			Frames:  []types.ProfileFrame{{Name: "work"}},
 			Stacks:  [][]uint32{{0}},
-			Samples: []types.AggregatedSample{{UserStack: 1}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{0}}},
 		},
 	}
 	if err := f.Add(t.Context(), w); err != nil {

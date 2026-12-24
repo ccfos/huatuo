@@ -44,17 +44,18 @@ func ClampNegativeSamples(ctx context.Context, taskID string, profiles ...*types
 			end := min(start+256, len(profile.Samples))
 			for i := start; i < end; i++ {
 				sample := &profile.Samples[i]
-				if sample.Value >= 0 {
-					continue
-				}
+				for j, value := range sample.Value {
+					if value >= 0 {
+						continue
+					}
 
-				count++
-				minimum = min(minimum, sample.Value)
-				if len(examples) < 3 {
-					examples = append(examples, formatNegativeSample(profile, sample))
+					count++
+					minimum = min(minimum, value)
+					if len(examples) < 3 {
+						examples = append(examples, formatNegativeSample(profile, sample, value))
+					}
+					sample.Value[j] = 0
 				}
-
-				sample.Value = 0
 			}
 		}
 	}
@@ -74,10 +75,10 @@ func ClampNegativeSamples(ctx context.Context, taskID string, profiles ...*types
 	return nil
 }
 
-func formatNegativeSample(profile *types.AggregatedProfile, sample *types.AggregatedSample) string {
+func formatNegativeSample(profile *types.AggregatedProfile, sample *types.AggregatedSample, value int64) string {
 	// Bound both traversal and text; stacks and labels may contain large strings.
 	var example strings.Builder
-	fmt.Fprintf(&example, "value=%d", sample.Value)
+	fmt.Fprintf(&example, "value=%d", value)
 	for _, stack := range []uint32{sample.UserStack, sample.KernelStack} {
 		if stack == 0 {
 			continue

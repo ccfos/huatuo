@@ -18,6 +18,8 @@ package bpfmap
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"math"
 
 	"github.com/cilium/ebpf"
 
@@ -62,4 +64,47 @@ func WriteUint64(b bpf.BPF, mapID, idx uint32, v uint64) error {
 	binary.LittleEndian.PutUint64(val[:], v)
 
 	return b.WriteMapItems(mapID, []bpf.MapItem{{Key: key[:], Value: val[:]}})
+}
+
+// ReadPerCPUCounters reads consecutive u64 array entries starting at key zero.
+// A missing or malformed counter must not look like zero lost samples.
+func ReadPerCPUCounters(b bpf.BPF, name string, counts []uint64) error {
+	mapID := b.MapIDByName(name)
+	if mapID == 0 {
+		return fmt.Errorf("map %s not found in loaded object", name)
+	}
+
+	var key [4]byte
+	for i := range counts {
+		binary.NativeEndian.PutUint32(key[:], uint32(i))
+		raw, err := b.ReadMap(mapID, key[:])
+		if err != nil {
+			return fmt.Errorf("read %s[%d]: %w", name, i, err)
+		}
+		count, err := sumUint64Slots(raw)
+		if err != nil {
+			return fmt.Errorf("decode %s[%d]: %w", name, i, err)
+		}
+		counts[i] = count
+	}
+	return nil
+}
+
+func sumUint64Slots(raw []byte) (uint64, error) {
+	if len(raw) == 0 || len(raw)%8 != 0 {
+		return 0, fmt.Errorf("value size %d is not a non-empty sequence of u64", len(raw))
+	}
+
+	var total uint64
+	for len(raw) > 0 {
+		count := binary.NativeEndian.Uint64(raw)
+		if count > math.MaxUint64-total {
+			return 0, errors.New("per-CPU count overflows uint64")
+		}
+
+		total += count
+		raw = raw[8:]
+	}
+
+	return total, nil
 }

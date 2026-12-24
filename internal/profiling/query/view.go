@@ -197,6 +197,15 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 		if fields.Status == "ready" && trace.ContainerID != "" {
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeDloadSample)
 		}
+	case types.TracerNameIOTracing:
+		if fields.Status == "ready" && trace.ContainerID == "" {
+			return BuildDocumentViewURL(
+				base,
+				&trace.Document,
+				ViewPanelContinuousProfiling,
+				profiling.ProfileTypeIOBytes,
+			)
+		}
 	case types.TracerNameIRQTracing:
 		if fields.Status == "ready" && trace.ContainerID == "" {
 			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
@@ -239,7 +248,7 @@ func ListAutotracingViewURLs(ctx context.Context, traces *tracingstore.Store, fi
 	switch filter.TracerName {
 	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
 		profileFilter = driver.Filter{Field: "tracer_data.profile_tool", Op: driver.OpEq, Value: types.ProfileToolProfiler}
-	case types.TracerNameDLoad, types.TracerNameIRQTracing:
+	case types.TracerNameDLoad, types.TracerNameIRQTracing, types.TracerNameIOTracing:
 		profileFilter = driver.Filter{Field: "tracer_data.profile_status", Op: driver.OpEq, Value: "ready"}
 	default:
 		return nil, fmt.Errorf("%w: unsupported autotracing flame graph tracer_name %q", ErrInvalidQuery, filter.TracerName)

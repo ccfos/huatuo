@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -94,8 +96,16 @@ func mainAction(c *cli.Context) (returnErr error) {
 		return err
 	}
 
+	profileOptions, err := loadIOProfileOptions(c)
+	if err != nil {
+		return err
+	}
+
+	ctx, signals, stopSignals := profile.SubscribeRunSignals(c.Context, nil)
+	defer stopSignals()
+
 	if c.Bool(cliFlagEnablePProf) {
-		server, err := serverpprof.StartDefault(c.Context)
+		server, err := serverpprof.StartDefault(ctx)
 		if err != nil {
 			return err
 		}
@@ -129,12 +139,43 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters)
-	if client != nil {
-		return writeToolstreamReport(c.Context, client, result, err)
+	session := traceSession{
+		cfg:     cfg,
+		options: profileOptions,
+		bpfPath: c.String(cliFlagBpfPath),
+		filters: filters,
+	}
+	if client == nil {
+		session.local = newWriter(ctx, c.String(cliFlagOutput), nil)
 	}
 
-	return writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	session.options.output.Duration = time.Duration(cfg.durationSecond) * time.Second
+	session.options.output.Signals = signals
+	err = profile.Run(ctx, session.options.output, session.profiler())
+	if err != nil && ctx.Err() != nil {
+		// Cancellation during finalization is not an optional output failure.
+		return errors.Join(err, session.writeErr)
+	}
+
+	if client != nil {
+		err = session.finishRemote(err)
+		return writeToolstreamReport(ctx, client, session.diagnostics, err)
+	}
+
+	return session.finishLocal(os.Stderr, err)
+}
+
+func (s *traceSession) finishLocal(stderr io.Writer, err error) error {
+	if d := s.diagnostics; d != nil {
+		if d.IOProfileError != "" {
+			fmt.Fprintf(stderr, "%s: IO profile error: %s\n", iotracingToolName, d.IOProfileError)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: IO profile error: %v\n", iotracingToolName, err)
+			err = nil
+		}
+	}
+	return errors.Join(err, s.writeErr)
 }
 
 func writeToolstreamReport(

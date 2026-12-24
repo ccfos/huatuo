@@ -74,11 +74,14 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 	exitErr := errors.New("child failed")
 	saveErr := errors.New("save failed")
 	for _, test := range []struct {
-		name    string
-		exitErr error
-		saveErr error
+		name         string
+		exitErr      error
+		saveErr      error
+		profileState string
+		profileError string
 	}{
-		{name: "success"},
+		{name: "success", profileState: "ready"},
+		{name: "profile publication failed", profileError: "publish IO profile: commit failed"},
 		{name: "failed child keeps partial report", exitErr: exitErr},
 		{name: "save failure", saveErr: saveErr},
 		{name: "child and save failure", exitErr: exitErr, saveErr: saveErr},
@@ -132,7 +135,9 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			}
 			pendingIOConditions.Store(taskID, pending)
 			report := &types.IOTracingSnapshot{
-				Processes: []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
+				ProfileStatus:  test.profileState,
+				IOProfileError: test.profileError,
+				Processes:      []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
 				StallStacks: []types.IOScheduleEvent{{
 					PID: 42, TID: 43, CPU: 2, Comm: "writer", ScheduleLatencyUS: 2500,
 					ContainerHostname: "container", Stack: []string{"io_schedule"},
@@ -180,6 +185,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatal("save did not start")
 			}
 			var document struct {
+				TracerID         string             `json:"tracer_id"`
 				TracerName       string             `json:"tracer_name"`
 				TracerRunType    string             `json:"tracer_type"`
 				StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
@@ -188,16 +194,18 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
 			}
-			if document.TracerName != iotracingToolName ||
+			if document.TracerID != taskID || document.TracerName != iotracingToolName ||
 				document.TracerRunType != types.TracerRunTypeAutotracing ||
 				!document.StartedTimestamp.Equal(pending.startedTimestamp.Time) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
 			wantData := types.IOPayload{
-				Condition:     pending.conditionSnapshot,
-				FailureReason: report.FailureReason,
-				Processes:     report.Processes,
-				StallStacks:   report.StallStacks,
+				Condition:      pending.conditionSnapshot,
+				FailureReason:  report.FailureReason,
+				Processes:      report.Processes,
+				StallStacks:    report.StallStacks,
+				ProfileStatus:  test.profileState,
+				IOProfileError: test.profileError,
 			}
 			if !reflect.DeepEqual(document.TracerData, wantData) {
 				t.Fatalf("saved snapshot = %+v, want %+v", document.TracerData, wantData)

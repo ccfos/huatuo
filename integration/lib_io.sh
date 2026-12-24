@@ -520,13 +520,13 @@ io_test_xfs_format_options() {
 io_test_xfs_available() {
 	local binary=$1 object=$2 device=$3 evidence=$4 status=0
 	mkdir -p "${evidence}"
-	timeout --kill-after=2s "$((io_test_iotracing_ready_timeout + 1))s" "${binary}" --bpf-path "${object}" \
-		--duration 1 --device "${device}" --output json \
+	timeout --foreground --kill-after=2s "$((io_test_iotracing_ready_timeout + 1))s" "${binary}" --bpf-path "${object}" \
+		--duration 1 --device "${device}" --output json --no-io-profile-svg \
 		> "${evidence}/xfs-cli.json" 2> "${evidence}/xfs-cli.err" || status=$?
 	((status != 0)) || return 0
 	[[ ${status} == 1 ]] \
-		&& grep -Eq 'xfs_file_read_iter|xfs_file_write_iter|xfs_filemap_page_mkwrite' "${evidence}/xfs-cli.err" \
-		&& grep -q 'cannot assign requested address' "${evidence}/xfs-cli.err" || return 1
+		&& grep -Eq 'attach k(ret)?probe "(xfs_file_read_iter|xfs_file_write_iter|xfs_filemap_page_mkwrite)": .*cannot assign requested address' \
+			"${evidence}/xfs-cli.err" || return 1
 	awk '$3 == "xfs_file_read_iter" || $3 == "xfs_file_write_iter" || $3 == "xfs_filemap_page_mkwrite"' \
 		/proc/kallsyms > "${evidence}/xfs-symbols.txt" || return 1
 	awk '

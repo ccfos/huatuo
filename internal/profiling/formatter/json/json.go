@@ -36,7 +36,7 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 
 	// Build the profile first: opening the destination truncates an existing
 	// result or creates a new file, which must not happen on conversion failure.
-	p, err := profilewindow.BuildProfile(ctx, window)
+	p, err := profilewindow.Encode(ctx, window)
 	if err != nil {
 		return err
 	}
@@ -46,12 +46,7 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 		return err
 	}
 
-	return stdjson.NewEncoder(writer).Encode(&types.ProfilingWindow{
-		ContainerID:    window.ContainerID,
-		ProfileType:    window.ProfileType,
-		Profile:        p,
-		DroppedSamples: window.DroppedSamples,
-	})
+	return stdjson.NewEncoder(writer).Encode(p)
 }
 
 func (f *formatter) Complete(ctx context.Context) error {

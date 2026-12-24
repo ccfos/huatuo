@@ -65,7 +65,7 @@ func TestPythonSamplesOwnSourceFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if previous.Value != 30000000 || previous.UserFrames[0].Line != 10 {
+	if previous.Value[0] != 30000000 || previous.UserFrames[0].Line != 10 {
 		t.Fatal("previous sample changed")
 	}
 }
@@ -118,7 +118,7 @@ func TestFoldedSampleSyntax(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(samples) != 1 || samples[0].Value != tc.value {
+			if len(samples) != 1 || samples[0].Value[0] != tc.value {
 				t.Fatalf("samples=%v", samples)
 			}
 			var names []string
@@ -198,7 +198,7 @@ func TestFoldedFramesPreserveFieldsAndOwnStrings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(samples) != 1 || samples[0].Value != 3 {
+			if len(samples) != 1 || samples[0].Value[0] != 3 {
 				t.Fatalf("samples = %v", samples)
 			}
 

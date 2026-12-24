@@ -31,10 +31,6 @@ type userStackCacheKey struct {
 	StackID int32
 }
 
-func nativeProcessLabels(pid uint32, comm string) []types.ProfileLabel {
-	return []types.ProfileLabel{types.ProfileStringLabel(types.ProfileLabelComm, comm), types.ProfilePIDLabel(pid)}
-}
-
 // nativeSampleProcessor owns caches only for the lifetime of one drained ring.
 type nativeSampleProcessor struct {
 	mode        profiling.Mode
@@ -136,7 +132,7 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 		p.kernelCache[base.Kernstack] = kernel
 	}
 
-	labels := nativeProcessLabels(pid, taskCommString(base.Comm))
+	labels := types.ProfileProcessLabels(pid, taskCommString(base.Comm))
 	if cpu != nil {
 		labels = append(labels, types.ProfileCPULabel(*cpu))
 	}
@@ -150,7 +146,7 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 		UserFrames:   user,
 		KernelFrames: kernel,
 		Labels:       labels,
-		Value:        value,
+		Value:        []int64{value},
 	}
 
 	return builder.Append(&sample, enqueue)

@@ -120,12 +120,12 @@ func BenchmarkFindLabels(b *testing.B) {
 						a := New()
 						var want uint32
 						if hit {
-							_, hash := a.findLabelSetID(labels)
-							want = a.insertLabelSet(labels, hash)
+							_, hash := a.findLabelSetID(labels, types.ProfileCgroup{})
+							want = a.insertLabelSet(labels, types.ProfileCgroup{}, hash)
 						}
 						b.ReportAllocs()
 						for b.Loop() {
-							if id, _ := a.findLabelSetID(labels); id != want {
+							if id, _ := a.findLabelSetID(labels, types.ProfileCgroup{}); id != want {
 								b.Fatalf("label ID = %d, want %d", id, want)
 							}
 						}

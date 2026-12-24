@@ -319,6 +319,7 @@ curl -sS \
 | CPU on，含 Java CPU | `["comm","pid","java_entry"]` |
 | CPU off | `["comm","pid","offcpu_reason"]` |
 | Dload | `["stack_scope","comm","pid"]` |
+| 文件 IO（字节数和平均延时） | `["comm","pid","sample_container_id","container_hostname","direction"]` |
 | 其他类型 | `[]` |
 
 火焰图根节点 `total` 表示当前查询的总权重。标签分组使用 `[key=value,...]`，如
@@ -331,7 +332,7 @@ Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿�
 升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
-请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload` 或 `irqtracing`）、
+请求需管理员权限，并提供 `tracer_name`（`cpuidle`、`cpusys`、`dload`、`irqtracing` 或 `iotracing`）、
 Unix 毫秒 `from` 和 `to`。可重复传入 `var-region` 和 `var-hostname` 限定范围。
 响应的 `rows` 最多包含 500 条记录，每行提供事件文档 `_id` 和相对 Grafana 基础路径的 `view_url`。
 链接时间由事件的 `started_timestamp` 和 `uploaded_timestamp` 计算。
@@ -356,6 +357,8 @@ Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyro
 重复同一个等值条件会被接受，而 `{hostname="host-a",hostname="host-b"}` 这类互相矛盾的
 同名条件会返回 `400`，错误信息同时给出两个值，因为一次查询无法同时选中两台主机。
 文档标签使用 `=` 以外运算符的条件（包括 `hostname!="*"`）同样会被拒绝。
+
+文件 IO 使用 `scope="host"`。在同一类型内按 `direction="read"` 或 `direction="write"` 筛选读写，也可按 `sample_container_id`、`container_namespace`、`container_hostname`、`container_type` 和 `container_qos` 筛选样本。
 
 样本标签 `pid`、`comm`、`cpu` 及扩展标签支持 `=`、`=~`，多个条件取 AND。
 例如 `{scope="host",id="job-1",pid="1234",cpu="0"}` 按宿主机 PID 和 CPU 0 过滤。

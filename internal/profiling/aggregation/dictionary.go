@@ -82,13 +82,16 @@ func (a *Aggregator) findStackID(frames []types.ProfileFrame) (id uint32, hash u
 	return 0, hash
 }
 
-func (a *Aggregator) findLabelSetID(labels []types.ProfileLabel) (uint32, uint64) {
-	if len(labels) == 0 {
+func (a *Aggregator) findLabelSetID(labels []types.ProfileLabel, cgroup types.ProfileCgroup) (uint32, uint64) {
+	if len(labels) == 0 && cgroup.Subsystem == "" {
 		return 0, 0
 	}
 
 	var h maphash.Hash
 	h.SetSeed(a.hashSeed)
+	if cgroup.Subsystem != "" {
+		maphash.WriteComparable(&h, cgroup)
+	}
 	var metadata [40]byte
 	for i := range labels {
 		label := &labels[i]
@@ -112,7 +115,8 @@ func (a *Aggregator) findLabelSetID(labels []types.ProfileLabel) (uint32, uint64
 
 	hash := h.Sum64()
 	for node := a.labelBuckets[hash]; node != nil; node = node.next {
-		if slices.Equal(a.profile.LabelSets[node.labelSetID-1], labels) {
+		if a.profile.Cgroups[node.labelSetID] == cgroup &&
+			slices.Equal(a.profile.LabelSets[node.labelSetID-1], labels) {
 			return node.labelSetID, hash
 		}
 	}
@@ -165,13 +169,19 @@ func (a *Aggregator) insertStack(frames []types.ProfileFrame, hash uint64) uint3
 	return id
 }
 
-func (a *Aggregator) insertLabelSet(labels []types.ProfileLabel, hash uint64) uint32 {
+func (a *Aggregator) insertLabelSet(labels []types.ProfileLabel, cgroup types.ProfileCgroup, hash uint64) uint32 {
 	if a.labelBuckets == nil {
 		a.labelBuckets = make(map[uint64]*labelBucketNode)
 	}
 
 	a.profile.LabelSets = append(a.profile.LabelSets, slices.Clone(labels))
 	id := uint32(len(a.profile.LabelSets))
+	if cgroup.Subsystem != "" {
+		if a.profile.Cgroups == nil {
+			a.profile.Cgroups = make(map[uint32]types.ProfileCgroup)
+		}
+		a.profile.Cgroups[id] = cgroup
+	}
 	a.labelBuckets[hash] = &labelBucketNode{
 		labelSetID: id,
 		next:       a.labelBuckets[hash],

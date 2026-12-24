@@ -86,19 +86,8 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 				}
 			}
 		}
-		sampleIndex := -1
-		for i, typ := range profile.SampleType {
-			if typ == nil {
-				continue
-			}
-			name, _ := profileString(profile.StringTable, typ.Type)
-			unit, _ := profileString(profile.StringTable, typ.Unit)
-			if name == result.SampleType && unit == result.Unit {
-				sampleIndex = i
-				break
-			}
-		}
-		if sampleIndex < 0 {
+		column, ok := sampleColumn(profile, filter.ProfileType)
+		if !ok {
 			return fmt.Errorf("stored profile sample type does not match selector")
 		}
 		locations := make(map[uint64]*googlev1.Location, len(profile.Location))
@@ -123,7 +112,7 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if sample == nil || sampleIndex >= len(sample.Value) || sample.Value[sampleIndex] < 0 {
+			if sample == nil || column.Index >= len(sample.Value) || sample.Value[column.Index] < 0 {
 				return fmt.Errorf("stored profile contains invalid sample values")
 			}
 			matched, err := matchSampleLabels(profile, sample, selector.SampleMatchers)
@@ -211,7 +200,7 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 				index[key] = entry
 				result.Stacks = append(result.Stacks, Stack{Frames: frames})
 			}
-			weight := float64(sample.Value[sampleIndex])
+			weight := float64(column.Weight(sample.Value))
 			result.Stacks[entry].Weight += weight
 			result.TotalWeight += weight
 			result.SampleCount++

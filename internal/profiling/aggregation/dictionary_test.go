@@ -104,31 +104,31 @@ func TestAggregatorLabelsResolveHashCollisions(t *testing.T) {
 	a := New()
 	firstLabels := []types.ProfileLabel{types.ProfileStringLabel("comm", "first")}
 	secondLabels := []types.ProfileLabel{types.ProfileStringLabel("comm", "second")}
-	_, hash := a.findLabelSetID(firstLabels)
-	first := a.insertLabelSet(firstLabels, hash)
-	second := a.insertLabelSet(secondLabels, hash)
-	got, _ := a.findLabelSetID(firstLabels)
+	_, hash := a.findLabelSetID(firstLabels, types.ProfileCgroup{})
+	first := a.insertLabelSet(firstLabels, types.ProfileCgroup{}, hash)
+	second := a.insertLabelSet(secondLabels, types.ProfileCgroup{}, hash)
+	got, _ := a.findLabelSetID(firstLabels, types.ProfileCgroup{})
 	if first == second || got != first {
 		t.Fatal("collision lost label identity")
 	}
 
 	// Force an unequal candidate under a third input's hash to exercise misses.
 	absent := []types.ProfileLabel{types.ProfileStringLabel("comm", "absent")}
-	_, absentHash := a.findLabelSetID(absent)
-	a.insertLabelSet(secondLabels, absentHash)
-	if got, _ := a.findLabelSetID(absent); got != 0 {
+	_, absentHash := a.findLabelSetID(absent, types.ProfileCgroup{})
+	a.insertLabelSet(secondLabels, types.ProfileCgroup{}, absentHash)
+	if got, _ := a.findLabelSetID(absent, types.ProfileCgroup{}); got != 0 {
 		t.Fatal("hash collision matched unequal labels")
 	}
 
 	a.Drain()
-	if got, _ := a.findLabelSetID(firstLabels); got != 0 {
+	if got, _ := a.findLabelSetID(firstLabels, types.ProfileCgroup{}); got != 0 {
 		t.Fatal("Drain retained a label collision bucket")
 	}
-	_, hash = a.findLabelSetID(firstLabels)
-	if id := a.insertLabelSet(firstLabels, hash); id != 1 {
+	_, hash = a.findLabelSetID(firstLabels, types.ProfileCgroup{})
+	if id := a.insertLabelSet(firstLabels, types.ProfileCgroup{}, hash); id != 1 {
 		t.Fatalf("new window label set ID=%d, want 1", id)
 	}
-	if id, _ := a.findLabelSetID(firstLabels); id != 1 {
+	if id, _ := a.findLabelSetID(firstLabels, types.ProfileCgroup{}); id != 1 {
 		t.Fatalf("new window lookup ID=%d, want 1", id)
 	}
 }
@@ -297,18 +297,18 @@ func TestLabelHashPreservesIdentity(t *testing.T) {
 		{types.ProfileStringLabel("long", strings.Repeat("value", 1000))},
 	}
 	a := New()
-	if id, hash := a.findLabelSetID(nil); id != 0 || hash != 0 {
+	if id, hash := a.findLabelSetID(nil, types.ProfileCgroup{}); id != 0 || hash != 0 {
 		t.Fatalf("empty labels returned ID=%d hash=%x", id, hash)
 	}
 	for i, labels := range inputs {
-		id, hash := a.findLabelSetID(labels)
+		id, hash := a.findLabelSetID(labels, types.ProfileCgroup{})
 		if id != 0 {
 			t.Fatalf("input %d matched different labels: %d", i, id)
 		}
-		a.insertLabelSet(labels, hash)
+		a.insertLabelSet(labels, types.ProfileCgroup{}, hash)
 	}
 	for i, labels := range inputs {
-		if id, _ := a.findLabelSetID(labels); id != uint32(i+1) {
+		if id, _ := a.findLabelSetID(labels, types.ProfileCgroup{}); id != uint32(i+1) {
 			t.Fatalf("input %d: ID=%d, want %d", i, id, i+1)
 		}
 	}

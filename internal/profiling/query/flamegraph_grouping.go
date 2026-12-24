@@ -40,6 +40,12 @@ func flameGraphGroupingForType(profileType string) flameGraphGrouping {
 	switch profileType {
 	case profiling.ProfileTypeIRQTracingSample:
 		keys = []string{types.ProfileLabelIRQContext, types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelIRQVector}
+	case profiling.ProfileTypeIOBytes, profiling.ProfileTypeIOLatency:
+		keys = []string{
+			types.ProfileLabelComm, types.ProfileLabelPID,
+			types.ProfileLabelSampleContainerID, observation.FieldContainerHostname,
+			types.ProfileLabelIODirection,
+		}
 	case profiling.ProfileTypeCpuSample:
 		keys = []string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelJavaEntry}
 	case profiling.ProfileTypeOffCpuSample:
@@ -98,7 +104,7 @@ func (g flameGraphGrouping) normalizeNumericLabels(profile *googlev1.Profile) {
 }
 
 func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.Sample, stack []string) []string {
-	var values [4]string
+	var values [5]string
 	var javaEntries []string
 	var irqType string
 	for _, label := range sample.Label {
@@ -133,6 +139,14 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 			stack = append(stack, formatFlameGraphGroup(g.keys, values[:len(g.keys)]))
 		}
 		stack = append(stack, formatFlameGraphGroup(g.keys[:1], values[:1]))
+	case profiling.ProfileTypeIOBytes, profiling.ProfileTypeIOLatency:
+		// The stack is leaf-first. Append direction before the process to group by process first.
+		if values[4] != "" {
+			stack = append(stack, formatFlameGraphGroup(g.keys[4:], values[4:]))
+		}
+		if values[0] != "" && values[1] != "" {
+			stack = append(stack, formatFlameGraphGroup(g.keys[:4], values[:4]))
+		}
 	case profiling.ProfileTypeCpuSample, profiling.ProfileTypeOffCpuSample:
 		if values[0] == "" || values[1] == "" {
 			return stack

@@ -21,13 +21,38 @@ const TracerNameIOTracing = "iotracing"
 // Observations collected before the error remain in the snapshot.
 const IOTracingFailureReader = "reader_error"
 
+const (
+	IOProfileUnknownUserStack = "[unknown user stack]"
+	IOProfileDuration         = "duration"
+)
+
+// IOProfileSampleTypes keeps the count first for pprof mean calculations.
+func IOProfileSampleTypes() []SampleType {
+	return []SampleType{
+		{
+			Type: "operations",
+			Unit: "count",
+		},
+		{
+			Type: IOProfileDuration,
+			Unit: "nanoseconds",
+		},
+		{
+			Type: "bytes",
+			Unit: "bytes",
+		},
+	}
+}
+
 // IOTracingSnapshot is the wire schema produced by one iotracing run and
 // sent to huatuo-bamai over toolstream. The condition snapshot is
 // attached by the daemon after receipt and is not part of this payload.
 type IOTracingSnapshot struct {
-	FailureReason string               `json:"failure_reason,omitempty"`
-	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	FailureReason  string               `json:"failure_reason,omitempty"`
+	Processes      []ProcessFileIOStats `json:"process_file_io_stats"`
+	StallStacks    []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	ProfileStatus  string               `json:"profile_status,omitempty"`
+	IOProfileError string               `json:"io_profile_error,omitempty"`
 }
 
 // IOScheduleEvent records one task that spent longer than the configured
@@ -80,10 +105,12 @@ type FileIOStats struct {
 
 // IOPayload is the persisted IO observation, including its condition snapshot.
 type IOPayload struct {
-	Condition     *IOConditionSnapshot `json:"reason_snapshot"`
-	FailureReason string               `json:"failure_reason,omitempty"`
-	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	Condition      *IOConditionSnapshot `json:"reason_snapshot"`
+	FailureReason  string               `json:"failure_reason,omitempty"`
+	Processes      []ProcessFileIOStats `json:"process_file_io_stats"`
+	StallStacks    []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	ProfileStatus  string               `json:"profile_status,omitempty"`
+	IOProfileError string               `json:"io_profile_error,omitempty"`
 }
 
 // IODiskStatus contains the disk counters retained with an IO observation.
