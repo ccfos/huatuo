@@ -389,6 +389,26 @@ EOF
 	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
 }
 
+# Synthetic diskstats drives the existing detector. Both IO cases use local events.
+write_config_bamai_iotracing_profile() {
+	local max_proc_dump=${1:-}
+	write_config_enabled_modules iotracing
+	write_config_bamai_http
+	write_config_bamai_auth "integration-node-token"
+	write_config_storage_local "${HUATUO_BAMAI_TEST_TMPDIR}/events"
+	cat << EOF_CONFIG
+
+[AutoTracing.IOTracing]
+    RunTracingToolTimeout = 1
+EOF_CONFIG
+	if [[ -n ${max_proc_dump} ]]; then
+		printf '    MaxProcDump = %d\n' "${max_proc_dump}"
+	fi
+	if [[ -n ${STORAGE_ADDR} ]]; then
+		write_config_bamai_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME:-integration}" "${STORAGE_PASSWORD:-integration}" "$(storage_test_index iotracing)"
+	fi
+}
+
 # The irqtracing fixture has no container manager or unrelated BPF objects.
 write_config_bamai_irqtracing_autotracing() {
 	write_config_enabled_modules irqtracing
@@ -422,6 +442,12 @@ write_config_apiserver_base() {
 EOF
 	write_config_apiserver_agent "${HUATUO_BAMAI_ADDR##*:}" "${INTEGRATION_NODE_API_TOKEN}"
 	write_config_apiserver_admin "${API_TOKEN}"
+}
+
+write_config_apiserver_iotracing_profile() {
+	local API_TOKEN=${IO_PROFILE_API_TOKEN}
+	write_config_apiserver_base
+	write_config_apiserver_elasticsearch "${STORAGE_ADDR}" "${STORAGE_USERNAME:-integration}" "${STORAGE_PASSWORD:-integration}" "$(storage_test_index iotracing)"
 }
 
 # Profile query cases supply their API settings and an isolated storage index.

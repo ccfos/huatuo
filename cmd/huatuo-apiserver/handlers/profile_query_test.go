@@ -1399,6 +1399,32 @@ func newMCPStoredQueries(
 	return queries
 }
 
+func TestMCPCompareRejectsInvalidProfileBeforeSearch(t *testing.T) {
+	// A nil document makes the fixture fail the test on any ES search.
+	queries := newMCPStoredQueries(t, nil, nil)
+	baseline := mcp.ProfileSelector{
+		Regions: []string{"test"},
+		Object: mcp.ObjectRef{
+			Kind: mcp.ObjectKindNode,
+			ID:   base64.RawURLEncoding.EncodeToString([]byte(`{"region":"test","hostname":"node-a"}`)),
+		},
+		Window:        metricQueryRequest().Window,
+		ProfileTypeID: "filesystem_io:duration:nanoseconds::",
+	}
+	other := baseline
+	other.ProfileTypeID = "filesystem_io:duration:nanoseconds:space:"
+	_, err := queries.CompareProfiles(t.Context(), &mcp.CompareProfilesRequest{
+		Baseline:      baseline,
+		Target:        other,
+		Method:        mcp.ProfileComparisonMethodBoth,
+		Normalization: mcp.ProfileNormalizationNone,
+		MatchBy:       mcp.ProfileMatchByStack,
+	})
+	if !errors.Is(err, mcp.ErrInvalidArgument) {
+		t.Fatalf("invalid second profile: got %v, want invalid argument", err)
+	}
+}
+
 func TestMCPStoredObservationCatalog(t *testing.T) {
 	queries := newMCPStoredQueries(t, nil, nil)
 	catalog, err := queries.SearchObservations(t.Context(), &mcp.SearchObservationsRequest{

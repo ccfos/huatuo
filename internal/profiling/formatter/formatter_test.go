@@ -27,6 +27,7 @@ import (
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -55,6 +56,48 @@ func TestFormatterCollapsedOutput(t *testing.T) {
 
 	if got := string(readDestination(t, destination)); got != "source;raise:net rx 5\n" {
 		t.Fatalf("output = %q", got)
+	}
+}
+
+func TestIODurationByFormat(t *testing.T) {
+	for _, tc := range []struct {
+		format output.Format
+		want   string
+	}{
+		{output.Collapsed, "work 90000\n"},
+		{output.Speedscope, "\"weights\":[90000]"},
+		{output.ChromeTrace, "\"ts\":20,\"dur\":70"},
+		{output.SVG, "work (30000 samples,"},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "profile")
+			f, err := factory.NewFormatter(profilefmt.Config{
+				Format:      tc.format,
+				Destination: path,
+				Display:     &profilefmt.DisplayOptions{SampleTypes: []types.SampleType{types.IODuration}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.Close() })
+
+			for _, values := range [][]int64{{2, 20000, 4096}, {1, 70000, 1024}} {
+				w := sampleWindow(0, "work")
+				w.ProfileName = profiling.ProfileNameIO
+				w.SampleTypes = types.IOProfileSampleTypes()
+				w.Aggregated.Samples[0].Value = values
+				if err := f.Add(t.Context(), w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.Complete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := string(readDestination(t, path)); !strings.Contains(got, tc.want) {
+				t.Fatalf("missing %q in %s output", tc.want, tc.format)
+			}
+		})
 	}
 }
 
