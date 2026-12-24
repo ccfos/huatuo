@@ -45,6 +45,7 @@ const (
 	ProfileLabelComm         = "comm"
 	ProfileLabelOffCPUReason = "offcpu_reason"
 	ProfileLabelLockAddress  = "lock_address"
+	ProfileLabelIODirection  = "direction"
 	ProfileLabelIRQContext   = "irq_context"
 	ProfileLabelIRQType      = "irq_type"
 	ProfileLabelIRQVector    = "irq_vector"
@@ -93,6 +94,11 @@ func ProfileSampleLabelDefinitions() []ProfileLabelDefinition {
 			Name: ProfileLabelLockAddress,
 			Kind: ProfileLabelString,
 			Help: "Lock address as hexadecimal",
+		},
+		{
+			Name: ProfileLabelIODirection,
+			Kind: ProfileLabelString,
+			Help: "File IO direction",
 		},
 		{
 			Name: ProfileLabelIRQContext,

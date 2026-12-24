@@ -32,6 +32,8 @@ const (
 	ProfileTypeObjectUsage      = "memory:object_usage:bytes:space:bytes"
 	ProfileTypeLockCountSample  = "process_lock:lock:count:lock:count"
 	ProfileTypeLockTimeSample   = "process_lock:lock:nanoseconds:lock:nanoseconds"
+	ProfileTypeIOBytes          = "filesystem_io:bytes:bytes:bytes:bytes"
+	ProfileTypeIOLatency        = "filesystem_io:mean_latency:nanoseconds:mean_latency:nanoseconds"
 	ProfileTypeIRQTracingSample = "irqtracing:irq:count:irq:count"
 	ProfileTypeDloadSample      = "dload:tasks:count:tasks:count"
 	ProfileTypePhysicalUsage    = "memory:physical_usage:bytes:space:bytes"
@@ -44,7 +46,14 @@ var additionalMetrics = []struct {
 	columns []types.SampleType
 	id      string
 	meanOf  string
-}{}
+}{
+	{
+		primary: ProfileTypeIOBytes,
+		columns: types.IOProfileSampleTypes(),
+		id:      ProfileTypeIOLatency,
+		meanOf:  types.IOProfileDuration,
+	},
+}
 
 var dloadSampleLabels = [...]string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelStackScope}
 
@@ -80,6 +89,7 @@ func QueryTypes(primary string, columns []types.SampleType) ([]string, error) {
 // SampleLabels selects producer-defined labels for a stored profile type.
 func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) {
 	var names []string
+	var containers []types.ProfileLabelDefinition
 	switch profileTypeID {
 	case ProfileTypeCpuSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelJavaEntry, types.ProfileLabelPythonEntry}
@@ -91,6 +101,13 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm}
 	case ProfileTypeLockCountSample, ProfileTypeLockTimeSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
+	case ProfileTypeIOBytes, ProfileTypeIOLatency:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelIODirection}
+		var err error
+		containers, err = types.ProfileContainerSampleLabels()
+		if err != nil {
+			return nil, err
+		}
 	case ProfileTypeIRQTracingSample:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileTypeDloadSample:
@@ -104,7 +121,7 @@ func SampleLabels(profileTypeID string) ([]types.ProfileLabelDefinition, error) 
 			result = append(result, definition)
 		}
 	}
-	return result, nil
+	return append(result, containers...), nil
 }
 
 // Column selects a pprof value. A mean uses the first column as the event count.

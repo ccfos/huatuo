@@ -77,19 +77,25 @@ func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.I
 	if pending == nil {
 		return errors.New("iotracing snapshot has no pending request")
 	}
-	conditionSnapshot := pending.conditionSnapshot
 
 	err := tracing.Save(&tracing.WriteRequest{
 		TracerName:       types.TracerNameIOTracing,
+		TracerID:         request.TaskID,
 		StartedTimestamp: pending.startedTimestamp,
 		TracerData: &types.IOPayload{
-			Condition:     conditionSnapshot,
-			FailureReason: ev.FailureReason,
-			Processes:     ev.Processes,
-			StallStacks:   ev.StallStacks,
+			Condition:      pending.conditionSnapshot,
+			FailureReason:  ev.FailureReason,
+			Processes:      ev.Processes,
+			StallStacks:    ev.StallStacks,
+			ProfileStatus:  ev.ProfileStatus,
+			IOProfileError: ev.IOProfileError,
 		},
 		TracerRunType: types.TracerRunTypeAutotracing,
 	})
+	if ev.IOProfileError != "" {
+		log.WithField("task_id", request.TaskID).WithField("reason", ev.IOProfileError).
+			Error("iotracing IO profile is incomplete")
+	}
 	if err != nil {
 		err = fmt.Errorf("save iotracing snapshot: %w", err)
 	}

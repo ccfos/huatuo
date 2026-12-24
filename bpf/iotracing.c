@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 The HuaTuo Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #include "vmlinux.h"
 
 #include <bpf/bpf_core_read.h>
@@ -5,6 +21,7 @@
 #include <bpf/bpf_tracing.h>
 
 #include "bpf_common.h"
+#include "bpf_cgroup.h"
 #include "abi/iotracing_types.h"
 
 char __license[] SEC("license") = "Dual MIT/GPL";
@@ -16,11 +33,14 @@ char __license[] SEC("license") = "Dual MIT/GPL";
 
 /* Linux UAPI errno-base.h; libc headers are unsuitable for the BPF target. */
 #define E2BIG 7
+#define IO_PROFILE_ENOMEM 12
+#define IO_PROFILE_EEXIST 17
 
-#ifndef bpf_core_field_offset
-#define bpf_core_field_offset(field) \
-	__builtin_preserve_field_info(field, BPF_FIELD_BYTE_OFFSET)
-#endif
+/* A positive count selects operation sampling; zero selects the interval. */
+volatile const u64 io_profile_interval_ns = 1000000;
+volatile const u64 io_profile_every = 0;
+/* Standalone diagnostics leave the profiling TGID unset. */
+volatile const u32 io_profile_self_pid = 0;
 
 volatile const u32 FILTER_DEV_IDS[FILTER_DEV_MAX] = {};
 volatile const u32 FILTER_DEV_COUNT = 0;
@@ -89,6 +109,83 @@ struct io_data {
 	char comm[COMPAT_TASK_COMM_LEN];
 	char filepath[FILEPATH_MAX_DEPTH][DNAME_INLINE_LEN];
 };
+
+struct iotracing_profile_inflight_key {
+	u64 pid_tgid;
+	/* Kernel stack slot of the call. */
+	u64 call_id;
+};
+
+struct iotracing_profile_pending {
+	struct iotracing_profile_group_key group;
+	u64 start_ns;
+	u8 comm[COMPAT_TASK_COMM_LEN];
+};
+
+/* Only the sampling cursor is thread-local. Equal stacks still aggregate
+ * under the same process, cgroup and direction.
+ */
+struct io_sample_key {
+	struct iotracing_profile_group_key group;
+	u32 tid;
+	u32 pad0;
+};
+
+struct io_representative {
+	union {
+		u64 remaining;
+		u64 last_time_ns;
+	};
+	s32 user_stack;
+	u32 pad0;
+};
+
+struct task_struct___io_start {
+	u64 start_boottime;
+	u64 real_start_time;
+} __attribute__((preserve_access_index));
+
+/* The loader expands the profile maps only when profiling is enabled. */
+struct {
+	__uint(type, BPF_MAP_TYPE_STACK_TRACE);
+	__uint(key_size, sizeof(u32));
+	__uint(value_size, PERF_MAX_STACK_DEPTH * sizeof(u64));
+	__uint(max_entries, 1);
+} stack_map_a SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERF_EVENT_ARRAY);
+	__uint(key_size, sizeof(u32));
+	__uint(value_size, sizeof(u32));
+} io_stack_events SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__type(key, struct iotracing_profile_inflight_key);
+	__type(value, struct iotracing_profile_pending);
+	__uint(max_entries, 1);
+} io_inflight SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__type(key, struct io_sample_key);
+	__type(value, struct io_representative);
+	__uint(max_entries, 1);
+} io_representatives SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
+	__type(key, struct iotracing_profile_key);
+	__type(value, struct iotracing_profile_value);
+	__uint(max_entries, 1);
+} io_counts SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__type(key, u32);
+	__type(value, u64);
+	__uint(max_entries, IOTRACING_PROFILE_DROP_MAX);
+} io_dropped SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -218,6 +315,10 @@ int bpf_rq_qos_done(struct pt_regs *ctx)
 	if (!info)
 		return 0;
 
+	/* Completion can run in another task; use the issuer's TGID. */
+	if (io_profile_self_pid && info->tgid == io_profile_self_pid)
+		goto delete_start_info;
+
 	io_key.dev = info->dev;
 	io_key.inode = info->inode;
 	/* Direct IO has no inode, so keep process attribution in the key. */
@@ -234,8 +335,7 @@ int bpf_rq_qos_done(struct pt_regs *ctx)
 	} else if ((cmd_flags & REQ_OP_MASK) == REQ_OP_READ) {
 		entry->block_read_bytes += info->data_len;
 	} else {
-		bpf_map_delete_elem(&start_info_map, &info_key);
-		return 0;
+		goto delete_start_info;
 	}
 
 	now = bpf_ktime_get_ns();
@@ -260,6 +360,8 @@ int bpf_rq_qos_done(struct pt_regs *ctx)
 		bpf_map_update_elem(&io_source_map, &io_key, &data,
 				    COMPAT_BPF_ANY);
 	}
+
+delete_start_info:
 	bpf_map_delete_elem(&start_info_map, &info_key);
 
 	return 0;
@@ -331,22 +433,200 @@ get_file_io_entry(struct io_key *key, struct file *file)
 	return entry;
 }
 
-static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_write)
+/* Account synchronous filesystem calls within the iotracing window. */
+static __always_inline void io_count_drop(u32 counter)
 {
-	struct kiocb *iocb    = (struct kiocb *)PT_REGS_PARM1(ctx);
-	struct io_data *entry = NULL;
+	u64 *value;
+
+	value = bpf_map_lookup_elem(&io_dropped, &counter);
+	if (value)
+		(*value)++;
+}
+
+static __always_inline void io_drop(void)
+{
+	io_count_drop(IOTRACING_PROFILE_DROP_COLLECTION);
+}
+
+static __always_inline bool io_process_identity(struct task_struct *task,
+						 u64 *start_ns)
+{
+	struct task_struct___io_start *leader;
+	int err;
+
+	leader = (void *)BPF_CORE_READ(task, group_leader);
+	if (!leader) {
+		io_drop();
+		return false;
+	}
+	/* Match /proc/PID/stat's boot clock despite the older field name. */
+	if (bpf_core_field_exists(leader->start_boottime))
+		err = BPF_CORE_READ_INTO(start_ns, leader, start_boottime);
+	else
+		err = BPF_CORE_READ_INTO(start_ns, leader, real_start_time);
+	if (err) {
+		io_drop();
+		return false;
+	}
+	return true;
+}
+
+static __always_inline void io_aggregate(struct pt_regs *ctx,
+					 const struct iotracing_profile_pending *call,
+					 s32 stack, u64 bytes, u64 duration_ns)
+{
+	struct iotracing_profile_key key = {};
+	struct iotracing_profile_value zero = {};
+	struct iotracing_profile_value *value;
+
+	key.group = call->group;
+	key.user_stack = stack;
+	__builtin_memcpy(key.comm, call->comm, sizeof(key.comm));
+
+	value = bpf_map_lookup_elem(&io_counts, &key);
+	if (!value) {
+		/* Another CPU may create the key; its per-CPU value is independent. */
+		if (!bpf_map_update_elem(&io_counts, &key, &zero,
+					 COMPAT_BPF_NOEXIST) && stack >= 0) {
+			struct iotracing_profile_stack_event event = {
+				.process_start_ns = key.group.process_start_ns,
+				.tgid = key.group.tgid,
+				.user_stack = stack,
+			};
+
+			/* A missed hint affects symbols only; the stack ID and counters survive. */
+			bpf_perf_event_output(ctx, &io_stack_events,
+					      COMPAT_BPF_F_CURRENT_CPU, &event,
+					      sizeof(event));
+		}
+		value = bpf_map_lookup_elem(&io_counts, &key);
+	}
+	if (!value) {
+		io_count_drop(IOTRACING_PROFILE_DROP_AGGREGATION);
+		return;
+	}
+	value->bytes += bytes;
+	value->count++;
+	value->duration_sum_ns += duration_ns;
+}
+
+static __always_inline s32
+io_representative_stack(void *ctx,
+			const struct iotracing_profile_group_key *group,
+			u32 tid, u64 now)
+{
+	struct io_sample_key key = { .group = *group, .tid = tid };
+	struct io_representative *rep;
+	u64 every = io_profile_every;
+	s32 stack;
+
+	rep = bpf_map_lookup_elem(&io_representatives, &key);
+	if (!rep) {
+		struct io_representative initial = { .user_stack = -1 };
+
+		if (!bpf_map_update_elem(&io_representatives, &key, &initial,
+					 COMPAT_BPF_NOEXIST))
+			rep = bpf_map_lookup_elem(&io_representatives, &key);
+		if (!rep) {
+			io_count_drop(IOTRACING_PROFILE_DROP_STACK_MAP);
+			return -1;
+		}
+	}
+
+	/* Only this thread advances its sample, even after a CPU migration.
+	 * A failed stack lookup also consumes the sampling interval.
+	 */
+	if (every) {
+		if (rep->remaining) {
+			rep->remaining--;
+			return rep->user_stack;
+		}
+		rep->remaining = every - 1;
+	} else {
+		if (rep->last_time_ns &&
+		    now - rep->last_time_ns < io_profile_interval_ns)
+			return rep->user_stack;
+		rep->last_time_ns = now;
+	}
+
+	stack = bpf_get_stackid(ctx, &stack_map_a, COMPAT_BPF_F_USER_STACK);
+	if (stack == -IO_PROFILE_EEXIST || stack == -IO_PROFILE_ENOMEM)
+		io_count_drop(IOTRACING_PROFILE_DROP_STACK_MAP);
+	rep->user_stack = stack < 0 ? -1 : stack;
+	return rep->user_stack;
+}
+
+/* Negative device_match means the diagnostic device read failed. */
+static __noinline int
+bpf_file_read_write_profile(struct kiocb *iocb, bool is_write, u64 start_ns,
+			    int device_match,
+			    struct iotracing_profile_inflight_key *key)
+{
+	struct iotracing_profile_pending call = {};
+	struct task_struct *task;
+	u64 complete;
+
+	/* A reused slot indicates a missed return. Nested calls have their own. */
+	if (bpf_map_lookup_elem(&io_inflight, key)) {
+		bpf_map_delete_elem(&io_inflight, key);
+		io_count_drop(IOTRACING_PROFILE_DROP_MISSED_RETURN);
+	}
+
+	if (!iocb || BPF_CORE_READ_INTO(&complete, iocb, ki_complete)) {
+		io_drop();
+		return 0;
+	}
+	if (complete)
+		return 0;
+	if (device_match <= 0) {
+		if (device_match < 0)
+			io_drop();
+		return 0;
+	}
+
+	call.start_ns = start_ns;
+	call.group.css = current_task_cpu_css_addr();
+	task = (void *)bpf_get_current_task();
+	if (!io_process_identity(task, &call.group.process_start_ns))
+		return 0;
+	call.group.tgid = key->pid_tgid >> 32;
+	call.group.direction = is_write ? IOTRACING_PROFILE_WRITE
+					: IOTRACING_PROFILE_READ;
+	call.group.cgroup_id = cgroup_id_from_css(call.group.css);
+	bpf_get_current_comm(call.comm, sizeof(call.comm));
+	if (bpf_map_update_elem(&io_inflight, key, &call, COMPAT_BPF_NOEXIST))
+		io_drop();
+	return 0;
+}
+
+struct io_file_fields {
+	struct file *file;
+	/* The inode metadata is no longer needed once the map key is built. */
+	union {
+		struct {
+			struct inode *inode;
+			u64 inode_number;
+		};
+		struct io_key key;
+	};
+	u32 flags;
+	u32 dev;
+};
+
+/* Separate these reads from the cold path's large stack frame. */
+static __noinline int
+read_file_io_fields(struct kiocb *iocb, struct io_file_fields *fields)
+{
 	struct file *file;
 	struct inode *inode;
-	struct io_key key = {};
-	struct iov_iter *from;
-	size_t count;
 	u32 file_flags = 0;
 	u64 inode_number = 0;
+	int dev_err;
 
 	file = BPF_CORE_READ(iocb, ki_filp);
 	/* Batch only when the target layout matches the snapshot's field spacing. */
-	bool bulk_file = bpf_core_field_offset(file->f_flags) -
-		bpf_core_field_offset(file->f_inode) == 32;
+	bool bulk_file = compat_bpf_core_field_offset(file->f_flags) -
+		compat_bpf_core_field_offset(file->f_inode) == 32;
 
 	if (bulk_file) {
 		struct {
@@ -362,8 +642,8 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 		inode = BPF_CORE_READ(file, f_inode);
 	}
 
-	bool bulk_inode = bpf_core_field_offset(inode->i_ino) -
-		bpf_core_field_offset(inode->i_sb) == 24;
+	bool bulk_inode = compat_bpf_core_field_offset(inode->i_ino) -
+		compat_bpf_core_field_offset(inode->i_sb) == 24;
 
 	if (bulk_inode) {
 		struct {
@@ -375,17 +655,73 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 
 		BPF_CORE_READ_INTO(&snapshot, inode, i_sb);
 		sb = snapshot.sb;
-		key.dev = BPF_CORE_READ(sb, s_dev);
+		dev_err = BPF_CORE_READ_INTO(&fields->dev, sb, s_dev);
 		inode_number = snapshot.ino;
 	} else {
-		key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+		dev_err = BPF_CORE_READ_INTO(&fields->dev, inode, i_sb, s_dev);
 	}
 
-	if (!should_process_device(key.dev))
+	fields->file = file;
+	fields->inode = inode;
+	fields->inode_number = inode_number;
+	fields->flags = file_flags;
+	return dev_err;
+}
+
+static __always_inline int
+bpf_file_read_write(struct pt_regs *ctx, bool is_write)
+{
+	struct kiocb *iocb = (struct kiocb *)PT_REGS_PARM1(ctx);
+	struct iotracing_profile_inflight_key inflight_key = {};
+	struct io_file_fields fields = {};
+	struct io_data *entry;
+	struct inode *inode;
+	struct file *file;
+	u64 inode_number;
+	struct iov_iter *from;
+	size_t count;
+	u32 profile_pid = io_profile_self_pid;
+	u64 start_ns = 0;
+	int device_match;
+	int dev_err;
+	bool bulk_inode;
+	bool bulk_file;
+
+	if (profile_pid) {
+		start_ns = bpf_ktime_get_ns();
+		inflight_key.pid_tgid = bpf_get_current_pid_tgid();
+		/* Symbol reads from the collector must not affect either report. */
+		if ((inflight_key.pid_tgid >> 32) == profile_pid)
+			return 0;
+		inflight_key.call_id = PT_REGS_SP(ctx);
+	}
+
+	dev_err = read_file_io_fields(iocb, &fields);
+
+	/* Keep one filter result across the call. With a separate boolean,
+	 * some 5.10 verifiers prune the diagnostic path for selected devices.
+	 */
+	device_match = should_process_device(fields.dev);
+	if (FILTER_DEV_COUNT && dev_err)
+		device_match = dev_err;
+
+	if (profile_pid)
+		bpf_file_read_write_profile(iocb, is_write, start_ns,
+					    device_match, &inflight_key);
+	if (device_match <= 0)
 		return 0;
 
-	key.inode = bulk_inode ? inode_number : BPF_CORE_READ(inode, i_ino);
-	entry = get_file_io_entry(&key, file);
+	/* Root CO-RE accesses in kernel types rather than the local snapshot. */
+	inode = fields.inode;
+	file = fields.file;
+	bulk_inode = compat_bpf_core_field_offset(inode->i_ino) -
+		compat_bpf_core_field_offset(inode->i_sb) == 24;
+	inode_number = bulk_inode ? fields.inode_number : BPF_CORE_READ(inode, i_ino);
+	fields.key = (struct io_key){
+		.dev = fields.dev,
+		.inode = inode_number,
+	};
+	entry = get_file_io_entry(&fields.key, file);
 	if (!entry)
 		return 0;
 
@@ -398,7 +734,9 @@ static __always_inline int bpf_file_read_write(struct pt_regs *ctx, bool is_writ
 		entry->fs_read_bytes += count;
 
 	/* File open flags avoid kernel-dependent IOCB_DIRECT bit assignments. */
-	entry->flag = bulk_file ? file_flags : BPF_CORE_READ(file, f_flags);
+	bulk_file = compat_bpf_core_field_offset(file->f_flags) -
+		compat_bpf_core_field_offset(file->f_inode) == 32;
+	entry->flag = bulk_file ? fields.flags : BPF_CORE_READ(file, f_flags);
 
 	return 0;
 }
@@ -413,6 +751,36 @@ SEC("kprobe/anyfs_file_write_iter")
 int bpf_anyfs_file_write_iter(struct pt_regs *ctx)
 {
 	return bpf_file_read_write(ctx, true);
+}
+
+SEC("kretprobe/anyfs_file_read_write_iter")
+int io_profile_return(struct pt_regs *ctx)
+{
+	struct iotracing_profile_pending *pending;
+	struct iotracing_profile_inflight_key key;
+	u64 now = bpf_ktime_get_ns();
+	s64 returned;
+
+	key.pid_tgid = bpf_get_current_pid_tgid();
+#if defined(__TARGET_ARCH_x86)
+	/* ret popped the return address before entering the trampoline. */
+	key.call_id = PT_REGS_SP(ctx) - sizeof(u64);
+#else
+	key.call_id = PT_REGS_SP(ctx);
+#endif
+	pending = bpf_map_lookup_elem(&io_inflight, &key);
+	if (!pending)
+		return 0;
+
+	returned = PT_REGS_RC(ctx);
+	if (returned >= 0) {
+		s32 stack = io_representative_stack(ctx, &pending->group,
+						    (u32)key.pid_tgid, now);
+
+		io_aggregate(ctx, pending, stack, returned, now - pending->start_ns);
+	}
+	bpf_map_delete_elem(&io_inflight, &key);
+	return 0;
 }
 
 static __always_inline int bpf_filemap_page_mkwrite(struct pt_regs *ctx)
@@ -492,6 +860,9 @@ static __always_inline int detect_io_schedule(struct pt_regs *ctx)
 	u64 id = bpf_get_current_pid_tgid();
 	u32 tid = (u32)id;
 
+	if (io_profile_self_pid && (id >> 32) == io_profile_self_pid)
+		return 0;
+
 	entry.start_ns = bpf_ktime_get_ns();
 	bpf_get_current_comm(entry.comm, COMPAT_TASK_COMM_LEN);
 
@@ -525,7 +896,8 @@ static __always_inline int detect_io_schedule_return(struct pt_regs *ctx)
 	if (!entry)
 		return 0;
 
-	if (now - entry->start_ns > FILTER_EVENT_TIMEOUT) {
+	if ((!io_profile_self_pid || (id >> 32) != io_profile_self_pid) &&
+	    now - entry->start_ns > FILTER_EVENT_TIMEOUT) {
 		entry->tgid = id >> 32;
 		entry->tid = tid;
 		entry->cpu = bpf_get_smp_processor_id();
