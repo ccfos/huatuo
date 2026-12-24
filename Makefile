@@ -23,7 +23,7 @@ endif
 
 APP_COMMIT ?= $(shell git describe --dirty --long --always)
 APP_BUILD_TIME = $(shell date "+%Y%m%d%H%M%S")
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 APP_CMD_DIR := cmd
 APP_CMD_OUTPUT := _output
 PPROF_TOOL := $(APP_CMD_OUTPUT)/tools/pprof-tool
