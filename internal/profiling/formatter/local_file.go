@@ -193,6 +193,9 @@ func writeAndClose(file io.WriteCloser, write func(io.Writer) error) error {
 	return errors.Join(writeErr, fmt.Errorf("close profiling output: %w", closeErr))
 }
 
+// IsDirectory reports whether successive writes create distinct output files.
+func (d *LocalDestination) IsDirectory() bool { return d.isDirectory }
+
 // IsStdout reports whether empty output may be written without creating a file.
 func (d *LocalDestination) IsStdout() bool { return d.isStdout }
 

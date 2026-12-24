@@ -237,7 +237,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	// Single-metric formats render the profile's primary column.
 	w := &sealed
 	if format := p.formatter.Name(); len(p.sampleTypes) > 1 &&
-		format != output.FormatJSON && format != output.FormatRemoteStore {
+		format != output.FormatJSON && format != output.FormatRemoteStore && format != output.FormatSVG {
 		var err error
 		w, err = window.Project(w, p.profileType)
 		if err != nil {

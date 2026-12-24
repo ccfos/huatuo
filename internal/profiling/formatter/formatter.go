@@ -57,6 +57,13 @@ type Viewer interface {
 	View(ctx context.Context) error
 }
 
+// SVGOptions selects metrics to render separately from one profile.
+// Labels borrows the original set and returns the display order for a metric.
+type SVGOptions struct {
+	ProfileTypes []string
+	Labels       func(string, []types.ProfileLabel) []types.ProfileLabel
+}
+
 // Config selects the representation and its filesystem destination.
 // Existing paths retain their type. A missing path denotes a file unless it
 // ends in a separator, which requests a directory. "stdout" or "-" denotes standard output.
@@ -65,4 +72,5 @@ type Config struct {
 	Destination string
 	TaskID      string
 	ToolName    string
+	SVG         *SVGOptions
 }
