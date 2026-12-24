@@ -17,6 +17,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/gob"
 	"fmt"
 	"io"
 	"os"
@@ -37,16 +38,19 @@ func TestTUICombinesSignedWindows(t *testing.T) {
 	f := &tuiFormatter{aggregator: aggregation.New()}
 	w := &types.AggregationWindow{
 		ProfileName: "heap",
-		SampleTypes: []types.SampleType{{Type: "space", Unit: "bytes"}},
+		SampleTypes: []types.SampleType{
+			{Type: "objects", Unit: "count"},
+			{Type: "space", Unit: "bytes"},
+		},
 		Aggregated: types.AggregatedProfile{
 			Frames:  []types.ProfileFrame{{Name: "main"}},
 			Stacks:  [][]uint32{{0}},
-			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{10}}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{1, 10}}},
 		},
 	}
 	require.NoError(t, f.Add(t.Context(), w))
 	require.False(t, f.aggregator.Empty(), "positive window must be collected")
-	w.Aggregated.Samples[0].Value = []int64{-10}
+	w.Aggregated.Samples[0].Value = []int64{1, -10}
 	require.NoError(t, f.Add(t.Context(), w))
 	require.NoError(t, f.Complete(t.Context()))
 	require.Nil(t, f.model, "balanced windows must produce no viewer")
@@ -124,6 +128,19 @@ func TestTUIGobReplay(t *testing.T) {
 	path := filepath.Join(dir, "profile.gob")
 	var data bytes.Buffer
 	require.NoError(t, writeTUIGob(t.Context(), &data, &profile))
+	// An older viewer must still be able to decode each weight as a scalar.
+	var legacy struct {
+		ProfileType string
+		Aggregated  struct {
+			Samples []struct{ Value int64 }
+		}
+	}
+	require.NoError(t, gob.NewDecoder(bytes.NewReader(data.Bytes()[len(tuiGobMagic):])).Decode(&legacy))
+	require.Equal(t, "process_cpu:cpu:nanoseconds:cpu:nanoseconds", legacy.ProfileType)
+	require.Len(t, legacy.Aggregated.Samples, len(profile.Aggregated.Samples))
+	for i, sample := range legacy.Aggregated.Samples {
+		require.Equal(t, profile.Aggregated.Samples[i].Value[0], sample.Value)
+	}
 	require.NoError(t, os.WriteFile(path, data.Bytes(), 0o600))
 	saved, err := readTUIGob(t.Context(), path)
 	require.NoError(t, err)

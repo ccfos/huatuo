@@ -585,6 +585,94 @@ func TestRunNormalStopPreservesCollectorErrors(t *testing.T) {
 	}
 }
 
+func TestRunSVGViews(t *testing.T) {
+	var (
+		space   = types.SampleType{Type: "space", Unit: "bytes"}
+		objects = types.SampleType{Type: "objects", Unit: "count"}
+	)
+	for _, tc := range []struct {
+		name      string
+		defaults  []types.SampleType
+		requested []types.SampleType
+		want      []int
+	}{
+		{
+			name: "primary metric",
+			want: []int{80},
+		},
+		{
+			name:     "collector defaults",
+			defaults: []types.SampleType{objects, space},
+			want:     []int{3, 80},
+		},
+		{
+			name:      "caller overrides collector",
+			defaults:  []types.SampleType{objects, space},
+			requested: []types.SampleType{objects},
+			want:      []int{3},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := RunConfig{
+				OutputFormat:      output.SVG,
+				OutputDestination: dir,
+				SampleTypes:       tc.requested,
+			}
+			collector := &loopProfiler{
+				read: func(context.Context, func(*pipeline.SampleBatch) error) error { return nil },
+				final: func(_ context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+					for _, values := range [][]int64{{1, 32}, {2, 48}} {
+						sample := aggregation.Sample{
+							UserFrames: []types.ProfileFrame{{Name: "allocate"}},
+							Value:      values,
+						}
+						if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{sample}}); err != nil {
+							return err
+						}
+					}
+					return nil
+				},
+			}
+			meta := &ProfilerMeta{
+				Impl:            collector,
+				AggregationMode: pipeline.AggregationModeOneShot,
+				AggregationConfig: pipeline.AggregationConfig{
+					ProfileName: "heap",
+					SampleTypes: []types.SampleType{objects, space},
+				},
+			}
+			meta.DefaultDisplay.SampleTypes = tc.defaults
+			if err := Run(t.Context(), &cfg, meta); err != nil {
+				t.Fatal(err)
+			}
+			paths, err := filepath.Glob(filepath.Join(dir, "*.svg"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[int]bool{}
+			for _, value := range tc.want {
+				want[value] = true
+			}
+			count := len(want)
+			for _, path := range paths {
+				svg, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for count := range want {
+					if bytes.Contains(svg, []byte(fmt.Sprintf("allocate (%d samples,", count))) {
+						delete(want, count)
+					}
+				}
+			}
+			if len(want) != 0 || len(paths) != count {
+				t.Fatalf("unexpected SVGs %v, missing weights %v", paths, want)
+			}
+		})
+	}
+}
+
 func TestRunRemoteTaskIdentity(t *testing.T) {
 	for _, taskID := range []string{"scheduled-task", ""} {
 		t.Run("task="+taskID, func(t *testing.T) {

@@ -80,6 +80,97 @@ func TestFormatterFlameGraphOutput(t *testing.T) {
 	}
 }
 
+func TestSVGSingleMetric(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "primary.svg")
+	w := sampleWindow(3, "work")
+	f, err := factory.NewFormatter(profilefmt.Config{
+		Format:      output.SVG,
+		Destination: path,
+		Display:     &profilefmt.DisplayOptions{SampleTypes: w.SampleTypes},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := f.Add(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readDestination(t, path)), "work (3 samples,") {
+		t.Fatal("SVG view lost the selected sample type")
+	}
+}
+
+func TestSVGViewErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		cancelAt int
+	}{
+		{name: "cancel first view", cancelAt: 1},
+		{name: "write failure then cancellation", cancelAt: 2},
+		{name: "write failure then missing metric"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			w := sampleWindow(3, "work")
+			w.Aggregated.LabelSets = [][]types.ProfileLabel{{types.ProfilePIDLabel(42)}}
+			w.Aggregated.Samples[0].LabelSet = 1
+			views := []types.SampleType{w.SampleTypes[0], w.SampleTypes[0]}
+			if tc.cancelAt == 0 {
+				views[1] = types.SampleType{Type: "cpu", Unit: "nanoseconds"}
+			}
+			calls := 0
+			f, err := factory.NewFormatter(profilefmt.Config{
+				Format:      output.SVG,
+				Destination: dir,
+				Display: &profilefmt.DisplayOptions{
+					SampleTypes: views,
+					SVGLabels: func(_ types.SampleType, labels []types.ProfileLabel) []types.ProfileLabel {
+						calls++
+						if calls == tc.cancelAt {
+							cancel()
+						}
+						return labels
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = f.Close() })
+			if err := f.Add(ctx, w); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cancelAt != 1 {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = f.Complete(ctx)
+			if tc.cancelAt == 1 {
+				//nolint:errorlint // The formatter must return a lone cancellation unwrapped.
+				if err != context.Canceled || calls != 1 {
+					t.Fatalf("Complete() = %v, label callbacks = %d", err, calls)
+				}
+				return
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing first write failure: %v", err)
+			}
+			if tc.cancelAt == 2 && !errors.Is(err, context.Canceled) {
+				t.Fatalf("missing cancellation: %v", err)
+			}
+			if tc.cancelAt == 0 && !strings.Contains(err.Error(), "no sample type") {
+				t.Fatalf("missing metric selection error: %v", err)
+			}
+		})
+	}
+}
+
 func TestFormatterJSONOutput(t *testing.T) {
 	window := &types.AggregationWindow{
 		ProfileName:    "process_cpu",
