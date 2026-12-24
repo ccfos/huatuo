@@ -18,6 +18,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/cilium/ebpf"
@@ -128,6 +129,31 @@ func TestReadStackTrace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStackFrames(t *testing.T) {
+	t.Parallel()
+	check := func(addresses []uint64, names, want []string) {
+		t.Helper()
+		got := []string{}
+		for _, frame := range StackFrames(addresses, names) {
+			got = append(got, frame.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("StackFrames(%x, %q) = %q, want %q", addresses, names, got, want)
+		}
+	}
+
+	stack := []uint64{0x10, 0x20, 0, 0x40}
+	check(stack, []string{"root", "unknown elf-load-fail"}, []string{"root", "0x10"})
+	check(stack, nil, []string{"0x20", "0x10"})
+	check(stack[:2], nil, []string{"0x20", "0x10"})
+	check(stack[2:], nil, nil)
+	check(
+		[]uint64{1, 2, 3, 4},
+		[]string{"", "unknown", "[unknown]/lib.so", "leaf"},
+		[]string{"0x4", "0x3", "0x2", "leaf"},
+	)
 }
 
 func BenchmarkReadStackTrace(b *testing.B) {

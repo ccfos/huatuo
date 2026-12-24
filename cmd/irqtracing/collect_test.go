@@ -210,9 +210,11 @@ func TestEnqueueStackMapFrameCount(t *testing.T) {
 
 	t.Run("keeps labels when stack capture fails", func(t *testing.T) {
 		key := &bpfabi.IrqtracingStackKey{
+			PID:      42,
 			UstackID: uint32(bpfabi.IrqtracingStackIDNone),
 			KstackID: uint32(bpfabi.IrqtracingStackIDNone),
 		}
+		copy(key.Comm[:], "worker")
 		b := &mockBPF{
 			items:      map[string][]bpf.MapItem{"source_counts": {mapItem(key, 1, 2)}},
 			stackMapID: 99,
@@ -224,6 +226,8 @@ func TestEnqueueStackMapFrameCount(t *testing.T) {
 		for i := range items {
 			assert.Empty(t, items[i].UserFrames)
 			assert.Empty(t, items[i].KernelFrames)
+			assert.Contains(t, items[i].Labels, types.ProfilePIDLabel(42))
+			assert.Contains(t, items[i].Labels, types.ProfileStringLabel(types.ProfileLabelComm, "worker"))
 			assert.Contains(t, items[i].Labels, types.ProfileCPULabel(uint32(i)))
 			assert.Contains(t, items[i].Labels, types.ProfileStringLabel("irq_context", "source"))
 		}
@@ -235,7 +239,7 @@ func TestEnqueueStackMapFrameCount(t *testing.T) {
 // mapMockBPF serves ReadMap/MapIDByName for simple key -> value tests.
 var errMissingKey = errors.New("mock: key does not exist")
 
-// orderMockBPF records the call order of the narrow snapshot interface so
+// orderMockBPF records the call order of the snapshot reads so
 // tests can lock the detach-before-read contract.
 type orderMockBPF struct {
 	bpf.BPF
@@ -331,6 +335,27 @@ func TestReadDroppedSamples(t *testing.T) {
 				m: &mapMockBPF{
 					ids:  map[string]uint32{"dropped_samples": 7},
 					errs: map[uint32]error{7: errors.New("huatuo: backend error")},
+				},
+			},
+			{
+				name: "per-CPU sum overflow",
+				m: &mapMockBPF{
+					ids:  map[string]uint32{"dropped_samples": 7},
+					vals: map[uint32]map[uint32][]byte{7: {0: u64Bytes(^uint64(0), 1), 1: u64Bytes(0)}},
+				},
+			},
+			{
+				name: "stream total overflow",
+				m: &mapMockBPF{
+					ids:  map[string]uint32{"dropped_samples": 7},
+					vals: map[uint32]map[uint32][]byte{7: {0: u64Bytes(^uint64(0)), 1: u64Bytes(1)}},
+				},
+			},
+			{
+				name: "empty counter",
+				m: &mapMockBPF{
+					ids:  map[string]uint32{"dropped_samples": 7},
+					vals: map[uint32]map[uint32][]byte{7: {0: u64Bytes(2), 1: nil}},
 				},
 			},
 			{

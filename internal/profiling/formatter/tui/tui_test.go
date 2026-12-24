@@ -17,6 +17,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/gob"
 	"fmt"
 	"io"
 	"os"
@@ -117,6 +118,17 @@ func TestTUIGobReplay(t *testing.T) {
 	path := filepath.Join(dir, "profile.gob")
 	var data bytes.Buffer
 	require.NoError(t, writeTUIGob(t.Context(), &data, &profile))
+	// An older viewer must still be able to decode each weight as a scalar.
+	var legacy struct {
+		Aggregated struct {
+			Samples []struct{ Value int64 }
+		}
+	}
+	require.NoError(t, gob.NewDecoder(bytes.NewReader(data.Bytes()[len(tuiGobMagic):])).Decode(&legacy))
+	require.Len(t, legacy.Aggregated.Samples, len(profile.Aggregated.Samples))
+	for i, sample := range legacy.Aggregated.Samples {
+		require.Equal(t, profile.Aggregated.Samples[i].Value[0], sample.Value)
+	}
 	require.NoError(t, os.WriteFile(path, data.Bytes(), 0o600))
 	saved, err := readTUIGob(t.Context(), path)
 	require.NoError(t, err)

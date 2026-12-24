@@ -2420,6 +2420,16 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Historical types without registered sample labels still use indexed container metadata.
+	response, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+		Name:     "container_hostname",
+		Matchers: []string{`{id="job-1",__profile_type__="legacy:cpu:nanoseconds:cpu:nanoseconds"}`},
+	})
+	if err != nil || !slices.Equal(response.GetNames(), []string{"indexed-value"}) ||
+		field.Load() != "container_hostname.keyword" {
+		t.Fatalf("legacy container hostname lookup: response=%v field=%v err=%v", response, field.Load(), err)
+	}
+
 	for _, name := range []string{
 		"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace",
 		"profile_type", "container_type", "container_qos", "tracer_name", "tracer_id", "tracer_type",

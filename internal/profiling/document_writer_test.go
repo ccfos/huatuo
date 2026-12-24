@@ -18,11 +18,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/document"
+	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -35,6 +39,92 @@ import (
 func TestNewDocumentWriterRequiresConcreteDependencies(t *testing.T) {
 	if _, err := NewDocumentWriter(nil, nil); err == nil {
 		t.Fatal("NewDocumentWriter(nil, nil) error = nil")
+	}
+}
+
+func TestProfileSampleContainers(t *testing.T) {
+	const host = observation.FieldContainerHostname
+	ref := types.ProfileCgroup{Subsystem: "memory", CSSAddr: 9999999999991111, CgroupID: 42}
+	other := ref
+	other.CgroupID++
+	sample := aggregation.Sample{
+		UserFrames: []types.ProfileFrame{{Name: "shared"}},
+		Labels:     []types.ProfileLabel{types.ProfileStringLabel(host, "stale")},
+		Value:      []int64{1, 200},
+	}
+	agg := aggregation.New()
+	for _, group := range []types.ProfileCgroup{ref, other, other} {
+		sample.Cgroup = group
+		if err := agg.Add(&sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := agg.Drain()
+	a.TimeNanos, a.DurationNanos = 1, 10
+	if len(a.Samples) != 2 || len(a.Cgroups) != 2 {
+		t.Fatalf("cgroup identities combined before attribution: %+v", a)
+	}
+	wire, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, container := range []*pod.Container{
+		{
+			ID:       "worker",
+			Hostname: "pod-a",
+			Labels:   map[string]any{observation.FieldContainerNamespace: "ns"},
+		},
+		{
+			ID:     "worker",
+			Labels: map[string]any{observation.FieldContainerNamespace: "ns"},
+		},
+		nil,
+	} {
+		var received types.AggregatedProfile
+		if err := json.Unmarshal(wire, &received); err != nil {
+			t.Fatal(err)
+		}
+		lookup := func(group types.ProfileCgroup) *pod.Container {
+			if group == ref {
+				return container
+			}
+			return nil
+		}
+		if err := resolveSampleContainers(t.Context(), &received, lookup); err != nil {
+			t.Fatal(err)
+		}
+		if received.Cgroups != nil || received.TimeNanos != 1 || received.DurationNanos != 10 {
+			t.Fatalf("unexpected profile metadata after attribution: %+v", received)
+		}
+		if container == nil {
+			if len(received.Samples) != 1 || !slices.Equal(received.Samples[0].Value, []int64{3, 600}) {
+				t.Fatalf("unresolved samples did not merge: %+v", received.Samples)
+			}
+			continue
+		}
+		if len(received.Samples) != 2 {
+			t.Fatalf("expected two container groups: %+v", received)
+		}
+		for i := range received.Samples {
+			row := &received.Samples[i]
+			labels := window.Labels(&received, row)
+			hasID := slices.Contains(labels, types.ProfileStringLabel(types.ProfileLabelSampleContainerID, "worker"))
+			names := []string{}
+			for j := range labels {
+				if labels[j].Name == host {
+					names = append(names, labels[j].StringValue)
+				}
+			}
+			want := []string{}
+			if i == 0 && container.Hostname != "" {
+				want = append(want, container.Hostname)
+			}
+			if hasID != (i == 0) || !slices.Equal(names, want) ||
+				!slices.Equal(row.Value, []int64{int64(i + 1), int64(i+1) * 200}) {
+				t.Fatalf("sample %d: labels=%v values=%v", i, labels, row.Value)
+			}
+		}
 	}
 }
 
@@ -375,6 +465,13 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 			version: "4",
 			modify: func(w *types.AggregationWindow) {
 				w.SampleTypes = []types.SampleType{{Type: "cpu", Unit: "bytes"}}
+			},
+		},
+		{
+			name:    "cgroup references missing label set",
+			version: "4",
+			modify: func(w *types.AggregationWindow) {
+				w.Aggregated.Cgroups = map[uint32]types.ProfileCgroup{1: {Subsystem: "cpu"}}
 			},
 		},
 		{
