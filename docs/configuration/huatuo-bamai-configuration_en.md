@@ -33,7 +33,7 @@ EnabledModules = []
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "iluvatar_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | Field | Description |
@@ -53,6 +53,7 @@ The configuration file explicitly disables these modules:
 | `netdev_qdisc` | Queue statistics |
 | `net_conntrack` | Connection tracking statistics |
 | `metax_gpu` | Metax GPU metrics |
+| `iluvatar_gpu` | Iluvatar CoreX GPU metrics |
 | `ascend_npu` | Ascend NPU metrics |
 | `tcp_retransmit` | TCP retransmission tracing |
 | `mthreads_gpu` | Moore Threads GPU metrics |
@@ -1258,7 +1259,11 @@ This section configures system, network, and device metrics. `Included` and `Exc
 
 **Configuration updates**: All three switches read the latest configuration on each collection. Changes made through the Node API take effect on the next collection.
 
-#### 9.10 Ascend NPU
+#### 9.10 Iluvatar GPU
+
+When `EnabledModules` is empty, remove `iluvatar_gpu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. When `EnabledModules` is nonempty, add `iluvatar_gpu` to that list; `BlackList` is ignored. The node needs an Iluvatar GPU and a visible `libixml.so`. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. A missing library or required symbol disables the collector and logs the load error. Missing optional telemetry symbols are treated as unsupported and do not disable the collector. On CoreX 5.1.0 with driver 5.0.0, the NVML-compatible power alias returns the same watt value as `ixsmi`. In a container, mount the host CoreX directory and GPU device nodes. Restart `huatuo-bamai` after installing the library or changing the library path.
+
+#### 9.11 Ascend NPU
 
 Remove `ascend_npu` from the global `BlackList` and restart the `huatuo-bamai` service to enable the collector. The node requires an available Ascend NPU and `/usr/local/dcmi/libdcmi.so`. Device discovery still requires DCMI initialization when `EnableDCMI` is disabled.
 

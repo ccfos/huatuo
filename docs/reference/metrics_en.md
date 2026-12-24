@@ -820,6 +820,30 @@ The repository configuration disables `metax_gpu` through `BlackList` by default
 | `metax_gpu_ecc_memory_errors_total` | cumulative MetaX GPU ECC errors by memory location and error type, as reported by SML. | Count | gpu, die, memory_type, error_type |
 | `metax_gpu_ecc_memory_retired_pages_total` | cumulative MetaX GPU memory pages retired because of ECC errors, as reported by SML. | Count | gpu, die |
 
+### Iluvatar
+
+Iluvatar CoreX GPU collection requires the IXML management library. Startup searches `HUATUO_ILUVATAR_IXML_LIB` when set, then `/usr/local/corex/lib64/libixml.so`, `/usr/local/corex/lib/libixml.so`, and `libixml.so` on the dynamic linker path. The library may export native `ixml*` symbols, NVML-compatible `nvml*` aliases, or both. Required symbols cover initialization, device enumeration, name, and UUID; optional telemetry symbols that are absent are treated as unsupported and do not disable the collector. On CoreX 5.1.0 with driver 5.0.0, `nvmlDeviceGetPowerUsage` is an alias of `ixmlDeviceGetPowerUsage` and both return the same integer watt value reported by `ixsmi`.
+
+When `EnabledModules` is empty, remove `iluvatar_gpu` from `BlackList` and restart `huatuo-bamai` to enable it. When `EnabledModules` is nonempty, add `iluvatar_gpu` to that list; `BlackList` is ignored. The process must be able to open the library and the GPU device nodes. In a container, mount the host CoreX installation, for example `/usr/local/corex`, expose the Iluvatar device nodes, and set `LD_LIBRARY_PATH` or `HUATUO_ILUVATAR_IXML_LIB` if the library is not on a searched path. Confirm the collector is active and that `huatuo_bamai_iluvatar_gpu_*` metrics appear after enabling it.
+
+| Metric | Description | Unit | Additional Labels |
+| --- | --- | --- | --- |
+| `iluvatar_gpu_sdk_info` | Iluvatar IXML SDK version in labels; always 1. | 1 | version |
+| `iluvatar_gpu_driver_info` | Iluvatar GPU driver version in labels; always 1. | 1 | version |
+| `iluvatar_gpu_info` | Iluvatar GPU identity in labels; always 1. | 1 | gpu, model, uuid, serial, bdf |
+| `iluvatar_gpu_board_power_watts` | current Iluvatar GPU board power consumption in watts. | W | gpu |
+| `iluvatar_gpu_pcie_link_generation` | current Iluvatar GPU PCIe link generation. | — | gpu |
+| `iluvatar_gpu_pcie_link_width_lanes` | current Iluvatar GPU PCIe link width in lanes. | lanes | gpu |
+| `iluvatar_gpu_pcie_receive_bytes_per_second` | Iluvatar GPU PCIe receive throughput in bytes per second, as reported by IXML. | bytes/second | gpu |
+| `iluvatar_gpu_pcie_transmit_bytes_per_second` | Iluvatar GPU PCIe transmit throughput in bytes per second, as reported by IXML. | bytes/second | gpu |
+| `iluvatar_gpu_temperature_celsius` | current Iluvatar GPU temperature in degrees Celsius. | celsius | gpu |
+| `iluvatar_gpu_fan_speed_percent` | current Iluvatar GPU fan speed as a percentage of the maximum. | percent | gpu |
+| `iluvatar_gpu_utilization_percent` | Iluvatar GPU utilization reported by IXML; percent (0-100), by IP block. | percent | gpu, ip |
+| `iluvatar_gpu_memory_total_bytes` | total Iluvatar GPU memory capacity in bytes. | bytes | gpu |
+| `iluvatar_gpu_memory_used_bytes` | current allocated Iluvatar GPU memory in bytes. | bytes | gpu |
+| `iluvatar_gpu_clock_mhz` | current Iluvatar GPU clock frequency in megahertz, by IP block. | MHz | gpu, ip |
+| `iluvatar_gpu_ecc_memory_errors_total` | cumulative Iluvatar GPU aggregate ECC errors by error type, as reported by IXML. | Count | gpu, error_type |
+
 ### MThreads
 
 MThreads GPU collection requires the MTML management library. Startup searches for `libmtml.so.2`, then `libmtml.so`.
