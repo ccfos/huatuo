@@ -30,4 +30,53 @@ struct iotracing_schedule_delay_event {
 
 BPF_ABI_EXPORT(iotracing_schedule_delay_event);
 
+/* IO counters and periodic representative stacks have separate lifetimes. */
+enum iotracing_profile_direction {
+	IOTRACING_PROFILE_READ = 0,
+	IOTRACING_PROFILE_WRITE,
+};
+
+enum iotracing_profile_drop_counter {
+	IOTRACING_PROFILE_DROP_COLLECTION = 0,
+	IOTRACING_PROFILE_DROP_STACK_MAP,
+	IOTRACING_PROFILE_DROP_MISSED_RETURN,
+	IOTRACING_PROFILE_DROP_AGGREGATION,
+	IOTRACING_PROFILE_DROP_MAX,
+};
+
+struct iotracing_profile_group_key {
+	/* Group leader boot-clock start; /proc/PID/stat exports this in ticks. */
+	u64 process_start_ns;
+	u64 css;
+	u64 cgroup_id;
+	u32 tgid;
+	u32 direction;
+};
+
+struct iotracing_profile_key {
+	struct iotracing_profile_group_key group;
+	s32 user_stack;
+	u32 pad0;
+	u8 comm[COMPAT_TASK_COMM_LEN];
+};
+
+struct iotracing_profile_value {
+	u64 bytes;
+	u64 count;
+	u64 duration_sum_ns;
+};
+
+struct iotracing_profile_stack_event {
+	u64 process_start_ns;
+	u32 tgid;
+	s32 user_stack;
+};
+
+BPF_ABI_EXPORT(iotracing_profile_group_key);
+BPF_ABI_EXPORT(iotracing_profile_key);
+BPF_ABI_EXPORT(iotracing_profile_value);
+BPF_ABI_EXPORT(iotracing_profile_stack_event);
+BPF_ABI_EXPORT_ENUM(iotracing_profile_direction);
+BPF_ABI_EXPORT_ENUM(iotracing_profile_drop_counter);
+
 #endif /* __BPF_ABI_IOTRACING_H__ */

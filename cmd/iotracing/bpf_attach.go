@@ -28,7 +28,7 @@ import (
 // attachAndEventPipe attaches all programs found in the BPF object and
 // returns a perf reader for iodelay events. The reader is closed if any
 // later attach step fails so the caller cannot leak the pipe on error.
-func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventReader, err error) {
+func attachAndEventPipe(ctx context.Context, b bpf.BPF, isProfiling bool) (reader bpf.PerfEventReader, err error) {
 	reader, err = b.EventPipeByName(ctx, bpfPerfMapName, bpf.DefaultPerfEventBufferBytes)
 	if err != nil {
 		return nil, fmt.Errorf("get event pipe: %w", err)
@@ -43,9 +43,12 @@ func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventRea
 		}
 	}(reader)
 
-	infos, _ := b.Info()
+	infos, err := b.Info()
+	if err != nil {
+		return nil, fmt.Errorf("read iotracing probe information: %w", err)
+	}
 
-	options, err := buildAttachOptions(infos.ProgramsInfo)
+	options, err := buildAttachOptions(infos.ProgramsInfo, anyfsAttachOptions(), isProfiling)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +73,11 @@ func attachAndEventPipe(ctx context.Context, b bpf.BPF) (reader bpf.PerfEventRea
 //
 // kretprobe of io_schedule must be installed before its kprobe so the
 // stack capture in the kprobe sees a populated return-side context.
-func buildAttachOptions(programs []bpf.ProgramInfo) ([]bpf.AttachOption, error) {
+func buildAttachOptions(
+	programs []bpf.ProgramInfo,
+	filesystemOptions []bpf.AttachOption,
+	isProfiling bool,
+) ([]bpf.AttachOption, error) {
 	requestQosIssue, requestQosDone := "__rq_qos_issue", "__rq_qos_done"
 	if bpf.HasKprobeFunction("rq_qos_issue") {
 		requestQosIssue, requestQosDone = "rq_qos_issue", "rq_qos_done"
@@ -79,7 +86,7 @@ func buildAttachOptions(programs []bpf.ProgramInfo) ([]bpf.AttachOption, error) 
 	var options []bpf.AttachOption
 
 	for _, p := range programs {
-		if isAnyfsProgram(p.Name) {
+		if isAnyfsProgram(p.Name) || p.Name == "io_profile_return" {
 			continue
 		}
 
@@ -109,7 +116,21 @@ func buildAttachOptions(programs []bpf.ProgramInfo) ([]bpf.AttachOption, error) 
 		}
 	}
 
-	options = append(options, anyfsAttachOptions()...)
+	if !isProfiling {
+		return append(options, filesystemOptions...), nil
+	}
+	returns := make([]bpf.AttachOption, 0, len(filesystemOptions))
+	for _, probe := range filesystemOptions {
+		switch probe.ProgramName {
+		case "bpf_anyfs_file_read_iter", "bpf_anyfs_file_write_iter":
+			returns = append(returns, bpf.AttachOption{
+				ProgramName: "io_profile_return",
+				Symbol:      probe.Symbol,
+			})
+		}
+	}
+	options = append(returns, options...)
+	options = append(options, filesystemOptions...)
 
 	return options, nil
 }

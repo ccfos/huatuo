@@ -29,6 +29,7 @@ const (
 	ProfileNameLock   = "process_lock"
 	ProfileNameIRQ    = "irqtracing"
 	ProfileNameDload  = "dload"
+	ProfileNameIO     = "filesystem_io"
 )
 
 var (
@@ -152,6 +153,8 @@ func LookupProfile(id string) (string, types.SampleType, error) {
 		isKnown = sample == IRQCount
 	case ProfileNameDload:
 		isKnown = sample == DloadTasks
+	case ProfileNameIO:
+		isKnown = slices.Contains(types.IOProfileSampleTypes(), sample)
 	}
 	if !isKnown {
 		return "", sample, nil
@@ -162,6 +165,7 @@ func LookupProfile(id string) (string, types.SampleType, error) {
 // SampleLabels selects producer-defined labels for a declared metric.
 func SampleLabels(name string, sample types.SampleType) ([]types.ProfileLabelDefinition, error) {
 	var names []string
+	var containers []types.ProfileLabelDefinition
 	switch name {
 	case ProfileNameCPU:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelJavaEntry, types.ProfileLabelPythonEntry}
@@ -174,6 +178,13 @@ func SampleLabels(name string, sample types.SampleType) ([]types.ProfileLabelDef
 		}
 	case ProfileNameLock:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelLockAddress}
+	case ProfileNameIO:
+		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelIODirection}
+		var err error
+		containers, err = types.ProfileContainerSampleLabels()
+		if err != nil {
+			return nil, err
+		}
 	case ProfileNameIRQ:
 		names = []string{types.ProfileLabelPID, types.ProfileLabelComm, types.ProfileLabelCPU, types.ProfileLabelIRQContext, types.ProfileLabelIRQType, types.ProfileLabelIRQVector}
 	case ProfileNameDload:
@@ -187,7 +198,7 @@ func SampleLabels(name string, sample types.SampleType) ([]types.ProfileLabelDef
 			result = append(result, definition)
 		}
 	}
-	return result, nil
+	return append(result, containers...), nil
 }
 
 // DescribeType returns the job kind and mode known for a declared metric.
