@@ -17,7 +17,6 @@ package symbol
 import (
 	"errors"
 	"fmt"
-	"os"
 
 	"golang.org/x/sys/unix"
 
@@ -148,9 +147,6 @@ func (r *fileLineResolver) close() error {
 	return nil
 }
 
-// Some tools discard their main log or send it to the same stream as profile data.
-var sourceLineLog = log.New(os.Stderr)
-
 // Report each failure kind once per PID and target, regardless of PC.
 type lineDiagnosticKey struct {
 	pid          uint32
@@ -194,8 +190,8 @@ func (s *lineResolverState) report(pid uint32, target string, pc uint64, f *Reso
 		s.diagnostics = make(map[lineDiagnosticKey]struct{})
 	}
 	s.diagnostics[key] = struct{}{}
-	sourceLineLog.Warnf("symbol: %s for %q (pid=%d pc=%#x): %v", key.kind, key.target, key.pid, pc, reason)
+	log.Warnf("symbol: %s for %q (pid=%d pc=%#x): %v", key.kind, key.target, key.pid, pc, reason)
 	if len(s.diagnostics) == maxLineDiagnostics {
-		sourceLineLog.Warn("symbol: source diagnostic limit reached; further messages suppressed")
+		log.Warn("symbol: source diagnostic limit reached; further messages suppressed")
 	}
 }

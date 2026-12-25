@@ -27,15 +27,14 @@ import (
 	"github.com/ccfos/huatuo/internal/timeutil"
 )
 
-var logger = New(os.Stdout)
+var logger *logrus.Logger
 
 const modulePath = "github.com/ccfos/huatuo"
 
-// New returns an independent logger with the project's default formatting.
-func New(output io.Writer) *logrus.Logger {
-	l := logrus.New()
+func init() {
+	logger = logrus.New()
 
-	l.SetFormatter(&logrus.TextFormatter{
+	logger.SetFormatter(&logrus.TextFormatter{
 		DisableColors:   true,
 		ForceQuote:      true,
 		FullTimestamp:   true,
@@ -43,8 +42,9 @@ func New(output io.Writer) *logrus.Logger {
 		DisableSorting:  false,
 	})
 
-	l.SetOutput(output)
-	return l
+	logger.SetOutput(os.Stdout)
+	logger.SetLevel(logrus.InfoLevel)
+	logger.SetReportCaller(false)
 }
 
 func newLogrusEntry(callerSkip int) *logrus.Entry {
