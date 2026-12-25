@@ -353,6 +353,47 @@ type failingOutput struct {
 
 func (w failingOutput) Write([]byte) (int, error) { return 0, w.err }
 
+func TestRunMirrorsStderrBeforeExitAndRetainsTail(t *testing.T) {
+	const script = `printf 'diagnostic\n' >&2
+IFS= read -r message <&3 && [ "$message" = diagnostic ] || exit 99
+printf finished >&2
+exit "$1"`
+	for _, exitCode := range []int{0, 7} {
+		t.Run(fmt.Sprintf("exit_%d", exitCode), func(t *testing.T) {
+			// The child can finish only after its complete diagnostic reaches the mirror.
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			defer writer.Close()
+
+			mirrorErr := errors.New("diagnostic sink failed")
+			mirror := io.MultiWriter(writer, failingOutput{err: mirrorErr})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			result, err := Run(ctx, Spec{
+				Path:           "/bin/sh",
+				Args:           []string{"-c", script, "executil-test", fmt.Sprint(exitCode)},
+				MaxStderrBytes: 4,
+			}, WithExtraFiles(reader), WithStderrMirror(mirror))
+			if result == nil || string(result.Stderr) != "shed" {
+				t.Fatalf("result = %+v, want stderr tail %q", result, "shed")
+			}
+			if errors.Is(err, mirrorErr) {
+				t.Fatalf("Run returned the mirror failure: %v", err)
+			}
+			if exitCode == 0 && err != nil {
+				t.Fatalf("successful child: %v", err)
+			}
+			var exitErr *exec.ExitError
+			if exitCode != 0 && (!errors.As(err, &exitErr) || exitErr.ExitCode() != exitCode) {
+				t.Fatalf("Run error = %v, want exit code %d", err, exitCode)
+			}
+		})
+	}
+}
+
 func TestRunDoesNotClassifyWriterFailureAsLaunchCancellation(t *testing.T) {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, fmt.Errorf("%w: %w", ErrCleanupFailed, context.Canceled)} {
 		t.Run(cause.Error(), func(t *testing.T) {

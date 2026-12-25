@@ -175,20 +175,7 @@ func formatSchedTickStack(addrs []uint64) string {
 }
 
 func schedTickStackAddrs(data *abi.SchedTickEvent) []uint64 {
-	const kernelAddressSize = 8
-
-	if data.StackSize <= 0 {
-		return nil
-	}
-
-	stackSize := data.StackSize
-	maxStackSize := int64(len(data.Stack) * kernelAddressSize)
-	if stackSize > maxStackSize {
-		stackSize = maxStackSize
-	}
-
-	depth := int(stackSize) / kernelAddressSize
-	return data.Stack[:depth]
+	return bpf.SampledStack(data.Stack[:], data.StackSize)
 }
 
 func schedTickAttachOptions(restartTickSymbol string) []bpf.AttachOption {

@@ -21,6 +21,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -130,9 +131,55 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	return nil
 }
 
+// viewerFrames formats each source location once, without changing the saved
+// report. Keep full paths when different files share a basename.
+func viewerFrames(ctx context.Context, frames []types.ProfileFrame) ([]types.ProfileFrame, error) {
+	paths := make(map[string]string)
+	for i := range frames {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f := &frames[i]
+		if f.File == "" || f.Line <= 0 {
+			continue
+		}
+		base := filepath.Base(f.File)
+		if path, ok := paths[base]; ok && path != f.File {
+			paths[base] = ""
+		} else {
+			paths[base] = f.File
+		}
+	}
+	if len(paths) == 0 {
+		return frames, nil
+	}
+
+	display := slices.Clone(frames)
+	for i := range display {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f := &display[i]
+		if f.File == "" || f.Line <= 0 {
+			continue
+		}
+		file := filepath.Base(f.File)
+		if paths[file] == "" {
+			file = f.File
+		}
+		f.Name = fmt.Sprintf("%s (%s:%d)", f.Name, file, f.Line)
+	}
+	return display, nil
+}
+
 func buildViewerModel(ctx context.Context, profile *tuiProfile, unit string) (*flamegraphtui.Model, error) {
-	aggregated := &profile.Aggregated
-	tree, err := buildProfileTree(ctx, aggregated, nil)
+	aggregated := profile.Aggregated
+	frames, err := viewerFrames(ctx, aggregated.Frames)
+	if err != nil {
+		return nil, err
+	}
+	aggregated.Frames = frames
+	tree, err := buildProfileTree(ctx, &aggregated, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +204,7 @@ func buildViewerModel(ctx context.Context, profile *tuiProfile, unit string) (*f
 		}
 	}
 	return tree.BuildProfileModel(unit, summary, labelNames, func(ctx context.Context, groupLabelNames []string) (*flamegraphtui.StackTree, error) {
-		return buildProfileTree(ctx, aggregated, groupLabelNames)
+		return buildProfileTree(ctx, &aggregated, groupLabelNames)
 	})
 }
 

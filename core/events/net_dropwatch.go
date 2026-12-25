@@ -21,8 +21,11 @@ import (
 	"path"
 	"strconv"
 
+	"github.com/sirupsen/logrus"
+
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
@@ -59,20 +62,24 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 		"--source-types", toolstream.SourceTypeEvent,
 	}
 
+	var options []executil.Option
+	if cfg.Dropwatch.EnableLine.KernelLinesEnabled() {
+		diagnostics := log.WithField("tool", "dropwatch").WriterLevel(logrus.WarnLevel)
+		defer diagnostics.Close()
+		options = append(options, executil.WithStderrMirror(diagnostics))
+		args = append(args, "--enable-line", strconv.Itoa(int(cfg.Dropwatch.EnableLine)))
+	}
 	result, err := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, "dropwatch"),
 		Args: args,
-	})
-	if err != nil {
-		if errors.Is(err, executil.ErrRunCanceled) {
-			return nil
-		}
-		if len(result.Stderr) > 0 {
-			return fmt.Errorf("run dropwatch: %w; stderr: %s", err, result.Stderr)
-		}
-		return fmt.Errorf("run dropwatch: %w", err)
+	}, options...)
+	if err == nil || errors.Is(err, executil.ErrRunCanceled) {
+		return nil
 	}
-	return nil
+	if len(result.Stderr) > 0 {
+		return fmt.Errorf("run dropwatch: %w; stderr: %s", err, result.Stderr)
+	}
+	return fmt.Errorf("run dropwatch: %w", err)
 }
 
 func handleDropwatchEvent(_ context.Context, request *toolstream.Request[types.DropWatchTracing]) error {

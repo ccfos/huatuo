@@ -90,7 +90,7 @@ func (s *textWriter) Write(ev *types.DropWatchTracing) error {
 		return err
 	}
 
-	return nil
+	return symbol.FormatStackLocations(s.w, ev.StackLocations)
 }
 
 type jsonWriter struct{ w io.Writer }
@@ -162,7 +162,7 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 	}
 }
 
-func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sourceType string) (*types.DropWatchTracing, error) {
+func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sourceType string, stack symbol.ResolvedStack) (*types.DropWatchTracing, error) {
 	observedTimestamp := timeutil.Now()
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(ev.Meta.KernelObservedNS)
 	if err != nil {
@@ -173,8 +173,7 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sour
 		log.WithError(err).Debug("parse dropwatch packet")
 	}
 
-	frames := symbol.KsymStackStrs(ev.Stack[:], symbol.KsymStackMaxDepth)
-	stackStr := strings.Join(frames, "\n")
+	frames, locations := stack.EventStack()
 	metadata := dropwatch.ResolveMetadata(&ev.Meta, names)
 
 	return &types.DropWatchTracing{
@@ -197,7 +196,8 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sour
 		PacketEthProto:          "0x" + strconv.FormatUint(uint64(ev.PktHdr.EthProto), 16),
 		PacketLenBytes:          ev.PktHdr.PacketLenBytes,
 		Layers:                  p,
-		Stack:                   stackStr,
+		Stack:                   strings.Join(frames, "\n"),
+		StackLocations:          locations,
 		Source:                  sourceType,
 	}, nil
 }

@@ -19,7 +19,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +38,17 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
+
+func newTestStackResolver(t *testing.T) *symbol.Resolver {
+	t.Helper()
+	resolver := symbol.NewResolver(symbol.UserLinesOnly)
+	t.Cleanup(func() {
+		if err := resolver.Close(); err != nil {
+			t.Errorf("close stack resolver: %v", err)
+		}
+	})
+	return resolver
+}
 
 type closeBPFStub struct {
 	bpf.BPF
@@ -291,6 +305,55 @@ func (s *stackResolutionBPF) ReadMap(mapID uint32, key []byte) ([]byte, error) {
 	return s.readStack(mapID, key)
 }
 
+func TestOnCPUStackCacheAcrossDrains(t *testing.T) {
+	pc, _, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("missing test PC")
+	}
+	pid := uint32(os.Getpid())
+	raw := make([]byte, bpfmap.StackTraceLen*8)
+	binary.LittleEndian.PutUint64(raw, uint64(pc))
+	reads := 0
+	obj := &stackResolutionBPF{readStack: func(uint32, []byte) ([]byte, error) {
+		reads++
+		if reads == 1 {
+			return nil, syscall.EINTR
+		}
+		return raw, nil
+	}}
+	cache := &onCPUStackCache{stacks: make(map[onCPUStackKey][]types.ProfileFrame)}
+	resolver := nativeStackResolver{
+		bpf:        obj,
+		symbols:    newTestStackResolver(t),
+		cache:      cache,
+		stackMapID: 2,
+	}
+	if _, err := resolver.resolveUserFrames(0, pid); !errors.Is(err, syscall.EINTR) {
+		t.Fatalf("initial read: %v", err)
+	}
+	for range 2 {
+		frames, err := resolver.resolveUserFrames(0, pid)
+		if err != nil || len(frames) != 1 || frames[0].Name == "" {
+			t.Fatalf("resolve stack zero: %+v, %v", frames, err)
+		}
+	}
+	if reads != 2 || len(cache.stacks) != 1 {
+		t.Fatalf("got %d reads and %d cached stacks, want 2 and 1", reads, len(cache.stacks))
+	}
+
+	// The other map can assign the same ID to a different stack.
+	resolver.stackMapID = 3
+	cache.bytes = maxOnCPUStackBytes
+	for range 2 {
+		if _, err := resolver.resolveUserFrames(0, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 4 || len(cache.stacks) != 1 {
+		t.Fatalf("map change at capacity: %d reads, %d cached stacks", reads, len(cache.stacks))
+	}
+}
+
 func TestResolveStackWithFallback(t *testing.T) {
 	readErr := errors.New("stack read denied")
 	for _, tt := range []struct {
@@ -380,7 +443,7 @@ func TestResolveStackWithFallback(t *testing.T) {
 				}}
 				r := nativeStackResolver{
 					bpf:        obj,
-					usym:       symbol.NewUsymResolver(),
+					symbols:    newTestStackResolver(t),
 					stackMapID: 2,
 				}
 				if tt.fallback {
@@ -505,8 +568,10 @@ func TestNativeFinalizationDrainsBothRings(t *testing.T) {
 					}
 					a := &frozenRingReaderStub{batches: []bpf.PerfEventBatch{{Events: []any{event(2)}}}}
 					b := &frozenRingReaderStub{batches: []bpf.PerfEventBatch{{Events: []any{event(3)}}}}
+					resolver := newTestStackResolver(t)
 					rings := &ringBufferContext{
 						bpf:                obj,
+						symbols:            resolver,
 						readerA:            a,
 						readerB:            b,
 						transferStateMapID: 1,
@@ -552,8 +617,14 @@ func TestNativeFinalizationDrainsBothRings(t *testing.T) {
 						t.Fatal("final samples left unaccounted")
 					}
 
+					if _, err := resolver.Symbolize(0, nil).Frames(); err != nil {
+						t.Fatalf("resolver unavailable after final delivery: %v", err)
+					}
 					if err := p.Stop(); err != nil {
 						t.Fatal(err)
+					}
+					if _, err := resolver.Symbolize(0, nil).Frames(); !errors.Is(err, symbol.ErrResolverClosed) {
+						t.Fatalf("resolve after Stop() error = %v, want closed", err)
 					}
 
 					if !obj.closed || !a.closed || !b.closed {
@@ -782,21 +853,28 @@ func TestNativeReadersFollowTaskLifetime(t *testing.T) {
 			defer stop(nil)
 			obj := &taskReaderBPFStub{}
 			var err error
+			var rings *ringBufferContext
 			if single {
-				_, err = newSingleRingBufferContext(obj, taskCtx, 4096)
+				rings, err = newSingleRingBufferContext(obj, taskCtx, 4096, symbol.UserLinesOnly)
 			} else {
-				_, err = newRingBufferContextWithSynchronization(
+				rings, err = newRingBufferContextWithSynchronization(
 					obj,
 					taskCtx,
 					4096,
 					profiling.ModeOnCPU,
 					func() error { return nil },
+					symbol.UserLinesOnly,
 				)
 			}
 
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() {
+				if err := rings.Close(); err != nil {
+					t.Errorf("close ring buffers: %v", err)
+				}
+			})
 
 			stop(profile.ErrStopRequested)
 			if !profile.IsNormalStop(collectionCtx) {
@@ -971,7 +1049,7 @@ func TestNativeReaderCreationPreservesCleanupFailure(t *testing.T) {
 		reader: first,
 		err:    createErr,
 	}
-	_, err := newRingBufferContextWithSynchronization(obj, t.Context(), 4096, profiling.ModeOnCPU, func() error { return nil })
+	_, err := newRingBufferContextWithSynchronization(obj, t.Context(), 4096, profiling.ModeOnCPU, func() error { return nil }, symbol.UserLinesOnly)
 	if !errors.Is(err, createErr) || !errors.Is(err, closeErr) || !first.closed {
 		t.Fatalf("creation error=%v cleanup attempted=%t", err, first.closed)
 	}

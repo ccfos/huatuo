@@ -43,6 +43,12 @@ type AggregationWindow struct {
 	Aggregated     AggregatedProfile `json:"aggregated"`
 }
 
+// Profile stack expansion and batch admission must use the same limits.
+const (
+	MaxProfileBatchTextBytes = 1 << 20
+	MaxProfileSampleFrames   = 4096
+)
+
 type ProfileFrame struct {
 	Name string `json:"name"`
 	File string `json:"file,omitempty"`

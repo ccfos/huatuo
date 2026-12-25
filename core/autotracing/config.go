@@ -83,6 +83,9 @@ func (c *Config) Validate() error {
 	if err := c.MemoryThresholdSnapshot.validate(); err != nil {
 		return fmt.Errorf("validating memory threshold snapshot: %w", err)
 	}
+	if err := c.IOTracing.EnableLine.Validate(); err != nil {
+		return fmt.Errorf("AutoTracing.IOTracing.EnableLine: %w", err)
+	}
 	if err := c.IRQTracing.validate(); err != nil {
 		return fmt.Errorf("irq tracing: %w", err)
 	}

@@ -102,7 +102,10 @@ func New(spec Spec, options ...Option) (*Process, error) { //nolint:gocritic // 
 		process.stdout = &outputBuffer{maxBytes: process.spec.MaxStdoutBytes}
 	}
 	if process.stderr == nil {
-		process.stderr = &outputBuffer{maxBytes: process.spec.MaxStderrBytes}
+		process.stderr = &outputBuffer{}
+	}
+	if captured, ok := process.stderr.(*outputBuffer); ok {
+		captured.maxBytes = process.spec.MaxStderrBytes
 	}
 
 	process.spec.Args = slices.Clone(spec.Args)

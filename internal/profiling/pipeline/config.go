@@ -20,6 +20,7 @@ import (
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type AggregationMode uint8
@@ -32,8 +33,8 @@ const (
 
 const (
 	MaxBatchSamples   = 256
-	MaxBatchTextBytes = 1 << 20
-	MaxSampleFrames   = 4096
+	MaxBatchTextBytes = types.MaxProfileBatchTextBytes
+	MaxSampleFrames   = types.MaxProfileSampleFrames
 	MaxSampleLabels   = 64
 )
 

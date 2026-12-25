@@ -39,6 +39,8 @@ weight: 6
 
 `--output-format=tui` 在采集完成后打开终端火焰图，需要交互终端。按 `v` 在火焰图、全部帧列表和 Top Table 之间循环。按 `r` 返回当前火焰图的根节点。Top Table 默认按 `Self` 降序，按 `s` 切换到 `Total` 降序。
 
+有源码位置的帧显示为 `leaf (spin.c:5)`。火焰图和 Top Table 分别统计同一函数的不同行号。遇到同名文件时显示完整路径。缺少源码位置的帧保留原名。
+
 火焰图默认直接显示调用栈。在火焰图或全部帧列表按 `g`（Group by）设置分组字段。可以从 `cpu`、`comm`、`pid` 中选择，用逗号分隔，Enter 应用。例如输入 `cpu,comm` 会先按 CPU 分组，再在各 CPU 内按任务名分组。回看 IRQ 报告时还可按 `irq_context`、`irq_type` 或 `irq_vector` 分组。缺少所选标签的样本归入对应的 `字段=?` 组。按 Ctrl+U 再按 Enter 可清空分组，按 Esc 可取消编辑。
 
 Top Table 统计整次采集。`Self` 只累加栈叶的权重，`Total` 按函数在调用栈中的每次出现累加权重，包含递归调用。
@@ -66,9 +68,22 @@ profiler --tui-open p.gob
 | `--offcpu-phase` | `all` | 原生 off-CPU | 累计 `all`、`blocked` 或 `runqueue` 时间 |
 | `--offcpu-min-duration-us` | `1000` | 原生 off-CPU | 丢弃持续时间小于该微秒数的阶段 |
 | `--offcpu-stats` | `false` | 原生 off-CPU | 收集 BPF 诊断统计；错误和清理路径会产生额外开销 |
+| `--enable-line <n>` | `0` | 原生 | 默认值 `0` 查询用户态文件和行号，内核只查符号。`1` 也查询主内核的文件和行号。`2` 再展开可用的 DWARF 内联帧。 |
 | `--thread-group` | `false` | 原生 | 同时采集目标 PID 所在线程组中的其他线程 |
 | `--physical-memory-probability` | `100` | 原生物理内存 | 物理内存事件采样概率，范围为 1～100 |
 | `--log-bpf-debug` | `false` | 原生 | 输出 BPF 调试事件，常规采集不建议启用 |
+
+原生 ELF 和主内核的源码查询支持 x86-64 小端 ELF 中带 `.debug_aranges` 的 DWARF 2～4。用户态 ELF 未内嵌 DWARF 时，采集器会在本机的 `/usr/lib/debug/.build-id/` 目录下查找 GNU Build ID 相同的独立调试文件。例如，Build ID 为 `12345678` 时，查询路径是 `/usr/lib/debug/.build-id/12/345678.debug`。
+
+主内核需要与运行内核 GNU Build ID 匹配的本地 `vmlinux`。内核模块只查符号。Go 程序通过 `pclntab` 查询，每个地址最多返回一个源码位置。缺少行号时保留可用的函数名或十六进制地址。源码查询告警写入标准错误，独立于 `--log-file`。
+
+原生采样栈的第一帧使用采样地址，调用者帧使用返回地址前一个字节定位调用位置。用户态查不到函数名时，`ELF 0x1040 [/usr/lib/libfoo.so]` 表示库内的 ELF 虚拟地址。无法换算时显示原始运行时地址 `PC 0x70001040`，已知映射路径时仍附在地址后。
+
+Go 1.26 剥离符号后可通过 `.go.module` 确认代码起点。部分较早版本的外链 PIE 在剥离符号后丢失了可定位的 `pclntab` 节，此时无法查询 Go 源码行。
+
+每次采集最多缓存 256 个 PID、共 32,768 条映射和 64 个用户态 ELF（含共享库）。行号解析器单独计数，最多同时打开 16 个。ELF 缓存满时关闭最近最少使用的文件及其行号读取器，再次访问时重新打开并校验文件身份。Native On-CPU 采集还会跨聚合窗口复用解析后的栈，最多缓存 4,096 个栈，估算上限为 4 MiB。已缓存的进程映射在任务结束前不刷新。PID 复用、进程执行新程序或动态库映射变化可能导致用户态符号和行号缺失或指向旧代码。重新采集会读取新映射。
+
+`svg` 和 `flamegraph` 在函数名后显示文件和行号。`speedscope`、`json` 和 `remote-store` 保留源码字段。`collapsed` 和 `chrometrace` 只显示帧名。内联展开接近每侧 4,096 帧或样本文本预算时，工具逐地址改用单个源码位置、函数名或地址，保留采样顺序和权重。文本空间不足时可省略映射路径。
 
 硬件 PMU 事件或采样不受支持时，命令退出码为 `1`，标准错误以 `Error: hardware_pmu_unavailable:` 标识该错误；权限及其他启动错误不使用此标识。
 

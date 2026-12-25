@@ -15,9 +15,11 @@
 package autotracing
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -35,6 +37,7 @@ import (
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
 	"github.com/ccfos/huatuo/internal/randomid"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -112,6 +115,7 @@ func newIOTracing() (*tracing.EventTracingAttr, error) {
 }
 
 type ioTracing struct {
+	lineMode                symbol.LineMode
 	thresholds              ioThresholds
 	samplingIntervalSeconds uint64
 	runDurationSeconds      uint64
@@ -498,6 +502,7 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 	}
 
 	return &ioTracing{
+		lineMode:                config.IOTracing.EnableLine,
 		thresholds:              thresholds,
 		samplingIntervalSeconds: iotracingSamplingIntervalSeconds,
 		runDurationSeconds:      config.IOTracing.RunTracingToolTimeout,
@@ -544,10 +549,26 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		"--max-files-per-process", strconv.Itoa(i.maxFilesPerProcess),
 	}
 
+	var options []executil.Option
+	if i.lineMode.KernelLinesEnabled() {
+		reader, diagnostics := io.Pipe()
+		logged := make(chan struct{})
+		go func() {
+			defer close(logged)
+			defer reader.Close()
+			logIOTracingStderr(reader)
+		}()
+		defer func() {
+			diagnostics.Close()
+			<-logged
+		}()
+		options = append(options, executil.WithStderrMirror(diagnostics))
+		args = append(args, "--enable-line", strconv.Itoa(int(i.lineMode)))
+	}
 	result, runErr := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, iotracingToolName),
 		Args: args,
-	})
+	}, options...)
 	processErr := runErr
 	if err := processErr; err != nil {
 		if errors.Is(err, executil.ErrRunCanceled) || errors.Is(err, executil.ErrRunTimeout) {
@@ -577,6 +598,27 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		iotracingSnapshotTimeout,
 		iotracingSnapshotSaveTimeout,
 	)
+}
+
+// Stderr mixes the CLI readiness message with diagnostics. Read whole lines
+// across pipe writes, splitting oversized diagnostics into bounded chunks.
+func logIOTracingStderr(input io.Reader) {
+	lines := bufio.NewReaderSize(input, bufio.MaxScanTokenSize)
+	logger := log.WithField("tool", iotracingToolName)
+	var continued bool
+	for {
+		line, more, err := lines.ReadLine()
+		if err != nil {
+			return
+		}
+		message := string(line)
+		if !continued && !more && message == "iotracing: capture ready" {
+			logger.Info(message)
+		} else {
+			logger.Warn(message)
+		}
+		continued = more
+	}
 }
 
 func waitForSnapshotAfterExit(

@@ -20,12 +20,13 @@ import (
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
-func buildTUIModel(ctx context.Context, b bpf.BPF) (*flamegraphtui.Model, error) {
+func buildTUIModel(ctx context.Context, b bpf.BPF, mode symbol.LineMode) (*flamegraphtui.Model, error) {
 	tree := flamegraphtui.NewStackTree(ctx)
 	path := []string{"total"}
-	if err := readAndVisitPerfStacks(b, func(frames []string, weight int64) error {
+	if err := readAndVisitPerfStacks(b, mode, func(frames []string, weight int64) error {
 		path = append(path[:1], frames...)
 		return tree.Add(path, weight)
 	}); err != nil {

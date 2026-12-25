@@ -23,6 +23,7 @@ import (
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -31,6 +32,7 @@ import (
 const allCPUsTarget int32 = -1
 
 const (
+	cliFlagEnableLine               = "enable-line"
 	cliFlagBPFPath                  = "bpf-path"
 	cliFlagCPUList                  = "cpu-list"
 	cliFlagDuration                 = "duration"
@@ -45,6 +47,7 @@ const (
 )
 
 type irqTracingConfig struct {
+	lineMode                 symbol.LineMode
 	bpfPath                  string
 	cpuID                    int32
 	duration                 int
@@ -54,6 +57,10 @@ type irqTracingConfig struct {
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		&cli.IntFlag{
+			Name:  cliFlagEnableLine,
+			Usage: "source lines (0 = user only, 1 = user and main kernel, 2 = also expand DWARF inline frames)",
+		},
 		&cli.StringFlag{
 			Name:  cliFlagBPFPath,
 			Usage: "path to the irqtracing BPF object file (required for collection)",
@@ -94,6 +101,9 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
+	if err := symbol.LineMode(c.Int(cliFlagEnableLine)).Validate(); err != nil {
+		return fmt.Errorf("--enable-line: %w", err)
+	}
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}
@@ -148,6 +158,7 @@ func loadConfig(c *cli.Context) (irqTracingConfig, error) {
 	}
 
 	return irqTracingConfig{
+		lineMode:                 symbol.LineMode(c.Int(cliFlagEnableLine)),
 		bpfPath:                  c.String(cliFlagBPFPath),
 		cpuID:                    cpuID,
 		duration:                 duration,

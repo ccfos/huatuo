@@ -21,10 +21,12 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
+	cliFlagEnableLine         = "enable-line"
 	cliFlagBpfPath            = "bpf-path"
 	cliFlagFilter             = "filter"
 	cliFlagDevice             = "device"
@@ -47,6 +49,10 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		&cli.IntFlag{
+			Name:  cliFlagEnableLine,
+			Usage: "main kernel stacks (0 = symbols only, 1 = source lines, 2 = source lines and inline frames)",
+		},
 		&cli.StringFlag{
 			Name:     cliFlagBpfPath,
 			Usage:    "path to compiled BPF object",
@@ -100,6 +106,9 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
+	if err := symbol.LineMode(c.Int(cliFlagEnableLine)).Validate(); err != nil {
+		return fmt.Errorf("--enable-line: %w", err)
+	}
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}

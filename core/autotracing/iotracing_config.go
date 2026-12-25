@@ -14,13 +14,16 @@
 
 package autotracing
 
+import "github.com/ccfos/huatuo/internal/symbol"
+
 // IOTracingConfig holds disk I/O autotracing settings.
 type IOTracingConfig struct {
-	RbpsThreshold         uint64 `default:"2000"`
-	WbpsThreshold         uint64 `default:"1500"`
-	UtilThreshold         uint64 `default:"90"`
-	AwaitThreshold        uint64 `default:"100"`
-	RunTracingToolTimeout uint64 `default:"10"`
-	MaxProcDump           int    `default:"10"`
-	MaxFilesPerProcDump   int    `default:"5"`
+	EnableLine            symbol.LineMode `default:"0"`
+	RbpsThreshold         uint64          `default:"2000"`
+	WbpsThreshold         uint64          `default:"1500"`
+	UtilThreshold         uint64          `default:"90"`
+	AwaitThreshold        uint64          `default:"100"`
+	RunTracingToolTimeout uint64          `default:"10"`
+	MaxProcDump           int             `default:"10"`
+	MaxFilesPerProcDump   int             `default:"5"`
 }

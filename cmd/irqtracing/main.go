@@ -72,6 +72,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	duration := time.Duration(cfg.duration) * time.Second
 	task := newIRQProfiler(&collector{
 		bpfPath:                  cfg.bpfPath,
+		lineMode:                 cfg.lineMode,
 		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
 		requireProfile:           cfg.output == profileroutput.FormatRemoteStore,

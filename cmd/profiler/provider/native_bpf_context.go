@@ -46,7 +46,8 @@ type ringBufferContext struct {
 	stackMapAID        uint32
 	stackMapBID        uint32
 	mode               profiling.Mode
-	usym               *symbol.UsymResolver
+	symbols            *symbol.Resolver
+	stackCache         *onCPUStackCache
 	synchronizeWriters func() error
 
 	// Perf loss records may arrive in a later window than their failed outputs.
@@ -63,13 +64,14 @@ func newRingBufferContext(
 	ctx context.Context,
 	bufferSize int,
 	mode profiling.Mode,
+	lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
-	return newRingBufferContextWithSynchronization(b, ctx, bufferSize, mode, detectNativeWriterSynchronization())
+	return newRingBufferContextWithSynchronization(b, ctx, bufferSize, mode, detectNativeWriterSynchronization(), lineMode)
 }
 
 func newRingBufferContextWithSynchronization(
 	b bpf.BPF, ctx context.Context, bufferSize int, mode profiling.Mode,
-	synchronize func() error,
+	synchronize func() error, lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
 	// Start supplies the task context, so failure and timeout interrupt reads.
 	readerA, err := b.EventPipeByName(ctx, "profiler_output_a", uint32(bufferSize))
@@ -85,6 +87,10 @@ func newRingBufferContextWithSynchronization(
 		)
 	}
 
+	var stackCache *onCPUStackCache
+	if mode == profiling.ModeOnCPU {
+		stackCache = &onCPUStackCache{stacks: make(map[onCPUStackKey][]types.ProfileFrame)}
+	}
 	return &ringBufferContext{
 		bpf:                b,
 		readerA:            readerA,
@@ -94,7 +100,8 @@ func newRingBufferContextWithSynchronization(
 		stackMapBID:        b.MapIDByName("stack_map_b"),
 		mode:               mode,
 		synchronizeWriters: synchronize,
-		usym:               symbol.NewUsymResolver(),
+		symbols:            symbol.NewResolver(lineMode),
+		stackCache:         stackCache,
 	}, nil
 }
 
@@ -102,6 +109,7 @@ func newSingleRingBufferContext(
 	b bpf.BPF,
 	ctx context.Context,
 	bufferSize int,
+	lineMode symbol.LineMode,
 ) (*ringBufferContext, error) {
 	stackMapID := b.MapIDByName("stack_map_a")
 	if stackMapID == 0 {
@@ -118,7 +126,7 @@ func newSingleRingBufferContext(
 		bpf:         b,
 		readerA:     reader,
 		stackMapAID: stackMapID,
-		usym:        symbol.NewUsymResolver(),
+		symbols:     symbol.NewResolver(lineMode),
 	}, nil
 }
 
@@ -141,7 +149,15 @@ func (r *ringBufferContext) Close() error {
 		r.readerB = nil
 	}
 
-	return errors.Join(readerAErr, readerBErr)
+	r.stackCache = nil
+	var symbolsErr error
+	if r.symbols != nil {
+		symbolsErr = r.symbols.Close()
+		if symbolsErr == nil {
+			r.symbols = nil
+		}
+	}
+	return errors.Join(readerAErr, readerBErr, symbolsErr)
 }
 
 // nativeRingBuffer identifies one output and its associated maps.
@@ -255,7 +271,8 @@ func (r *ringBufferContext) drainRingBuffer(
 		mode: r.mode,
 		stacks: nativeStackResolver{
 			bpf:                r.bpf,
-			usym:               r.usym,
+			symbols:            r.symbols,
+			cache:              r.stackCache,
 			stackMapID:         ring.stackMapID,
 			fallbackStackMapID: ring.fallbackStackMapID,
 		},

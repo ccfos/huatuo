@@ -30,6 +30,7 @@ import (
 	"capnproto.org/go/capnp/v3"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -194,6 +195,8 @@ func (r *reportTestReader) ReadInto(data any) error {
 	event.TID = 2
 	event.CPU = 3
 	event.DurationNS = 2500
+	event.StackSize = 8
+	event.Stack[0], event.Stack[1] = 1, 2
 	copy(event.Comm[:], "init")
 	return nil
 }
@@ -248,6 +251,12 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			object := &reportTestBPF{t: t, rows: []bpf.MapItem{{Value: row.Bytes()}}}
+			resolver := symbol.NewResolver(symbol.UserLinesOnly)
+			t.Cleanup(func() {
+				if err := resolver.Close(); err != nil {
+					t.Error(err)
+				}
+			})
 			const sampled = 250 * time.Millisecond
 			started := time.Now().Add(-sampled)
 			report, traceErr := collectReport(
@@ -256,7 +265,7 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 					hasRead: test.beforeRead, hasSampleLoss: test.hasSampleLoss, readErr: test.readErr,
 				},
 				ioConfig{durationSecond: 10, maxProcess: 1, maxFilesPerProcess: 1, maxStack: 2},
-				started,
+				started, resolver,
 			)
 			elapsed := time.Since(started)
 			var output bytes.Buffer
@@ -284,6 +293,9 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 			}
 			if test.wantStalls != 0 {
 				stall := got.StallStacks[0]
+				if len(stall.Stack) != 1 || stall.Stack[0] == "" || len(stall.StackLocations) != 0 {
+					t.Fatalf("one sampled PC with lines disabled: stack=%v locations=%v", stall.Stack, stall.StackLocations)
+				}
 				if stall.PID != 1 || stall.Comm != "init" || stall.ScheduleLatencyUS != 2 ||
 					stall.TID != 2 || stall.CPU != 3 {
 					t.Fatalf("reported stall = %+v", stall)
@@ -314,4 +326,21 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTextWriterStallStack(t *testing.T) {
+	snapshot := &types.IOTracingSnapshot{StallStacks: []types.IOScheduleEvent{{
+		PID: 7, TID: 8, Stack: []string{"io_schedule", "submit_bio"},
+		StackLocations: [][]types.ProfileFrame{nil, {{Name: "submit_bio", File: "bio.c", Line: 42}}},
+	}}}
+	var out bytes.Buffer
+	writer := textWriter{w: &out}
+	assert.NoError(t, writer.Write(snapshot))
+	assert.NotContains(t, out.String(), "I/O stall")
+
+	out.Reset()
+	writer.sourceLines = true
+	assert.NoError(t, writer.Write(snapshot))
+	assert.Contains(t, out.String(), "PID 7 TID 8 I/O stall")
+	assert.Contains(t, out.String(), "\t#0   io_schedule\n\t#1   submit_bio\n\t  #1 \"submit_bio\" \"bio.c\":42\n")
 }

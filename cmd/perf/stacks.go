@@ -15,14 +15,16 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const perfStackDepth = 20
@@ -38,7 +40,7 @@ type eventdata struct {
 
 // readAndVisitPerfStacks visits root-first stacks. The visitor borrows frames only
 // for the duration of the call.
-func readAndVisitPerfStacks(b bpf.BPF, visit func(frames []string, weight int64) error) error {
+func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames []string, weight int64) error) (err error) {
 	items, err := b.DumpMapByName("counts")
 	if err != nil {
 		return err
@@ -47,54 +49,75 @@ func readAndVisitPerfStacks(b bpf.BPF, visit func(frames []string, weight int64)
 		return nil
 	}
 
-	var keyValuePairs []struct {
-		Key   *eventdata
-		Value uint64
-	}
-
-	for _, v := range items {
-		ed := eventdata{}
-		var count uint64
-		if err := binary.Read(bytes.NewReader(v.Key), binary.LittleEndian, &ed); err != nil {
+	// Sort references so each swap leaves both fixed-size PC arrays in place.
+	keys := make([]eventdata, len(items))
+	samples := make([]struct {
+		key   *eventdata
+		count uint64
+	}, len(items))
+	for i, item := range items {
+		samples[i].key = &keys[i]
+		if _, err := binary.Decode(item.Key, binary.LittleEndian, &keys[i]); err != nil {
 			return fmt.Errorf("decode counts map key: %w", err)
 		}
-		if err := binary.Read(bytes.NewReader(v.Value), binary.LittleEndian, &count); err != nil {
+		if _, err := binary.Decode(item.Value, binary.LittleEndian, &samples[i].count); err != nil {
 			return fmt.Errorf("decode counts map value: %w", err)
 		}
-
-		keyValuePairs = append(keyValuePairs, struct {
-			Key   *eventdata
-			Value uint64
-		}{
-			Key:   &ed,
-			Value: count,
-		})
 	}
-	sort.Slice(keyValuePairs, func(i, j int) bool {
-		return keyValuePairs[i].Value < keyValuePairs[j].Value
-	})
+	sort.Slice(samples, func(i, j int) bool { return samples[i].count < samples[j].count })
 
-	u := symbol.NewUsymResolver()
+	resolver := symbol.NewResolver(mode)
+	defer func() { err = errors.Join(err, resolver.Close()) }()
+
 	frames := make([]string, 0, 1+2*perfStackDepth)
-	for _, kv := range keyValuePairs {
-		frames = append(frames[:0], bytesutil.ToStr(kv.Key.Name[:]))
-		if kv.Key.UstackSize > 0 {
-			for _, frame := range u.UsymStackStrsReversed(kv.Key.Pid, kv.Key.Ustack[:], int(kv.Key.UstackSize)) {
-				if frame != "" {
-					frames = append(frames, frame)
-				}
+	for _, sample := range samples {
+		key := sample.key
+		frames = append(frames[:0], bytesutil.ToStr(key.Name[:]))
+		user := bpf.SampledStack(key.Ustack[:], key.UstackSize)
+		if key.Pid == 0 {
+			if end := slices.Index(user, uint64(0)); end >= 0 {
+				user = user[:end]
+			}
+			for _, pc := range slices.Backward(user) {
+				frames = append(frames, fmt.Sprintf("PC %#x", pc))
+			}
+		} else {
+			frames, err = appendPerfStack(frames, resolver.Symbolize(key.Pid, user), "")
+			if err != nil {
+				return fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
 			}
 		}
-		if kv.Key.KstackSize > 0 {
-			for _, frame := range symbol.KsymStackStrsReversed(kv.Key.Kstack[:], perfStackDepth) {
-				if frame != "" {
-					frames = append(frames, frame+"_[k]")
-				}
-			}
+		kernel := bpf.SampledStack(key.Kstack[:], key.KstackSize)
+		frames, err = appendPerfStack(frames, resolver.Symbolize(0, kernel), "_[k]")
+		if err != nil {
+			return fmt.Errorf("symbolize kernel stack: %w", err)
 		}
-		if err := visit(frames, int64(kv.Value)); err != nil {
+		if err := visit(frames, int64(sample.count)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Reverse each side independently so the root of the kernel stack follows
+// the innermost user frame.
+func appendPerfStack(dst []string, stack symbol.ResolvedStack, suffix string) ([]string, error) {
+	resolved, err := stack.Frames()
+	if err != nil {
+		return nil, err
+	}
+	start := len(dst)
+	frames := make([]types.ProfileFrame, 0, 1)
+	for i := range resolved {
+		frames = resolved[i].AppendProfileFrames(frames[:0], stack.PCs[i])
+		for _, f := range frames {
+			name := f.Name
+			if f.File != "" && f.Line > 0 {
+				name = fmt.Sprintf("%s %q:%d", name, f.File, f.Line)
+			}
+			dst = append(dst, name+suffix)
+		}
+	}
+	slices.Reverse(dst[start:])
+	return dst, nil
 }

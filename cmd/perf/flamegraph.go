@@ -24,6 +24,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
+	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 func convertLevels(levels []*querierv1.Level) []*flamegraph.Level {
@@ -37,33 +38,20 @@ func convertLevels(levels []*querierv1.Level) []*flamegraph.Level {
 	return result
 }
 
-func findOrAdd(strA string, b []string) (int, []string) {
-	var index int
-	found := false
-	for idxB, strB := range b {
-		if strA == strB {
-			index = idxB
-			found = true
-			break
-		}
-	}
-	if !found {
-		b = append(b, strA)
-		index = len(b) - 1
-	}
-
-	return index, b
-}
-
-func buildFlameData(b bpf.BPF) ([]flamegraph.FrameData, error) {
+func buildFlameData(b bpf.BPF, mode symbol.LineMode) ([]flamegraph.FrameData, error) {
 	var stacktraces []*ingestv1.StacktraceSample
 	var functionNames []string
-	err := readAndVisitPerfStacks(b, func(frames []string, weight int64) error {
-		sample := &ingestv1.StacktraceSample{Value: weight}
+	functionIDs := make(map[string]int32)
+	err := readAndVisitPerfStacks(b, mode, func(frames []string, weight int64) error {
+		sample := &ingestv1.StacktraceSample{Value: weight, FunctionIds: make([]int32, 0, len(frames))}
 		for _, frame := range slices.Backward(frames) {
-			var index int
-			index, functionNames = findOrAdd(frame, functionNames)
-			sample.FunctionIds = append(sample.FunctionIds, int32(index))
+			id, ok := functionIDs[frame]
+			if !ok {
+				id = int32(len(functionNames))
+				functionIDs[frame] = id
+				functionNames = append(functionNames, frame)
+			}
+			sample.FunctionIds = append(sample.FunctionIds, id)
 		}
 		stacktraces = append(stacktraces, sample)
 		return nil

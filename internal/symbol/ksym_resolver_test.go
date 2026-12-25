@@ -16,10 +16,14 @@ package symbol
 
 import (
 	"bytes"
+	"debug/elf"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +31,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
 func resetKernelSymbolFixture(t *testing.T, lines []string) {
@@ -390,5 +395,213 @@ func TestDumpKernelBackTraceKsymNotFound(t *testing.T) {
 	want := "unknown ksym-not-found"
 	if got[0] != want {
 		t.Errorf("dumpKernelBackTrace ksym-not-found: got %q, want %q", got[0], want)
+	}
+}
+
+func TestKernelResolverStack(t *testing.T) {
+	resetKernelSymbolFixture(t, []string{
+		"1000 T first",
+		"2000 T second",
+	})
+	r := newTestResolver(t, UserLinesOnly)
+
+	pcs := []uint64{0x2003, 0x1007, 0x2003, 0xf, 0, 0x1000}
+	frames, err := r.Symbolize(0, pcs).Frames()
+	if err != nil || len(frames) != 4 {
+		t.Fatalf("Symbolize = %+v, %v; want four frames", frames, err)
+	}
+	for i, want := range []string{"second/+3 [kernel]", "first/+6 [kernel]", "second/+2 [kernel]", "0xf"} {
+		frame := &frames[i]
+		if got := frame.DisplayName(pcs[i]); got != want {
+			t.Errorf("frame %d = %q, want %q", i, got, want)
+		}
+		if !errors.Is(frame.LineErr, ErrLinesDisabled) || len(frame.LineInfo.Frames) != 0 {
+			t.Errorf("frame %d source = %+v, %v", i, frame.LineInfo, frame.LineErr)
+		}
+	}
+	for i := range frames[:3] {
+		if frames[i].SymbolErr != nil {
+			t.Errorf("frame %d symbol error = %v", i, frames[i].SymbolErr)
+		}
+	}
+	if frames[3].Symbol != nil || !errors.Is(frames[3].SymbolErr, errKernelSymbolNotFound) {
+		t.Errorf("unknown PC returned %+v", frames[3])
+	}
+
+	// Only the caller at the next function's entry belongs to the preceding
+	// function. Unresolved callers must still display their unmodified PCs.
+	stack := []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}
+	sampled, err := r.Symbolize(0, stack).Frames()
+	if err != nil || len(sampled) != 3 {
+		t.Fatalf("Symbolize = %+v, %v", sampled, err)
+	}
+	for i, want := range []string{"second/+0 [kernel]", "first/+4095 [kernel]", "0xf"} {
+		if got := sampled[i].DisplayName(stack[i]); got != want {
+			t.Errorf("sampled frame %d = %q, want %q", i, got, want)
+		}
+	}
+	if !reflect.DeepEqual(stack, []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}) {
+		t.Fatalf("changed sampled PCs: %x", stack)
+	}
+
+	if got, err := r.Symbolize(0, []uint64{0, 0x1000}).Frames(); err != nil || len(got) != 0 {
+		t.Errorf("zero first PC = %+v, %v", got, err)
+	}
+	if got, err := r.Symbolize(5, pcs).Frames(); err != nil || len(got) != 4 || got[0].Symbol != nil || !errors.Is(got[0].LineErr, ErrSampleIdentityUnavailable) {
+		t.Errorf("user stack unexpectedly used kernel symbols: %+v, %v", got, err)
+	}
+	if got, err := r.Symbolize(0, make([]uint64, KsymStackMaxDepth+1)).Frames(); err == nil || got != nil {
+		t.Errorf("oversized stack with leading zero = %+v, %v", got, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Symbolize(0, pcs).Frames(); !errors.Is(err, ErrResolverClosed) || got != nil {
+		t.Errorf("closed resolver = %+v, %v", got, err)
+	}
+}
+
+func TestKernelResolverMissingKallsyms(t *testing.T) {
+	resetKernelSymbolFixture(t, nil)
+	if err := os.Remove(procfs.Path("kallsyms")); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestResolver(t, UserLinesOnly)
+	frames, err := r.Symbolize(0, []uint64{0x1000}).Frames()
+	if err != nil || len(frames) != 1 {
+		t.Fatalf("Symbolize = %+v, %v; want one frame", frames, err)
+	}
+	if frames[0].Symbol != nil || !errors.Is(frames[0].SymbolErr, os.ErrNotExist) ||
+		!errors.Is(frames[0].LineErr, ErrLinesDisabled) {
+		t.Errorf("missing kallsyms frame = %+v", frames[0])
+	}
+}
+
+func TestKernelResolverDebugCandidates(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("native DWARF requires x86-64")
+	}
+	for _, tool := range []string{"cc", "objcopy", "nm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("vmlinux fixture requires %s: %v", tool, err)
+		}
+	}
+
+	dir := t.TempDir()
+	good := filepath.Join(dir, "vmlinux")
+	source := "../../integration/testdata/test_profiler_callchain.user.c"
+	id := []byte{0x12, 0x34, 0x56, 0x78}
+	build := exec.CommandContext(t.Context(), "cc", "-DFIXTURE_LIB", "-fPIC", "-shared", "-gdwarf-4", "-O0",
+		fmt.Sprintf("-Wl,--build-id=0x%x", id), source, "-o", good)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("compile vmlinux fixture: %v: %s", err, out)
+	}
+
+	var incomplete []string
+	for _, fixture := range []struct {
+		name    string
+		options []string
+	}{
+		{"stripped", []string{"--strip-debug"}},
+		{"no-text", []string{"--rename-section=.text=.other"}},
+		{"no-abbrev", []string{"--remove-section=.debug_abbrev"}},
+		{"no-line", []string{"--remove-section=.debug_line"}},
+		{"nobits-info", []string{"--remove-section=.debug_info", "--rename-section=.bss=.debug_info"}},
+	} {
+		path := filepath.Join(dir, fixture.name)
+		args := fixture.options
+		args = append(args, good, path)
+		if out, err := exec.CommandContext(t.Context(), "objcopy", args...).CombinedOutput(); err != nil {
+			t.Fatalf("objcopy %v: %v: %s", args, err, out)
+		}
+		incomplete = append(incomplete, path)
+	}
+
+	image, err := elf.Open(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := image.Section(".text")
+	if err := image.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := linkAddress(good, "fixture_lib")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const slide = 0x100000
+	resetKernelSymbolFixture(t, []string{
+		fmt.Sprintf("%x T _text", text.Addr+slide),
+		fmt.Sprintf("%x T _stext", text.Addr+slide),
+		fmt.Sprintf("%x T fixture_lib", entry+slide),
+		fmt.Sprintf("%x T _etext", text.Addr+text.Size+slide),
+	})
+	table, err := ensureKsymsLoaded(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newTestResolver(t, LinesOnly)
+	k := r.kernel.(*kernelSymbolizer)
+	reader, err := k.openMatchingVmlinux(table, id, incomplete)
+	if reader != nil || err == nil {
+		t.Fatalf("accepted incomplete vmlinux, got hasReader=%t err=%v", reader != nil, err)
+	}
+	for _, path := range incomplete {
+		if !strings.Contains(err.Error(), path) {
+			t.Errorf("missing vmlinux candidate %q in error: %v", path, err)
+		}
+	}
+
+	k.lineResolver = k.lineState.open("vmlinux", func() (addr2line.LineResolver, error) {
+		return k.openMatchingVmlinux(table, id, append(incomplete, good))
+	})
+	frames, err := r.Symbolize(0, []uint64{entry + slide}).Frames()
+	if err != nil || len(frames) != 1 || frames[0].LineErr != nil || len(frames[0].LineInfo.Frames) != 1 {
+		t.Fatalf("resolve relocated kernel PC with last candidate: %+v, %v", frames, err)
+	}
+	if line := frames[0].LineInfo.Frames[0]; filepath.Base(line.File) != filepath.Base(source) || line.Line == 0 {
+		t.Fatalf("unexpected vmlinux source position: %+v", line)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mappings, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(mappings, []byte(dir+"/")) {
+		t.Fatalf("retained a vmlinux mapping under %s", dir)
+	}
+}
+
+func TestKernelResolverModuleFallback(t *testing.T) {
+	resetKernelSymbolFixture(t, []string{"1 t live_function [loaded_now]"})
+	// A return PC of 1 must stay at the symbol entry, not become stack padding.
+	pcs := []uint64{1, 1, 0x12, 0x22}
+	for _, mode := range []LineMode{UserLinesOnly, LinesOnly, LinesWithInline} {
+		t.Run(fmt.Sprintf("mode-%d", mode), func(t *testing.T) {
+			r := newTestResolver(t, mode)
+			frames, err := r.Symbolize(0, pcs).Frames()
+			if err != nil || len(frames) != len(pcs) {
+				t.Fatalf("Symbolize = %+v, %v, want %d frames", frames, err, len(pcs))
+			}
+
+			wantErr := ErrSampleIdentityUnavailable
+			if mode == UserLinesOnly {
+				wantErr = ErrLinesDisabled
+			}
+			for i, offset := range []uint64{0, 0, 16, 32} {
+				f := &frames[i]
+				want := fmt.Sprintf("live_function/+%d [loaded_now]", offset)
+				if f.DisplayName(pcs[i]) != want || f.SymbolErr != nil || f.Offset != offset {
+					t.Errorf("module PC %#x: %+v, want %q", pcs[i], f, want)
+				}
+				if len(f.LineInfo.Frames) != 0 || !errors.Is(f.LineErr, wantErr) {
+					t.Errorf("module PC %#x: %+v, want no lines and %v", pcs[i], f, wantErr)
+				}
+			}
+		})
 	}
 }
