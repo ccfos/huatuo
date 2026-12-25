@@ -39,6 +39,8 @@ These pprof endpoints describe the profiler process's own Go runtime, not the `-
 
 `--output-format=tui` opens the flame graph in an interactive terminal after collection. Press `v` to cycle through the flame graph, the full frame list, and Top Table. Press `r` to return to the root of the current flame graph. Top Table sorts by descending `Self` by default. Press `s` to switch to descending `Total`.
 
+Frames with a source location show the function, file, and line, for example `leaf (spin.c:5)`. The graph and Top Table count different lines separately. Files with the same basename use their full paths. Frames without a source location keep their original names.
+
 The flame graph starts with call stacks alone. Press `g` (Group by) in the graph or frame list to enter a comma-separated list of `cpu`, `comm`, and `pid` fields, then press Enter to apply it. For example, `cpu,comm` groups by CPU, then by task name within each CPU. When replaying an IRQ report, you can also group by `irq_context`, `irq_type`, or `irq_vector`. A missing label appears as `field=?`. Press Ctrl+U then Enter to clear the grouping, or Esc to cancel editing.
 
 Top Table covers the entire collection. `Self` counts weight at the stack leaf. `Total` counts weight for every occurrence of the function in a stack, including recursive calls.

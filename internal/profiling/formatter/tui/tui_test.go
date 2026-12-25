@@ -96,6 +96,34 @@ func TestTUICompletionPreservesFrames(t *testing.T) {
 	require.Nil(t, f.aggregator)
 }
 
+func TestViewerSourceLocations(t *testing.T) {
+	profile := tuiProfile{Aggregated: types.AggregatedProfile{
+		Frames: []types.ProfileFrame{
+			{Name: "main"},
+			{Name: "leaf", File: "/src/spin.c", Line: 3},
+			{Name: "leaf", File: "/src/spin.c", Line: 5},
+		},
+		Stacks:  [][]uint32{{0, 1}, {0, 2}},
+		Samples: []types.AggregatedSample{{UserStack: 1, Value: 2}, {UserStack: 2, Value: 3}},
+	}}
+	model, err := buildViewerModel(t.Context(), &profile, "samples")
+	require.NoError(t, err)
+	require.Contains(t, model.View(), "children: 2")
+	require.Contains(t, model.View(), "leaf (spin.c:3)")
+	require.Contains(t, model.View(), "leaf (spin.c:5)")
+	require.Equal(t, "leaf", profile.Aggregated.Frames[1].Name)
+
+	frames, err := viewerFrames(t.Context(), []types.ProfileFrame{
+		{Name: "work", File: "/a/io.c", Line: 7},
+		{Name: "work", File: "/b/io.c", Line: 7},
+		{Name: "work", File: "io.c"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "work (/a/io.c:7)", frames[0].Name)
+	require.Equal(t, "work (/b/io.c:7)", frames[1].Name)
+	require.Equal(t, "work", frames[2].Name)
+}
+
 func TestTUIGobReplay(t *testing.T) {
 	profile := tuiProfile{
 		Version:     tuiGobVersion,
