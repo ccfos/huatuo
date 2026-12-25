@@ -107,22 +107,6 @@ func mustSymlink(t *testing.T, target, link string) {
 	}
 }
 
-func setTestXfsMounts(t *testing.T, xfsMounts []string) {
-	t.Helper()
-	originalMounts := mounts
-	originalInited := mountsInited
-
-	mounts = append([]string{}, xfsMounts...)
-	mountsInited = true
-
-	t.Cleanup(func() {
-		mounts = originalMounts
-		mountsInited = originalInited
-	})
-}
-
-// setupHostProcessProcFS keeps symbol tests on the host path while supporting
-// callers that inspect the mount namespace independently.
 func setupHostProcessProcFS(t *testing.T, tmpRoot string, pid uint32) {
 	t.Helper()
 	const sharedMountNS = "mnt:[4026531840]"
@@ -144,7 +128,7 @@ type mappedTestProcess struct {
 func setupMappedProcess(t *testing.T) mappedTestProcess {
 	t.Helper()
 	tmp := setupTempProcRoot(t)
-	setTestXfsMounts(t, []string{"/"})
+
 	p := mappedTestProcess{
 		dir:  filepath.Join(tmp, "proc", strconv.Itoa(testUserPID)),
 		root: filepath.Join(tmp, "rootfs"),
@@ -203,7 +187,7 @@ func TestUsymResolverRetriesMissingMaps(t *testing.T) {
 
 	// A non-PIE executable has fixed link addresses even without maps.
 	frames, err := r.Symbolize(testUserPID, pcs)
-	if err != nil || len(frames) != 1 || frames[0].PhysicalName(pcs[0]) != "target" ||
+	if err != nil || len(frames) != 1 || frames[0].DisplayName(pcs[0]) != "target" ||
 		frames[0].SymbolErr != nil || !errors.Is(frames[0].LineErr, os.ErrNotExist) {
 		t.Fatalf("executable without maps: %+v, %v", frames, err)
 	}
@@ -211,7 +195,7 @@ func TestUsymResolverRetriesMissingMaps(t *testing.T) {
 	p.mapCode(t, p.exe, p.exe, testCodeStart)
 	pcs[0] = testCodeStart + 17
 	frames, err = r.Symbolize(testUserPID, pcs)
-	if err != nil || len(frames) != 1 || frames[0].PhysicalName(pcs[0]) != "otherx" || frames[0].Offset != 1 {
+	if err != nil || len(frames) != 1 || frames[0].DisplayName(pcs[0]) != "otherx" || frames[0].Offset != 1 {
 		t.Fatalf("retried executable mapping: %+v, %v", frames, err)
 	}
 }
@@ -222,30 +206,20 @@ func TestUsymResolverLoadELFCaches(t *testing.T) {
 		p.mapCode(t, p.exe, p.exe, testCodeStart)
 		r := newTestResolver(t, UserLinesOnly)
 		// Only the one-symbol dynamic table fits the budget.
-		r.user.(*UsymResolver).elfSymbolLimits.MaxSymbolAndCacheCount = 1
+		r.user.(*UsymResolver).elfSymbolLimits.MaxSymbolCount = 1
 		pcs := []uint64{testCodeStart + 1, testCodeStart + 1}
 		for attempt := range 2 {
-			frames, err := r.Symbolize(testUserPID, pcs)
+			frames, err := r.user.symbolize(testUserPID, pcs)
 			if err != nil || len(frames) != len(pcs) {
 				t.Fatalf("lookup %d: %+v, %v", attempt, frames, err)
 			}
 
 			for i := range frames {
 				f := &frames[i]
-				if f.PhysicalName(pcs[i]) != "dynamic" || f.Offset != 1 || !errors.Is(f.SymbolErr, errELFSymbolLimit) {
+				if f.DisplayName(pcs[i]) != "dynamic" || f.Offset != 1 || !errors.Is(f.SymbolErr, errELFSymbolLimit) {
 					t.Fatalf("lookup %d frame %d: %+v, want dynamic+1 with symtab limit error", attempt, i, f)
 				}
 			}
-		}
-	})
-	t.Run("non-xfs-executable-with-other-xfs-mounts", func(t *testing.T) {
-		p := setupMappedProcess(t)
-		setTestXfsMounts(t, []string{"/media/xfs-data", "/media/xfs-logs"})
-		p.mapCode(t, p.exe, p.exe, testCodeVaddr)
-		r := newTestResolver(t, UserLinesOnly)
-		frames, err := r.Symbolize(testUserPID, []uint64{testCodeVaddr + 1})
-		if err != nil || len(frames) != 1 || matchedName(frames[0].Symbol) != "target" {
-			t.Fatalf("non-XFS executable: %+v, %v", frames, err)
 		}
 	})
 	t.Run("repeated-load-and-shared-backing-across-pids", func(t *testing.T) {
@@ -271,159 +245,77 @@ func TestUsymResolverLoadELFCaches(t *testing.T) {
 			if original == nil {
 				original = f[0].Symbol
 			}
-			if f[0].Symbol != original || original.Name != "target" || f[0].Offset != 1 {
+			if *f[0].Symbol != *original || original.Name != "target" || f[0].Offset != 1 {
 				t.Fatalf("different original symbol for PID %d: %+v", q.pid, f[0])
 			}
 		}
 		user := r.user.(*UsymResolver)
-		if len(user.files) != 1 || len(user.processes) != 2 {
-			t.Fatalf("files=%d processes=%d", len(user.files), len(user.processes))
+		if user.files.Len() != 1 || len(user.processes) != 2 {
+			t.Fatalf("files=%d processes=%d", user.files.Len(), len(user.processes))
 		}
 	})
 }
 
-func TestUsymResolverTemporaryELFCloseFailure(t *testing.T) {
-	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
-	openEntry := func(reader *testLineReader) *elfCache {
+func TestUserELFEviction(t *testing.T) {
+	p := setupMappedProcess(t)
+	var maps strings.Builder
+	pc := func(i int) uint64 { return testCodeStart + uint64(i)*testPageSize }
+	for i := 0; i <= maxOpenUserELFs; i++ {
+		path := fmt.Sprintf("/lib%d.so", i)
+		backing := filepath.Join(p.root, path)
+		writeMappedTestELF(t, backing, elf.ET_DYN)
+		maps.WriteString(testMapLine(t, backing, path, pc(i), testMapOffset, "r-xp"))
+	}
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), maps.String())
+	r := newTestResolver(t, UserLinesOnly)
+	user := r.user.(*UsymResolver)
+	resolve := func(i int) *elfCache {
 		t.Helper()
-		file, err := os.Open("testdata/symbols64.elf")
-		if err != nil {
-			t.Fatal(err)
+		frames, err := r.Symbolize(testUserPID, []uint64{pc(i)})
+		if err != nil || len(frames) != 1 || matchedName(frames[0].Symbol) != "target" {
+			t.Fatalf("library %d: %+v, %v", i, frames, err)
 		}
-		return &elfCache{
-			file:  file,
-			lines: r.lineState.open(file.Name(), func() (LineResolver, error) { return reader, nil }),
+		process := user.processes[testUserPID]
+		id := process.files[process.mappings.find(pc(i))]
+		entry, ok := user.files.Peek(id)
+		if !ok {
+			t.Fatalf("library %d not retained", i)
 		}
+		return entry.(*elfCache)
 	}
 
-	// Two frames at file offset zero should leave one charge after release.
-	id := elfIdentity{size: int64(testPageSize)}
-	hit := userPC{image: id}
-	first := []mappedFrame{
-		{
-			index:   0,
-			queryPC: 0x1007,
-		},
-		{
-			index:   1,
-			queryPC: 0x1007,
-		},
+	first, second := resolve(0), resolve(1)
+	for i := 2; i < maxOpenUserELFs; i++ {
+		resolve(i)
 	}
-	resolved := ResolvedFrame{
-		Symbol: &symbol{
-			Name: "hit",
-			Addr: 0x1000,
-		},
-		Offset:   7,
-		LineInfo: addr2line.Result{Frames: []types.ProfileFrame{{File: "hit.go"}}},
+	resolve(0)
+	resolve(maxOpenUserELFs)
+	if _, err := second.file.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("evicted descriptor: %v", err)
 	}
-	previous := &testLineReader{}
-	r.releaseTemporaryELF(openEntry(previous), id, first, first, []ResolvedFrame{resolved, resolved})
-	if cached, ok := r.temporaryCache.lookup(hit); !ok || previous.closes != 1 || cached.bytes == 0 || r.lineState.resultBytes != cached.bytes {
-		t.Fatalf("first release: hit=%t closes=%d charged=%d want=%d", ok, previous.closes, r.lineState.resultBytes, cached.bytes)
-	}
-	resolved.LineInfo.Frames[0].File = "caller edit"
-
-	// A miss between the hits must not overwrite either index when partitioning.
-	pcs := []uint64{testLoadBase, testLoadBase + 1, testLoadBase, testLoadBase + 2}
-	m := &procfs.ProcMap{StartAddr: testLoadBase}
-	group := make([]mappedFrame, len(pcs))
-	frames := make([]ResolvedFrame, len(pcs))
-	for i := range group {
-		group[i] = mappedFrame{
-			index:   i,
-			mapping: m,
-		}
-	}
-	misses := r.uncachedFrames(id, group, pcs, frames, "elf-no-sym")
-	if len(misses) != 2 || misses[0].index != 1 || misses[1].index != 3 {
-		t.Fatalf("unexpected misses: %+v", misses)
-	}
-
-	frames[1].LineInfo.Frames = []types.ProfileFrame{{File: "new.go"}}
-	frames[3].LineErr = addr2line.ErrSourceLineNotFound
-	closeErr := errors.New("unmap failed")
-	reader := &testLineReader{closeErr: closeErr}
-	entry := openEntry(reader)
-	r.releaseTemporaryELF(entry, id, group, misses, frames)
-	for i := range frames {
-		if !errors.Is(frames[i].LineErr, closeErr) {
-			t.Errorf("frame %d lost the close error: %v", i, frames[i].LineErr)
-		}
-	}
-	if !errors.Is(frames[3].LineErr, addr2line.ErrSourceLineNotFound) || len(frames[1].LineInfo.Frames) != 1 || frames[1].LineInfo.Frames[0].File != "new.go" {
-		t.Fatalf("close lost lookup results: %+v", frames)
-	}
-	for _, i := range []int{0, 2} {
-		f := &frames[i]
-		if matchedName(f.Symbol) != "hit" || f.Offset != 7 || f.SymbolErr != nil || len(f.LineInfo.Frames) != 1 || f.LineInfo.Frames[0].File != "hit.go" {
-			t.Fatalf("cached frame %d: %+v", i, f)
-		}
-	}
-	frames[0].LineInfo.Frames[0].File = "caller edit"
-	cached, ok := r.temporaryCache.lookup(hit)
-	if !ok || cached.result.Frames[0].File != "hit.go" || frames[2].LineInfo.Frames[0].File != "hit.go" || r.temporaryCache.results.Len() != 1 {
-		t.Fatal("close failure changed the cache or duplicate frames shared storage")
-	}
-	if _, err := entry.file.Stat(); !errors.Is(err, os.ErrClosed) || reader.closes != 1 || r.lineState.targets != 1 {
-		t.Fatalf("failed release: stat=%v closes=%d targets=%d", err, reader.closes, r.lineState.targets)
-	}
-
-	reader.closeErr = nil
-	if err := r.Close(); err != nil || reader.closes != 2 || r.lineState.targets != 0 || r.lineState.resultBytes != 0 {
-		t.Fatalf("close retry: err=%v closes=%d targets=%d bytes=%d", err, reader.closes, r.lineState.targets, r.lineState.resultBytes)
+	if resolve(0) != first || resolve(1) == second || user.files.Len() != maxOpenUserELFs {
+		t.Fatal("expected a hot hit, a reopened file and a bounded cache")
 	}
 }
 
-func TestUsymResolverTemporaryELFTerminalError(t *testing.T) {
-	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
-	reader := &testLineReader{result: addr2line.Result{Frames: []types.ProfileFrame{{File: "first.go"}}}}
-	lines := r.lineState.open("image", func() (LineResolver, error) { return reader, nil })
-	first, err := lines.resolve(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reader.err = addr2line.ErrClosed
-	if _, err := lines.resolve(2); !errors.Is(err, reader.err) {
-		t.Fatalf("terminal failure: %v", err)
-	}
-
+func TestUserELFEvictionRetriesUnmap(t *testing.T) {
+	user := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
 	file, err := os.Open("testdata/symbols64.elf")
 	if err != nil {
 		t.Fatal(err)
 	}
+	reader := &testLineReader{closeErr: syscall.EBUSY}
 	entry := &elfCache{
-		file:  file,
-		lines: lines,
+		file:         file,
+		lineResolver: user.lineState.open(file.Name(), func() (addr2line.LineResolver, error) { return reader, nil }),
 	}
-	group := []mappedFrame{{index: 0}}
-	frames := []ResolvedFrame{{LineInfo: first}}
-	r.releaseTemporaryELF(entry, elfIdentity{}, group, group, frames)
-	if frames[0].LineErr != nil || r.lineState.resultBytes != 0 || reader.closes != 1 {
-		t.Fatalf("terminal reader published a result or failed to close: err=%v bytes=%d closes=%d", frames[0].LineErr, r.lineState.resultBytes, reader.closes)
+	user.evictELF(nil, entry)
+	if reader.closes != 1 || user.lineState.targets != 1 {
+		t.Fatal("failed unmap lost its budget reservation")
 	}
-}
-
-func TestUsymResolverTemporaryCacheLimit(t *testing.T) {
-	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
-	cache := &r.temporaryCache
-	line := cachedLine{result: addr2line.Result{Frames: []types.ProfileFrame{{File: "main.go"}}}}
-	for i := range maxFileResultEntries {
-		cache.cache(r.lineState, userPC{fileOffset: uint64(i)}, &line)
-	}
-	charged := r.lineState.resultBytes
-	first := userPC{fileOffset: 0}
-	cache.cache(r.lineState, first, &line)
-	if _, ok := cache.lookup(first); !ok || charged == 0 || r.lineState.resultBytes != charged {
-		t.Fatalf("duplicate key charge: before=%d after=%d", charged, r.lineState.resultBytes)
-	}
-
-	cache.cache(r.lineState, userPC{fileOffset: maxFileResultEntries}, &line)
-	if cache.results.Len() != maxFileResultEntries || cache.results.Contains(userPC{fileOffset: 1}) || !cache.results.Contains(first) || r.lineState.resultBytes != charged {
-		t.Fatalf("temporary eviction: entries=%d bytes=%d want=%d", cache.results.Len(), r.lineState.resultBytes, charged)
-	}
-	if err := r.Close(); err != nil || cache.results != nil || cache.cachedResultBytes != 0 || r.lineState.resultBytes != 0 {
-		t.Fatalf("close: err=%v temporary=%d task=%d", err, cache.cachedResultBytes, r.lineState.resultBytes)
+	reader.closeErr = nil
+	if err := user.Close(); err != nil || reader.closes != 2 || user.lineState.targets != 0 {
+		t.Fatalf("retry: %v, closes=%d targets=%d", err, reader.closes, user.lineState.targets)
 	}
 }
 
@@ -465,7 +357,8 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 				testMapLine(t, backing, pathname, testLoadBase-testPageSize, 0, "r--p")+
 					testMapLine(t, backing, pathname, testCodeStart, testMapOffset, "r-xp"))
 			r := newTestResolver(t, UserLinesOnly)
-			pcs := []uint64{testCodeStart + 1, testCodeStart + 1, testCodeStart + 2, testCodeStart + 17, 0, testCodeStart + 3}
+			// The first return PC points just past the sampled instruction.
+			pcs := []uint64{testCodeStart + 1, testCodeStart + 2, testCodeStart + 3, testCodeStart + 18, 0, testCodeStart + 3}
 			var frames []ResolvedFrame
 			for range 2 {
 				var err error
@@ -488,16 +381,11 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 				}
 			}
 			files := r.user.(*UsymResolver).files
-			if len(files) != 1 {
-				t.Fatalf("cached %d files, want one", len(files))
-			}
-			for _, entry := range files {
-				if len(entry.symbolsByELFPC) != 3 {
-					t.Fatalf("cached %d unique PCs, want three", len(entry.symbolsByELFPC))
-				}
+			if files.Len() != 1 {
+				t.Fatalf("cached %d files, want one", files.Len())
 			}
 			var names []string
-			for _, frame := range RootFirstProfileFrames(pcs, frames, 4096, 1<<20) {
+			for _, frame := range BuildProfileFrames(pcs, frames, 4096, 1<<20) {
 				names = append(names, frame.Name)
 			}
 			if !slices.Equal(names, []string{"otherx", "target", "target", "target"}) {
@@ -509,16 +397,16 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 
 func TestUsymResolverLoadLibCache(t *testing.T) {
 	p := setupMappedProcess(t)
-	first := filepath.Join(p.root, "xfs-data", "lib.so")
-	second := filepath.Join(p.root, "xfs-logs", "lib.so")
+	first := filepath.Join(p.root, "lib-a", "lib.so")
+	second := filepath.Join(p.root, "lib-b", "lib.so")
 	writeMappedTestELF(t, first, elf.ET_EXEC)
 	mustMkdirAll(t, filepath.Dir(second))
 	if err := os.Link(first, second); err != nil {
 		t.Fatal(err)
 	}
-	setTestXfsMounts(t, []string{"/xfs-data", "/xfs-logs"})
-	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, first, "/xfs-data/lib.so", testCodeStart, testMapOffset, "r-xp")+
-		testMapLine(t, second, "/xfs-logs/lib.so", testCodeStart+testPageSize, testMapOffset, "r-xp"))
+
+	mustWriteFile(t, filepath.Join(p.dir, "maps"), testMapLine(t, first, "/lib-a/lib.so", testCodeStart, testMapOffset, "r-xp")+
+		testMapLine(t, second, "/lib-b/lib.so", testCodeStart+testPageSize, testMapOffset, "r-xp"))
 	r := newTestResolver(t, UserLinesOnly)
 	for range 2 {
 		pcs := []uint64{testCodeStart + 1, testCodeStart + testPageSize + 1}
@@ -527,8 +415,8 @@ func TestUsymResolverLoadLibCache(t *testing.T) {
 			t.Fatalf("two mapped libraries: %+v, %v", frames, err)
 		}
 
-		if count := len(r.user.(*UsymResolver).files); count != 2 {
-			t.Fatalf("same inode on distinct XFS mount keys has %d cache entries", count)
+		if count := r.user.(*UsymResolver).files.Len(); count != 1 {
+			t.Fatalf("hard-linked library has %d cache entries", count)
 		}
 	}
 }
@@ -600,7 +488,7 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 			if !errors.As(f[0].SymbolErr, &failure) || failure.reason != tc.label || failure.path != tc.path {
 				t.Errorf("failure = %v, want reason %q, path %q", f[0].SymbolErr, tc.label, tc.path)
 			}
-			if got := f[0].PhysicalName(tc.pc); got != tc.want {
+			if got := f[0].DisplayName(tc.pc); got != tc.want {
 				t.Errorf("fallback = %q, want %q", got, tc.want)
 			}
 		})
@@ -625,77 +513,32 @@ func TestUserStackAddressFallback(t *testing.T) {
 	}
 	r := newTestResolver(t, UserLinesOnly)
 	for range 2 {
-		frames, err := r.SymbolizeStack(testUserPID, pcs)
+		frames, err := r.Symbolize(testUserPID, pcs)
 		if err != nil || len(frames) != len(pcs) {
 			t.Fatalf("resolve stack: %+v, %v", frames, err)
 		}
-		if got := RootFirstProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+		if got := BuildProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
 			t.Errorf("root first: %+v, want %+v", got, want)
 		}
 		if got := frames[1].AppendProfileFrames(nil, pcs[1]); !slices.Equal(got, want[1:2]) {
 			t.Errorf("caller: %+v, want %+v", got, want[1])
 		}
-		if got := RootFirstProfileFrames(pcs[1:2], frames[1:2], 1, 256+2*len("ELF 0x1040")); len(got) != 1 || got[0].Name != "ELF 0x1040" {
+		if got := BuildProfileFrames(pcs[1:2], frames[1:2], 1, 256+2*len("ELF 0x1040")); len(got) != 1 || got[0].Name != "ELF 0x1040" {
 			t.Errorf("limited text: %+v", got)
 		}
 	}
 }
 
-func TestTemporaryELFAddressUsesCurrentMapping(t *testing.T) {
-	r := newTestResolver(t, UserLinesOnly).user.(*UsymResolver)
-	file, err := os.Open("testdata/symbols64.elf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := elfIdentity{}
-	old := &procfs.ProcMap{
-		Pathname: "/old/lib.so",
-		Offset:   int64(testMapOffset),
-	}
-	group := []mappedFrame{
-		{
-			index:      0,
-			mapping:    old,
-			fileOffset: testMapOffset,
-			queryPC:    0,
-		},
-		{
-			index:      1,
-			mapping:    old,
-			fileOffset: testMapOffset + 0x40,
-			queryPC:    0x40,
-		},
-	}
-	frames := make([]ResolvedFrame, len(group))
-	for i, q := range group {
-		frames[i].SymbolErr = q.missingSymbol("lib-no-sym", nil)
-		frames[i].LineInfo.Frames = []types.ProfileFrame{{
-			File: "main.c",
-			Line: 7,
-		}}
-	}
-	r.releaseTemporaryELF(&elfCache{file: file}, id, group, group, frames)
-
-	// A new process can map the same inode at a different base and path.
-	m := &procfs.ProcMap{
-		StartAddr: testLoadBase,
-		Offset:    int64(testMapOffset),
-		Pathname:  "/new/lib.so",
-	}
+func TestMissingSymbolDisplaysMappedAddress(t *testing.T) {
 	pcs := []uint64{testLoadBase, testLoadBase + 0x40}
 	hits := make([]ResolvedFrame, len(pcs))
-	group = []mappedFrame{
-		{
-			index:   0,
-			mapping: m,
-		},
-		{
-			index:   1,
-			mapping: m,
-		},
-	}
-	if misses := r.uncachedFrames(id, group, pcs, hits, "lib-no-sym"); len(misses) != 0 {
-		t.Fatalf("unexpected misses: %+v", misses)
+	for i, pc := range pcs {
+		mapped := mappedPC{
+			mapping: &procfs.ProcMap{Pathname: "/new/lib.so"},
+			elfPC:   pc - testLoadBase,
+		}
+		hits[i].SymbolErr = mapped.symbolLookupError("lib-no-sym", nil)
+		hits[i].LineInfo.Frames = []types.ProfileFrame{{File: "main.c", Line: 7}}
 	}
 	for i, name := range []string{"ELF 0x0 [/new/lib.so]", "ELF 0x40 [/new/lib.so]"} {
 		want := []types.ProfileFrame{{
@@ -714,12 +557,12 @@ func TestTemporaryELFAddressUsesCurrentMapping(t *testing.T) {
 		File: "main.c",
 		Line: 7,
 	}}
-	if got := RootFirstProfileFrames(pcs[1:], hits[1:], 1, 256+2*24); !slices.Equal(got, want) {
+	if got := BuildProfileFrames(pcs[1:], hits[1:], 1, 256+2*24); !slices.Equal(got, want) {
 		t.Errorf("limited remapped line: %+v, want %+v", got, want)
 	}
 
 	hits[0].LineInfo.Frames[0].Name = "source_function"
-	if name := hits[0].PhysicalName(testLoadBase); name != "source_function" {
+	if name := hits[0].DisplayName(testLoadBase); name != "source_function" {
 		t.Fatalf("lost source name: %q", name)
 	}
 }
@@ -762,8 +605,8 @@ func TestUsymResolverCachesMappingsForOneTask(t *testing.T) {
 			}
 			// A second PC exercises the retained file as well as the PC cache.
 			pcs = append(pcs, testCodeStart+17)
-			after, err := r.Symbolize(testUserPID, pcs)
-			if err != nil || len(after) != 2 || after[0].Symbol != live[0].Symbol || after[0].Offset != 2 ||
+			after, err := r.user.symbolize(testUserPID, pcs)
+			if err != nil || len(after) != 2 || after[0].Symbol == nil || *after[0].Symbol != *live[0].Symbol || after[0].Offset != 2 ||
 				matchedName(after[1].Symbol) != "otherx" || after[1].Offset != 1 {
 				t.Fatalf("cached snapshot: %+v, %v", after, err)
 			}
@@ -778,7 +621,7 @@ func TestUsymResolverCachesMappingsForOneTask(t *testing.T) {
 			}
 
 			next := newTestResolver(t, UserLinesOnly)
-			fresh, err := next.Symbolize(testUserPID, pcs)
+			fresh, err := next.user.symbolize(testUserPID, pcs)
 			if err != nil || len(fresh) != len(pcs) {
 				t.Fatalf("new task: %+v, %v", fresh, err)
 			}
@@ -800,7 +643,7 @@ func TestUsymResolverUnknownPID(t *testing.T) {
 	}
 
 	f := &frames[0]
-	if f.PhysicalName(0x400100) != "PC 0x400100" || !errors.Is(f.SymbolErr, os.ErrNotExist) || !errors.Is(f.LineErr, ErrSampleIdentityUnavailable) {
+	if f.DisplayName(0x400100) != "PC 0x400100" || !errors.Is(f.SymbolErr, os.ErrNotExist) || !errors.Is(f.LineErr, ErrSampleIdentityUnavailable) {
 		t.Errorf("missing PID: %+v", f)
 	}
 }
@@ -938,26 +781,27 @@ func inlineReference(path string, runtimePC uint64) (expectedSourceFrame, error)
 }
 
 func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (err error) {
-	r := New(mode)
+	r := NewResolver(mode)
 	defer func() { err = errors.Join(err, r.Close()) }()
 
-	pcs := make([]uint64, 0, len(want)+2)
+	pcs := make([]uint64, len(want))
 	for i := range want {
-		pcs = append(pcs, want[i].pc)
+		pcs[i] = want[i].pc
 	}
-	pcs = append(pcs, 0, 0x1234)
 	// A caller reports the return address. Replaying the same instructions
 	// as callers must preserve the exact-PC results, including inline frames.
-	stack := slices.Clone(pcs)
+	stack := make([]uint64, len(pcs)+2)
+	copy(stack, pcs)
+	stack[len(pcs)+1] = 0x1234
 	for i := 1; i < len(want); i++ {
 		stack[i]++
 	}
 	for query := 0; query < 3; query++ {
 		var frames []ResolvedFrame
 		if query == 2 {
-			frames, err = r.SymbolizeStack(pid, stack)
+			frames, err = r.Symbolize(pid, stack)
 		} else {
-			frames, err = r.Symbolize(pid, pcs)
+			frames, err = r.user.symbolize(pid, pcs)
 		}
 		if err != nil {
 			return fmt.Errorf("resolve source batch: %w", err)

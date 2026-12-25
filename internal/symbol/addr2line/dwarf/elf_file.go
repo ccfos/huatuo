@@ -22,33 +22,15 @@ import (
 	"fmt"
 	"os"
 
-	"golang.org/x/sys/unix"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
-
-const maxELFFileSize = uint64(4) << 30
 
 func (r *Reader) mapFile(input *os.File) error {
 	path := r.path
-	info, err := input.Stat()
+	var err error
+	r.elfMapping, err = addr2line.MapELF(input)
 	if err != nil {
-		return fmt.Errorf("addr2line: stat elf %q: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("addr2line: elf %q is not a regular file", path)
-	}
-	if info.Size() <= 0 {
-		return fmt.Errorf("addr2line: elf %q is empty", path)
-	}
-	fileSize := uint64(info.Size())
-	if fileSize > maxELFFileSize {
-		return fmt.Errorf("addr2line: elf %q size %d exceeds limit %d", path, fileSize, maxELFFileSize)
-	}
-	if uint64(int(fileSize)) != fileSize {
-		return fmt.Errorf("addr2line: elf %q size %d exceeds address space", path, fileSize)
-	}
-	r.elfMapping, err = unix.Mmap(int(input.Fd()), 0, int(fileSize), unix.PROT_READ, unix.MAP_PRIVATE)
-	if err != nil {
-		return fmt.Errorf("addr2line: mmap elf %q: %w", path, err)
+		return err
 	}
 	if err := validateELFMetadata(r.elfMapping); err != nil {
 		return fmt.Errorf("addr2line: validate elf %q metadata: %w", path, err)
@@ -61,26 +43,11 @@ func (r *Reader) mapFile(input *os.File) error {
 		if section.Type == elf.SHT_NOBITS {
 			continue
 		}
-		if _, err := r.rawSectionBytes(section); err != nil {
+		if _, err := r.elfMapping.SectionBytes(section); err != nil {
 			return fmt.Errorf("addr2line: validate elf %q: %w", path, err)
 		}
 	}
 	return nil
-}
-
-func (r *Reader) rawSectionBytes(section *elf.Section) ([]byte, error) {
-	if section.Type == elf.SHT_NOBITS {
-		return nil, fmt.Errorf("addr2line: section %q has no file data", section.Name)
-	}
-	fileSize := uint64(len(r.elfMapping))
-	if section.Offset > fileSize || section.FileSize > fileSize-section.Offset {
-		return nil, fmt.Errorf(
-			"addr2line: section %q range [%#x,%#x) exceeds file size %#x",
-			section.Name, section.Offset, section.Offset+section.FileSize, fileSize,
-		)
-	}
-	end := section.Offset + section.FileSize
-	return r.elfMapping[section.Offset:end:end], nil
 }
 
 // KernelText checks the required line sections and returns the link address and size of .text.

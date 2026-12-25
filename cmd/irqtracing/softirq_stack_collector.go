@@ -117,7 +117,7 @@ func (c *collector) Start(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("attach IRQ probes: %w", err), object.Close())
 	}
 
-	c.symbols = symbol.New(c.lineMode)
+	c.symbols = symbol.NewResolver(c.lineMode)
 	c.bpfObj = object
 
 	return nil

@@ -15,13 +15,14 @@
 package symbol
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
 	"debug/gosym"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
@@ -43,7 +44,81 @@ func isGoELF(file *elf.File) bool {
 	return false
 }
 
-func openGoLineResolver(file *elf.File) (LineResolver, error) {
+func goPCLNSection(file *elf.File) *elf.Section {
+	if section := file.Section(".gopclntab"); section != nil {
+		return section
+	}
+	return file.Section(".data.rel.ro.gopclntab")
+}
+
+// newGoLineResolver borrows the verified file and its parsed ELF headers.
+// Compressed sections need debug/elf's decompressor, not their raw bytes.
+func newGoLineResolver(input *os.File, file *elf.File) (addr2line.LineResolver, error) {
+	section := goPCLNSection(file)
+	if section != nil && section.Flags&elf.SHF_COMPRESSED != 0 {
+		return newGoTableResolver(file)
+	}
+
+	mapping, err := addr2line.MapELF(input)
+	// A large executable can still have a small, readable pclntab.
+	if errors.Is(err, addr2line.ErrELFTooLarge) {
+		return newGoTableResolver(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	reader := &addr2line.GoPCLN{Mapping: mapping}
+	if _, err := initGoPCLN(context.Background(), reader, file, section, true); err != nil {
+		if closeErr := reader.Close(); closeErr != nil {
+			return reader, errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
+	return reader, nil
+}
+
+// ReadGoPCLN copies pclntab for a snapshot that may outlive the open file.
+// Merged or compressed sections use the existing detached table reader.
+// Only requested anchors are indexed by name. PC lookup covers all functions.
+func ReadGoPCLN(ctx context.Context, file *elf.File, anchors ...string) (*addr2line.GoPCLN, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	section := goPCLNSection(file)
+	if section == nil || section.Flags&elf.SHF_COMPRESSED != 0 {
+		return nil, errors.ErrUnsupported
+	}
+	reader := &addr2line.GoPCLN{}
+	nfile, err := initGoPCLN(ctx, reader, file, section, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := reader.ValidateNames(ctx, nfile, maxGoSymbolNames, anchors); err != nil {
+		return nil, err
+	}
+	return reader, nil
+}
+
+func initGoPCLN(ctx context.Context, reader *addr2line.GoPCLN, file *elf.File, section *elf.Section, requireAnchor bool) (uint64, error) {
+	data, symbols, err := readPCLN(ctx, file, section, reader.Mapping)
+	if err != nil {
+		return 0, err
+	}
+	nfile, err := parsePCLNHeader(data, file.ByteOrder, reader)
+	if err != nil {
+		return 0, err
+	}
+	reader.TextStart, err = resolveGoTextStart(ctx, file, section, symbols, reader, requireAnchor)
+	if err != nil {
+		return 0, err
+	}
+	if err := reader.ValidateIndex(); err != nil {
+		return 0, err
+	}
+	return nfile, ctx.Err()
+}
+
+func newGoTableResolver(file *elf.File) (addr2line.LineResolver, error) {
 	table, err := readGoTable(context.Background(), file, true)
 	if err != nil {
 		return nil, fmt.Errorf("read Go pclntab: %w", err)
@@ -65,31 +140,29 @@ func readGoTable(ctx context.Context, file *elf.File, requireTextAnchor bool) (*
 		return nil, err
 	}
 
-	section := file.Section(".gopclntab")
-	if section == nil {
-		section = file.Section(".data.rel.ro.gopclntab")
-	}
-
-	pcln, runtimeSymbols, err := readPCLN(ctx, file, section)
+	section := goPCLNSection(file)
+	pcln, runtimeSymbols, err := readPCLN(ctx, file, section, nil)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	textStart, err := validatePCLN(ctx, pcln, file.ByteOrder)
+	var header addr2line.GoPCLN
+	nfile, err := parsePCLNHeader(pcln, file.ByteOrder, &header)
 	if err != nil {
 		return nil, err
 	}
-
-	var moduleErr error
-	if textStart == 0 && section != nil {
-		textStart, moduleErr = goModuleTextStart(file, section.Addr, pcln)
-	}
-
-	textStart, err = goTextStart(ctx, file, textStart, runtimeSymbols, requireTextAnchor)
+	budget, err := goSymbolBudget(uint64(len(pcln)), uint64(header.FuncCount), nfile)
 	if err != nil {
-		return nil, errors.Join(err, moduleErr)
+		return nil, err
+	}
+	if err := header.ValidateNames(ctx, nfile, min(budget, maxGoSymbolNames), nil); err != nil {
+		return nil, err
+	}
+	textStart, err := resolveGoTextStart(ctx, file, section, runtimeSymbols, &header, requireTextAnchor)
+	if err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -109,7 +182,6 @@ func readGoTable(ctx context.Context, file *elf.File, requireTextAnchor bool) (*
 const (
 	maxGoSymbolEntries = 1 << 18
 	maxGoSymbolNames   = 16 << 20
-	maxGoSymbolName    = 4 << 10
 	maxGoSymbolBytes   = 64 << 20
 	// Include Func/Sym storage, name/file maps (including growth), and
 	// fixed parser state. These are conservative charges, not an RSS cap.
@@ -121,7 +193,11 @@ const (
 func goSymbolBudget(rawBytes, functions, files uint64) (uint64, error) {
 	remaining := uint64(maxGoSymbolBytes - goSymbolFixedBytes)
 	for _, charge := range []struct{ count, size uint64 }{
-		{rawBytes, 1}, {functions, goSymbolFunctionBytes}, {files, goSymbolFileBytes},
+		{rawBytes, 1},
+		// ValidateNames counts the trailing NUL. Reserve another 15 bytes
+		// per decoded name for allocator rounding, even for shared names.
+		{functions, goSymbolFunctionBytes + 15},
+		{files, goSymbolFileBytes + 15},
 	} {
 		if charge.count > remaining/charge.size {
 			return 0, fmt.Errorf("Go symbol metadata exceeds total memory budget")
@@ -131,9 +207,9 @@ func goSymbolBudget(rawBytes, functions, files uint64) (uint64, error) {
 	return remaining, nil
 }
 
-// File-byte limits alone do not bound gosym's count-driven allocations or
-// overlapping names. Validate the supported layout before invoking the parser.
-func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) (uint64, error) {
+// Both readers need the same bounded table views. Only gosym constructs
+// every function and file, so its allocation budget is checked separately.
+func parsePCLNHeader(data []byte, order binary.ByteOrder, header *addr2line.GoPCLN) (uint64, error) {
 	textStart, err := pclnTextStart(data, order)
 	if err != nil {
 		return 0, err
@@ -149,10 +225,6 @@ func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) (uin
 	if nfunc == 0 || nfunc > maxGoSymbolEntries || nfile > maxGoSymbolEntries {
 		return 0, fmt.Errorf("Go pclntab function/file count exceeds safety limit")
 	}
-	budget, err := goSymbolBudget(uint64(len(data)), nfunc, nfile)
-	if err != nil {
-		return 0, err
-	}
 	funcNames, cuTable, fileTable, pcTable, funcTable := word(3), word(4), word(5), word(6), word(7)
 	if funcNames < uint64(headerSize) || funcNames > cuTable || cuTable > fileTable ||
 		fileTable > pcTable || pcTable > funcTable || funcTable > uint64(len(data)) {
@@ -162,64 +234,42 @@ func validatePCLN(ctx context.Context, data []byte, order binary.ByteOrder) (uin
 	if len(functions) < 16 || nfunc*8+4 > uint64(len(functions)) {
 		return 0, fmt.Errorf("Go pclntab function table is truncated")
 	}
-	names := data[funcNames:cuTable]
-	remaining := maxGoSymbolNames
-	checkName := func(table []byte, offset uint64) (int, error) {
-		if offset >= uint64(len(table)) {
-			return 0, fmt.Errorf("Go pclntab name offset is out of bounds")
-		}
-		tail := table[offset:]
-		size := bytes.IndexByte(tail[:min(len(tail), maxGoSymbolName+1)], 0)
-		if size < 0 || size+1 > remaining {
-			return 0, fmt.Errorf("Go pclntab names exceed safety limit")
-		}
-		remaining -= size + 1
-		// Charge each decoded name, even when offsets overlap, with room
-		// for allocator rounding of short strings.
-		charge := uint64(size + 16)
-		if charge > budget {
-			return 0, fmt.Errorf("Go symbol metadata exceeds total memory budget")
-		}
-		budget -= charge
-		return size + 1, nil
+	header.Order = order
+	header.Quantum = data[6]
+	header.PointerSize = data[7]
+	header.TextStart = textStart
+	header.FuncCount = int(nfunc)
+	header.FuncNames = data[funcNames:cuTable]
+	header.CUTable = data[cuTable:fileTable]
+	header.Files = data[fileTable:pcTable]
+	header.PCTable = data[pcTable:funcTable]
+	header.Functions = functions
+	return nfile, nil
+}
+
+func resolveGoTextStart(ctx context.Context, file *elf.File, section *elf.Section, symbols []elf.Symbol, header *addr2line.GoPCLN, requireAnchor bool) (uint64, error) {
+	start := header.TextStart
+	var moduleErr error
+	if start == 0 && section != nil {
+		start, moduleErr = goModuleTextStart(file, section.Addr, header)
 	}
-	for index := range nfunc {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		offset := uint64(order.Uint32(functions[index*8+4:]))
-		if offset < nfunc*8+4 || offset > uint64(len(functions))-16 {
-			return 0, fmt.Errorf("Go pclntab function record is out of bounds")
-		}
-		if _, err := checkName(names, uint64(order.Uint32(functions[offset+4:]))); err != nil {
-			return 0, err
-		}
+	start, err := goTextStart(ctx, file, start, symbols, requireAnchor)
+	if err != nil {
+		return 0, errors.Join(err, moduleErr)
 	}
-	files := data[fileTable:pcTable]
-	position := uint64(0)
-	for range nfile {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		size, err := checkName(files, position)
-		if err != nil {
-			return 0, err
-		}
-		position += uint64(size)
-	}
-	return textStart, nil
+	return start, nil
 }
 
 // Go 1.26 leaves pcHeader.textStart empty. The linker writes runtime.moduledata
 // at the start of .go.module. Read only through its text field and verify that
 // the same pclntab describes the module's first and last function boundaries.
-func goModuleTextStart(file *elf.File, headerAddr uint64, pcln []byte) (uint64, error) {
+func goModuleTextStart(file *elf.File, headerAddr uint64, header *addr2line.GoPCLN) (uint64, error) {
 	module := file.Section(".go.module")
 	if module == nil {
 		return 0, nil
 	}
 
-	ptrSize := int(pcln[7])
+	ptrSize := int(header.PointerSize)
 	const textWord = 22 // pcHeader, six slices, findfunctab, minpc and maxpc
 	var prefix [(textWord + 1) * 8]byte
 	size := (textWord + 1) * ptrSize
@@ -241,11 +291,8 @@ func goModuleTextStart(file *elf.File, headerAddr uint64, pcln []byte) (uint64, 
 		return 0, errors.New(".go.module does not reference the Go pclntab header")
 	}
 
-	// validatePCLN checked the function table and its final sentinel offset.
-	nfunc := goWord(pcln[8:], file.ByteOrder, ptrSize, 0)
-	funcTable := goWord(pcln[8:], file.ByteOrder, ptrSize, 7)
-	first := uint64(file.ByteOrder.Uint32(pcln[funcTable:]))
-	end := uint64(file.ByteOrder.Uint32(pcln[funcTable+8*nfunc:]))
+	first := uint64(file.ByteOrder.Uint32(header.Functions))
+	end := uint64(file.ByteOrder.Uint32(header.Functions[8*header.FuncCount:]))
 	minPC, maxPC, text := word(20), word(21), word(textWord)
 	if text == 0 || text > minPC || minPC >= maxPC || minPC-text != first || maxPC-text != end {
 		return 0, errors.New(".go.module text range disagrees with Go pclntab")
@@ -331,12 +378,29 @@ func goWord(data []byte, order binary.ByteOrder, ptrSize, index int) uint64 {
 
 // Without a dedicated section the same ELF scan supplies the pclntab bounds
 // and any runtime.text candidates needed if its header lacks a text address.
-func readPCLN(ctx context.Context, file *elf.File, section *elf.Section) ([]byte, []elf.Symbol, error) {
+func readPCLN(ctx context.Context, file *elf.File, section *elf.Section, mapping addr2line.ELFMapping) ([]byte, []elf.Symbol, error) {
 	if section != nil {
+		if section.Size == 0 || section.Type == elf.SHT_NOBITS {
+			return nil, nil, fmt.Errorf("Go pclntab section %s has no file data", section.Name)
+		}
 		if section.Size > maxGoSymbolBytes-goSymbolFixedBytes {
 			return nil, nil, fmt.Errorf("Go pclntab exceeds total memory budget")
 		}
-		data, err := section.Data()
+		if mapping != nil {
+			data, err := mapping.SectionBytes(section)
+			return data, nil, err
+		}
+		if section.Flags&elf.SHF_COMPRESSED != 0 || section.ReaderAt == nil {
+			data, err := section.Data()
+			return data, nil, err
+		}
+		// Check the advertised extent before allocating a large detached copy.
+		var last [1]byte
+		if _, err := section.ReadAt(last[:], int64(section.Size)-1); err != nil {
+			return nil, nil, fmt.Errorf("read end of %s: %w", section.Name, err)
+		}
+		data := make([]byte, section.Size)
+		_, err := io.ReadFull(section.Open(), data)
 		return data, nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -375,6 +439,6 @@ func readPCLN(ctx context.Context, file *elf.File, section *elf.Section) ([]byte
 		return nil, nil, fmt.Errorf("Go pclntab exceeds total memory budget")
 	}
 
-	data, err := ReadELFVirtualRange(file, start, end-start, maxGoELFMetadataBytes)
+	data, err := readELFVirtualRange(file, start, end-start, maxGoELFMetadataBytes, mapping)
 	return data, runtimeSymbols, err
 }

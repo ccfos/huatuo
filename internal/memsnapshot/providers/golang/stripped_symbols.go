@@ -32,16 +32,25 @@ const (
 	initialMemProfileRate     = 512 * 1024
 )
 
+const flushAnchor = "runtime.mProf_FlushLocked"
+
+var rateAnchors = []string{"runtime.profilealloc", "runtime.nextSample", "runtime.nextSampleNoFP"}
+
+type runtimeFunctions interface {
+	LookupFunc(name string) *gosym.Func
+	PCToFunc(pc uint64) *gosym.Func
+}
+
 // lookupStrippedMBuckets recovers runtime.mbuckets when ELF symbols were
 // removed by -ldflags=-s. The Go runtime still needs pclntab for stack
 // unwinding, so runtime.mProf_FlushLocked can be located and its short machine
 // code inspected without changing the victim's build flags.
-func lookupStrippedMBuckets(file *elf.File, table *gosym.Table) (uint64, error) {
+func lookupStrippedMBuckets(file *elf.File, table runtimeFunctions) (uint64, error) {
 	if file.Machine != elf.EM_X86_64 {
 		return 0, fmt.Errorf("%w: stripped %s binaries are unsupported",
 			errMBucketsSymbolNotFound, file.Machine)
 	}
-	function := table.LookupFunc("runtime.mProf_FlushLocked")
+	function := table.LookupFunc(flushAnchor)
 	if function == nil || function.End <= function.Entry {
 		return 0, fmt.Errorf("%w: runtime.mProf_FlushLocked is absent from pclntab",
 			errMBucketsSymbolNotFound)
@@ -65,18 +74,14 @@ func lookupStrippedMBuckets(file *elf.File, table *gosym.Table) (uint64, error) 
 // lookupStrippedRate uses pclntab functions as anchors and accepts
 // only one writable global initialized to the Go runtime default.
 func lookupStrippedRate(file *elf.File,
-	table *gosym.Table,
+	table runtimeFunctions,
 ) (uint64, error) {
 	if file.Machine != elf.EM_X86_64 {
 		return 0, fmt.Errorf("runtime.MemProfileRate: stripped %s binaries are unsupported",
 			file.Machine)
 	}
-	anchors := []string{
-		"runtime.profilealloc", "runtime.nextSample",
-		"runtime.nextSampleNoFP",
-	}
 	var failures []string
-	for _, name := range anchors {
+	for _, name := range rateAnchors {
 		function := table.LookupFunc(name)
 		if function == nil || function.End <= function.Entry {
 			continue
@@ -197,7 +202,7 @@ func isStaticallyZero(file *elf.File, address uint64) bool {
 
 func decodeAMD64MBuckets(
 	file *elf.File,
-	table *gosym.Table,
+	table runtimeFunctions,
 	entry uint64,
 	code []byte,
 ) (uint64, error) {

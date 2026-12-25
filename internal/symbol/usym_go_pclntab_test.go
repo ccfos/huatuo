@@ -39,7 +39,7 @@ func TestGoFunctionWithoutSourcePosition(t *testing.T) {
 		LineTable: &gosym.LineTable{},
 	}}}
 	var lineState lineResolverState
-	lines := lineState.open("stripped", func() (LineResolver, error) {
+	lines := lineState.open("stripped", func() (addr2line.LineResolver, error) {
 		return addr2line.NewGoLineResolver(table), nil
 	})
 	defer lines.close()
@@ -63,7 +63,7 @@ func TestGoFunctionWithoutSourcePosition(t *testing.T) {
 	}
 }
 
-func TestReadGoTable(t *testing.T) {
+func TestGoPCLNReaders(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "main.go")
 	if err := os.WriteFile(source, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
@@ -96,6 +96,23 @@ func TestReadGoTable(t *testing.T) {
 			if fn == nil || table.PCToFunc(fn.Entry) != fn {
 				t.Fatal("missing main.main at link-time PC")
 			}
+			pcln, err := ReadGoPCLN(t.Context(), file, "runtime.main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			anchor := pcln.LookupFunc("runtime.main")
+			want := table.LookupFunc("runtime.main")
+			if anchor == nil || want == nil || anchor.Entry != want.Entry {
+				t.Fatalf("runtime.main anchor = %v, full table = %v", anchor, want)
+			}
+			// Only the runtime anchor is indexed by name. Other PCs still resolve.
+			if pcln.LookupFunc("main.main") != nil {
+				t.Fatal("indexed unrequested main.main")
+			}
+			line, err := pcln.Resolve(fn.Entry)
+			if err != nil || len(line.Frames) != 1 || line.Frames[0] != (types.ProfileFrame{Name: "main.main", File: source, Line: 2}) {
+				t.Fatalf("main.main at %#x: %+v, %v", fn.Entry, line, err)
+			}
 			if _, err := file.Section(".text").Data(); err != nil {
 				t.Fatalf("caller file closed: %v", err)
 			}
@@ -103,6 +120,9 @@ func TestReadGoTable(t *testing.T) {
 			cancel()
 			if _, err := ReadGoTable(ctx, file); !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancel: %v", err)
+			}
+			if _, err := ReadGoPCLN(ctx, file); !errors.Is(err, context.Canceled) {
+				t.Fatalf("ReadGoPCLN after cancellation: %v", err)
 			}
 			if mode == "pie" {
 				return
@@ -122,12 +142,12 @@ func TestReadGoTable(t *testing.T) {
 				if module := noAnchor.Section(".go.module"); module != nil {
 					// Leave the text address intact but invalidate its pcHeader reference.
 					data[module.Offset] ^= 1
-					if _, err := openGoLineResolver(noAnchor); err == nil {
+					if _, err := newGoTableResolver(noAnchor); err == nil {
 						t.Fatal("accepted a module referring to a different pclntab")
 					}
 					module.Name = ""
 				}
-				if _, err := openGoLineResolver(noAnchor); err == nil {
+				if _, err := newGoTableResolver(noAnchor); err == nil {
 					t.Fatal("strict Go source lookup accepted an unanchored stripped ELF")
 				}
 				legacy, err := ReadGoTable(t.Context(), noAnchor)
@@ -152,6 +172,12 @@ func TestReadGoTable(t *testing.T) {
 				name  string
 				patch func([]byte)
 			}{
+				{"function-name-offset", func(p []byte) {
+					// Corrupt the first _func.nameOff without changing the PC index.
+					functions := p[goWord(p[8:], file.ByteOrder, int(p[7]), 7):]
+					record := file.ByteOrder.Uint32(functions[4:])
+					file.ByteOrder.PutUint32(functions[record+4:], ^uint32(0))
+				}},
 				{"magic", func(p []byte) { p[0] = 0 }},
 				{"count", func(p []byte) { file.ByteOrder.PutUint64(p[8:], maxGoSymbolEntries+1) }},
 				{"offset", func(p []byte) { file.ByteOrder.PutUint64(p[32:], uint64(len(raw))) }},
@@ -159,11 +185,10 @@ func TestReadGoTable(t *testing.T) {
 				t.Run(test.name, func(t *testing.T) {
 					data := bytes.Clone(raw)
 					test.patch(data[section.Offset:])
-					corrupt, err := elf.NewFile(bytes.NewReader(data))
-					if err != nil {
-						t.Fatal(err)
+					corrupt := openELFFixture(t, data)
+					if _, err := ReadGoPCLN(t.Context(), corrupt); err == nil {
+						t.Fatal("ReadGoPCLN accepted corrupt pclntab")
 					}
-					defer corrupt.Close()
 					if _, err := ReadGoTable(t.Context(), corrupt); err == nil {
 						t.Fatal("accepted corrupt pclntab")
 					}
@@ -242,7 +267,7 @@ func checkGoRuntimeTextAnchor(t *testing.T, file *elf.File, raw []byte, pclnOffs
 			}
 
 			probe.bytes = 0
-			r, err := openGoLineResolver(image)
+			r, err := newGoTableResolver(image)
 			if tc.wantError {
 				if err == nil {
 					t.Fatal("accepted Go text anchor outside executable PT_LOAD")
@@ -277,6 +302,22 @@ func checkGoRuntimeTextAnchor(t *testing.T, file *elf.File, raw []byte, pclnOffs
 				t.Fatalf("legacy link-time main.main entry %v, want %#x", f, mainPC)
 			}
 		})
+	}
+}
+
+func TestGoPCLNNameBudget(t *testing.T) {
+	// Both paths fit individually. The shared budget includes both terminators.
+	pcln := addr2line.GoPCLN{Files: []byte("a.go\x00b.go\x00")}
+	budget := uint64(len(pcln.Files))
+	if err := pcln.ValidateNames(t.Context(), 2, budget, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := pcln.ValidateNames(t.Context(), 2, budget-1, nil); err == nil {
+		t.Fatal("accepted paths exceeding the cumulative budget")
+	}
+	pcln.Files = append(bytes.Repeat([]byte{'x'}, addr2line.MaxGoNameBytes+1), 0)
+	if err := pcln.ValidateNames(t.Context(), 1, maxGoSymbolNames, nil); err == nil {
+		t.Fatal("accepted an oversized file name")
 	}
 }
 

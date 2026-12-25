@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -47,7 +46,7 @@ func (s *textWriter) Write(snapshot *types.IOTracingSnapshot) error {
 		if _, err := fmt.Fprintf(s.w, "PID %d TID %d I/O stall (%d us)\n", stall.PID, stall.TID, stall.ScheduleLatencyUS); err != nil {
 			return err
 		}
-		if err := symbol.FormatStackLines(s.w, strings.Join(stall.Stack, "\n")); err != nil {
+		if err := symbol.FormatStackLines(s.w, stall.Stack...); err != nil {
 			return err
 		}
 		if err := symbol.FormatStackLocations(s.w, stall.StackLocations); err != nil {

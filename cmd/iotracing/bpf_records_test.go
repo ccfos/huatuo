@@ -251,7 +251,7 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			object := &reportTestBPF{t: t, rows: []bpf.MapItem{{Value: row.Bytes()}}}
-			resolver := symbol.New(symbol.UserLinesOnly)
+			resolver := symbol.NewResolver(symbol.UserLinesOnly)
 			t.Cleanup(func() {
 				if err := resolver.Close(); err != nil {
 					t.Error(err)

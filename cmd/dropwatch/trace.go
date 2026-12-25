@@ -51,7 +51,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		return nil
 	}
 
-	resolver := symbol.New(options.lineMode)
+	resolver := symbol.NewResolver(options.lineMode)
 	defer func() { returnErr = errors.Join(returnErr, resolver.Close()) }()
 	names, err := dropwatch.LoadReasonNames()
 	if err != nil {

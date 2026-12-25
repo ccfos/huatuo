@@ -123,6 +123,10 @@ func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
 
 // ReadELFVirtualRange reads a bounded, file-backed virtual address range.
 func ReadELFVirtualRange(file *elf.File, address, size, maxBytes uint64) ([]byte, error) {
+	return readELFVirtualRange(file, address, size, maxBytes, nil)
+}
+
+func readELFVirtualRange(file *elf.File, address, size, maxBytes uint64, mapping []byte) ([]byte, error) {
 	if size > maxBytes {
 		return nil, fmt.Errorf("ELF virtual range exceeds metadata safety limit")
 	}
@@ -130,6 +134,14 @@ func ReadELFVirtualRange(file *elf.File, address, size, maxBytes uint64) ([]byte
 		if program.Type != elf.PT_LOAD || address < program.Vaddr || size > program.Filesz ||
 			address-program.Vaddr > program.Filesz-size {
 			continue
+		}
+		if mapping != nil {
+			delta := address - program.Vaddr
+			if program.Off > uint64(len(mapping)) || program.Filesz > uint64(len(mapping))-program.Off {
+				return nil, fmt.Errorf("ELF load segment at %#x exceeds mapped file", program.Off)
+			}
+			start := program.Off + delta
+			return mapping[start : start+size : start+size], nil
 		}
 		reader := program.Open()
 		if _, err := reader.Seek(int64(address-program.Vaddr), io.SeekStart); err != nil {
@@ -149,21 +161,20 @@ var errELFSymbolLimit = errors.New("ELF symbol resource limit exceeded")
 // ELFSymbolLimits bounds resources used while parsing one ELF.
 // MaxMetadataBytes covers symbol metadata and cumulative string decompression.
 // Allocations made by debug/elf while opening the file are outside these limits.
-// MaxSymbolAndCacheCount also caps retained exact-PC results.
 type ELFSymbolLimits struct {
-	MaxMetadataBytes       uint64
-	MaxSymbolAndCacheCount uint64
-	MaxNameBytes           uint64
-	MaxNameLength          uint64
+	MaxMetadataBytes uint64
+	MaxSymbolCount   uint64
+	MaxNameBytes     uint64
+	MaxNameLength    uint64
 }
 
 // DefaultELFSymbolLimits returns the default per-ELF symbol parsing limits.
 func DefaultELFSymbolLimits() ELFSymbolLimits {
 	return ELFSymbolLimits{
-		MaxMetadataBytes:       16 << 20,
-		MaxSymbolAndCacheCount: 500_000,
-		MaxNameBytes:           16 << 20,
-		MaxNameLength:          1 << 20,
+		MaxMetadataBytes: 16 << 20,
+		MaxSymbolCount:   500_000,
+		MaxNameBytes:     16 << 20,
+		MaxNameLength:    1 << 20,
 	}
 }
 
@@ -349,7 +360,7 @@ func (state *elfSymbolParseState) checkSymbolLimits(f *elf.File, section *elf.Se
 	}
 	// The first symbol is the required all-zero entry and is not returned.
 	symbolCount = section.Size/symbolSize - 1
-	limit := state.limits.MaxSymbolAndCacheCount
+	limit := state.limits.MaxSymbolCount
 	remainingSymbols := limit - min(state.symbolCount, limit)
 	if state.symbolCount > limit || symbolCount > remainingSymbols {
 		return 0, 0, fmt.Errorf("%w: %d symbols exceed the remaining limit of %d", errELFSymbolLimit, symbolCount, remainingSymbols)

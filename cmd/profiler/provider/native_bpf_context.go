@@ -47,6 +47,7 @@ type ringBufferContext struct {
 	stackMapBID        uint32
 	mode               profiling.Mode
 	symbols            *symbol.Resolver
+	stackCache         *onCPUStackCache
 	synchronizeWriters func() error
 
 	// Perf loss records may arrive in a later window than their failed outputs.
@@ -86,6 +87,10 @@ func newRingBufferContextWithSynchronization(
 		)
 	}
 
+	var stackCache *onCPUStackCache
+	if mode == profiling.ModeOnCPU {
+		stackCache = &onCPUStackCache{stacks: make(map[onCPUStackKey][]types.ProfileFrame)}
+	}
 	return &ringBufferContext{
 		bpf:                b,
 		readerA:            readerA,
@@ -95,7 +100,8 @@ func newRingBufferContextWithSynchronization(
 		stackMapBID:        b.MapIDByName("stack_map_b"),
 		mode:               mode,
 		synchronizeWriters: synchronize,
-		symbols:            symbol.New(lineMode),
+		symbols:            symbol.NewResolver(lineMode),
+		stackCache:         stackCache,
 	}, nil
 }
 
@@ -120,7 +126,7 @@ func newSingleRingBufferContext(
 		bpf:         b,
 		readerA:     reader,
 		stackMapAID: stackMapID,
-		symbols:     symbol.New(lineMode),
+		symbols:     symbol.NewResolver(lineMode),
 	}, nil
 }
 
@@ -143,6 +149,7 @@ func (r *ringBufferContext) Close() error {
 		r.readerB = nil
 	}
 
+	r.stackCache = nil
 	var symbolsErr error
 	if r.symbols != nil {
 		symbolsErr = r.symbols.Close()
@@ -265,6 +272,7 @@ func (r *ringBufferContext) drainRingBuffer(
 		stacks: nativeStackResolver{
 			bpf:                r.bpf,
 			symbols:            r.symbols,
+			cache:              r.stackCache,
 			stackMapID:         ring.stackMapID,
 			fallbackStackMapID: ring.fallbackStackMapID,
 		},

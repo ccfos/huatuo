@@ -36,16 +36,16 @@ const (
 var errConflictingSourcePositions = errors.New("addr2line: conflicting source positions")
 
 // Resolve looks up a link-time PC.
-func (r *Reader) Resolve(pc uint64) (addr2line.Result, error) {
+func (r *Reader) Resolve(pc uint64) (addr2line.SourceLineResult, error) {
 	if r.closedErr != nil {
-		return addr2line.Result{}, r.closedErr
+		return addr2line.SourceLineResult{}, r.closedErr
 	}
 	var candidates [maxCompileUnitCandidates]uint64
 	unitOffsets, err := r.units.find(pc, &candidates)
 	if err != nil {
-		return addr2line.Result{}, err
+		return addr2line.SourceLineResult{}, err
 	}
-	var selected addr2line.Result
+	var selected addr2line.SourceLineResult
 	var position types.ProfileFrame
 	var firstErr error
 	var matches int
@@ -54,9 +54,9 @@ func (r *Reader) Resolve(pc uint64) (addr2line.Result, error) {
 		result, err := r.resolveUnit(unitOffset, pc, &budget)
 		switch {
 		case r.closedErr != nil:
-			return addr2line.Result{}, r.closedErr
+			return addr2line.SourceLineResult{}, r.closedErr
 		case errors.Is(err, errConflictingSourcePositions):
-			return addr2line.Result{}, err
+			return addr2line.SourceLineResult{}, err
 		case err != nil:
 			if firstErr == nil && !errors.Is(err, addr2line.ErrSourceLineNotFound) {
 				firstErr = err
@@ -69,7 +69,7 @@ func (r *Reader) Resolve(pc uint64) (addr2line.Result, error) {
 		if line := result.Frames[0]; line.File != "" {
 			line.Name = ""
 			if position.File != "" && line != position {
-				return addr2line.Result{}, fmt.Errorf("%w for pc %#x", errConflictingSourcePositions, pc)
+				return addr2line.SourceLineResult{}, fmt.Errorf("%w for pc %#x", errConflictingSourcePositions, pc)
 			}
 			position = line
 		}
@@ -81,12 +81,12 @@ func (r *Reader) Resolve(pc uint64) (addr2line.Result, error) {
 	}
 	if firstErr != nil {
 		if position.File == "" {
-			return addr2line.Result{}, firstErr
+			return addr2line.SourceLineResult{}, firstErr
 		}
-		return addr2line.Result{Frames: []types.ProfileFrame{position}, Fallback: firstErr}, nil
+		return addr2line.SourceLineResult{Frames: []types.ProfileFrame{position}, Fallback: firstErr}, nil
 	}
 	if matches == 0 {
-		return addr2line.Result{}, fmt.Errorf("addr2line: pc %#x: %w", pc, addr2line.ErrSourceLineNotFound)
+		return addr2line.SourceLineResult{}, fmt.Errorf("addr2line: pc %#x: %w", pc, addr2line.ErrSourceLineNotFound)
 	}
 	return selected, nil
 }
@@ -130,45 +130,45 @@ func (r *Reader) prepareUnit(offset uint64) (*compileUnit, error) {
 	}, nil
 }
 
-func (r *Reader) resolveUnit(unitOffset, pc uint64, b *queryBudget) (addr2line.Result, error) {
+func (r *Reader) resolveUnit(unitOffset, pc uint64, b *queryBudget) (addr2line.SourceLineResult, error) {
 	u, err := r.prepareUnit(unitOffset)
 	if err != nil {
-		return addr2line.Result{}, fmt.Errorf("addr2line: prepare CU %#x: %w", unitOffset, err)
+		return addr2line.SourceLineResult{}, fmt.Errorf("addr2line: prepare CU %#x: %w", unitOffset, err)
 	}
 	c := inputCursor{data: u.info[u.body:]}
 	var root codeDIE
 	if err := u.readDIE(&c, b, &root); err != nil {
-		return addr2line.Result{}, err
+		return addr2line.SourceLineResult{}, err
 	}
 	if root.code == nil || root.code.tag != dwarf.TagCompileUnit {
-		return addr2line.Result{}, fmt.Errorf("addr2line: offset %#x is not a compile unit", unitOffset)
+		return addr2line.SourceLineResult{}, fmt.Errorf("addr2line: offset %#x is not a compile unit", unitOffset)
 	}
 	location, files, lineErr := u.sourcePosition(&root, pc, b)
 	if !r.expandInline {
 		if lineErr != nil {
-			return addr2line.Result{}, lineErr
+			return addr2line.SourceLineResult{}, lineErr
 		}
-		return addr2line.Result{Frames: []types.ProfileFrame{location}}, nil
+		return addr2line.SourceLineResult{Frames: []types.ProfileFrame{location}}, nil
 	}
 	if lineErr != nil && !errors.Is(lineErr, addr2line.ErrSourceLineNotFound) {
-		return addr2line.Result{}, lineErr
+		return addr2line.SourceLineResult{}, lineErr
 	}
 	frames, err := u.inlineFrames(c, &root, pc, location, files, b)
 	if err != nil {
 		if lineErr == nil {
-			return addr2line.Result{Frames: []types.ProfileFrame{location}, Fallback: err}, nil
+			return addr2line.SourceLineResult{Frames: []types.ProfileFrame{location}, Fallback: err}, nil
 		}
 		if errors.Is(err, addr2line.ErrNoInlineInfo) {
-			return addr2line.Result{}, lineErr
+			return addr2line.SourceLineResult{}, lineErr
 		}
-		return addr2line.Result{}, err
+		return addr2line.SourceLineResult{}, err
 	}
 	for _, frame := range frames {
 		if frame != (types.ProfileFrame{}) {
-			return addr2line.Result{Frames: frames, FullChain: true}, nil
+			return addr2line.SourceLineResult{Frames: frames, FullChain: true}, nil
 		}
 	}
-	return addr2line.Result{}, addr2line.ErrSourceLineNotFound
+	return addr2line.SourceLineResult{}, addr2line.ErrSourceLineNotFound
 }
 
 // Source positions and name attribution are independent. Retain the file table

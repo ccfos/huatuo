@@ -31,6 +31,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
 func resetKernelSymbolFixture(t *testing.T, lines []string) {
@@ -409,9 +410,9 @@ func TestKernelResolverStack(t *testing.T) {
 	if err != nil || len(frames) != 4 {
 		t.Fatalf("Symbolize = %+v, %v; want four frames", frames, err)
 	}
-	for i, want := range []string{"second/+3 [kernel]", "first/+7 [kernel]", "second/+3 [kernel]", "0xf"} {
+	for i, want := range []string{"second/+3 [kernel]", "first/+6 [kernel]", "second/+2 [kernel]", "0xf"} {
 		frame := &frames[i]
-		if got := frame.PhysicalName(pcs[i]); got != want {
+		if got := frame.DisplayName(pcs[i]); got != want {
 			t.Errorf("frame %d = %q, want %q", i, got, want)
 		}
 		if !errors.Is(frame.LineErr, ErrLinesDisabled) || len(frame.LineInfo.Frames) != 0 {
@@ -430,12 +431,12 @@ func TestKernelResolverStack(t *testing.T) {
 	// Only the caller at the next function's entry belongs to the preceding
 	// function. Unresolved callers must still display their unmodified PCs.
 	stack := []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}
-	sampled, err := r.SymbolizeStack(0, stack)
+	sampled, err := r.Symbolize(0, stack)
 	if err != nil || len(sampled) != 3 {
-		t.Fatalf("SymbolizeStack = %+v, %v", sampled, err)
+		t.Fatalf("Symbolize = %+v, %v", sampled, err)
 	}
 	for i, want := range []string{"second/+0 [kernel]", "first/+4095 [kernel]", "0xf"} {
-		if got := sampled[i].PhysicalName(stack[i]); got != want {
+		if got := sampled[i].DisplayName(stack[i]); got != want {
 			t.Errorf("sampled frame %d = %q, want %q", i, got, want)
 		}
 	}
@@ -542,7 +543,7 @@ func TestKernelResolverDebugCandidates(t *testing.T) {
 	}
 	r := newTestResolver(t, LinesOnly)
 	k := r.kernel.(*kernelSymbolizer)
-	reader, err := k.selectKernelLines(table, id, incomplete)
+	reader, err := k.openMatchingVmlinux(table, id, incomplete)
 	if reader != nil || err == nil {
 		t.Fatalf("accepted incomplete vmlinux, got hasReader=%t err=%v", reader != nil, err)
 	}
@@ -552,8 +553,8 @@ func TestKernelResolverDebugCandidates(t *testing.T) {
 		}
 	}
 
-	k.lines = k.lineState.open("vmlinux", func() (LineResolver, error) {
-		return k.selectKernelLines(table, id, append(incomplete, good))
+	k.lineResolver = k.lineState.open("vmlinux", func() (addr2line.LineResolver, error) {
+		return k.openMatchingVmlinux(table, id, append(incomplete, good))
 	})
 	frames, err := r.Symbolize(0, []uint64{entry + slide})
 	if err != nil || len(frames) != 1 || frames[0].LineErr != nil || len(frames[0].LineInfo.Frames) != 1 {
@@ -576,24 +577,25 @@ func TestKernelResolverDebugCandidates(t *testing.T) {
 }
 
 func TestKernelResolverModuleFallback(t *testing.T) {
-	resetKernelSymbolFixture(t, []string{"1000 t live_function [loaded_now]"})
-	pcs := []uint64{0x1000, 0x1010, 0x1020}
+	resetKernelSymbolFixture(t, []string{"1 t live_function [loaded_now]"})
+	// A return PC of 1 must stay at the symbol entry, not become stack padding.
+	pcs := []uint64{1, 1, 0x12, 0x22}
 	for _, mode := range []LineMode{UserLinesOnly, LinesOnly, LinesWithInline} {
 		t.Run(fmt.Sprintf("mode-%d", mode), func(t *testing.T) {
 			r := newTestResolver(t, mode)
 			frames, err := r.Symbolize(0, pcs)
 			if err != nil || len(frames) != len(pcs) {
-				t.Fatalf("Symbolize = %+v, %v, want three frames", frames, err)
+				t.Fatalf("Symbolize = %+v, %v, want %d frames", frames, err, len(pcs))
 			}
 
 			wantErr := ErrSampleIdentityUnavailable
 			if mode == UserLinesOnly {
 				wantErr = ErrLinesDisabled
 			}
-			for i, offset := range []uint64{0, 16, 32} {
+			for i, offset := range []uint64{0, 0, 16, 32} {
 				f := &frames[i]
 				want := fmt.Sprintf("live_function/+%d [loaded_now]", offset)
-				if f.PhysicalName(pcs[i]) != want || f.SymbolErr != nil || f.Offset != offset {
+				if f.DisplayName(pcs[i]) != want || f.SymbolErr != nil || f.Offset != offset {
 					t.Errorf("module PC %#x: %+v, want %q", pcs[i], f, want)
 				}
 				if len(f.LineInfo.Frames) != 0 || !errors.Is(f.LineErr, wantErr) {

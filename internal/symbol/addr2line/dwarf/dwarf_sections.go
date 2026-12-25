@@ -50,7 +50,7 @@ type Reader struct {
 	closedErr       error
 	path            string
 	file            *elf.File
-	elfMapping      []byte
+	elfMapping      addr2line.ELFMapping
 	units           compileUnitIndex
 	lineIndexes     map[uint64]*lineIndex
 	indexBytes      int
@@ -98,7 +98,7 @@ func (r *Reader) readSection(name string) ([]byte, error) {
 	if compressed {
 		data, err = r.mapCompressedSection(section, size)
 	} else {
-		data, err = r.rawSectionBytes(section)
+		data, err = r.elfMapping.SectionBytes(section)
 	}
 	if err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func (r *Reader) sectionLayout(name string) (section *elf.Section, size uint64, 
 			return nil, 0, false, fmt.Errorf("%w: %s", errDWARFSectionNotFound, name)
 		}
 		compressed = true
-		raw, err := r.rawSectionBytes(section)
+		raw, err := r.elfMapping.SectionBytes(section)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -265,11 +265,8 @@ func (r *Reader) Close() error {
 	clear(r.sectionMappings[len(remaining):])
 	r.sectionMappings = remaining
 	r.file = nil
-	if len(r.elfMapping) != 0 {
-		if err := unix.Munmap(r.elfMapping); err != nil {
-			return errors.Join(closeErr, fmt.Errorf("addr2line: unmap elf %q: %w", r.path, err))
-		}
-		r.elfMapping = nil
+	if err := r.elfMapping.Close(); err != nil {
+		return errors.Join(closeErr, fmt.Errorf("addr2line: close %q: %w", r.path, err))
 	}
 	r.path = ""
 	return closeErr

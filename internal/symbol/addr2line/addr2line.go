@@ -20,8 +20,14 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// Result describes either a full inline chain or the best independent source position.
-type Result struct {
+// LineResolver owns one prepared file. PCs use its link-time address space.
+type LineResolver interface {
+	Resolve(queryPC uint64) (SourceLineResult, error)
+	Close() error
+}
+
+// SourceLineResult describes either a full inline chain or the best independent source position.
+type SourceLineResult struct {
 	Frames    []types.ProfileFrame
 	FullChain bool
 	Fallback  error

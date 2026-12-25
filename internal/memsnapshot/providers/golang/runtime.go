@@ -21,7 +21,6 @@ package golang
 import (
 	"context"
 	"debug/elf"
-	"debug/gosym"
 	"errors"
 	"fmt"
 
@@ -43,6 +42,7 @@ type runtimeInfo struct {
 	memProfileRate int64 // Negative means unavailable; zero means disabled.
 	loadBias       uint64
 	layout         runtimeLayout
+	functions      runtimeFunctions // Reuse stripped runtime lookups for allocation stacks.
 }
 
 func (r *runtimeInfo) readMemProfileRate(pid int, address uint64) int64 {
@@ -58,7 +58,6 @@ func (r *runtimeInfo) readMemProfileRate(pid int, address uint64) int64 {
 	return rate
 }
 
-// newRuntimeInfo keeps fallback symbols local to runtime address recovery.
 func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion string) (*runtimeInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -68,43 +67,36 @@ func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion s
 		return nil, err
 	}
 
-	var symbolTable *gosym.Table
-	loadSymbolTable := func() (*gosym.Table, error) {
-		if symbolTable != nil {
-			return symbolTable, nil
-		}
-		if elfFile.Machine != elf.EM_X86_64 {
-			return nil, fmt.Errorf("stripped %s binaries are unsupported", elfFile.Machine)
-		}
-		table, tableErr := symbol.ReadGoTable(ctx, elfFile)
-		if tableErr == nil {
-			symbolTable = table
-		}
-		return table, tableErr
-	}
 	runtimeSymbols, symbolErr := lookupRuntimeSymbols(ctx, elfFile)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var table runtimeFunctions
+	var tableErr error
+	if !runtimeSymbols.hasMBuckets || !runtimeSymbols.hasMemProfileRate {
+		if elfFile.Machine != elf.EM_X86_64 {
+			tableErr = fmt.Errorf("stripped %s binaries are unsupported", elfFile.Machine)
+		} else {
+			anchors := append([]string{flushAnchor}, rateAnchors...)
+			table, tableErr = readSnapshotFunctions(ctx, elfFile, anchors)
+		}
+	}
 	mbucketsSym := runtimeSymbols.mbuckets
 	if !runtimeSymbols.hasMBuckets {
-		table, tableErr := loadSymbolTable()
 		if tableErr != nil {
 			err = fmt.Errorf("%w: %w", errMBucketsSymbolNotFound, tableErr)
 		} else {
 			mbucketsSym, err = lookupStrippedMBuckets(elfFile, table)
 		}
-	}
-	if err != nil {
-		return nil, errors.Join(symbolErr, err)
+		if err != nil {
+			return nil, errors.Join(symbolErr, err)
+		}
 	}
 	rateSym := runtimeSymbols.memProfileRate
 	var rateError error
 	if !runtimeSymbols.hasMemProfileRate {
-		table, tableErr := loadSymbolTable()
-		if tableErr != nil {
-			rateError = tableErr
-		} else {
+		rateError = tableErr
+		if tableErr == nil {
 			rateSym, rateError = lookupStrippedRate(elfFile, table)
 		}
 	}
@@ -115,6 +107,7 @@ func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion s
 		version:        goVersion,
 		memProfileRate: -1,
 		layout:         layout,
+		functions:      table,
 	}
 	loadBias, err := resolveExecutableLoadBias(ctx, pid, elfFile)
 	if err != nil {

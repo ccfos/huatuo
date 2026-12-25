@@ -263,16 +263,16 @@ func scanKallsyms(path string, capacity int) (symbols, error) {
 	syms := make(symbols, 0, capacity)
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		if sym, ok := parseKallsymsLine(scanner.Text()); ok {
+		if sym, ok := parseKernelSymbol(scanner.Text()); ok {
 			syms = append(syms, sym)
 		}
 	}
 	return syms, scanner.Err()
 }
 
-// parseKallsymsLine accepts T, t and R records from /proc/kallsyms.
-func parseKallsymsLine(line string) (*symbol, bool) {
-	words := strings.Fields(line)
+// parseKernelSymbol accepts T, t and R records from /proc/kallsyms.
+func parseKernelSymbol(record string) (*symbol, bool) {
+	words := strings.Fields(record)
 	if len(words) != 3 && len(words) != 4 {
 		return &symbol{}, false
 	}

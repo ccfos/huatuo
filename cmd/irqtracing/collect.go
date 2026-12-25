@@ -129,14 +129,11 @@ func enqueueStackMap(
 		if err != nil {
 			return nil, err
 		}
-		var resolved []symbol.ResolvedFrame
-		if kernel || pid != 0 {
-			resolved, err = resolver.SymbolizeStack(pid, stack[:])
-			if err != nil {
-				return nil, err
-			}
+		pcs, resolved, err := resolver.ResolveProfileStack(pid, kernel, stack[:])
+		if err != nil {
+			return nil, err
 		}
-		return symbol.RootFirstProfileFrames(stack[:], resolved, pipeline.MaxSampleFrames, pipeline.MaxBatchTextBytes), nil
+		return symbol.BuildProfileFrames(pcs, resolved, pipeline.MaxSampleFrames, pipeline.MaxBatchTextBytes), nil
 	}
 
 	var builder pipeline.BatchBuilder

@@ -56,7 +56,7 @@ func (shortWriter) Write(p []byte) (int, error) {
 
 func newKernelResolver(t testing.TB) *symbol.Resolver {
 	t.Helper()
-	r := symbol.New(symbol.UserLinesOnly)
+	r := symbol.NewResolver(symbol.UserLinesOnly)
 	t.Cleanup(func() {
 		if err := r.Close(); err != nil {
 			t.Error(err)

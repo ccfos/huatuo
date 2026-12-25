@@ -127,7 +127,7 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64, resolver *symbol
 		}
 
 		pcs := bpf.SampledStack(event.Stack[:], int64(event.StackSize))
-		resolved, err := resolver.SymbolizeStack(0, pcs)
+		resolved, err := resolver.Symbolize(0, pcs)
 		if err != nil {
 			readErr = fmt.Errorf("symbolize I/O stall: %w", err)
 			break

@@ -468,7 +468,7 @@ func TestEnqueueIRQStacks(t *testing.T) {
 
 func newTestIRQResolver(t *testing.T) *symbol.Resolver {
 	t.Helper()
-	resolver := symbol.New(symbol.UserLinesOnly)
+	resolver := symbol.NewResolver(symbol.UserLinesOnly)
 	t.Cleanup(func() { assert.NoError(t, resolver.Close()) })
 	return resolver
 }

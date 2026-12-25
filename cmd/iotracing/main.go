@@ -131,7 +131,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	defer bpf.Shutdown()
 
-	resolver := symbol.New(cfg.lineMode)
+	resolver := symbol.NewResolver(cfg.lineMode)
 	defer func() { returnErr = errors.Join(returnErr, resolver.Close()) }()
 	result, err := runTrace(c.Context, c.String(cliFlagBpfPath), cfg, filters, resolver)
 	if client != nil {

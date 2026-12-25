@@ -19,7 +19,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,7 +41,7 @@ import (
 
 func newTestStackResolver(t *testing.T) *symbol.Resolver {
 	t.Helper()
-	resolver := symbol.New(symbol.UserLinesOnly)
+	resolver := symbol.NewResolver(symbol.UserLinesOnly)
 	t.Cleanup(func() {
 		if err := resolver.Close(); err != nil {
 			t.Errorf("close stack resolver: %v", err)
@@ -300,6 +303,55 @@ func (s *stackResolutionBPF) ReadMap(mapID uint32, key []byte) ([]byte, error) {
 		return s.frozenRingBPFStub.ReadMap(mapID, key)
 	}
 	return s.readStack(mapID, key)
+}
+
+func TestOnCPUStackCacheAcrossDrains(t *testing.T) {
+	pc, _, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("missing test PC")
+	}
+	pid := uint32(os.Getpid())
+	raw := make([]byte, bpfmap.StackTraceLen*8)
+	binary.LittleEndian.PutUint64(raw, uint64(pc))
+	reads := 0
+	obj := &stackResolutionBPF{readStack: func(uint32, []byte) ([]byte, error) {
+		reads++
+		if reads == 1 {
+			return nil, syscall.EINTR
+		}
+		return raw, nil
+	}}
+	cache := &onCPUStackCache{stacks: make(map[onCPUStackKey][]types.ProfileFrame)}
+	resolver := nativeStackResolver{
+		bpf:        obj,
+		symbols:    newTestStackResolver(t),
+		cache:      cache,
+		stackMapID: 2,
+	}
+	if _, err := resolver.resolveUserFrames(0, pid); !errors.Is(err, syscall.EINTR) {
+		t.Fatalf("initial read: %v", err)
+	}
+	for range 2 {
+		frames, err := resolver.resolveUserFrames(0, pid)
+		if err != nil || len(frames) != 1 || frames[0].Name == "" {
+			t.Fatalf("resolve stack zero: %+v, %v", frames, err)
+		}
+	}
+	if reads != 2 || len(cache.stacks) != 1 {
+		t.Fatalf("got %d reads and %d cached stacks, want 2 and 1", reads, len(cache.stacks))
+	}
+
+	// The other map can assign the same ID to a different stack.
+	resolver.stackMapID = 3
+	cache.bytes = maxOnCPUStackBytes
+	for range 2 {
+		if _, err := resolver.resolveUserFrames(0, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 4 || len(cache.stacks) != 1 {
+		t.Fatalf("map change at capacity: %d reads, %d cached stacks", reads, len(cache.stacks))
+	}
 }
 
 func TestResolveStackWithFallback(t *testing.T) {

@@ -25,23 +25,16 @@ import (
 
 type kernelSymbolizer struct {
 	lineState     *lineResolverState
-	lines         *cachedLineResolver
+	lineResolver  *fileLineResolver
 	runtimeText   KsymbolRange
 	linkTextStart uint64
 }
 
 var errKernelSymbolNotFound = errors.New("kernel symbol not found")
 
-func (k *kernelSymbolizer) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame, error) {
-	if pid != 0 {
-		return nil, errors.New("symbol: a kernel stack requires PID marker zero")
-	}
-	pcs, err := stackPrefix(pcs)
-	if err != nil || len(pcs) == 0 {
-		return nil, err
-	}
+func (k *kernelSymbolizer) symbolize(_ uint32, pcs []uint64) ([]ResolvedFrame, error) {
 	table, loadErr := ensureKsymsLoaded(true)
-	lines := k.lines
+	lineResolver := k.lineResolver
 	frames := make([]ResolvedFrame, len(pcs))
 	for i, pc := range pcs {
 		f := &frames[i]
@@ -64,20 +57,20 @@ func (k *kernelSymbolizer) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame,
 		f.LineErr = ErrSampleIdentityUnavailable
 		if f.Symbol != nil && f.Symbol.Module == "[kernel]" {
 			target = "vmlinux"
-			if lines == nil {
-				lines = k.openKernelLines(table)
-				if !lines.retryOpen() {
-					k.lines = lines
+			if lineResolver == nil {
+				lineResolver = k.newLineResolver(table)
+				if !lineResolver.shouldRetryOpen() {
+					k.lineResolver = lineResolver
 				}
 			}
-			if lines.initErr != nil {
-				f.LineErr = lines.initErr
+			if lineResolver.initErr != nil {
+				f.LineErr = lineResolver.initErr
 			} else if pc >= k.runtimeText.Start && pc < k.runtimeText.End {
 				queryPC := k.linkTextStart + (pc - k.runtimeText.Start)
-				f.LineInfo, f.LineErr = lines.resolve(queryPC)
+				f.LineInfo, f.LineErr = lineResolver.resolve(queryPC)
 			}
 		}
-		k.lineState.report(0, target, pc, f, nil)
+		k.lineState.report(0, target, pc, f)
 	}
 	return frames, nil
 }
@@ -114,14 +107,14 @@ func kernelTextRange(table symbols) (KsymbolRange, error) {
 	}, nil
 }
 
-func (k *kernelSymbolizer) openKernelLines(table symbols) *cachedLineResolver {
-	return k.lineState.open("vmlinux", func() (LineResolver, error) {
+func (k *kernelSymbolizer) newLineResolver(table symbols) *fileLineResolver {
+	return k.lineState.open("vmlinux", func() (addr2line.LineResolver, error) {
 		id, paths, err := addr2line.KernelDebugCandidates()
 		if err != nil {
 			return nil, err
 		}
 
-		return k.selectKernelLines(table, id, paths)
+		return k.openMatchingVmlinux(table, id, paths)
 	})
 }
 
@@ -141,7 +134,7 @@ func (k *kernelSymbolizer) initKernelTextMapping(reader *dwarf.Reader, runtimeTe
 
 // A stripped image can share the running build ID with a usable vmlinux.
 // Try the next candidate only after releasing the previous reader.
-func (k *kernelSymbolizer) selectKernelLines(table symbols, id []byte, paths []string) (LineResolver, error) {
+func (k *kernelSymbolizer) openMatchingVmlinux(table symbols, id []byte, paths []string) (addr2line.LineResolver, error) {
 	runtimeText, err := kernelTextRange(table)
 	if err != nil {
 		return nil, err
@@ -185,5 +178,5 @@ func (k *kernelSymbolizer) selectKernelLines(table symbols, id []byte, paths []s
 }
 
 func (k *kernelSymbolizer) Close() error {
-	return k.lines.close()
+	return k.lineResolver.close()
 }

@@ -66,7 +66,7 @@ func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames [
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].count < samples[j].count })
 
-	resolver := symbol.New(mode)
+	resolver := symbol.NewResolver(mode)
 	defer func() { err = errors.Join(err, resolver.Close()) }()
 
 	frames := make([]string, 0, 1+2*perfStackDepth)
@@ -96,22 +96,15 @@ func appendPerfStack(dst []string, resolver *symbol.Resolver, pcs []uint64, pid 
 	if len(pcs) == 0 {
 		return dst, nil
 	}
-	var resolved []symbol.ResolvedFrame
-	if kernel || pid != 0 {
-		var err error
-		resolved, err = resolver.SymbolizeStack(pid, pcs)
-		if err != nil {
-			return nil, err
-		}
+	pcs, resolved, err := resolver.ResolveProfileStack(pid, kernel, pcs)
+	if err != nil {
+		return nil, err
 	}
 	start := len(dst)
 	frames := make([]types.ProfileFrame, 0, 1)
 	for i, pc := range pcs {
-		if pc == 0 {
-			break
-		}
 		var frame *symbol.ResolvedFrame
-		if i < len(resolved) {
+		if resolved != nil {
 			frame = &resolved[i]
 		}
 		frames = frame.AppendProfileFrames(frames[:0], pc)
