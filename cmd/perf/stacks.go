@@ -82,13 +82,13 @@ func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames [
 				frames = append(frames, fmt.Sprintf("PC %#x", pc))
 			}
 		} else {
-			frames, err = appendPerfStack(frames, resolver, user, key.Pid)
+			frames, err = appendPerfStack(frames, resolver.Symbolize(key.Pid, user), "")
 			if err != nil {
 				return fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
 			}
 		}
 		kernel := bpf.SampledStack(key.Kstack[:], key.KstackSize)
-		frames, err = appendPerfStack(frames, resolver, kernel, 0)
+		frames, err = appendPerfStack(frames, resolver.Symbolize(0, kernel), "_[k]")
 		if err != nil {
 			return fmt.Errorf("symbolize kernel stack: %w", err)
 		}
@@ -101,27 +101,21 @@ func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames [
 
 // Reverse each side independently so the root of the kernel stack follows
 // the innermost user frame.
-func appendPerfStack(dst []string, resolver *symbol.Resolver, pcs []uint64, pid uint32) ([]string, error) {
-	if len(pcs) == 0 {
-		return dst, nil
-	}
-	resolved, err := resolver.Symbolize(pid, pcs).Frames()
+func appendPerfStack(dst []string, stack symbol.ResolvedStack, suffix string) ([]string, error) {
+	resolved, err := stack.Frames()
 	if err != nil {
 		return nil, err
 	}
 	start := len(dst)
 	frames := make([]types.ProfileFrame, 0, 1)
 	for i := range resolved {
-		frames = resolved[i].AppendProfileFrames(frames[:0], pcs[i])
+		frames = resolved[i].AppendProfileFrames(frames[:0], stack.PCs[i])
 		for _, f := range frames {
 			name := f.Name
 			if f.File != "" && f.Line > 0 {
 				name = fmt.Sprintf("%s %q:%d", name, f.File, f.Line)
 			}
-			if pid == 0 {
-				name += "_[k]"
-			}
-			dst = append(dst, name)
+			dst = append(dst, name+suffix)
 		}
 	}
 	slices.Reverse(dst[start:])

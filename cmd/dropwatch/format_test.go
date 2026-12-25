@@ -54,17 +54,6 @@ func (shortWriter) Write(p []byte) (int, error) {
 	return len(p) - 1, nil
 }
 
-func newKernelResolver(t testing.TB) *symbol.Resolver {
-	t.Helper()
-	r := symbol.NewResolver(symbol.UserLinesOnly)
-	t.Cleanup(func() {
-		if err := r.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return r
-}
-
 func TestTextWriterFormatsAllEventFields(t *testing.T) {
 	var output bytes.Buffer
 	w := &textWriter{w: &output}
@@ -118,17 +107,33 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 	}
 }
 
-func TestFormatHardwareEvent(t *testing.T) {
-	ev := abi.DropwatchPacketEvent{}
-	ev.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
-	ev.Meta.SKBAddr = 0xffff888012345678
-	ev.StackSize = 8
-	ev.Stack[0], ev.Stack[1] = 1, 2
-	copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
-	copy(ev.Meta.TrapGroupName[:], "l2_drops")
-
-	got, err := formatEvent(&ev, nil, "tools", newKernelResolver(t))
-	if err != nil {
+func TestStreamHardwareEvent(t *testing.T) {
+	resolver := symbol.NewResolver(symbol.UserLinesOnly)
+	defer func() {
+		if err := resolver.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var out bytes.Buffer
+	sent := false
+	read := func(ev *abi.DropwatchPacketEvent) error {
+		if sent {
+			return types.ErrExitByCancelCtx
+		}
+		sent = true
+		ev.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
+		ev.Meta.SKBAddr = 0xffff888012345678
+		ev.StackSize = 8
+		ev.Stack[0], ev.Stack[1] = 1, 2
+		copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
+		copy(ev.Meta.TrapGroupName[:], "l2_drops")
+		return nil
+	}
+	if err := streamDropwatchEvents(t.Context(), read, &jsonWriter{w: &out}, nil, "tools", resolver); err != nil {
+		t.Fatal(err)
+	}
+	var got types.DropWatchTracing
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.Stack == "" || strings.Contains(got.Stack, "\n") || len(got.StackLocations) != 0 {
@@ -167,7 +172,7 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			record.Meta.KernelObservedNS = kernelObservedNS
 			record.Meta.DropSource = uint32(source)
 			var output bytes.Buffer
-			event, err := formatEvent(&record, nil, "tools", newKernelResolver(t))
+			event, err := formatEvent(&record, nil, "tools", symbol.ResolvedStack{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,7 +278,7 @@ func BenchmarkJSONWriter(b *testing.B) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
 	copy(record.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(record.Meta.TrapGroupName[:], "l2_drops")
-	event, err := formatEvent(&record, nil, "tools", newKernelResolver(b))
+	event, err := formatEvent(&record, nil, "tools", symbol.ResolvedStack{})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -297,7 +302,7 @@ func TestKernelObservationUsesEventTime(t *testing.T) {
 	}
 	record := abi.DropwatchPacketEvent{}
 	record.Meta.KernelObservedNS = monotonicNS - uint64(time.Second)
-	event, err := formatEvent(&record, nil, "tools", newKernelResolver(t))
+	event, err := formatEvent(&record, nil, "tools", symbol.ResolvedStack{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +322,7 @@ func TestFormatSoftwareReason(t *testing.T) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceSoftware)
 	record.Meta.DropReason = 5
 	names := dropwatch.ReasonNames{5: "SKB_DROP_REASON_TCP_CSUM"}
-	got, err := formatEvent(&record, names, "tools", newKernelResolver(t))
+	got, err := formatEvent(&record, names, "tools", symbol.ResolvedStack{})
 	if err != nil {
 		t.Fatal(err)
 	}

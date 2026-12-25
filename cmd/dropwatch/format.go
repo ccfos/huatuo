@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/linkstatus"
@@ -163,7 +162,7 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 	}
 }
 
-func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sourceType string, resolver *symbol.Resolver) (*types.DropWatchTracing, error) {
+func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sourceType string, stack symbol.ResolvedStack) (*types.DropWatchTracing, error) {
 	observedTimestamp := timeutil.Now()
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(ev.Meta.KernelObservedNS)
 	if err != nil {
@@ -174,8 +173,7 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sour
 		log.WithError(err).Debug("parse dropwatch packet")
 	}
 
-	pcs := bpf.SampledStack(ev.Stack[:], int64(ev.StackSize))
-	frames, locations := resolver.Symbolize(0, pcs).EventStack()
+	frames, locations := stack.EventStack()
 	metadata := dropwatch.ResolveMetadata(&ev.Meta, names)
 
 	return &types.DropWatchTracing{

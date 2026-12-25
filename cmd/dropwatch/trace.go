@@ -146,7 +146,9 @@ func streamDropwatchEvents(
 			return fmt.Errorf("read event: %w", err)
 		}
 
-		event, err := formatEvent(&ev, names, sourceType, resolver)
+		pcs := bpf.SampledStack(ev.Stack[:], int64(ev.StackSize))
+		stack := resolver.Symbolize(0, pcs)
+		event, err := formatEvent(&ev, names, sourceType, stack)
 		if err != nil {
 			return err
 		}
