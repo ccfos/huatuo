@@ -95,6 +95,18 @@ func TestLineMode(t *testing.T) {
 	}
 }
 
+func TestEventStackPreservesPCsOnFailure(t *testing.T) {
+	r := NewResolver(UserLinesOnly)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stack := r.Symbolize(0, []uint64{0x10, 0x20, 0, 0x30})
+	names, locations := stack.EventStack()
+	if !errors.Is(stack.Err, ErrResolverClosed) || !slices.Equal(names, []string{"0x10", "0x20"}) || locations != nil {
+		t.Fatalf("closed resolver returned %v, %v, %v", names, locations, stack.Err)
+	}
+}
+
 func TestEventStackSkipsMissingPositions(t *testing.T) {
 	pcs := []uint64{1, 2, 3}
 	frames := make([]ResolvedFrame, len(pcs))
@@ -109,7 +121,7 @@ func TestEventStackSkipsMissingPositions(t *testing.T) {
 		},
 	}
 
-	names, locations := EventStack(pcs, frames)
+	names, locations := (ResolvedStack{PCs: pcs, frames: frames}).EventStack()
 	if !slices.Equal(names, []string{"no_lines", "outer", "0x3"}) ||
 		len(locations) != 3 || locations[0] != nil || locations[2] != nil ||
 		!slices.Equal(locations[1], frames[1].LineInfo.Frames[1:]) {
@@ -152,7 +164,7 @@ func TestBuildProfileFramesReservesPhysicalPCs(t *testing.T) {
 			Line: 4,
 		},
 	}
-	if got := BuildProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
 		t.Errorf("limited frames = %+v, want %+v", got, want)
 	}
 
@@ -170,7 +182,7 @@ func TestBuildProfileFramesReservesPhysicalPCs(t *testing.T) {
 			Line: 4,
 		},
 	}
-	if got := BuildProfileFrames(pcs, frames, 4, 1<<20); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 4, 1<<20); !slices.Equal(got, want) {
 		t.Errorf("expanded frames = %+v, want %+v", got, want)
 	}
 }
@@ -197,7 +209,7 @@ func TestBuildProfileFramesKernelTextBudget(t *testing.T) {
 			Line: 4,
 		},
 	}
-	if got := BuildProfileFrames(pcs, frames, 2, 256+2*40); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 2, 256+2*40); !slices.Equal(got, want) {
 		t.Errorf("kernel frames = %+v, want %+v", got, want)
 	}
 
@@ -211,7 +223,7 @@ func TestBuildProfileFramesKernelTextBudget(t *testing.T) {
 	frames[0].LineInfo.Frames = []types.ProfileFrame{leaf, want[1]}
 	frames[1].SymbolErr = os.ErrPermission
 	want = append(want, leaf)
-	if got := BuildProfileFrames(pcs, frames, 3, 256+2*40); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 3, 256+2*40); !slices.Equal(got, want) {
 		t.Errorf("inline kernel frames = %+v, want %+v", got, want)
 	}
 }
@@ -234,11 +246,11 @@ func TestBuildProfileFramesUserTextBudget(t *testing.T) {
 		{Name: frames[0].Symbol.Name},
 	}
 	const budget = 19 + 22 + 21 + 21
-	if got := BuildProfileFrames(pcs, frames, 4, 256+2*budget); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 4, 256+2*budget); !slices.Equal(got, want) {
 		t.Errorf("user frames = %+v, want %+v", got, want)
 	}
 	want[3].Name = "0x1"
-	if got := BuildProfileFrames(pcs, frames, 4, 256+2*(budget-1)); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs, frames, 4, 256+2*(budget-1)); !slices.Equal(got, want) {
 		t.Errorf("limited user frames = %+v, want %+v", got, want)
 	}
 }

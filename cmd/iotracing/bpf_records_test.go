@@ -327,3 +327,20 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestTextWriterStallStack(t *testing.T) {
+	snapshot := &types.IOTracingSnapshot{StallStacks: []types.IOScheduleEvent{{
+		PID: 7, TID: 8, Stack: []string{"io_schedule", "submit_bio"},
+		StackLocations: [][]types.ProfileFrame{nil, {{Name: "submit_bio", File: "bio.c", Line: 42}}},
+	}}}
+	var out bytes.Buffer
+	writer := textWriter{w: &out}
+	assert.NoError(t, writer.Write(snapshot))
+	assert.NotContains(t, out.String(), "I/O stall")
+
+	out.Reset()
+	writer.sourceLines = true
+	assert.NoError(t, writer.Write(snapshot))
+	assert.Contains(t, out.String(), "PID 7 TID 8 I/O stall")
+	assert.Contains(t, out.String(), "\t#0   io_schedule\n\t#1   submit_bio\n\t  #1 \"submit_bio\" \"bio.c\":42\n")
+}

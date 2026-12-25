@@ -19,7 +19,6 @@ import (
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -33,9 +32,8 @@ const (
 // BPF_F_REUSE_STACKID. The same ID in the other ring can name a different stack.
 type onCPUStackKey struct {
 	mapID   uint32 //nolint:unused // Stack IDs are local to each BPF map.
-	pid     uint32
-	stackID int32 //nolint:unused // Compared as part of the stack cache key.
-	kernel  bool
+	pid     uint32 //nolint:unused // Separates processes and kernel stacks in the cache.
+	stackID int32  //nolint:unused // Compared as part of the stack cache key.
 }
 
 // One task drains both rings serially. Cached frames are read-only.
@@ -45,7 +43,7 @@ type onCPUStackCache struct {
 }
 
 func (c *onCPUStackCache) store(key onCPUStackKey, pcCount int, resolved []symbol.ResolvedFrame, frames []types.ProfileFrame) {
-	if len(c.stacks) >= maxOnCPUStacks || (!key.kernel && key.pid == 0) {
+	if len(c.stacks) >= maxOnCPUStacks {
 		return
 	}
 	if pcCount == 0 || len(resolved) != pcCount || len(frames) < pcCount {
@@ -87,41 +85,54 @@ func validateStackID(stackID int32) bool {
 }
 
 func (r *nativeStackResolver) resolveKernelFrames(stackID int32) ([]types.ProfileFrame, error) {
-	return r.resolveFrames(stackID, 0, true)
+	return r.resolveFrames(stackID, 0)
 }
 
 func (r *nativeStackResolver) resolveUserFrames(stackID int32, pid uint32) ([]types.ProfileFrame, error) {
-	return r.resolveFrames(stackID, pid, false)
+	if pid == 0 && validateStackID(stackID) {
+		trace, err := r.readStack(stackID)
+		if err != nil {
+			return nil, err
+		}
+		return symbol.ResolvedStack{PCs: trace[:]}.ProfileStack(), nil
+	}
+	return r.resolveFrames(stackID, pid)
 }
 
-func (r *nativeStackResolver) resolveFrames(stackID int32, pid uint32, kernel bool) ([]types.ProfileFrame, error) {
+func (r *nativeStackResolver) resolveFrames(stackID int32, pid uint32) ([]types.ProfileFrame, error) {
 	if !validateStackID(stackID) {
 		return nil, nil
 	}
 
-	key := onCPUStackKey{mapID: r.stackMapID, pid: pid, stackID: stackID, kernel: kernel}
+	key := onCPUStackKey{mapID: r.stackMapID, pid: pid, stackID: stackID}
 	if r.cache != nil {
 		if frames, ok := r.cache.stacks[key]; ok {
 			return frames, nil
 		}
 	}
 
+	trace, err := r.readStack(stackID)
+	if err != nil {
+		return nil, err
+	}
+
+	result := r.symbols.Symbolize(pid, trace[:])
+	resolved, err := result.Frames()
+	if err != nil {
+		return nil, err
+	}
+	frames := result.ProfileStack()
+	if r.cache != nil {
+		r.cache.store(key, len(result.PCs), resolved, frames)
+	}
+	return frames, nil
+}
+
+func (r *nativeStackResolver) readStack(stackID int32) ([bpfmap.StackTraceLen]uint64, error) {
 	trace, err := bpfmap.ReadStackTrace(r.bpf, r.stackMapID, uint32(stackID))
 	// Only missing IDs can belong to the other retained-memory stack map.
 	if r.fallbackStackMapID != 0 && errors.Is(err, bpfmap.ErrStackNotFound) {
 		trace, err = bpfmap.ReadStackTrace(r.bpf, r.fallbackStackMapID, uint32(stackID))
 	}
-	if err != nil {
-		return nil, err
-	}
-
-	pcs, resolved, err := r.symbols.ResolveProfileStack(pid, kernel, trace[:])
-	if err != nil {
-		return nil, err
-	}
-	frames := symbol.BuildProfileFrames(pcs, resolved, pipeline.MaxSampleFrames, pipeline.MaxBatchTextBytes)
-	if r.cache != nil {
-		r.cache.store(key, len(pcs), resolved, frames)
-	}
-	return frames, nil
+	return trace, err
 }

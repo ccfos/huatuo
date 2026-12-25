@@ -17,7 +17,6 @@ package symbol
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
@@ -65,24 +64,41 @@ func NewResolver(mode LineMode) *Resolver {
 	}
 }
 
+// ResolvedStack borrows the original PCs for display. Keep them unchanged
+// until the stack has been formatted. Err reports a whole-stack failure.
+type ResolvedStack struct {
+	PCs    []uint64
+	frames []ResolvedFrame
+	Err    error
+}
+
+// Frames returns the leaf-first physical frames for custom output and caching.
+func (s ResolvedStack) Frames() ([]ResolvedFrame, error) {
+	return s.frames, s.Err
+}
+
 // Symbolize resolves a leaf-first BPF stack up to the first zero PC.
 // PID zero selects the kernel. The first PC is the sampled instruction.
 // Caller PCs are return addresses, so look up the last byte of each call
 // without changing the original addresses used for display.
-func (r *Resolver) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame, error) {
+func (r *Resolver) Symbolize(pid uint32, pcs []uint64) ResolvedStack {
+	stack := ResolvedStack{PCs: pcs[:min(len(pcs), KsymStackMaxDepth)]}
 	if r.closed {
-		return nil, ErrResolverClosed
+		stack.Err = ErrResolverClosed
+		return stack
 	}
 	backend := r.user
 	if pid == 0 {
 		backend = r.kernel
 	}
 	if backend == nil {
-		return nil, errors.New("symbol: uninitialized resolver")
+		stack.Err = errors.New("symbol: uninitialized resolver")
+		return stack
 	}
 
-	if err := checkStackDepth(pcs); err != nil {
-		return nil, err
+	if len(pcs) > KsymStackMaxDepth {
+		stack.Err = fmt.Errorf("symbol: stack depth %d exceeds %d", len(pcs), KsymStackMaxDepth)
+		return stack
 	}
 	lookup := r.lookupPCs[:0]
 	for i, pc := range pcs {
@@ -94,24 +110,11 @@ func (r *Resolver) Symbolize(pid uint32, pcs []uint64) ([]ResolvedFrame, error) 
 		}
 		lookup = append(lookup, pc)
 	}
-	if len(lookup) == 0 {
-		return nil, nil
+	stack.PCs = pcs[:len(lookup)]
+	if len(lookup) != 0 {
+		stack.frames, stack.Err = backend.symbolize(pid, lookup)
 	}
-	return backend.symbolize(pid, lookup)
-}
-
-func checkStackDepth(pcs []uint64) error {
-	if len(pcs) > KsymStackMaxDepth {
-		return fmt.Errorf("symbol: stack depth %d exceeds %d", len(pcs), KsymStackMaxDepth)
-	}
-	return nil
-}
-
-func stackPrefix(pcs []uint64) []uint64 {
-	if end := slices.Index(pcs, uint64(0)); end >= 0 {
-		return pcs[:end]
-	}
-	return pcs
+	return stack
 }
 
 // Close rejects further queries immediately. A subsequent Close retries owners

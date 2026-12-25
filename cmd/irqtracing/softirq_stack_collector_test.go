@@ -148,7 +148,7 @@ func TestSoftIRQStopPreservesCloseFailure(t *testing.T) {
 		t.Fatalf("Stop() error=%v, want %v", err, failure)
 	}
 
-	if _, err := resolver.Symbolize(0, nil); !errors.Is(err, symbol.ErrResolverClosed) {
+	if _, err := resolver.Symbolize(0, nil).Frames(); !errors.Is(err, symbol.ErrResolverClosed) {
 		t.Fatalf("resolve after BPF close failure: %v, want closed", err)
 	}
 

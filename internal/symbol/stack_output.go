@@ -197,32 +197,19 @@ func (f *ResolvedFrame) AppendProfileFrames(dst []types.ProfileFrame, pc uint64)
 	return dst
 }
 
-// ResolveProfileStack keeps the original PCs for display. A user stack without
-// a PID has no symbol results and must never be looked up as a kernel stack.
-func (r *Resolver) ResolveProfileStack(pid uint32, kernel bool, pcs []uint64) ([]uint64, []ResolvedFrame, error) {
-	if kernel {
-		pid = 0
-	} else if pid == 0 {
-		if err := checkStackDepth(pcs); err != nil {
-			return nil, nil, err
-		}
-		return stackPrefix(pcs), nil, nil
-	}
-	resolved, err := r.Symbolize(pid, pcs)
-	if err != nil {
-		return nil, nil, err
-	}
-	return pcs[:len(resolved)], resolved, nil
+// ProfileStack expands inline frames in root-first order within the batch limits.
+// A stack with only PCs preserves unresolved user addresses.
+func (s ResolvedStack) ProfileStack() []types.ProfileFrame {
+	return buildProfileFrames(s.PCs, s.frames, types.MaxProfileSampleFrames, types.MaxProfileBatchTextBytes)
 }
 
-// BuildProfileFrames converts the leaf-first stack from ResolveProfileStack
-// into root-to-leaf profile frames. It expands inline calls when space permits
-// and keeps at least one frame per sampled PC.
-func BuildProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, maxSampleTextBytes int) []types.ProfileFrame {
+func buildProfileFrames(pcs []uint64, resolved []ResolvedFrame, maxFrames, maxSampleTextBytes int) []types.ProfileFrame {
 	const labelBytes = 256
 	// For a partial result, keep any unresolved PCs before the padding.
-	if len(resolved) > 0 && len(resolved) < len(pcs) {
-		pcs = stackPrefix(pcs)
+	if len(resolved) < len(pcs) {
+		if end := slices.Index(pcs[len(resolved):], uint64(0)); end >= 0 {
+			pcs = pcs[:len(resolved)+end]
+		}
 	}
 	frameAt := func(i int) *ResolvedFrame {
 		if i >= len(resolved) {
@@ -297,9 +284,14 @@ func missingPosition(frame types.ProfileFrame) bool {
 	return frame.File == "" || frame.Line <= 0
 }
 
-// EventStack retains one physical name per PC for event filters. Source chains
-// use the same indices and are omitted when none of the PCs has a location.
-func EventStack(pcs []uint64, resolved []ResolvedFrame) ([]string, [][]types.ProfileFrame) {
+// EventStack keeps one name per PC for filters and optional source chains
+// at matching indices. A failed lookup still reports the original addresses.
+func (s ResolvedStack) EventStack() ([]string, [][]types.ProfileFrame) {
+	pcs, resolved := s.PCs, s.frames
+	if s.Err != nil {
+		frames := resolveStack(pcs, func(pc uint64) string { return fmt.Sprintf("0x%x", pc) })
+		return frames.strings, nil
+	}
 	names := make([]string, len(resolved))
 	var locations [][]types.ProfileFrame
 	for i := range resolved {

@@ -186,7 +186,7 @@ func TestUsymResolverRetriesMissingMaps(t *testing.T) {
 	pcs := []uint64{testCodeVaddr + 1}
 
 	// A non-PIE executable has fixed link addresses even without maps.
-	frames, err := r.Symbolize(testUserPID, pcs)
+	frames, err := r.Symbolize(testUserPID, pcs).Frames()
 	if err != nil || len(frames) != 1 || frames[0].DisplayName(pcs[0]) != "target" ||
 		frames[0].SymbolErr != nil || !errors.Is(frames[0].LineErr, os.ErrNotExist) {
 		t.Fatalf("executable without maps: %+v, %v", frames, err)
@@ -194,7 +194,7 @@ func TestUsymResolverRetriesMissingMaps(t *testing.T) {
 
 	p.mapCode(t, p.exe, p.exe, testCodeStart)
 	pcs[0] = testCodeStart + 17
-	frames, err = r.Symbolize(testUserPID, pcs)
+	frames, err = r.Symbolize(testUserPID, pcs).Frames()
 	if err != nil || len(frames) != 1 || frames[0].DisplayName(pcs[0]) != "otherx" || frames[0].Offset != 1 {
 		t.Fatalf("retried executable mapping: %+v, %v", frames, err)
 	}
@@ -238,7 +238,7 @@ func TestUsymResolverLoadELFCaches(t *testing.T) {
 			pid uint32
 			pc  uint64
 		}{{testUserPID, testCodeVaddr + 1}, {testUserPID, testCodeVaddr + 1}, {1002, testCodeStart + 1}} {
-			f, err := r.Symbolize(q.pid, []uint64{q.pc})
+			f, err := r.Symbolize(q.pid, []uint64{q.pc}).Frames()
 			if err != nil || len(f) != 1 || f[0].Symbol == nil {
 				t.Fatalf("PID %d: %v, %v", q.pid, f, err)
 			}
@@ -271,7 +271,7 @@ func TestUserELFEviction(t *testing.T) {
 	user := r.user.(*UsymResolver)
 	resolve := func(i int) *elfCache {
 		t.Helper()
-		frames, err := r.Symbolize(testUserPID, []uint64{pc(i)})
+		frames, err := r.Symbolize(testUserPID, []uint64{pc(i)}).Frames()
 		if err != nil || len(frames) != 1 || matchedName(frames[0].Symbol) != "target" {
 			t.Fatalf("library %d: %+v, %v", i, frames, err)
 		}
@@ -362,7 +362,7 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 			var frames []ResolvedFrame
 			for range 2 {
 				var err error
-				frames, err = r.Symbolize(testUserPID, pcs)
+				frames, err = r.Symbolize(testUserPID, pcs).Frames()
 				if err != nil || len(frames) != 4 {
 					t.Fatalf("symbolize: %v, %v", frames, err)
 				}
@@ -385,7 +385,7 @@ func TestUsymResolverBatchesAndRelocatesPIEAddresses(t *testing.T) {
 				t.Fatalf("cached %d files, want one", files.Len())
 			}
 			var names []string
-			for _, frame := range BuildProfileFrames(pcs, frames, 4096, 1<<20) {
+			for _, frame := range buildProfileFrames(pcs, frames, 4096, 1<<20) {
 				names = append(names, frame.Name)
 			}
 			if !slices.Equal(names, []string{"otherx", "target", "target", "target"}) {
@@ -410,7 +410,7 @@ func TestUsymResolverLoadLibCache(t *testing.T) {
 	r := newTestResolver(t, UserLinesOnly)
 	for range 2 {
 		pcs := []uint64{testCodeStart + 1, testCodeStart + testPageSize + 1}
-		frames, err := r.Symbolize(testUserPID, pcs)
+		frames, err := r.Symbolize(testUserPID, pcs).Frames()
 		if err != nil || len(frames) != 2 || matchedName(frames[0].Symbol) != "target" || matchedName(frames[1].Symbol) != "target" {
 			t.Fatalf("two mapped libraries: %+v, %v", frames, err)
 		}
@@ -479,7 +479,7 @@ func TestUsymResolveAddrFailFrames(t *testing.T) {
 				p.mapCode(t, backing, testLibrary, testCodeStart)
 			}
 			r := newTestResolver(t, UserLinesOnly)
-			f, err := r.Symbolize(testUserPID, []uint64{tc.pc})
+			f, err := r.Symbolize(testUserPID, []uint64{tc.pc}).Frames()
 			if err != nil || len(f) != 1 || f[0].Symbol != nil || f[0].LineErr == nil {
 				t.Fatalf("structured failure: %v, %v", f, err)
 			}
@@ -513,17 +513,17 @@ func TestUserStackAddressFallback(t *testing.T) {
 	}
 	r := newTestResolver(t, UserLinesOnly)
 	for range 2 {
-		frames, err := r.Symbolize(testUserPID, pcs)
+		frames, err := r.Symbolize(testUserPID, pcs).Frames()
 		if err != nil || len(frames) != len(pcs) {
 			t.Fatalf("resolve stack: %+v, %v", frames, err)
 		}
-		if got := BuildProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+		if got := buildProfileFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
 			t.Errorf("root first: %+v, want %+v", got, want)
 		}
 		if got := frames[1].AppendProfileFrames(nil, pcs[1]); !slices.Equal(got, want[1:2]) {
 			t.Errorf("caller: %+v, want %+v", got, want[1])
 		}
-		if got := BuildProfileFrames(pcs[1:2], frames[1:2], 1, 256+2*len("ELF 0x1040")); len(got) != 1 || got[0].Name != "ELF 0x1040" {
+		if got := buildProfileFrames(pcs[1:2], frames[1:2], 1, 256+2*len("ELF 0x1040")); len(got) != 1 || got[0].Name != "ELF 0x1040" {
 			t.Errorf("limited text: %+v", got)
 		}
 	}
@@ -557,7 +557,7 @@ func TestMissingSymbolDisplaysMappedAddress(t *testing.T) {
 		File: "main.c",
 		Line: 7,
 	}}
-	if got := BuildProfileFrames(pcs[1:], hits[1:], 1, 256+2*24); !slices.Equal(got, want) {
+	if got := buildProfileFrames(pcs[1:], hits[1:], 1, 256+2*24); !slices.Equal(got, want) {
 		t.Errorf("limited remapped line: %+v, want %+v", got, want)
 	}
 
@@ -576,7 +576,7 @@ func TestUsymResolverCachesMappingsForOneTask(t *testing.T) {
 			p.mapCode(t, lib, testLibrary, testCodeStart)
 			r := newTestResolver(t, UserLinesOnly)
 			pcs := []uint64{testCodeStart + 2}
-			live, err := r.Symbolize(testUserPID, pcs)
+			live, err := r.Symbolize(testUserPID, pcs).Frames()
 			if err != nil || len(live) != 1 || live[0].Symbol == nil || live[0].Symbol.Name != "target" || live[0].Offset != 2 {
 				t.Fatalf("live: %v, %v", live, err)
 			}
@@ -637,7 +637,7 @@ func TestUsymResolverCachesMappingsForOneTask(t *testing.T) {
 func TestUsymResolverUnknownPID(t *testing.T) {
 	setupTempProcRoot(t)
 	r := newTestResolver(t, UserLinesOnly)
-	frames, err := r.Symbolize(99999998, []uint64{0x400100})
+	frames, err := r.Symbolize(99999998, []uint64{0x400100}).Frames()
 	if err != nil || len(frames) != 1 {
 		t.Fatalf("missing PID: %+v, %v", frames, err)
 	}
@@ -799,7 +799,7 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 	for query := 0; query < 3; query++ {
 		var frames []ResolvedFrame
 		if query == 2 {
-			frames, err = r.Symbolize(pid, stack)
+			frames, err = r.Symbolize(pid, stack).Frames()
 		} else {
 			frames, err = r.user.symbolize(pid, pcs)
 		}
@@ -867,7 +867,7 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 		}
 	}
 	for _, empty := range [][]uint64{nil, {0, 123}} {
-		frames, err := r.Symbolize(pid, empty)
+		frames, err := r.Symbolize(pid, empty).Frames()
 		if err != nil {
 			return fmt.Errorf("resolve empty stack: %w", err)
 		}
@@ -875,13 +875,13 @@ func verifySourceBatch(pid uint32, mode LineMode, want []expectedSourceFrame) (e
 			return fmt.Errorf("empty stack returned %d frames", len(frames))
 		}
 	}
-	if _, err := r.Symbolize(pid, make([]uint64, KsymStackMaxDepth+1)); err == nil {
+	if _, err := r.Symbolize(pid, make([]uint64, KsymStackMaxDepth+1)).Frames(); err == nil {
 		return errors.New("accepted oversized stack")
 	}
 	if err := r.Close(); err != nil {
 		return err
 	}
-	if _, err := r.Symbolize(pid, pcs); err == nil {
+	if _, err := r.Symbolize(pid, pcs).Frames(); err == nil {
 		return errors.New("closed resolver accepted a stack")
 	} else if !errors.Is(err, ErrResolverClosed) {
 		return fmt.Errorf("unexpected error from closed resolver: %w", err)

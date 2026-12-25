@@ -56,7 +56,7 @@ func TestGoFunctionWithoutSourcePosition(t *testing.T) {
 		if len(output) != 1 || output[0] != (types.ProfileFrame{Name: "main.anchor"}) {
 			t.Errorf("profile frames = %+v, want the Go function name only", output)
 		}
-		names, locations := EventStack([]uint64{pc}, []ResolvedFrame{f})
+		names, locations := (ResolvedStack{PCs: []uint64{pc}, frames: []ResolvedFrame{f}}).EventStack()
 		if len(names) != 1 || names[0] != "main.anchor" || locations != nil {
 			t.Errorf("event stack = %v, locations = %+v", names, locations)
 		}

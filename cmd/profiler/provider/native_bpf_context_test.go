@@ -617,13 +617,13 @@ func TestNativeFinalizationDrainsBothRings(t *testing.T) {
 						t.Fatal("final samples left unaccounted")
 					}
 
-					if _, err := resolver.Symbolize(0, nil); err != nil {
+					if _, err := resolver.Symbolize(0, nil).Frames(); err != nil {
 						t.Fatalf("resolver unavailable after final delivery: %v", err)
 					}
 					if err := p.Stop(); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := resolver.Symbolize(0, nil); !errors.Is(err, symbol.ErrResolverClosed) {
+					if _, err := resolver.Symbolize(0, nil).Frames(); !errors.Is(err, symbol.ErrResolverClosed) {
 						t.Fatalf("resolve after Stop() error = %v, want closed", err)
 					}
 

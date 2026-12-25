@@ -406,7 +406,7 @@ func TestKernelResolverStack(t *testing.T) {
 	r := newTestResolver(t, UserLinesOnly)
 
 	pcs := []uint64{0x2003, 0x1007, 0x2003, 0xf, 0, 0x1000}
-	frames, err := r.Symbolize(0, pcs)
+	frames, err := r.Symbolize(0, pcs).Frames()
 	if err != nil || len(frames) != 4 {
 		t.Fatalf("Symbolize = %+v, %v; want four frames", frames, err)
 	}
@@ -431,7 +431,7 @@ func TestKernelResolverStack(t *testing.T) {
 	// Only the caller at the next function's entry belongs to the preceding
 	// function. Unresolved callers must still display their unmodified PCs.
 	stack := []uint64{0x2000, 0x2000, 0xf, 0, 0x1000}
-	sampled, err := r.Symbolize(0, stack)
+	sampled, err := r.Symbolize(0, stack).Frames()
 	if err != nil || len(sampled) != 3 {
 		t.Fatalf("Symbolize = %+v, %v", sampled, err)
 	}
@@ -444,19 +444,19 @@ func TestKernelResolverStack(t *testing.T) {
 		t.Fatalf("changed sampled PCs: %x", stack)
 	}
 
-	if got, err := r.Symbolize(0, []uint64{0, 0x1000}); err != nil || len(got) != 0 {
+	if got, err := r.Symbolize(0, []uint64{0, 0x1000}).Frames(); err != nil || len(got) != 0 {
 		t.Errorf("zero first PC = %+v, %v", got, err)
 	}
-	if got, err := r.Symbolize(5, pcs); err != nil || len(got) != 4 || got[0].Symbol != nil || !errors.Is(got[0].LineErr, ErrSampleIdentityUnavailable) {
+	if got, err := r.Symbolize(5, pcs).Frames(); err != nil || len(got) != 4 || got[0].Symbol != nil || !errors.Is(got[0].LineErr, ErrSampleIdentityUnavailable) {
 		t.Errorf("user stack unexpectedly used kernel symbols: %+v, %v", got, err)
 	}
-	if got, err := r.Symbolize(0, make([]uint64, KsymStackMaxDepth+1)); err == nil || got != nil {
+	if got, err := r.Symbolize(0, make([]uint64, KsymStackMaxDepth+1)).Frames(); err == nil || got != nil {
 		t.Errorf("oversized stack with leading zero = %+v, %v", got, err)
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.Symbolize(0, pcs); !errors.Is(err, ErrResolverClosed) || got != nil {
+	if got, err := r.Symbolize(0, pcs).Frames(); !errors.Is(err, ErrResolverClosed) || got != nil {
 		t.Errorf("closed resolver = %+v, %v", got, err)
 	}
 }
@@ -467,7 +467,7 @@ func TestKernelResolverMissingKallsyms(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newTestResolver(t, UserLinesOnly)
-	frames, err := r.Symbolize(0, []uint64{0x1000})
+	frames, err := r.Symbolize(0, []uint64{0x1000}).Frames()
 	if err != nil || len(frames) != 1 {
 		t.Fatalf("Symbolize = %+v, %v; want one frame", frames, err)
 	}
@@ -556,7 +556,7 @@ func TestKernelResolverDebugCandidates(t *testing.T) {
 	k.lineResolver = k.lineState.open("vmlinux", func() (addr2line.LineResolver, error) {
 		return k.openMatchingVmlinux(table, id, append(incomplete, good))
 	})
-	frames, err := r.Symbolize(0, []uint64{entry + slide})
+	frames, err := r.Symbolize(0, []uint64{entry + slide}).Frames()
 	if err != nil || len(frames) != 1 || frames[0].LineErr != nil || len(frames[0].LineInfo.Frames) != 1 {
 		t.Fatalf("resolve relocated kernel PC with last candidate: %+v, %v", frames, err)
 	}
@@ -583,7 +583,7 @@ func TestKernelResolverModuleFallback(t *testing.T) {
 	for _, mode := range []LineMode{UserLinesOnly, LinesOnly, LinesWithInline} {
 		t.Run(fmt.Sprintf("mode-%d", mode), func(t *testing.T) {
 			r := newTestResolver(t, mode)
-			frames, err := r.Symbolize(0, pcs)
+			frames, err := r.Symbolize(0, pcs).Frames()
 			if err != nil || len(frames) != len(pcs) {
 				t.Fatalf("Symbolize = %+v, %v, want %d frames", frames, err, len(pcs))
 			}

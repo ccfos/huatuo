@@ -121,7 +121,7 @@ func enqueueStackMap(
 	}
 
 	stackMapID := b.MapIDByName("stack_traces")
-	readFrames := func(stackID, pid uint32, kernel bool) ([]types.ProfileFrame, error) {
+	readFrames := func(stackID, pid uint32) ([]types.ProfileFrame, error) {
 		if stackID == uint32(bpfabi.IrqtracingStackIDNone) {
 			return nil, nil
 		}
@@ -129,11 +129,11 @@ func enqueueStackMap(
 		if err != nil {
 			return nil, err
 		}
-		pcs, resolved, err := resolver.ResolveProfileStack(pid, kernel, stack[:])
-		if err != nil {
-			return nil, err
+		result := resolver.Symbolize(pid, stack[:])
+		if result.Err != nil {
+			return nil, result.Err
 		}
-		return symbol.BuildProfileFrames(pcs, resolved, pipeline.MaxSampleFrames, pipeline.MaxBatchTextBytes), nil
+		return result.ProfileStack(), nil
 	}
 
 	var builder pipeline.BatchBuilder
@@ -152,11 +152,22 @@ func enqueueStackMap(
 			return fmt.Errorf("invalid %s per-CPU value size %d", mapName, len(item.Value))
 		}
 
-		user, err := readFrames(key.UstackID, key.PID, false)
-		if err != nil {
-			return err
+		var user []types.ProfileFrame
+		if key.PID == 0 && key.UstackID != uint32(bpfabi.IrqtracingStackIDNone) {
+			// A user stack without a PID must not be resolved as a kernel stack.
+			stack, err := bpfmap.ReadStackTrace(b, stackMapID, key.UstackID)
+			if err != nil {
+				return err
+			}
+			user = symbol.ResolvedStack{PCs: stack[:]}.ProfileStack()
+		} else {
+			var err error
+			user, err = readFrames(key.UstackID, key.PID)
+			if err != nil {
+				return err
+			}
 		}
-		kernel, err := readFrames(key.KstackID, 0, true)
+		kernel, err := readFrames(key.KstackID, 0)
 		if err != nil {
 			return err
 		}

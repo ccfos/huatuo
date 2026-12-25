@@ -74,12 +74,21 @@ func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames [
 		key := sample.key
 		frames = append(frames[:0], bytesutil.ToStr(key.Name[:]))
 		user := bpf.SampledStack(key.Ustack[:], key.UstackSize)
-		frames, err = appendPerfStack(frames, resolver, user, key.Pid, false)
-		if err != nil {
-			return fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
+		if key.Pid == 0 {
+			if end := slices.Index(user, uint64(0)); end >= 0 {
+				user = user[:end]
+			}
+			for _, pc := range slices.Backward(user) {
+				frames = append(frames, fmt.Sprintf("PC %#x", pc))
+			}
+		} else {
+			frames, err = appendPerfStack(frames, resolver, user, key.Pid)
+			if err != nil {
+				return fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
+			}
 		}
 		kernel := bpf.SampledStack(key.Kstack[:], key.KstackSize)
-		frames, err = appendPerfStack(frames, resolver, kernel, 0, true)
+		frames, err = appendPerfStack(frames, resolver, kernel, 0)
 		if err != nil {
 			return fmt.Errorf("symbolize kernel stack: %w", err)
 		}
@@ -91,29 +100,25 @@ func readAndVisitPerfStacks(b bpf.BPF, mode symbol.LineMode, visit func(frames [
 }
 
 // Reverse each side independently so the root of the kernel stack follows
-// the innermost user frame. Missing PIDs still contribute the original PCs.
-func appendPerfStack(dst []string, resolver *symbol.Resolver, pcs []uint64, pid uint32, kernel bool) ([]string, error) {
+// the innermost user frame.
+func appendPerfStack(dst []string, resolver *symbol.Resolver, pcs []uint64, pid uint32) ([]string, error) {
 	if len(pcs) == 0 {
 		return dst, nil
 	}
-	pcs, resolved, err := resolver.ResolveProfileStack(pid, kernel, pcs)
+	resolved, err := resolver.Symbolize(pid, pcs).Frames()
 	if err != nil {
 		return nil, err
 	}
 	start := len(dst)
 	frames := make([]types.ProfileFrame, 0, 1)
-	for i, pc := range pcs {
-		var frame *symbol.ResolvedFrame
-		if resolved != nil {
-			frame = &resolved[i]
-		}
-		frames = frame.AppendProfileFrames(frames[:0], pc)
+	for i := range resolved {
+		frames = resolved[i].AppendProfileFrames(frames[:0], pcs[i])
 		for _, f := range frames {
 			name := f.Name
 			if f.File != "" && f.Line > 0 {
 				name = fmt.Sprintf("%s %q:%d", name, f.File, f.Line)
 			}
-			if kernel {
+			if pid == 0 {
 				name += "_[k]"
 			}
 			dst = append(dst, name)
