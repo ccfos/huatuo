@@ -410,7 +410,7 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 					}
 				}))
 				t.Cleanup(backend.Close)
-				store, err := profilingstore.NewFromConfig(t.Context(), profilingstore.Config{
+				store, err := profilingstore.NewFromConfig(t.Context(), &profilingstore.Config{
 					Addresses: []string{backend.URL},
 					Index:     "private-index",
 				})

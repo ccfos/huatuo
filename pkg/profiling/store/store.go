@@ -73,7 +73,10 @@ type Store struct {
 }
 
 // NewFromConfig creates profiling storage backed by Elasticsearch.
-func NewFromConfig(ctx context.Context, config Config) (*Store, error) {
+func NewFromConfig(ctx context.Context, config *Config) (*Store, error) {
+	if config == nil {
+		return nil, errors.New("create profiling store: config is required")
+	}
 	profileStore, err := storage.NewFromConfig[*Document](ctx, &driver.Config{
 		Driver:      "elasticsearch",
 		ESAddresses: config.Addresses,

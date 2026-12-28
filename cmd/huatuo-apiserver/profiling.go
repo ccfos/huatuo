@@ -36,7 +36,7 @@ func setupProfileQueryService(ctx context.Context, d *Daemon) (func(context.Cont
 	addresses := strutil.SplitCommaList(elasticsearch.Address)
 	profileStorage, err := profilingstore.NewFromConfig(
 		ctx,
-		profilingstore.Config{
+		&profilingstore.Config{
 			Addresses: addresses,
 			Username:  elasticsearch.Username,
 			Password:  elasticsearch.Password,

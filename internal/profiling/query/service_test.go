@@ -143,7 +143,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 		}
 	}))
 	t.Cleanup(server.Close)
-	store, err := profilingstore.NewFromConfig(context.Background(), profilingstore.Config{
+	store, err := profilingstore.NewFromConfig(context.Background(), &profilingstore.Config{
 		Addresses: []string{server.URL},
 		Index:     "profiles",
 	})
@@ -2399,7 +2399,7 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 		_, _ = w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[]},"aggregations":{"sterms#terms":{"buckets":[{"key":"indexed-value","doc_count":1}]}}}`))
 	}))
 	t.Cleanup(server.Close)
-	store, err := profilingstore.NewFromConfig(t.Context(), profilingstore.Config{
+	store, err := profilingstore.NewFromConfig(t.Context(), &profilingstore.Config{
 		Addresses: []string{server.URL},
 		Index:     "profiles",
 	})
