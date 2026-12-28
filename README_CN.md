@@ -48,6 +48,28 @@ HUATUO 已进入 [CNCF Landscape](https://landscape.cncf.io/?item=observability-
 - **异构硬件观测**：全面覆盖 CPU、内存、PCIe、网卡、存储等通用基础设施，并深度扩展至 GPU、NPU 等 AI 加速器。
 - **开源技术生态融合**：无缝对接 Prometheus、Grafana、Pyroscope、Elasticsearch 等主流开源可观测技术栈。支持物理机与云原生部署，自动感知 K8S 容器资源/标签/注解。通过零侵扰、内核可编程的 eBPF 技术，实现兼容主流硬件平台与 Linux 发行版。
 
+## MCP 支持
+
+HUATUO 通过 [Model Context Protocol（MCP）](./docs/reference/mcp_zh.md) 将内核观测融入 AI 诊断流程，连接指标异常、故障现场与性能剖析，为故障定位和性能优化提供可追溯的依据。
+
+- **异常洞察**：结合指标趋势、变化检测与基线对比，识别异常特征，聚焦关键排查范围。
+- **现场追溯**：通过 AutoTracing 记录，回溯 CPU idle 掉底、CPU sys 突增、Dload 异常等场景，深入分析异常发生时的故障上下文。
+- **瓶颈分析**：结合函数热点、采样权重与调用栈差异，揭示性能开销分布，支撑瓶颈定位与性能回退分析。
+- **证据复核**：配置 Grafana 后，对接指标看板及火焰图，将 AI 分析与可视化观测结果衔接，便于验证诊断依据。
+
+```json
+{
+  "mcpServers": {
+    "huatuo": {
+      "url": "http://127.0.0.1:12740/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
 ## 整体大图
 
 ![](/docs/img/huatuo-arch-vendor.svg)
