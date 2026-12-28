@@ -94,20 +94,12 @@ type Operation struct {
 	FinishedAt *time.Time
 }
 
-// FinalizeMode controls whether an executor publishes or discards its result.
-type FinalizeMode uint8
-
-const (
-	FinalizePublish FinalizeMode = iota + 1
-	FinalizeDiscard
-)
-
 // Executor owns the resources for one operation execution.
 type Executor interface {
 	Start(ctx context.Context) error
 	Wait() error
 	Stop(ctx context.Context) error
-	Finalize(ctx context.Context, mode FinalizeMode) error
+	Finalize(ctx context.Context) error
 }
 
 // LifecyclePolicy defines independent limits for Node-local lifecycle phases.

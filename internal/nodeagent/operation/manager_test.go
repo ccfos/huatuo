@@ -30,7 +30,7 @@ type fakeExecutor struct {
 	startFn    func(context.Context) error
 	waitFn     func() error
 	stopFn     func(context.Context) error
-	finalizeFn func(context.Context, FinalizeMode) error
+	finalizeFn func(context.Context) error
 
 	mu            sync.Mutex
 	calls         []string
@@ -38,7 +38,6 @@ type fakeExecutor struct {
 	waitCalls     int
 	stopCalls     int
 	finalizeCalls int
-	finalizeModes []FinalizeMode
 }
 
 func (e *fakeExecutor) Start(ctx context.Context) error {
@@ -77,17 +76,16 @@ func (e *fakeExecutor) Stop(ctx context.Context) error {
 	return fn(ctx)
 }
 
-func (e *fakeExecutor) Finalize(ctx context.Context, mode FinalizeMode) error {
+func (e *fakeExecutor) Finalize(ctx context.Context) error {
 	e.mu.Lock()
 	e.finalizeCalls++
-	e.finalizeModes = append(e.finalizeModes, mode)
-	e.calls = append(e.calls, fmt.Sprintf("finalize:%d", mode))
+	e.calls = append(e.calls, "finalize")
 	fn := e.finalizeFn
 	e.mu.Unlock()
 	if fn == nil {
 		return nil
 	}
-	return fn(ctx, mode)
+	return fn(ctx)
 }
 
 func (e *fakeExecutor) counts() (start, wait, stop, finalize int) {
@@ -100,12 +98,6 @@ func (e *fakeExecutor) callSequence() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.calls...)
-}
-
-func (e *fakeExecutor) modes() []FinalizeMode {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]FinalizeMode(nil), e.finalizeModes...)
 }
 
 func TestNewManagerValidatesConfig(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/internal/nodeagent"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
@@ -104,6 +105,6 @@ func (s *Service) Start(
 	return s.manager.Start(operation.StartRequest{
 		RequestID: request.RequestID,
 		Kind:      operation.KindProfiling,
-		Executor:  newExecutor(process),
+		Executor:  &nodeagent.Process{Command: process},
 	})
 }

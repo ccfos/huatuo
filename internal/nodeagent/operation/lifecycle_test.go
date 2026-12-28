@@ -52,7 +52,7 @@ func TestManagerCompletesNaturalLifecycle(t *testing.T) {
 		t.Fatalf("completed operation = %+v, want finish without failure", completed)
 	}
 
-	wantCalls := []string{"start", "wait", fmt.Sprintf("finalize:%d", FinalizePublish)}
+	wantCalls := []string{"start", "wait", "finalize"}
 	if got := executor.callSequence(); !equalStrings(got, wantCalls) {
 		t.Errorf("executor calls = %v, want %v", got, wantCalls)
 	}
@@ -107,8 +107,8 @@ func TestManagerClassifiesStartFailures(t *testing.T) {
 				t.Fatalf("terminal = %+v, want reason %s", operation.Terminal, test.wantReason)
 			}
 			_, waitCalls, stopCalls, finalizeCalls := executor.counts()
-			if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 0 {
-				t.Errorf("post-start calls = (wait %d, stop %d, finalize %d), want zero", waitCalls, stopCalls, finalizeCalls)
+			if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 1 {
+				t.Errorf("post-start calls = (wait %d, stop %d, finalize %d), want only finalization", waitCalls, stopCalls, finalizeCalls)
 			}
 		})
 	}
@@ -140,8 +140,8 @@ func TestManagerStopsPendingLaunch(t *testing.T) {
 	waitClosed(t, startEntered, "pending Start")
 	waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 	_, waitCalls, stopCalls, finalizeCalls := executor.counts()
-	if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 0 {
-		t.Errorf("pending stop calls = (wait %d, stop %d, finalize %d), want zero", waitCalls, stopCalls, finalizeCalls)
+	if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 1 {
+		t.Errorf("pending stop calls = (wait %d, stop %d, finalize %d), want only finalization", waitCalls, stopCalls, finalizeCalls)
 	}
 }
 
@@ -207,9 +207,6 @@ func TestManagerStopsLaunchThatWinsCancellationRace(t *testing.T) {
 	if waitCalls != 1 || stopCalls != 1 || finalizeCalls != 1 {
 		t.Errorf("calls = (wait %d, stop %d, finalize %d), want one each", waitCalls, stopCalls, finalizeCalls)
 	}
-	if modes := executor.modes(); len(modes) != 1 || modes[0] != FinalizeDiscard {
-		t.Errorf("finalize modes = %v, want discard", modes)
-	}
 }
 
 func TestManagerSuccessfulStopOverridesWaitExitError(t *testing.T) {
@@ -240,9 +237,6 @@ func TestManagerSuccessfulStopOverridesWaitExitError(t *testing.T) {
 	operation := waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 	if operation.Terminal == nil || operation.Terminal.Outcome != OutcomeStopped {
 		t.Fatalf("stopped operation terminal = %+v, want stopped", operation.Terminal)
-	}
-	if modes := executor.modes(); len(modes) != 1 || modes[0] != FinalizeDiscard {
-		t.Fatalf("finalize modes = %v, want discard", modes)
 	}
 }
 
@@ -303,7 +297,7 @@ func TestManagerRejectsStopDuringFinalization(t *testing.T) {
 	manager := newTestManager(t, testConfig())
 	finalizeEntered := make(chan struct{})
 	finalizeRelease := make(chan struct{})
-	executor := &fakeExecutor{finalizeFn: func(context.Context, FinalizeMode) error {
+	executor := &fakeExecutor{finalizeFn: func(context.Context) error {
 		close(finalizeEntered)
 		<-finalizeRelease
 		return nil
@@ -339,18 +333,16 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 		configure  func(*fakeExecutor)
 		stop       bool
 		wantReason FailureReason
-		wantMode   FinalizeMode
 	}{
 		{
 			name: "wait failure has priority over finalization",
 			configure: func(executor *fakeExecutor) {
 				executor.waitFn = func() error { return errors.New("wait failed") }
-				executor.finalizeFn = func(context.Context, FinalizeMode) error {
+				executor.finalizeFn = func(context.Context) error {
 					return errors.New("finalize failed")
 				}
 			},
 			wantReason: FailureReasonExecutionFailed,
-			wantMode:   FinalizeDiscard,
 		},
 		{
 			name: "unexpected stopped wait",
@@ -358,28 +350,25 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 				executor.waitFn = func() error { return ErrStopped }
 			},
 			wantReason: FailureReasonExecutionFailed,
-			wantMode:   FinalizeDiscard,
 		},
 		{
 			name: "finalization failure",
 			configure: func(executor *fakeExecutor) {
-				executor.finalizeFn = func(context.Context, FinalizeMode) error {
+				executor.finalizeFn = func(context.Context) error {
 					return errors.New("finalize failed")
 				}
 			},
 			wantReason: FailureReasonFinalizationFailed,
-			wantMode:   FinalizePublish,
 		},
 		{
 			name: "finalization timeout",
 			configure: func(executor *fakeExecutor) {
-				executor.finalizeFn = func(ctx context.Context, _ FinalizeMode) error {
+				executor.finalizeFn = func(ctx context.Context) error {
 					<-ctx.Done()
 					return ctx.Err()
 				}
 			},
 			wantReason: FailureReasonFinalizationTimeout,
-			wantMode:   FinalizePublish,
 		},
 		{
 			name: "stop failure",
@@ -396,7 +385,6 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			},
 			stop:       true,
 			wantReason: FailureReasonExecutionStopFailed,
-			wantMode:   FinalizeDiscard,
 		},
 	}
 
@@ -424,10 +412,6 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			operation := waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 			if operation.Terminal == nil || operation.Terminal.Reason != test.wantReason {
 				t.Fatalf("terminal = %+v, want reason %s", operation.Terminal, test.wantReason)
-			}
-			modes := executor.modes()
-			if len(modes) != 1 || modes[0] != test.wantMode {
-				t.Errorf("finalize modes = %v, want [%d]", modes, test.wantMode)
 			}
 		})
 	}

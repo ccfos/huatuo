@@ -55,7 +55,10 @@ func (m *Manager) runOperation(managed *managedOperation) {
 	launchContextErr := launchCtx.Err()
 	cancelLaunch()
 	if startErr != nil {
-		m.finishStartFailure(managed, runtime, startErr, launchContextErr)
+		cleanupCtx, cancelCleanup := context.WithTimeout(lifecycleCtx, m.lifecycle.FinalizationTimeout)
+		cleanupErr := runtime.executor.Finalize(cleanupCtx)
+		cancelCleanup()
+		m.finishStartFailure(managed, runtime, startErr, launchContextErr, cleanupErr)
 		return
 	}
 
@@ -85,15 +88,11 @@ func (m *Manager) runOperation(managed *managedOperation) {
 		stopErr = <-runtime.stopResultCh
 	}
 
-	mode := FinalizeDiscard
-	if !stopRequested && waitErr == nil {
-		mode = FinalizePublish
-	}
 	finalizeCtx, cancelFinalize := context.WithTimeout(
 		lifecycleCtx,
 		m.lifecycle.FinalizationTimeout,
 	)
-	finalizeErr := runtime.executor.Finalize(finalizeCtx, mode)
+	finalizeErr := runtime.executor.Finalize(finalizeCtx)
 	finalizeContextErr := finalizeCtx.Err()
 	cancelFinalize()
 
@@ -115,12 +114,13 @@ func (m *Manager) finishStartFailure(
 	runtime *executionRuntime,
 	startErr error,
 	launchContextErr error,
+	cleanupErr error,
 ) {
 	m.mu.Lock()
 	runtime.launchCancel = nil
 	stopRequested := managed.state.Status == StatusStopping
 
-	if stopRequested && errors.Is(startErr, context.Canceled) &&
+	if cleanupErr == nil && stopRequested && errors.Is(startErr, context.Canceled) &&
 		!errors.Is(launchContextErr, context.DeadlineExceeded) {
 		m.commitTerminalLocked(managed, runtime, OutcomeStopped, nil)
 		m.mu.Unlock()
@@ -131,7 +131,7 @@ func (m *Manager) finishStartFailure(
 		reason:  FailureReasonExecutionStartFailed,
 		message: messageExecutionStartFailed,
 		phase:   "start",
-		err:     startErr,
+		err:     errors.Join(startErr, cleanupErr),
 	}
 	if errors.Is(startErr, context.DeadlineExceeded) ||
 		errors.Is(launchContextErr, context.DeadlineExceeded) {
