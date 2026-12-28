@@ -17,8 +17,6 @@ package job
 import (
 	"testing"
 	"time"
-
-	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 func TestCloneJobDoesNotAliasNestedState(t *testing.T) {
@@ -30,11 +28,11 @@ func TestCloneJobDoesNotAliasNestedState(t *testing.T) {
 		Message: "failed",
 	}
 	cloned := cloneJob(source)
-	cloned.Spec.Profiling.Mode = profiling.ModeOffCPU
+	cloned.Spec[0] = '['
 	cloned.Terminal.Message = "changed"
 
-	if source.Spec.Profiling.Mode != profiling.ModeOnCPU {
-		t.Fatalf("source profiling mode = %q", source.Spec.Profiling.Mode)
+	if source.Spec[0] != '{' {
+		t.Fatal("clone shares specification bytes")
 	}
 	if source.Terminal.Message != "failed" {
 		t.Fatalf("source terminal message = %q", source.Terminal.Message)

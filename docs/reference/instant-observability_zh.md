@@ -246,9 +246,9 @@ weight: 3
 ```json
 {
     "observed_timestamp": "2026-07-23T02:14:40.304775546Z",
+    "tracer_type": "event",
     "tracer_data": {
         "drop_reason": "SKB_DROP_REASON_NOT_SPECIFIED",
-        "source": "events",
         "comm": "kubelet",
         "pid": 1687046,
         "net_namespace_cookie": 123456789,
@@ -283,7 +283,6 @@ weight: 3
 | --- | --- |
 | `type` | 预留丢包类型，当前未赋值且不会出现在 JSON 中；预留编码为 `1`（通用丢包）、`2`（SYN 洪泛）、`3`（半连接队列溢出）、`4`（全连接队列溢出） |
 | `drop_reason` | 内核数据包丢弃原因 |
-| `source` | 事件来源（独立运行 dropwatch 时为 `tools`，由 huatuo-bamai 启动时为 `events`） |
 | `comm` | 触发丢包的进程名称 |
 | `pid` | 进程 ID |
 | `net_namespace_cookie` / `net_namespace_inum` | 用于容器归属解析的网络命名空间值 |

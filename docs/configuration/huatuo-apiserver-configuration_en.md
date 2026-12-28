@@ -170,9 +170,11 @@ Profiling and Tracing jobs are counted separately and have independent limits. A
 | --- | --- |
 | `StatusPollIntervalSeconds` | Status polling interval. Default: `5` seconds. |
 | `PendingTimeoutSeconds` | Startup timeout, measured from just before the node Operation is initiated. Default: `30` seconds. A job still in Pending when the timeout expires enters the stop process. |
-| `CompletionGracePeriodSeconds` | Completion grace period. Default: `60` seconds. Once the job is confirmed running, its execution deadline is the current time plus the job duration and this grace period. The same period is used to wait for the node Operation to end after the stop process begins. |
+| `CompletionGracePeriodSeconds` | Defaults to `60` seconds. The controller measures the execution deadline from the start time reported by the node, adding the node execution budget and one grace period. On entering the stopping state it starts a separate grace period for the node to finish. |
 | `NodeUnavailableGracePeriodSeconds` | Recovery grace period for an unavailable node. Default: `30` seconds. Starts when the node is first found unavailable. The job fails if the node remains unavailable beyond this period. |
 | `JobRetentionPeriodHours` | Retention period for ended job records. Default: `720` hours (30 days). Measured from the time the job ends; expired records are removed by periodic cleanup. |
+
+For profiling, the node execution budget includes the collection duration and one grace period to write and commit the windows. For a 10-second collection with a 60-second grace period, the node gets 70 seconds. The controller's execution deadline is 130 seconds after the node started. If a poll at or after that deadline still finds the job running, the controller requests a stop. For tracing, the node budget is the requested `execution_timeout_seconds`.
 
 Service shutdown does not stop active Operations on nodes. After restarting, the service recovers unfinished jobs from the database and resumes managing them. Operations already initiated are not started again.
 
@@ -310,6 +312,17 @@ When the backend is disabled, the endpoints remain registered, but raw Profile a
 | `DashboardBaseURL` | String, empty by default. Base URL for task result links, MCP `flamegraph_view_url`, and `metrics_view_url`. Move this setting from `[Profiling]` to `[Grafana]` when upgrading an existing configuration. Use an HTTP or HTTPS URL with a host. A host-only URL gets the `/d` prefix. An explicit dashboard prefix such as `/grafana/d` can also be supplied. Links are omitted when unconfigured. |
 
 Profiling task result links are generated only when a job has ended with a completed or unknown outcome and the query backend confirms that its data has been published. Profiler execution and aggregation settings are maintained in the node configuration.
+
+### 9. On-Demand Tracing
+
+`Tracing.Tools` lists the tools users may start through `POST /v1/tracing`. The default `[]` rejects new calls. Use exact, case-sensitive names or a single `"*"`. Mixing the wildcard with names prevents startup. Explicitly listing `profiler` or `irqtracing` also prevents startup. Both are reserved for `/v1/profiling`, including when the wildcard is used.
+
+```toml
+[Tracing]
+    Tools = ["dropwatch", "tcpshark", "iotracing", "sched-blame"]
+```
+
+Restart the apiserver after editing its list. Existing jobs remain readable and stoppable. Nodes independently enforce their own `Tracing.Tools` on new operations.
 
 ### 10. MCP Queries
 

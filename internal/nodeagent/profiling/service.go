@@ -51,11 +51,12 @@ type Config struct {
 
 // StartRequest contains one validated profiling operation request.
 type StartRequest struct {
-	RequestID   string               `json:"request_id"`
-	Duration    time.Duration        `json:"duration"`
-	Scope       observation.Scope    `json:"scope"`
-	ContainerID string               `json:"container_id"`
-	Spec        profilingdomain.Spec `json:"spec"`
+	RequestID        string               `json:"request_id"`
+	Duration         time.Duration        `json:"duration"`
+	ExecutionTimeout time.Duration        `json:"execution_timeout"`
+	Scope            observation.Scope    `json:"scope"`
+	ContainerID      string               `json:"container_id"`
+	Spec             profilingdomain.Spec `json:"spec"`
 }
 
 // Service validates profiling requests and delegates lifecycle ownership.
@@ -113,6 +114,7 @@ func (s *Service) Start(
 		RequestID:          request.RequestID,
 		Kind:               operation.KindProfiling,
 		Executor:           &nodeagent.Process{Command: process},
+		ExecutionTimeout:   request.ExecutionTimeout,
 		RequestFingerprint: fingerprint,
 	})
 }

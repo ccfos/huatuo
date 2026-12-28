@@ -15,8 +15,14 @@
 package profiling
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"slices"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 )
@@ -96,4 +102,28 @@ func (s *Spec) ParseHostCPUList() ([]int, error) {
 		return ids, nil
 	}
 	return nil, fmt.Errorf("CPU targeting is not supported for type %q and language %q", s.Type, s.Language)
+}
+
+// ExecutionSpec preserves sampling duration independently of the execution budget.
+type ExecutionSpec struct {
+	Spec
+	DurationSeconds int64 `json:"duration_seconds"`
+}
+
+// DecodeExecutionSpec validates a persisted or remotely supplied profiling request.
+func DecodeExecutionSpec(data []byte) (ExecutionSpec, error) {
+	var spec ExecutionSpec
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&spec); err != nil {
+		return spec, fmt.Errorf("decode profiling execution: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return spec, errors.New("profiling execution must contain exactly one JSON object")
+	}
+	if spec.DurationSeconds <= 0 || spec.DurationSeconds > math.MaxInt64/int64(time.Second) {
+		return spec, errors.New("profiling duration_seconds is out of range")
+	}
+	return spec, spec.Spec.Validate()
 }

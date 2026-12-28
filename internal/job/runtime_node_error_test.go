@@ -15,13 +15,10 @@
 package job
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
-
-	apiv1 "github.com/ccfos/huatuo/apis/v1"
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
-	"github.com/ccfos/huatuo/client"
 )
 
 func TestRuntimeDistinguishesUnknownAndLostOperations(t *testing.T) {
@@ -55,10 +52,9 @@ func TestRuntimeDistinguishesUnknownAndLostOperations(t *testing.T) {
 			manager := testManager(store, &stubNodeClient{})
 			setManagerNow(manager, func() time.Time { return now.Add(time.Second) })
 			runtime := testRuntime(manager, pendingJob)
-			nodeErr := &client.NodeError{
-				StatusCode: 404,
-				Code:       nodeapi.ErrorCodeOperationNotFound,
-				Message:    "operation not found",
+			nodeErr := &ExecutionError{
+				Reason:  FailureReasonOperationLost,
+				Message: "operation not found",
 			}
 
 			terminal, err := runtime.reconcileJobWithError(t.Context(), nodeErr)
@@ -94,10 +90,9 @@ func TestRuntimeReconcileJobWithErrorClassifiesErrors(t *testing.T) {
 	}{
 		{
 			name: "start capacity failure",
-			err: &client.NodeError{
-				StatusCode: 429,
-				Code:       nodeapi.ErrorCodeOperationLimitExceeded,
-				Message:    "profiling capacity exhausted",
+			err: &ExecutionError{
+				Reason:  FailureReasonExecutionCapacityExceeded,
+				Message: "profiling capacity exhausted",
 			},
 			wantTerminal: true,
 			wantStatus:   StatusTerminal,
@@ -105,10 +100,9 @@ func TestRuntimeReconcileJobWithErrorClassifiesErrors(t *testing.T) {
 		},
 		{
 			name: "execution start failure",
-			err: &client.NodeError{
-				StatusCode: 500,
-				Code:       nodeapi.ErrorCodeExecutionStartFailed,
-				Message:    "invalid operation state",
+			err: &ExecutionError{
+				Reason:  FailureReasonExecutionStartFailed,
+				Message: "invalid operation state",
 			},
 			wantTerminal: true,
 			wantStatus:   StatusTerminal,
@@ -116,15 +110,15 @@ func TestRuntimeReconcileJobWithErrorClassifiesErrors(t *testing.T) {
 		},
 		{
 			name:         "client protocol error",
-			err:          &client.NodeError{Code: client.NodeErrorCodeProtocol},
+			err:          &ExecutionError{Reason: FailureReasonProtocolError},
 			wantTerminal: true,
 			wantStatus:   StatusTerminal,
 			wantReason:   FailureReasonProtocolError,
 		},
 		{
 			name: "client invalid argument",
-			err: &client.NodeError{
-				Code:    client.NodeErrorCodeInvalidArgument,
+			err: &ExecutionError{
+				Reason:  FailureReasonInvalidNodeRequest,
 				Message: "invalid Node host",
 			},
 			wantTerminal: true,
@@ -133,26 +127,24 @@ func TestRuntimeReconcileJobWithErrorClassifiesErrors(t *testing.T) {
 		},
 		{
 			name:                    "client transport error",
-			err:                     &client.NodeError{Code: client.NodeErrorCodeTransport},
+			err:                     &ExecutionError{Reason: FailureReasonNodeUnavailable},
 			wantStatus:              StatusPending,
 			wantUnavailableDeadline: true,
 		},
 		{
 			name: "node unavailable",
-			err: &client.NodeError{
-				StatusCode: 503,
-				Code:       apiv1.ErrorCodeServiceUnavailable,
-				Message:    "service unavailable",
+			err: &ExecutionError{
+				Reason:  FailureReasonNodeUnavailable,
+				Message: "service unavailable",
 			},
 			wantStatus:              StatusPending,
 			wantUnavailableDeadline: true,
 		},
 		{
 			name: "execution failure",
-			err: &client.NodeError{
-				StatusCode: 500,
-				Code:       nodeapi.ErrorCodeExecutionFailed,
-				Message:    "executor failed",
+			err: &ExecutionError{
+				Reason:  FailureReasonExecutionFailed,
+				Message: "executor failed",
 			},
 			wantTerminal: true,
 			wantStatus:   StatusTerminal,
@@ -220,5 +212,27 @@ func TestRuntimeReconcileJobWithErrorRejectsUnstructuredError(t *testing.T) {
 	if got := runtime.snapshot(); got.Status != StatusPending ||
 		!got.NodeUnavailableDeadline.IsZero() {
 		t.Fatalf("Job = (%q, %s), want unchanged pending Job", got.Status, got.NodeUnavailableDeadline)
+	}
+}
+
+func TestRuntimeNodeUnavailableAfterSupervisorEnds(t *testing.T) {
+	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	pending := testJob("job-1", StatusPending, now)
+	runtime := testRuntime(testManager(newMemoryStore(pending), &stubNodeClient{}), pending)
+	nodeErr := &ExecutionError{Reason: FailureReasonNodeUnavailable}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelDeadline()
+
+	for _, ctx := range []context.Context{canceled, expired} {
+		terminal, err := runtime.reconcileJobWithError(ctx, nodeErr)
+		if terminal || !errors.Is(err, ctx.Err()) {
+			t.Fatalf("reconcileJobWithError() = (%t, %v), want (false, %v)", terminal, err, ctx.Err())
+		}
+		if got := runtime.snapshot(); got.revision != pending.revision || !got.NodeUnavailableDeadline.IsZero() {
+			t.Fatalf("supervisor ended with %v and changed Job: %+v", ctx.Err(), got)
+		}
 	}
 }

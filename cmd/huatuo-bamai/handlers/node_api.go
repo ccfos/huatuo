@@ -67,7 +67,7 @@ func (h *NodeAPIHandler) StartOperation(
 	if kind != nodeapi.OperationKindProfiling && kind != nodeapi.OperationKindTracing {
 		return nil, nodeAPIError(fmt.Errorf("unsupported operation kind %q", kind))
 	}
-	duration, err := secondsDuration(request.Body.DurationSeconds)
+	duration, err := secondsDuration(request.Body.ExecutionTimeoutSeconds)
 	if err != nil {
 		return nil, nodeAPIError(fmt.Errorf("%w: %w", operation.ErrInvalidRequest, err))
 	}
@@ -102,11 +102,15 @@ func (h *NodeAPIHandler) startProfilingOperation(
 	if err != nil {
 		return nil, false, fmt.Errorf("decode profiling operation spec: %w", err)
 	}
+	if spec.DurationSeconds <= 0 || spec.DurationSeconds > math.MaxInt64/int64(time.Second) {
+		return nil, false, nodeprofiling.ErrInvalidRequest
+	}
 	request := nodeprofiling.StartRequest{
-		RequestID:   body.RequestID,
-		Duration:    duration,
-		Scope:       observation.Scope(body.Scope),
-		ContainerID: optionalString(body.ContainerID),
+		RequestID:        body.RequestID,
+		Duration:         time.Duration(spec.DurationSeconds) * time.Second,
+		ExecutionTimeout: duration,
+		Scope:            observation.Scope(body.Scope),
+		ContainerID:      optionalString(body.ContainerID),
 		Spec: profilingdomain.Spec{
 			Type:            profilingdomain.Type(spec.Type),
 			Language:        profilingdomain.Language(optionalString(spec.Language)),
@@ -132,12 +136,13 @@ func (h *NodeAPIHandler) startTracingOperation(
 		return nil, false, fmt.Errorf("decode tracing operation spec: %w", err)
 	}
 	request := nodetracing.StartRequest{
-		RequestID:   body.RequestID,
-		Duration:    duration,
-		Scope:       observation.Scope(body.Scope),
-		ContainerID: optionalString(body.ContainerID),
+		RequestID:        body.RequestID,
+		ExecutionTimeout: duration,
+		Scope:            observation.Scope(body.Scope),
+		ContainerID:      optionalString(body.ContainerID),
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(spec.Type),
+			Cli:  spec.Cli,
+			Args: spec.Args,
 		},
 	}
 	snapshot, created, err := h.tracing.Start(ctx, &request)
@@ -297,10 +302,8 @@ func nodeAPIError(err error) error {
 		return response.NewAPIError(apiv1.ErrorCodeInvalidRequest, err.Error())
 	case errors.Is(err, nodecloudevents.ErrLimitExceeded):
 		return response.NewAPIError(nodeapi.ErrorCodeEventStreamLimitExceeded, "event stream capacity is exhausted")
-	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported):
+	case errors.Is(err, nodeprofiling.ErrEnvironmentUnsupported), errors.Is(err, nodetracing.ErrEnvironmentUnsupported):
 		return response.NewAPIError(nodeapi.ErrorCodeExecutionEnvironmentUnsupported, err.Error())
-	case errors.Is(err, nodetracing.ErrNotImplemented):
-		return response.NewAPIError(nodeapi.ErrorCodeServiceNotImplemented, "tracing service is not implemented")
 	case errors.Is(err, operation.ErrNotFound):
 		return response.NewAPIError(nodeapi.ErrorCodeOperationNotFound, "operation was not found")
 	case errors.Is(err, operation.ErrRequestIDConflict):

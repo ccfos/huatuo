@@ -32,9 +32,10 @@ func TestManagerCompletesNaturalLifecycle(t *testing.T) {
 		return nil
 	}}
 	created, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -95,9 +96,10 @@ func TestManagerClassifiesStartFailures(t *testing.T) {
 			manager := newTestManager(t, config)
 			executor := &fakeExecutor{startFn: test.start}
 			_, _, err := manager.Start(&StartRequest{
-				RequestID: "request",
-				Kind:      KindProfiling,
-				Executor:  executor,
+				RequestID:        "request",
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
 			})
 			if err != nil {
 				t.Fatalf("Start() error = %v", err)
@@ -123,9 +125,10 @@ func TestManagerStopsPendingLaunch(t *testing.T) {
 		return fmt.Errorf("start canceled: %w", ctx.Err())
 	}}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -154,9 +157,10 @@ func TestManagerKeepsStartErrorAfterStopIntent(t *testing.T) {
 		return errors.New("independent start failure")
 	}}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -191,9 +195,10 @@ func TestManagerStopsLaunchThatWinsCancellationRace(t *testing.T) {
 		},
 	}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -223,9 +228,10 @@ func TestManagerSuccessfulStopOverridesWaitExitError(t *testing.T) {
 		},
 	}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -255,9 +261,10 @@ func TestManagerMergesConcurrentStops(t *testing.T) {
 		},
 	}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -303,9 +310,10 @@ func TestManagerRejectsStopDuringFinalization(t *testing.T) {
 		return nil
 	}}
 	_, _, err := manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -396,9 +404,10 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			executor := &fakeExecutor{}
 			test.configure(executor)
 			_, _, err := manager.Start(&StartRequest{
-				RequestID: "request",
-				Kind:      KindProfiling,
-				Executor:  executor,
+				RequestID:        "request",
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
 			})
 			if err != nil {
 				t.Fatalf("Start() error = %v", err)
@@ -439,9 +448,10 @@ func TestManagerShutdownStopsOperationsOnce(t *testing.T) {
 		}
 		requestID := fmt.Sprintf("request-%d", index)
 		_, _, startErr := manager.Start(&StartRequest{
-			RequestID: requestID,
-			Kind:      KindProfiling,
-			Executor:  executors[index],
+			RequestID:        requestID,
+			Kind:             KindProfiling,
+			ExecutionTimeout: time.Minute,
+			Executor:         executors[index],
 		})
 		if startErr != nil {
 			t.Fatalf("Start(%q) error = %v", requestID, startErr)
@@ -451,9 +461,10 @@ func TestManagerShutdownStopsOperationsOnce(t *testing.T) {
 
 	manager.BeginShutdown()
 	_, _, err = manager.Start(&StartRequest{
-		RequestID: "rejected",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+		RequestID:        "rejected",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("Start() during shutdown error = %v, want ErrShuttingDown", err)
@@ -500,9 +511,10 @@ func TestManagerShutdownCallerTimeoutDoesNotCancelShutdown(t *testing.T) {
 		},
 	}
 	_, _, err = manager.Start(&StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)

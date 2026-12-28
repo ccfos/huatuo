@@ -84,15 +84,17 @@ func TestValidateListPageQuery(t *testing.T) {
 func TestCreateRequestValidate(t *testing.T) {
 	validRequest := func() *CreateRequest {
 		return &CreateRequest{
-			UserID:   "user-1",
-			Hostname: "node-1",
-			Duration: time.Minute,
-			Scope:    observation.ScopeTypeHost,
-			Spec: Spec{Profiling: &profiling.Spec{
+			Kind:             KindProfiling,
+			Subtype:          "cpu",
+			UserID:           "user-1",
+			Hostname:         "node-1",
+			ExecutionTimeout: time.Minute,
+			Scope:            observation.ScopeTypeHost,
+			Spec: testProfilingSpec(&profiling.Spec{
 				Type:     profiling.TypeCPU,
 				Language: profiling.LanguageGo,
 				Mode:     profiling.ModeOnCPU,
-			}},
+			}),
 		}
 	}
 	tests := []struct {
@@ -124,7 +126,7 @@ func TestCreateRequestValidate(t *testing.T) {
 			name: "invalid duration",
 			input: func() *CreateRequest {
 				request := validRequest()
-				request.Duration = time.Millisecond
+				request.ExecutionTimeout = time.Millisecond
 				return request
 			},
 			wantErr: "duration",
@@ -145,7 +147,16 @@ func TestCreateRequestValidate(t *testing.T) {
 				request.Spec = Spec{}
 				return request
 			},
-			wantErr: "kind",
+			wantErr: "job specification is required",
+		},
+		{
+			name: "invalid JSON",
+			input: func() *CreateRequest {
+				request := validRequest()
+				request.Spec = Spec(`{"type":}`)
+				return request
+			},
+			wantErr: "job specification must be valid JSON",
 		},
 	}
 	for _, tt := range tests {
@@ -165,6 +176,20 @@ func TestCreateRequestValidate(t *testing.T) {
 	}
 }
 
+func TestValidateSpecSize(t *testing.T) {
+	padding := strings.Repeat("x", (1<<20)-len(`{"value":""}`))
+	atLimit := Spec(`{"value":"` + padding + `"}`)
+	if err := validateSpec(atLimit, KindTracing, "iotracing"); err != nil {
+		t.Fatalf("validateSpec at the 1 MiB limit: %v", err)
+	}
+	overLimit := Spec(`{"value":"` + padding + `x"}`)
+	err := validateSpec(overLimit, KindTracing, "iotracing")
+	const want = "encoded job specification is 1048577 bytes (maximum 1048576 bytes)"
+	if err == nil || err.Error() != want {
+		t.Fatalf("validateSpec above the 1 MiB limit: got %v, want %q", err, want)
+	}
+}
+
 func TestJobValidateStateRequiresTerminalResultForTerminalStatus(t *testing.T) {
 	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
@@ -178,17 +203,18 @@ func TestJobValidateStateRequiresTerminalResultForTerminalStatus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			input := &Job{
-				ID:       "job-1",
-				Kind:     KindProfiling,
-				UserID:   "user-1",
-				Hostname: "node-1",
-				Duration: time.Minute,
-				Scope:    observation.ScopeTypeHost,
-				Spec: Spec{Profiling: &profiling.Spec{
+				ID:               "job-1",
+				Kind:             KindProfiling,
+				Subtype:          "cpu",
+				UserID:           "user-1",
+				Hostname:         "node-1",
+				ExecutionTimeout: time.Minute,
+				Scope:            observation.ScopeTypeHost,
+				Spec: testProfilingSpec(&profiling.Spec{
 					Type:     profiling.TypeCPU,
 					Language: profiling.LanguageGo,
 					Mode:     profiling.ModeOnCPU,
-				}},
+				}),
 				Status:    StatusTerminal,
 				Terminal:  &TerminalResult{Outcome: OutcomeCompleted},
 				CreatedAt: now,

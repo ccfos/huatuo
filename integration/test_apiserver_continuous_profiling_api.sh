@@ -71,7 +71,7 @@ exercise_profile_lifecycle() {
 		'.data.duration_seconds == $duration
 			and .data.created_at != null
 			and .data.ended_at != null
-			and .data.result_url != null
+			and .data.flamegraph_view_url != null
 			and .data.terminal.outcome == "completed"
 			and .data.terminal.reason == null
 			and (.data | has("agent_task_id") | not)

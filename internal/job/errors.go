@@ -43,3 +43,11 @@ var (
 	// ErrJobNotSupervised indicates that an active Job has no local supervisor.
 	ErrJobNotSupervised = errors.New("job is not supervised")
 )
+
+// ExecutionError classifies an execution boundary failure independently of HTTP.
+type ExecutionError struct {
+	Reason  FailureReason
+	Message string
+}
+
+func (e *ExecutionError) Error() string { return string(e.Reason) + ": " + e.Message }

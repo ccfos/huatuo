@@ -33,8 +33,8 @@ func TestRecordMapperRejectsUnsupportedSchemaVersion(t *testing.T) {
 		},
 		{
 			name:    "different version",
-			data:    "{\"schema_version\":2,\"id\":\"job-1\"}",
-			wantErr: "unsupported schema version 2",
+			data:    "{\"schema_version\":3,\"id\":\"job-1\"}",
+			wantErr: "unsupported schema version 3",
 		},
 	}
 	for _, test := range tests {

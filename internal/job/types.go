@@ -15,11 +15,11 @@
 package job
 
 import (
+	"bytes"
+	"encoding/json"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/observation"
-	"github.com/ccfos/huatuo/pkg/profiling"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
 // Kind identifies the service that owns a persistent Job.
@@ -66,11 +66,13 @@ const (
 	FailureReasonProtocolError             FailureReason = "protocol_error"
 )
 
-// StopReason records why Apiserver requested asynchronous Node termination.
+// StopReason records the owner and cause of asynchronous Node termination.
 type StopReason string
 
 const (
-	StopReasonUser             StopReason = "user_requested"
+	StopReasonUser StopReason = "user_requested"
+	// StopReasonNode preserves an observed node-owned stop until its terminal result.
+	StopReasonNode             StopReason = "node_requested"
 	StopReasonStartTimeout     StopReason = "start_timeout"
 	StopReasonExecutionTimeout StopReason = "execution_timeout"
 )
@@ -82,22 +84,42 @@ type TerminalResult struct {
 	Message string        `json:"message,omitempty"`
 }
 
-// Spec is a small discriminated union of service-owned Job parameters.
-type Spec struct {
-	Profiling *profiling.Spec     `json:"profiling,omitempty"`
-	Tracing   *tracingdomain.Spec `json:"tracing,omitempty"`
+// Spec is an immutable serialized request owned by its business service.
+type Spec = json.RawMessage
+
+// ExecutionRequest carries only the data required to start a Node operation.
+type ExecutionRequest struct {
+	RequestID        string
+	Hostname         string
+	Kind             Kind
+	Scope            observation.Scope
+	ContainerID      string
+	ExecutionTimeout time.Duration
+	Spec             json.RawMessage
+}
+
+// OperationSnapshot isolates persistent supervision from the Node wire protocol.
+type OperationSnapshot struct {
+	RequestID  string
+	Kind       Kind
+	Status     Status
+	Terminal   *TerminalResult
+	CreatedAt  time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
 }
 
 // Job is the persistent Apiserver lifecycle for one Node request ID.
 type Job struct {
-	ID          string
-	Kind        Kind
-	UserID      string
-	Hostname    string
-	Duration    time.Duration
-	Scope       observation.Scope
-	ContainerID string
-	Spec        Spec
+	ID               string
+	Kind             Kind
+	Subtype          string
+	UserID           string
+	Hostname         string
+	ExecutionTimeout time.Duration
+	Scope            observation.Scope
+	ContainerID      string
+	Spec             Spec
 
 	Status    Status
 	Terminal  *TerminalResult
@@ -117,12 +139,14 @@ type Job struct {
 
 // CreateRequest contains one independently created user request.
 type CreateRequest struct {
-	UserID      string
-	Hostname    string
-	Duration    time.Duration
-	Scope       observation.Scope
-	ContainerID string
-	Spec        Spec
+	Kind             Kind
+	Subtype          string
+	UserID           string
+	Hostname         string
+	ExecutionTimeout time.Duration
+	Scope            observation.Scope
+	ContainerID      string
+	Spec             Spec
 }
 
 // Query filters persistent Jobs through derived storage indexes.
@@ -149,44 +173,12 @@ type Page struct {
 	HasMore bool
 }
 
-func (s Spec) kind() Kind {
-	switch {
-	case s.Profiling != nil && s.Tracing == nil:
-		return KindProfiling
-	case s.Tracing != nil && s.Profiling == nil:
-		return KindTracing
-	default:
-		return ""
-	}
-}
-
-func (s Spec) subtype(kind Kind) string {
-	switch kind {
-	case KindProfiling:
-		if s.Profiling != nil {
-			return string(s.Profiling.Type)
-		}
-	case KindTracing:
-		if s.Tracing != nil {
-			return string(s.Tracing.Type)
-		}
-	}
-	return ""
-}
-
 func cloneJob(source *Job) *Job {
 	if source == nil {
 		return nil
 	}
 	cloned := *source
-	if source.Spec.Profiling != nil {
-		profilingSpec := *source.Spec.Profiling
-		cloned.Spec.Profiling = &profilingSpec
-	}
-	if source.Spec.Tracing != nil {
-		tracingSpec := *source.Spec.Tracing
-		cloned.Spec.Tracing = &tracingSpec
-	}
+	cloned.Spec = bytes.Clone(source.Spec)
 	if source.Terminal != nil {
 		terminal := *source.Terminal
 		cloned.Terminal = &terminal

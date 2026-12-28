@@ -70,6 +70,7 @@ type FailureReason string
 const (
 	FailureReasonExecutionStartFailed FailureReason = "execution_start_failed"
 	FailureReasonLaunchTimeout        FailureReason = "launch_timeout"
+	FailureReasonExecutionTimedOut    FailureReason = "execution_timed_out"
 	FailureReasonExecutionFailed      FailureReason = "execution_failed"
 	FailureReasonExecutionStopFailed  FailureReason = "execution_stop_failed"
 	FailureReasonFinalizationFailed   FailureReason = "finalization_failed"
@@ -118,10 +119,11 @@ type Config struct {
 
 // StartRequest contains the common input needed to create an operation.
 type StartRequest struct {
-	RequestFingerprint [32]byte
 	RequestID          string
 	Kind               Kind
 	Executor           Executor
+	ExecutionTimeout   time.Duration
+	RequestFingerprint [32]byte
 }
 
 func isTerminal(status Status) bool {

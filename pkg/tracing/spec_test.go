@@ -15,6 +15,7 @@
 package tracing
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,17 +24,71 @@ import (
 )
 
 func TestSpecValidate(t *testing.T) {
-	t.Parallel()
-	for _, typ := range []Type{TypeNetworkingDrop, TypeIO, TypeTCPRetransmit} {
-		require.NoError(t, (Spec{Type: typ}).Validate())
+	for _, tc := range []struct {
+		spec  Spec
+		valid bool
+	}{
+		{Spec{
+			Cli:  "dropwatch",
+			Args: []string{},
+		}, true},
+		{Spec{
+			Cli:  "../dropwatch",
+			Args: []string{},
+		}, false},
+		{Spec{Cli: "dropwatch"}, false},
+		{Spec{
+			Cli:  "dropwatch",
+			Args: []string{"bad\x00argument"},
+		}, false},
+	} {
+		if err := tc.spec.Validate(); (err == nil) != tc.valid {
+			t.Fatalf("Validate(%+v) = %v", tc.spec, err)
+		}
 	}
-	for _, typ := range []Type{TypeUnknown, "dropwatch"} {
-		require.EqualError(
-			t,
-			(Spec{Type: typ}).Validate(),
-			`unsupported tracing type "`+string(typ)+`"`,
-		)
+	for _, data := range []string{`{"cli":"dropwatch","args":null}`, `{"type":"networking_drop"}`, `{"cli":"dropwatch","args":[]} {}`} {
+		if _, err := DecodeSpec([]byte(data)); err == nil {
+			t.Fatalf("accepted %s", data)
+		}
 	}
+}
+
+func TestCaptureArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"help"},
+		{"h", "dropwatch"},
+		{"--help"},
+		{"-help"},
+		{"--h"},
+		{"-h"},
+		{"--version"},
+		{"-version"},
+		{"--v"},
+		{"-v"},
+		{"--duration", "3", "--help=true"},
+		{"-v=false"},
+	} {
+		require.ErrorContains(t, Spec{Cli: "dropwatch", Args: args}.Validate(), "run the tool directly", "%q", args)
+	}
+	for _, args := range [][]string{
+		{}, {"--label", "help"}, {"--label", "h"}, {"--label=--help"}, {"--duration", "3", "help"},
+	} {
+		require.NoError(t, Spec{Cli: "dropwatch", Args: args}.Validate(), "%q", args)
+	}
+}
+
+func TestSpecBoundaries(t *testing.T) {
+	spec := Spec{Cli: strings.Repeat("a", 255), Args: make([]string, MaxArgs)}
+	spec.Args[0] = strings.Repeat("界", MaxArgLength)
+	require.NoError(t, spec.Validate())
+	spec.Args[0] += "界"
+	require.Error(t, spec.Validate())
+	spec.Args[0] = string([]byte{0xff})
+	require.Error(t, spec.Validate())
+	require.Error(t, Spec{Cli: "cli", Args: make([]string, MaxArgs+1)}.Validate())
+	require.Error(t, Spec{Cli: spec.Cli + "a", Args: []string{}}.Validate())
+	_, err := DecodeSpec([]byte("{\"cli\":\"cli\",\"args\":[\"\xff\"]}"))
+	require.Error(t, err)
 }
 
 func TestObservationDefinitions(t *testing.T) {

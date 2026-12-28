@@ -23,7 +23,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/internal/log"
 )
 
@@ -114,7 +113,7 @@ func (r *runtime) superviseOnce(ctx context.Context) (bool, error) {
 	r.mu.Unlock()
 
 	var (
-		operation *nodeapi.Operation
+		operation *OperationSnapshot
 		err       error
 	)
 	if shouldStart {

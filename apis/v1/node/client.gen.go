@@ -791,7 +791,6 @@ type StartOperationResponse struct {
 	JSON422      *ExecutionEnvironmentUnsupported
 	JSON429      *TooManyRequests
 	JSON500      *InternalError
-	JSON501      *NotImplemented
 	JSON503      *ServiceUnavailable
 }
 
@@ -1276,13 +1275,6 @@ func ParseStartOperationResponse(rsp *http.Response) (*StartOperationResponse, e
 			return nil, err
 		}
 		response.JSON500 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 501:
-		var dest NotImplemented
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON501 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest ServiceUnavailable

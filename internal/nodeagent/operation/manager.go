@@ -32,11 +32,13 @@ type executionRuntime struct {
 }
 
 type managedOperation struct {
-	fingerprint  [32]byte
-	state        Operation
-	execution    *executionRuntime
-	isFinalizing bool
-	expiresAt    time.Time
+	state             Operation
+	fingerprint       [32]byte
+	executionTimeout  time.Duration
+	executionTimedOut bool
+	execution         *executionRuntime
+	isFinalizing      bool
+	expiresAt         time.Time
 }
 
 type stopAction struct {
@@ -123,8 +125,9 @@ func (m *Manager) Start(request *StartRequest) (operation *Operation, created bo
 			Status:    StatusPending,
 			CreatedAt: now,
 		},
-		execution:   runtime,
-		fingerprint: request.RequestFingerprint,
+		execution:        runtime,
+		fingerprint:      request.RequestFingerprint,
+		executionTimeout: request.ExecutionTimeout,
 	}
 	m.operations[request.RequestID] = managed
 	m.activeCount++
@@ -148,6 +151,20 @@ func (m *Manager) GetByID(requestID string) (*Operation, error) {
 	snapshot := cloneOperation(&managed.state)
 	m.mu.RUnlock()
 	return snapshot, nil
+}
+
+// Resolve verifies immutable request identity before applying current admission policy.
+func (m *Manager) Resolve(requestID string, kind Kind, fingerprint [32]byte) (*Operation, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	existing := m.operations[requestID]
+	if existing == nil || m.isExpiredLocked(existing, m.now()) {
+		return nil, ErrNotFound
+	}
+	if existing.state.Kind != kind || existing.fingerprint != fingerprint {
+		return nil, ErrRequestIDConflict
+	}
+	return cloneOperation(&existing.state), nil
 }
 
 // StopByID records one asynchronous stop intent. Repeated requests are
@@ -231,6 +248,9 @@ func validateStartRequest(request *StartRequest) error {
 	}
 	if !isValidKind(request.Kind) {
 		return fmt.Errorf("%w: unsupported kind %q", ErrInvalidRequest, request.Kind)
+	}
+	if request.ExecutionTimeout <= 0 {
+		return fmt.Errorf("%w: positive execution timeout is required", ErrInvalidRequest)
 	}
 	if request.Executor == nil {
 		return fmt.Errorf("%w: executor is required", ErrInvalidRequest)
@@ -349,18 +369,4 @@ func (m *Manager) isExpiredLocked(managed *managedOperation, now time.Time) bool
 		managed.execution == nil &&
 		!managed.expiresAt.IsZero() &&
 		!now.Before(managed.expiresAt)
-}
-
-// Resolve verifies immutable request identity before applying current admission policy.
-func (m *Manager) Resolve(requestID string, kind Kind, fingerprint [32]byte) (*Operation, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	existing := m.operations[requestID]
-	if existing == nil || m.isExpiredLocked(existing, m.now()) {
-		return nil, ErrNotFound
-	}
-	if existing.state.Kind != kind || existing.fingerprint != fingerprint {
-		return nil, ErrRequestIDConflict
-	}
-	return cloneOperation(&existing.state), nil
 }

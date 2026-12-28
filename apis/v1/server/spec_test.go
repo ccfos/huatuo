@@ -47,6 +47,24 @@ func TestOpenAPIJSON(t *testing.T) {
 	if err := document.Validate(t.Context()); err != nil {
 		t.Errorf("Validate(OpenAPIJSON()) error = %v", err)
 	}
+	for _, name := range []string{"Job", "TracingJob"} {
+		if schema := document.Components.Schemas[name].Value; schema.Properties["flamegraph_view_url"] != nil {
+			t.Errorf("%s exposes flamegraph_view_url", name)
+		}
+		for _, member := range document.Components.Schemas[name].Value.AllOf {
+			if member.Value.Properties["flamegraph_view_url"] != nil {
+				t.Errorf("%s inherits flamegraph_view_url", name)
+			}
+		}
+	}
+	profile := document.Components.Schemas["ProfilingJob"].Value
+	hasProfileView := false
+	for _, member := range profile.AllOf {
+		hasProfileView = hasProfileView || member.Value.Properties["flamegraph_view_url"] != nil
+	}
+	if !hasProfileView {
+		t.Error("ProfilingJob lost flamegraph_view_url")
+	}
 }
 
 func TestGeneratedContractsCompile(t *testing.T) {
@@ -224,13 +242,6 @@ func (*unimplementedStrictServer) CreateTracingJob(
 	context.Context,
 	CreateTracingJobRequestObject,
 ) (CreateTracingJobResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-func (*unimplementedStrictServer) GetTracingCapabilities(
-	context.Context,
-	GetTracingCapabilitiesRequestObject,
-) (GetTracingCapabilitiesResponseObject, error) {
 	return nil, errNotImplemented
 }
 

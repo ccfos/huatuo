@@ -266,8 +266,6 @@ type InternalErrorJSONResponse externalRef0.ErrorResponse
 
 type NotFoundJSONResponse externalRef0.ErrorResponse
 
-type NotImplementedJSONResponse externalRef0.ErrorResponse
-
 type RequestTooLargeJSONResponse externalRef0.ErrorResponse
 
 type ServiceUnavailableJSONResponse externalRef0.ErrorResponse
@@ -791,20 +789,6 @@ func (response StartOperation500JSONResponse) VisitStartOperationResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type StartOperation501JSONResponse struct{ NotImplementedJSONResponse }
-
-func (response StartOperation501JSONResponse) VisitStartOperationResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(501)
 	_, err := buf.WriteTo(w)
 	return err
 }

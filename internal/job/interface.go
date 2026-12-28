@@ -17,8 +17,6 @@ package job
 import (
 	"context"
 	"time"
-
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 )
 
 // Store persists Job snapshots and atomic state transitions.
@@ -36,9 +34,8 @@ type Store interface {
 type NodeClient interface {
 	StartOperation(
 		ctx context.Context,
-		host string,
-		request *nodeapi.StartOperationRequest,
-	) (*nodeapi.Operation, error)
-	GetOperation(ctx context.Context, host, requestID string) (*nodeapi.Operation, error)
-	StopOperation(ctx context.Context, host, requestID string) (*nodeapi.Operation, error)
+		request *ExecutionRequest,
+	) (*OperationSnapshot, error)
+	GetOperation(ctx context.Context, host, requestID string) (*OperationSnapshot, error)
+	StopOperation(ctx context.Context, host, requestID string) (*OperationSnapshot, error)
 }

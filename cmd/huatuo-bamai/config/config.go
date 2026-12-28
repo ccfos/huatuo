@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/core/events"
 	collector "github.com/ccfos/huatuo/core/metrics"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/strutil"
 	"github.com/ccfos/huatuo/internal/tracing"
@@ -101,6 +102,7 @@ type Config struct {
 	Storage    StorageConfig
 	Operations OperationsConfig
 	Profiling  ProfilingConfig
+	Tracing    nodetracing.Policy
 
 	Pod pod.Config
 
@@ -187,6 +189,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Operations.Validate(); err != nil {
 		return fmt.Errorf("validating operations config: %w", err)
+	}
+	if err := c.Tracing.Validate(); err != nil {
+		return fmt.Errorf("validating tracing config: %w", err)
 	}
 	if err := c.Profiling.Validate(); err != nil {
 		return fmt.Errorf("validating profiling config: %w", err)
@@ -404,6 +409,7 @@ func (c *Config) Clone() *Config {
 	dst := *c
 	dst.EnabledModules = slices.Clone(c.EnabledModules)
 	dst.BlackList = slices.Clone(c.BlackList)
+	dst.Tracing.Tools = slices.Clone(c.Tracing.Tools)
 	dst.AutoTracing = *c.AutoTracing.Clone()
 	dst.EventTracing = *c.EventTracing.Clone()
 	dst.MetricCollector = *c.MetricCollector.Clone()

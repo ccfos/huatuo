@@ -19,24 +19,22 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
-	"github.com/ccfos/huatuo/client"
 )
 
-func (r *runtime) startOperation(ctx context.Context) (*nodeapi.Operation, error) {
+func (r *runtime) startOperation(ctx context.Context) (*OperationSnapshot, error) {
 	job, err := r.saveOperationStartDeadline(ctx)
 	if err != nil {
 		return nil, err
 	}
-	request, err := buildStartOperationRequest(job)
-	if err != nil {
-		return nil, &client.NodeError{
-			Code:    client.NodeErrorCodeInvalidArgument,
-			Message: fmt.Sprintf("build Node Operation start request: %v", err),
-		}
-	}
-	return r.dependencies.nodeClient.StartOperation(ctx, job.Hostname, request)
+	return r.dependencies.nodeClient.StartOperation(ctx, &ExecutionRequest{
+		RequestID:        job.ID,
+		Hostname:         job.Hostname,
+		Kind:             job.Kind,
+		Scope:            job.Scope,
+		ContainerID:      job.ContainerID,
+		ExecutionTimeout: job.ExecutionTimeout,
+		Spec:             job.Spec,
+	})
 }
 
 func (r *runtime) saveOperationStartDeadline(ctx context.Context) (*Job, error) {
@@ -77,9 +75,9 @@ func (r *runtime) saveOperationStartDeadline(ctx context.Context) (*Job, error) 
 
 func (r *runtime) reconcileOperation(
 	ctx context.Context,
-	operation *nodeapi.Operation,
+	operation *OperationSnapshot,
 ) (bool, error) {
-	terminal, shouldStop, err := r.reconcileJobWithOperation(ctx, operation)
+	terminal, shouldStop, err := r.applyOperationSnapshot(ctx, operation)
 	if err != nil || terminal || !shouldStop {
 		return terminal, err
 	}
@@ -93,16 +91,28 @@ func (r *runtime) reconcileOperation(
 	if err != nil {
 		return r.reconcileJobWithError(ctx, err)
 	}
-	terminal, _, err = r.reconcileJobWithOperation(ctx, stoppedOperation)
+	terminal, _, err = r.applyOperationSnapshot(ctx, stoppedOperation)
 	return terminal, err
 }
 
-// reconcileJobWithOperation keeps successful Node snapshots as the only source
-// for normal Job lifecycle transitions.
-func (r *runtime) reconcileJobWithOperation(
+// applyOperationSnapshot persists the Node state and reports whether the Node still needs a stop request.
+func (r *runtime) applyOperationSnapshot(
 	ctx context.Context,
-	operation *nodeapi.Operation,
+	operation *OperationSnapshot,
 ) (terminal, shouldStop bool, err error) {
+	var violation string
+	switch {
+	case operation.Kind != r.kind:
+		violation = fmt.Sprintf("node operation kind %q does not match job kind %q", operation.Kind, r.kind)
+	case operation.Status == StatusTerminal && operation.FinishedAt != nil && operation.FinishedAt.IsZero():
+		violation = "terminal operation contains a zero finished_at"
+	}
+	if violation != "" {
+		terminal, err := r.reconcileJobWithError(ctx, &ExecutionError{
+			Reason: FailureReasonProtocolError, Message: violation,
+		})
+		return terminal, false, err
+	}
 	if err := r.acquireTransition(ctx); err != nil {
 		return false, false, err
 	}
@@ -122,7 +132,7 @@ func (r *runtime) reconcileJobWithOperation(
 		updated.UpdatedAt = now
 	}
 	switch operation.Status {
-	case nodeapi.OperationStatusPending:
+	case StatusPending:
 		if current.Status == StatusRunning {
 			setTerminal(updated, &TerminalResult{
 				Outcome: OutcomeFailed,
@@ -139,11 +149,20 @@ func (r *runtime) reconcileJobWithOperation(
 			)
 			changed = true
 		}
-	case nodeapi.OperationStatusRunning:
+	case StatusRunning:
+		if operation.StartedAt == nil || operation.StartedAt.IsZero() {
+			setTerminal(updated, &TerminalResult{
+				Outcome: OutcomeFailed,
+				Reason:  FailureReasonProtocolError,
+				Message: "running operation requires started_at",
+			}, now)
+			changed = true
+			break
+		}
 		if current.Status == StatusPending {
 			updated.Status = StatusRunning
-			updated.StartedAt = now
-			updated.ExecutionDeadline = now.Add(current.Duration).Add(
+			updated.StartedAt = *operation.StartedAt
+			updated.ExecutionDeadline = updated.StartedAt.Add(current.ExecutionTimeout).Add(
 				r.dependencies.policy.completionGracePeriod,
 			)
 			updated.UpdatedAt = now
@@ -157,13 +176,11 @@ func (r *runtime) reconcileJobWithOperation(
 			)
 			changed = true
 		}
-	case nodeapi.OperationStatusStopping:
+	case StatusStopping:
 		if current.Status != StatusStopping {
-			setTerminal(updated, &TerminalResult{
-				Outcome: OutcomeFailed,
-				Reason:  FailureReasonProtocolError,
-				Message: "Node Operation stopped without a persisted Job stop intent",
-			}, now)
+			// Nodes enforce deadlines independently of this controller. Wait
+			// for their terminal result instead of replacing it with a protocol error.
+			setStopping(updated, StopReasonNode, now, r.dependencies.policy.completionGracePeriod)
 			changed = true
 		} else if !now.Before(current.StopDeadline) {
 			setTerminal(updated, &TerminalResult{
@@ -173,7 +190,7 @@ func (r *runtime) reconcileJobWithOperation(
 			}, now)
 			changed = true
 		}
-	case nodeapi.OperationStatusTerminal:
+	case StatusTerminal:
 		if operation.Terminal == nil {
 			setTerminal(updated, &TerminalResult{
 				Outcome: OutcomeFailed,
@@ -184,11 +201,15 @@ func (r *runtime) reconcileJobWithOperation(
 			break
 		}
 		switch operation.Terminal.Outcome {
-		case nodeapi.OperationOutcomeCompleted:
-			setTerminal(updated, &TerminalResult{Outcome: OutcomeCompleted}, now)
-		case nodeapi.OperationOutcomeFailed:
-			setTerminal(updated, mapOperationFailure(operation.Terminal), now)
-		case nodeapi.OperationOutcomeStopped:
+		case OutcomeCompleted:
+			if current.StopReason != "" {
+				setTerminal(updated, terminalResultForStop(current.StopReason), now)
+			} else {
+				setTerminal(updated, &TerminalResult{Outcome: OutcomeCompleted}, now)
+			}
+		case OutcomeFailed:
+			setTerminal(updated, operation.Terminal, now)
+		case OutcomeStopped:
 			setTerminal(updated, terminalResultForStop(current.StopReason), now)
 		default:
 			setTerminal(updated, &TerminalResult{
@@ -196,6 +217,9 @@ func (r *runtime) reconcileJobWithOperation(
 				Reason:  FailureReasonProtocolError,
 				Message: "Node returned an unsupported terminal outcome",
 			}, now)
+		}
+		if operation.FinishedAt != nil {
+			updated.EndedAt = *operation.FinishedAt
 		}
 		changed = true
 	default:
@@ -207,9 +231,15 @@ func (r *runtime) reconcileJobWithOperation(
 		changed = true
 	}
 
+	if operation.StartedAt != nil && !operation.StartedAt.IsZero() && updated.StartedAt.IsZero() {
+		updated.StartedAt = *operation.StartedAt
+		updated.ExecutionDeadline = updated.StartedAt.Add(current.ExecutionTimeout).Add(r.dependencies.policy.completionGracePeriod)
+		changed = true
+	}
+
 	if updated.Status == StatusStopping &&
-		(operation.Status == nodeapi.OperationStatusPending ||
-			operation.Status == nodeapi.OperationStatusRunning) {
+		(operation.Status == StatusPending ||
+			operation.Status == StatusRunning) {
 		if !now.Before(updated.StopDeadline) {
 			setTerminal(updated, &TerminalResult{
 				Outcome: OutcomeFailed,
@@ -239,36 +269,16 @@ func (r *runtime) reconcileJobWithOperation(
 	return isTerminal(updated.Status), shouldStop, nil
 }
 
-func mapOperationFailure(failure *nodeapi.OperationTerminal) *TerminalResult {
-	if failure == nil || failure.Reason == nil || *failure.Reason == "" {
-		return &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonProtocolError,
-			Message: "failed Node Operation did not include a failure",
-		}
-	}
-	reason := FailureReasonProtocolError
-	reasonCode := *failure.Reason
-	message := ""
-	if failure.Message != nil {
-		message = *failure.Message
-	}
-	switch reasonCode {
-	case string(nodeapi.ErrorCodeExecutionStartFailed), string(nodeapi.ErrorCodeLaunchTimeout):
-		reason = FailureReasonExecutionStartFailed
-	case string(nodeapi.ErrorCodeExecutionFailed),
-		string(nodeapi.ErrorCodeExecutionStopFailed),
-		string(nodeapi.ErrorCodeFinalizationFailed),
-		string(nodeapi.ErrorCodeFinalizationTimeout):
-		reason = FailureReasonExecutionFailed
-	}
-	return &TerminalResult{Outcome: OutcomeFailed, Reason: reason, Message: message}
-}
-
 func terminalResultForStop(reason StopReason) *TerminalResult {
 	switch reason {
 	case StopReasonUser:
 		return &TerminalResult{Outcome: OutcomeStopped}
+	case StopReasonNode:
+		return &TerminalResult{
+			Outcome: OutcomeFailed,
+			Reason:  FailureReasonExecutionFailed,
+			Message: "Node stopped the Operation",
+		}
 	case StopReasonStartTimeout:
 		return &TerminalResult{
 			Outcome: OutcomeFailed,

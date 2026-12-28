@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # Verify asynchronous stop and discard, the global Node Operation limit, and
-# the stable response for a Tracing service without an executor.
+# the node CLI whitelist rejection before Operation registration.
 
 set -euo pipefail
 
@@ -84,8 +84,8 @@ start_control_stack() {
 		write_config_apiserver_profiling_control
 }
 
-exercise_unimplemented_tracing() {
-	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-not-implemented.json"
+exercise_disabled_tracing() {
+	local response_file="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-disabled.json"
 	local status
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
@@ -93,18 +93,18 @@ exercise_unimplemented_tracing() {
 		-H 'Authorization: Bearer integration-node-token' \
 		-H 'Content-Type: application/json' \
 		"${HUATUO_BAMAI_ADDR}/v1/operations" \
-		-d '{"request_id":"tracing-not-implemented","duration_seconds":30,"scope":"host","kind":"tracing","spec":{"type":"tcp_retransmit"}}')
-	assert_eq "${status}" "501" "Node Tracing without executor" \
-		|| fatal "Node Tracing status ${status}, want 501"
-	jq -e '.error.code == "service_not_implemented"' "${response_file}" \
-		> /dev/null || fatal "Node Tracing did not return service_not_implemented"
+		-d '{"request_id":"tracing-disabled","execution_timeout_seconds":30,"scope":"host","kind":"tracing","spec":{"cli":"tcpshark","args":[]}}')
+	assert_eq "${status}" "422" "Node Tracing disabled by policy" \
+		|| fatal "Node Tracing status ${status}, want 422"
+	jq -e '.error.code == "execution_environment_unsupported"' "${response_file}" \
+		> /dev/null || fatal "Node Tracing did not return execution_environment_unsupported"
 
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
 		-w '%{http_code}' \
 		-H 'Authorization: Bearer integration-node-token' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-not-implemented")
-	assert_eq "${status}" "404" "unimplemented Tracing Operation lookup" \
-		|| fatal "unimplemented Tracing created an Operation"
+		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-disabled")
+	assert_eq "${status}" "404" "disabled Tracing Operation lookup" \
+		|| fatal "disabled Tracing created an Operation"
 	jq -e '.error.code == "operation_not_found"' "${response_file}" \
 		> /dev/null || fatal "missing Tracing Operation returned an invalid error"
 }
@@ -123,7 +123,7 @@ exercise_capacity_failure() {
 	jq -e '
 		.data.terminal.outcome == "failed"
 		and .data.terminal.reason == "execution_capacity_exceeded"
-		and .data.result_url == null
+		and .data.flamegraph_view_url == null
 	' "${status_file}" > /dev/null \
 		|| fatal "capacity-limited profile returned an invalid failure"
 }
@@ -170,7 +170,7 @@ stop_running_profile() {
 	wait_until 20 1 continuous_profile_status_is \
 		"${RUNNING_PROFILE_ID}" stopped "${status_file}" \
 		|| fatal "stopped profile did not reach its terminal state"
-	jq -e '.data.terminal.outcome == "stopped" and .data.result_url == null' \
+	jq -e '.data.terminal.outcome == "stopped" and .data.flamegraph_view_url == null' \
 		"${status_file}" > /dev/null \
 		|| fatal "stopped profile exposed a result or failure"
 
@@ -185,7 +185,7 @@ stop_running_profile() {
 }
 
 start_control_stack
-exercise_unimplemented_tracing
+exercise_disabled_tracing
 continuous_profiling_start_native_cpu_fixture TARGET_PID
 
 # Duration expiry must still publish: API abort must not turn every stop into discard.

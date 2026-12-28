@@ -25,11 +25,11 @@ const (
 	ErrorCodeExecutionFailed                 apiv1.ErrorCode = "execution_failed"
 	ErrorCodeExecutionStartFailed            apiv1.ErrorCode = "execution_start_failed"
 	ErrorCodeExecutionStopFailed             apiv1.ErrorCode = "execution_stop_failed"
+	ErrorCodeExecutionTimedOut               apiv1.ErrorCode = "execution_timed_out"
 	ErrorCodeFinalizationFailed              apiv1.ErrorCode = "finalization_failed"
 	ErrorCodeFinalizationTimeout             apiv1.ErrorCode = "finalization_timeout"
 	ErrorCodeLaunchTimeout                   apiv1.ErrorCode = "launch_timeout"
 	ErrorCodeOperationLimitExceeded          apiv1.ErrorCode = "operation_limit_exceeded"
 	ErrorCodeOperationNotFound               apiv1.ErrorCode = "operation_not_found"
 	ErrorCodeRequestIDConflict               apiv1.ErrorCode = "request_id_conflict"
-	ErrorCodeServiceNotImplemented           apiv1.ErrorCode = "service_not_implemented"
 )

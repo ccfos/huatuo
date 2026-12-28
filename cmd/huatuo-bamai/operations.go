@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
@@ -64,7 +65,15 @@ func startOperations(d *Daemon) (func(context.Context) error, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create profiling operation service: %w", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		ToolBinDir:           d.opts.ToolBinDir,
+		ToolstreamSocketPath: toolstream.DefaultSockPath,
+		LoadPolicy: func() nodetracing.Policy {
+			policy := config.Get().Tracing
+			policy.Tools = slices.Clone(policy.Tools)
+			return policy
+		},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create tracing operation service: %w", err)
 	}

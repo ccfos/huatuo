@@ -23,10 +23,16 @@ import (
 	"io"
 	"time"
 
+	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
+	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
+	"google.golang.org/protobuf/proto"
+
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/jobquery"
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
-	tracehandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
+	tracinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/tracing"
+	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
@@ -35,20 +41,16 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
-
-	querierv1 "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
-	typesv1 "github.com/grafana/pyroscope/api/gen/proto/go/types/v1"
-	"google.golang.org/protobuf/proto"
 )
 
-const maxRawProfileResponseBytes = 64 << 20
-
-var errRawProfileResponseTooLarge = errors.New("profiling result response is too large")
+const (
+	defaultRawPageSize = 20
+)
 
 // APIHandler implements the generated Apiserver Strict Server.
 type APIHandler struct {
 	profiling    *profilinghandler.Service
-	tracing      *tracehandler.Service
+	tracing      *tracinghandler.Service
 	profileQuery profileQueryService
 	openAPI      serverapi.GetOpenAPI200JSONResponse
 }
@@ -77,7 +79,7 @@ var _ serverapi.StrictServerInterface = (*APIHandler)(nil)
 // NewAPIHandler constructs the generated Server API adapter.
 func NewAPIHandler(
 	profilingService *profilinghandler.Service,
-	tracingService *tracehandler.Service,
+	tracingService *tracinghandler.Service,
 	profileQuery profileQueryService,
 ) (*APIHandler, error) {
 	if profilingService == nil {
@@ -136,7 +138,10 @@ func (h *APIHandler) CreateProfilingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapProfilingJob(createdJob)
+	payload, err := mapProfilingJob(createdJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
 	return serverapi.CreateProfilingJob201JSONResponse{
 		Body: serverapi.ProfilingJobResponse{Data: payload},
 		Headers: serverapi.CreateProfilingJob201ResponseHeaders{
@@ -151,7 +156,7 @@ func (h *APIHandler) ListProfilingJobs(
 	request serverapi.ListProfilingJobsRequestObject,
 ) (serverapi.ListProfilingJobsResponseObject, error) {
 	principal := requestPrincipal(ctx)
-	limit, offset := profilinghandler.NormalizePage(request.Params.Limit, request.Params.Offset)
+	limit, offset := pageBounds(request.Params.Limit, request.Params.Offset, httpserver.DefaultListLimit)
 	page, err := h.profiling.List(ctx, principal, limit, offset)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -159,7 +164,10 @@ func (h *APIHandler) ListProfilingJobs(
 	result := serverapi.ProfilingJobListResponse{}
 	result.Data.Items = make([]serverapi.ProfilingJob, len(page.Items))
 	for i, item := range page.Items {
-		result.Data.Items[i] = mapProfilingJob(item)
+		result.Data.Items[i], err = mapProfilingJob(item)
+		if err != nil {
+			return nil, serverAPIError(err)
+		}
 	}
 	result.Data.HasMore = page.HasMore
 	result.Data.Limit = limit
@@ -301,8 +309,11 @@ func (h *APIHandler) GetProfilingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapProfilingJob(currentJob)
-	payload.ResultURL, err = h.profiling.ResultURL(ctx, currentJob)
+	payload, err := mapProfilingJob(currentJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	payload.FlamegraphViewURL, err = h.profiling.FlamegraphViewURL(ctx, currentJob)
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
@@ -321,7 +332,10 @@ func (h *APIHandler) StopProfilingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapProfilingJob(updatedJob)
+	payload, err := mapProfilingJob(updatedJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
 	return serverapi.StopProfilingJob200JSONResponse(
 		serverapi.ProfilingJobResponse{Data: payload},
 	), nil
@@ -333,9 +347,10 @@ func (h *APIHandler) GetRawProfiles(
 	request serverapi.GetRawProfilesRequestObject,
 ) (serverapi.GetRawProfilesResponseObject, error) {
 	principal := requestPrincipal(ctx)
-	limit, offset := profilinghandler.NormalizeRawProfilePage(
+	limit, offset := pageBounds(
 		request.Params.Limit,
 		request.Params.Offset,
+		defaultRawPageSize,
 	)
 	page, err := h.profiling.RawProfiles(
 		ctx,
@@ -367,19 +382,27 @@ func (h *APIHandler) CreateTracingJob(
 	request serverapi.CreateTracingJobRequestObject,
 ) (serverapi.CreateTracingJobResponseObject, error) {
 	principal := requestPrincipal(ctx)
-	createdJob, err := h.tracing.Create(ctx, principal, tracehandler.CreateInput{
-		Hostname:        request.Body.Hostname,
-		DurationSeconds: request.Body.DurationSeconds,
-		Scope:           observation.Scope(request.Body.Scope),
-		ContainerID:     optionalValue(request.Body.ContainerID),
+	scope := observation.ScopeTypeHost
+	if request.Body.Scope != nil {
+		scope = observation.Scope(*request.Body.Scope)
+	}
+	createdJob, err := h.tracing.Create(ctx, principal, &tracinghandler.CreateInput{
+		Hostname:                request.Body.Hostname,
+		ExecutionTimeoutSeconds: request.Body.ExecutionTimeoutSeconds,
+		Scope:                   scope,
+		ContainerID:             optionalValue(request.Body.ContainerID),
 		Spec: tracingdomain.Spec{
-			Type: tracingdomain.Type(request.Body.Type),
+			Cli:  request.Body.Cli,
+			Args: request.Body.Args,
 		},
 	})
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(createdJob)
+	payload, err := mapTracingJob(createdJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
 	return serverapi.CreateTracingJob201JSONResponse{
 		Body: serverapi.TracingJobResponse{Data: payload},
 		Headers: serverapi.CreateTracingJob201ResponseHeaders{
@@ -394,7 +417,7 @@ func (h *APIHandler) ListTracingJobs(
 	request serverapi.ListTracingJobsRequestObject,
 ) (serverapi.ListTracingJobsResponseObject, error) {
 	principal := requestPrincipal(ctx)
-	limit, offset := tracehandler.NormalizePage(request.Params.Limit, request.Params.Offset)
+	limit, offset := pageBounds(request.Params.Limit, request.Params.Offset, httpserver.DefaultListLimit)
 	page, err := h.tracing.List(ctx, principal, limit, offset)
 	if err != nil {
 		return nil, serverAPIError(err)
@@ -402,29 +425,15 @@ func (h *APIHandler) ListTracingJobs(
 	result := serverapi.TracingJobListResponse{}
 	result.Data.Items = make([]serverapi.TracingJob, len(page.Items))
 	for i, item := range page.Items {
-		result.Data.Items[i] = mapTracingJob(item)
+		result.Data.Items[i], err = mapTracingJob(item)
+		if err != nil {
+			return nil, serverAPIError(err)
+		}
 	}
 	result.Data.HasMore = page.HasMore
 	result.Data.Limit = limit
 	result.Data.Offset = offset
 	return serverapi.ListTracingJobs200JSONResponse(result), nil
-}
-
-// GetTracingCapabilities returns static product capabilities.
-func (h *APIHandler) GetTracingCapabilities(
-	_ context.Context,
-	_ serverapi.GetTracingCapabilitiesRequestObject,
-) (serverapi.GetTracingCapabilitiesResponseObject, error) {
-	capabilities := h.tracing.Capabilities()
-	items := make([]serverapi.TracingCapability, len(capabilities))
-	for i := range capabilities {
-		items[i] = tracingCapability(&capabilities[i])
-	}
-	return serverapi.GetTracingCapabilities200JSONResponse(
-		serverapi.TracingCapabilitiesResponse{
-			Data: serverapi.TracingCapabilities{Items: items},
-		},
-	), nil
 }
 
 // GetTracingJob returns one authorized Tracing Job.
@@ -437,7 +446,10 @@ func (h *APIHandler) GetTracingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(currentJob)
+	payload, err := mapTracingJob(currentJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
 	return serverapi.GetTracingJob200JSONResponse(
 		serverapi.TracingJobResponse{Data: payload},
 	), nil
@@ -453,18 +465,25 @@ func (h *APIHandler) StopTracingJob(
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	payload := mapTracingJob(updatedJob)
+	payload, err := mapTracingJob(updatedJob)
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
 	return serverapi.StopTracingJob200JSONResponse(
 		serverapi.TracingJobResponse{Data: payload},
 	), nil
 }
 
-func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
+func mapProfilingJob(source *job.Job) (serverapi.ProfilingJob, error) {
+	spec, err := profilingdomain.DecodeExecutionSpec(source.Spec)
+	if err != nil {
+		return serverapi.ProfilingJob{}, fmt.Errorf("%w: invalid profiling job specification", job.ErrPersistence)
+	}
 	common := mapCommonJob(source)
 	return serverapi.ProfilingJob{
 		RequestID:       common.RequestID,
 		Hostname:        common.Hostname,
-		DurationSeconds: common.DurationSeconds,
+		DurationSeconds: spec.DurationSeconds,
 		Scope:           common.Scope,
 		ContainerID:     common.ContainerID,
 		Status:          common.Status,
@@ -473,44 +492,48 @@ func mapProfilingJob(source *job.Job) serverapi.ProfilingJob {
 		UpdatedAt:       common.UpdatedAt,
 		StartedAt:       common.StartedAt,
 		EndedAt:         common.EndedAt,
-		Type:            serverapi.ProfilingType(source.Spec.Profiling.Type),
-		Language:        optionalString(serverapi.ProfilingLanguage(source.Spec.Profiling.Language)),
-		Mode:            serverapi.ProfilingMode(source.Spec.Profiling.Mode),
-		BinaryMatchPath: optionalString(source.Spec.Profiling.BinaryMatchPath),
-		HostCPUList:     optionalString(source.Spec.Profiling.HostCPUList),
-	}
+		Type:            serverapi.ProfilingType(spec.Type),
+		Language:        optionalString(serverapi.ProfilingLanguage(spec.Language)),
+		Mode:            serverapi.ProfilingMode(spec.Mode),
+		BinaryMatchPath: optionalString(spec.BinaryMatchPath),
+		HostCPUList:     optionalString(spec.HostCPUList),
+	}, nil
 }
 
-func mapTracingJob(source *job.Job) serverapi.TracingJob {
+func mapTracingJob(source *job.Job) (serverapi.TracingJob, error) {
+	spec, err := tracingdomain.DecodeSpec(source.Spec)
+	if err != nil {
+		return serverapi.TracingJob{}, fmt.Errorf("%w: invalid tracing job specification", job.ErrPersistence)
+	}
 	common := mapCommonJob(source)
 	return serverapi.TracingJob{
-		RequestID:       common.RequestID,
-		Hostname:        common.Hostname,
-		DurationSeconds: common.DurationSeconds,
-		Scope:           common.Scope,
-		ContainerID:     common.ContainerID,
-		Status:          common.Status,
-		Terminal:        common.Terminal,
-		CreatedAt:       common.CreatedAt,
-		UpdatedAt:       common.UpdatedAt,
-		StartedAt:       common.StartedAt,
-		EndedAt:         common.EndedAt,
-		Type:            serverapi.TracingType(source.Spec.Tracing.Type),
-	}
+		RequestID:               common.RequestID,
+		Hostname:                common.Hostname,
+		ExecutionTimeoutSeconds: int64(source.ExecutionTimeout / time.Second),
+		Scope:                   common.Scope,
+		ContainerID:             common.ContainerID,
+		Status:                  common.Status,
+		Terminal:                common.Terminal,
+		CreatedAt:               common.CreatedAt,
+		UpdatedAt:               common.UpdatedAt,
+		StartedAt:               common.StartedAt,
+		EndedAt:                 common.EndedAt,
+		Cli:                     spec.Cli,
+		Args:                    spec.Args,
+	}, nil
 }
 
 func mapCommonJob(source *job.Job) serverapi.Job {
 	result := serverapi.Job{
-		RequestID:       source.ID,
-		Hostname:        source.Hostname,
-		DurationSeconds: int64(source.Duration.Seconds()),
-		Scope:           apiv1.ObservationScope(source.Scope),
-		ContainerID:     optionalString(source.ContainerID),
-		Status:          serverapi.JobStatus(source.Status),
-		CreatedAt:       source.CreatedAt,
-		UpdatedAt:       source.UpdatedAt,
-		StartedAt:       optionalTime(source.StartedAt),
-		EndedAt:         optionalTime(source.EndedAt),
+		RequestID:   source.ID,
+		Hostname:    source.Hostname,
+		Scope:       apiv1.ObservationScope(source.Scope),
+		ContainerID: optionalString(source.ContainerID),
+		Status:      serverapi.JobStatus(source.Status),
+		CreatedAt:   source.CreatedAt,
+		UpdatedAt:   source.UpdatedAt,
+		StartedAt:   optionalTime(source.StartedAt),
+		EndedAt:     optionalTime(source.EndedAt),
 	}
 	if source.Status == job.StatusTerminal {
 		result.Status = serverapi.JobStatusTerminal
@@ -557,66 +580,6 @@ func profilingCapability(capability *profilingdomain.Capability) serverapi.Profi
 		SupportsBinaryMatch: capability.SupportsBinaryMatch,
 		SupportedScopes:     scopes,
 	}
-}
-
-func tracingCapability(capability *tracingdomain.Capability) serverapi.TracingCapability {
-	scopes := make([]apiv1.ObservationScope, len(capability.SupportedScopes))
-	for i, scope := range capability.SupportedScopes {
-		scopes[i] = apiv1.ObservationScope(scope)
-	}
-	return serverapi.TracingCapability{
-		Type:            serverapi.TracingType(capability.Type),
-		SupportedScopes: scopes,
-	}
-}
-
-func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, int, error) {
-	data, err := json.Marshal(profile.Profile)
-	if err != nil {
-		return serverapi.RawProfile{}, 0, fmt.Errorf("map raw Profile: encode payload: %w", err)
-	}
-	var droppedSamples *map[string]uint64
-	if len(profile.DroppedSamples) > 0 {
-		droppedSamples = &profile.DroppedSamples
-	}
-	return serverapi.RawProfile{
-		Hostname:          profile.Hostname,
-		Region:            profile.Region,
-		UploadedTimestamp: timeutil.Timestamp{Time: profile.UploadedTimestamp},
-		StartedTimestamp:  timeutil.Timestamp{Time: profile.StartedTimestamp},
-		ContainerID:       optionalString(profile.ContainerID),
-		ContainerHostname: optionalString(profile.ContainerHostname),
-		ContainerType:     optionalString(profile.ContainerType),
-		ContainerQos:      optionalString(profile.ContainerQoS),
-		ProfileType:       profile.ProfileType,
-		DroppedSamples:    droppedSamples,
-		Profile:           json.RawMessage(data),
-	}, len(data), nil
-}
-
-func rawProfiles(
-	profiles []*profilinghandler.RawProfile,
-	maxResponseBytes int,
-) ([]serverapi.RawProfile, error) {
-	items := make([]serverapi.RawProfile, len(profiles))
-	responseBytes := 0
-	for i := range profiles {
-		var profileBytes int
-		var err error
-		items[i], profileBytes, err = rawProfile(profiles[i])
-		if err != nil {
-			return nil, err
-		}
-		responseBytes += profileBytes
-		if responseBytes > maxResponseBytes {
-			return nil, fmt.Errorf(
-				"%w: encoded payload exceeds %d bytes; reduce limit",
-				errRawProfileResponseTooLarge,
-				maxResponseBytes,
-			)
-		}
-	}
-	return items, nil
 }
 
 func (h *APIHandler) authorizeProfileQuery(ctx context.Context) error {
@@ -691,7 +654,7 @@ func requestPrincipal(ctx context.Context) auth.Principal {
 
 func serverAPIError(err error) error {
 	switch {
-	case errors.Is(err, profilinghandler.ErrResultWindowExceeded):
+	case errors.Is(err, jobquery.ErrWindowExceeded):
 		return response.ErrInvalidRequest.WithMessage("result_window_exceeded: narrow the time window or filters")
 	case errors.Is(err, job.ErrNotFound):
 		return response.NewAPIError(serverapi.ErrorCodeJobNotFound, "Job not found")
@@ -707,24 +670,24 @@ func serverAPIError(err error) error {
 		return response.NewAPIError(apiv1.ErrorCodeServiceUnavailable, "Job service is shutting down")
 	case errors.Is(err, job.ErrJobNotSupervised):
 		return response.NewAPIError(apiv1.ErrorCodeServiceUnavailable, "Job is temporarily unavailable")
-	case errors.Is(err, profilinghandler.ErrResultNotReady):
-		return response.NewAPIError(serverapi.ErrorCodeResultNotReady, "Profiling result is not ready")
+	case errors.Is(err, jobquery.ErrNotReady):
+		return response.NewAPIError(serverapi.ErrorCodeResultNotReady, "Job result is not ready")
 	case errors.Is(err, profilinghandler.ErrResultNotFound):
-		return response.NewAPIError(serverapi.ErrorCodeResultNotFound, "Profiling result not found")
-	case errors.Is(err, profilinghandler.ErrResultUnavailable):
+		return response.NewAPIError(serverapi.ErrorCodeResultNotFound, "Job result not found")
+	case errors.Is(err, jobquery.ErrUnavailable):
 		return response.NewAPIError(
 			serverapi.ErrorCodeResultUnavailable,
-			"Job state does not provide a complete Profiling result",
+			"Job state does not provide a complete result",
 		)
 	case errors.Is(err, errRawProfileResponseTooLarge):
 		return response.NewAPIError(
 			serverapi.ErrorCodeResultTooLarge,
-			"Profiling result response is too large; reduce limit",
+			"Job result response is too large; reduce limit",
 		)
-	case errors.Is(err, profilinghandler.ErrResultStoreUnavailable):
+	case errors.Is(err, profilinghandler.ErrResultStoreUnavailable), errors.Is(err, tracinghandler.ErrResultStoreUnavailable):
 		return response.NewAPIError(
 			apiv1.ErrorCodeServiceUnavailable,
-			"Profiling result Store is unavailable",
+			"Job result storage is unavailable",
 		)
 	default:
 		return err
@@ -753,3 +716,66 @@ func optionalTime(value time.Time) *time.Time {
 	result := value
 	return &result
 }
+
+func pageBounds(limit, offset *int, defaultLimit int) (int, int) {
+	if limit != nil {
+		defaultLimit = *limit
+	}
+	if offset == nil {
+		return defaultLimit, 0
+	}
+	return defaultLimit, *offset
+}
+
+func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, int, error) {
+	data, err := json.Marshal(profile.Profile)
+	if err != nil {
+		return serverapi.RawProfile{}, 0, fmt.Errorf("map raw Profile: encode payload: %w", err)
+	}
+	var droppedSamples *map[string]uint64
+	if len(profile.DroppedSamples) > 0 {
+		droppedSamples = &profile.DroppedSamples
+	}
+	return serverapi.RawProfile{
+		Hostname:          profile.Hostname,
+		Region:            profile.Region,
+		UploadedTimestamp: timeutil.Timestamp{Time: profile.UploadedTimestamp},
+		StartedTimestamp:  timeutil.Timestamp{Time: profile.StartedTimestamp},
+		ContainerID:       optionalString(profile.ContainerID),
+		ContainerHostname: optionalString(profile.ContainerHostname),
+		ContainerType:     optionalString(profile.ContainerType),
+		ContainerQos:      optionalString(profile.ContainerQoS),
+		ProfileType:       profile.ProfileType,
+		DroppedSamples:    droppedSamples,
+		Profile:           json.RawMessage(data),
+	}, len(data), nil
+}
+
+func rawProfiles(
+	profiles []*profilinghandler.RawProfile,
+	maxResponseBytes int,
+) ([]serverapi.RawProfile, error) {
+	items := make([]serverapi.RawProfile, len(profiles))
+	responseBytes := 0
+	for i := range profiles {
+		var profileBytes int
+		var err error
+		items[i], profileBytes, err = rawProfile(profiles[i])
+		if err != nil {
+			return nil, err
+		}
+		responseBytes += profileBytes
+		if responseBytes > maxResponseBytes {
+			return nil, fmt.Errorf(
+				"%w: encoded payload exceeds %d bytes; reduce limit",
+				errRawProfileResponseTooLarge,
+				maxResponseBytes,
+			)
+		}
+	}
+	return items, nil
+}
+
+const maxRawProfileResponseBytes = 64 << 20
+
+var errRawProfileResponseTooLarge = errors.New("profiling result response is too large")

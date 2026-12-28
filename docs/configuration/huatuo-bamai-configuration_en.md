@@ -177,7 +177,7 @@ Components that read configuration dynamically can use the new values without re
 
 #### 5.2 On-demand task management (Operations)
 
-`Operations` provides shared management for Profiling and Tracing on a node, including concurrency limits, launch, stop, finalization, and terminal record retention. On-demand Tracing currently has no executor: new start requests that pass parameter validation return `501` without creating an operation.
+`Operations` provides shared management for Profiling and Tracing on a node, including concurrency limits, launch, stop, finalization, and terminal record retention. On-demand Tracing admits configured CLI tools and receives their output through toolstream. Rejected requests do not create an operation.
 
 ```toml
 # Shared lifecycle policy for on-demand operations.
@@ -230,6 +230,19 @@ Start profiling through `POST /v1/operations`. Provide `request_id`, `duration_s
 Java uses `bin/asprof` and `lib/libasyncProfiler.so` under `ToolDir`; Python uses `py-spy`. Native profiling does not require these external tools. Only tools required by the requested language are checked. Missing tools cause the request to be rejected without creating an operation.
 
 `Operations` and `Profiling` settings are read at service startup. Changes made through the API require restarting `huatuo-bamai` to take effect.
+
+#### 5.4 On-demand CLI Tracing
+
+```toml
+[Tracing]
+    Tools = ["dropwatch", "tcpshark", "iotracing", "sched-blame"]
+```
+
+`Tools` defaults to `[]`, disabling new calls. Names match exactly; `["*"]` permits all names in the tool directory. Mixing the wildcard with names is invalid. Configure `Tracing.Tools` on the apiserver as well. The apiserver reserves `profiler` and `irqtracing` for `/v1/profiling`; node admission cannot enable them through `/v1/tracing`. This policy does not disable continuous events or autotracing. Tools must support synchronous toolstream output and propagate storage errors; callers cannot override node-owned paths, output, task identity, or scope arguments.
+
+Updates to `Tracing.Tools` apply to new API calls. Existing jobs remain accessible.
+
+See [CLI Tracing API](../reference/tracing-api_en.md) for requests and results.
 
 ### 6. Data storage
 

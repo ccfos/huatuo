@@ -16,6 +16,7 @@ package profiling
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,42 +24,30 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/httpserver"
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
+
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/jobquery"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
 	"github.com/ccfos/huatuo/internal/log"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/storage/driver"
+	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
-
-	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 )
 
-const (
-	defaultRawProfilePageSize = 20
-	// Bound decoded profiles retained before response-size validation.
-	maxRawProfilePageSize = 100
-)
+// The raw endpoint accepts at most 100 requested windows.
+const maxRawProfilePageSize = 100
 
 var (
-	// ErrResultNotReady indicates that the Profiling Job is still active.
-	ErrResultNotReady = errors.New("profiling result is not ready")
 	// ErrResultNotFound indicates that no durable publication marker exists.
 	ErrResultNotFound = errors.New("profiling result is not found")
-	// ErrResultUnavailable indicates that the Job cannot provide a complete result.
-	ErrResultUnavailable = errors.New("profiling result is unavailable")
-	// ErrResultWindowExceeded requires a narrower result page or selection.
-	ErrResultWindowExceeded = errors.New("profiling result window exceeded")
 	// ErrResultStoreUnavailable indicates that result storage could not serve a query.
 	ErrResultStoreUnavailable = errors.New("profiling result store is unavailable")
 )
-
-// Config contains Profiling response configuration.
-type Config struct {
-	DashboardBaseURL string
-}
 
 // CreateInput contains transport-independent Profiling Job parameters.
 type CreateInput struct {
@@ -71,10 +60,15 @@ type CreateInput struct {
 
 // RawProfile is one stored profiling window without storage implementation fields.
 type RawProfile struct {
+	FlamegraphViewURL *string
+	TaskID            string
+	TracerID          string
+	TracerName        string
 	Hostname          string
 	Region            string
 	UploadedTimestamp time.Time
 	StartedTimestamp  time.Time
+	ObservedTimestamp time.Time
 	ContainerID       string
 	ContainerHostname string
 	ContainerType     string
@@ -84,35 +78,27 @@ type RawProfile struct {
 	DroppedSamples    map[string]uint64
 }
 
-// RawProfilePage contains one page of published profiling windows.
-type RawProfilePage struct {
-	Items   []*RawProfile
-	Limit   int
-	Offset  int
-	HasMore bool
-}
-
 // Service owns Profiling authorization, validation, Job commands, and result access.
 type Service struct {
-	jobs             *job.Manager
-	profileStore     *profilingstore.Store
-	dashboardBaseURL string
+	jobs         *job.Manager
+	profileStore *profilingstore.Store
+	cfg          config.ProfilingConfig
 }
 
 // NewService constructs the Profiling application service.
 func NewService(
 	jobs *job.Manager,
 	profileStore *profilingstore.Store,
-	config Config,
+	cfg config.ProfilingConfig,
 ) (*Service, error) {
 	if jobs == nil {
 		return nil, errors.New("create profiling service: job manager is required")
 	}
 
 	return &Service{
-		jobs:             jobs,
-		profileStore:     profileStore,
-		dashboardBaseURL: config.DashboardBaseURL,
+		jobs:         jobs,
+		profileStore: profileStore,
+		cfg:          cfg,
 	}, nil
 }
 
@@ -125,13 +111,38 @@ func (s *Service) Create(
 	if err := validateCreateInput(input); err != nil {
 		return nil, fmt.Errorf("%w: %w", job.ErrInvalidQuery, err)
 	}
+	copied := input.Spec
+	normalized, err := cpuutil.NormalizeList(copied.HostCPUList)
+	if err != nil {
+		return nil, fmt.Errorf("%w: host_cpu_list: %w", job.ErrInvalidQuery, err)
+	}
+	copied.HostCPUList = normalized
+	if err := copied.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", job.ErrInvalidQuery, err)
+	}
+	if !profilingdomain.SupportsScope(copied.Language, copied.Type, input.Scope) {
+		return nil, fmt.Errorf("%w: scope %q is not supported for profiling type %q and language %q", job.ErrInvalidQuery, input.Scope, copied.Type, copied.Language)
+	}
+	encoded, err := json.Marshal(profilingdomain.ExecutionSpec{
+		Spec:            copied,
+		DurationSeconds: input.DurationSeconds,
+	})
+	if err != nil {
+		return nil, err
+	}
+	duration := time.Duration(input.DurationSeconds) * time.Second
+	if s.cfg.ExecutionGrace < 0 || duration > time.Duration(math.MaxInt64)-s.cfg.ExecutionGrace {
+		return nil, fmt.Errorf("%w: profiling execution budget is out of range", job.ErrInvalidQuery)
+	}
 	return s.jobs.Create(ctx, &job.CreateRequest{
-		UserID:      principal.ID,
-		Hostname:    input.Hostname,
-		Duration:    time.Duration(input.DurationSeconds) * time.Second,
-		Scope:       input.Scope,
-		ContainerID: input.ContainerID,
-		Spec:        job.Spec{Profiling: &input.Spec},
+		UserID:           principal.ID,
+		Hostname:         input.Hostname,
+		ExecutionTimeout: duration + s.cfg.ExecutionGrace,
+		Kind:             job.KindProfiling,
+		Subtype:          string(copied.Type),
+		Scope:            input.Scope,
+		ContainerID:      input.ContainerID,
+		Spec:             encoded,
 	})
 }
 
@@ -183,6 +194,119 @@ func (s *Service) Stop(
 	return s.jobs.Stop(ctx, requestID)
 }
 
+// Capabilities returns the versioned static Profiling capability table.
+func (*Service) Capabilities() []profilingdomain.Capability {
+	return profilingdomain.Capabilities()
+}
+
+// FlamegraphViewURL returns a Job-scoped dashboard URL only for published results.
+func (s *Service) FlamegraphViewURL(
+	ctx context.Context,
+	resultJob *job.Job,
+) (*string, error) {
+	if s.cfg.DashboardBaseURL == "" || resultJob == nil || resultJob.EndedAt.IsZero() {
+		return nil, nil
+	}
+	if err := jobquery.CheckRawState(resultJob); err != nil {
+		if errors.Is(err, jobquery.ErrUnavailable) || errors.Is(err, jobquery.ErrNotReady) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if s.profileStore == nil {
+		return nil, nil
+	}
+	published, err := s.isPublished(ctx, resultJob.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !published {
+		return nil, nil
+	}
+	filter := &profilingstore.Filter{
+		TaskID: resultJob.ID,
+		Limit:  1,
+	}
+	regions, err := s.profileStore.Values(ctx, filter, "region")
+	if err != nil {
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
+	}
+	profileTypes, err := s.profileStore.Values(ctx, filter, "profile_type")
+	if err != nil {
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
+	}
+	hostnames, err := s.profileStore.Values(ctx, filter, "hostname")
+	if err != nil {
+		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
+	}
+	if len(regions) == 0 || len(profileTypes) == 0 || len(hostnames) == 0 {
+		return nil, nil
+	}
+
+	return buildDashboardURL(s.cfg.DashboardBaseURL, resultJob, regions[0], hostnames[0], profileTypes[0]), nil
+}
+
+func (s *Service) isPublished(ctx context.Context, requestID string) (bool, error) {
+	published, err := s.profileStore.IsCommitted(ctx, requestID)
+	if err != nil {
+		return false, normalizeResultStoreError(ctx, requestID, err)
+	}
+	return published, nil
+}
+
+func normalizeResultStoreError(ctx context.Context, requestID string, err error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	log.WithError(err).WithField("request_id", requestID).Warn("profiling result query failed")
+
+	if errors.Is(err, driver.ErrResultWindowExceeded) {
+		return jobquery.ErrWindowExceeded
+	}
+
+	return ErrResultStoreUnavailable
+}
+
+func buildDashboardURL(baseURL string, resultJob *job.Job, region, hostname, profileType string) *string {
+	if baseURL == "" || resultJob == nil {
+		return nil
+	}
+	switch profilingdomain.Type(resultJob.Subtype) {
+	case profilingdomain.TypeCPU, profilingdomain.TypeMemory, profilingdomain.TypeIRQ:
+	default:
+		return nil
+	}
+	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
+		Region:      region,
+		Hostname:    hostname,
+		TaskID:      resultJob.ID,
+		Scope:       resultJob.Scope,
+		ContainerID: resultJob.ContainerID,
+		ProfileType: profileType,
+		StartTime:   resultJob.CreatedAt,
+		EndTime:     resultJob.EndedAt.Add(time.Second),
+	}}
+	viewURL, err := profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, selection)
+	if err != nil || viewURL == "" {
+		return nil
+	}
+	return &viewURL
+}
+
+func validateCreateInput(input *CreateInput) error {
+	if input == nil {
+		return errors.New("profiling input is required")
+	}
+	if input.Hostname == "" || strings.TrimSpace(input.Hostname) != input.Hostname {
+		return errors.New("hostname must be a non-empty trimmed value")
+	}
+	if input.DurationSeconds <= 0 || input.DurationSeconds > math.MaxInt64/int64(time.Second) {
+		return errors.New("duration_seconds is outside the supported range")
+	}
+	return nil
+}
+
 // RawProfiles returns an authorized page of published result records.
 func (s *Service) RawProfiles(
 	ctx context.Context,
@@ -202,25 +326,11 @@ func (s *Service) RawProfiles(
 	if err != nil {
 		return nil, err
 	}
-	switch currentJob.Status {
-	case job.StatusPending, job.StatusRunning, job.StatusStopping:
-		return nil, ErrResultNotReady
-	case job.StatusTerminal:
-		if currentJob.Terminal == nil {
-			return nil, ErrResultUnavailable
-		}
-		switch currentJob.Terminal.Outcome {
-		case job.OutcomeStopped, job.OutcomeFailed:
-			return nil, ErrResultUnavailable
-		case job.OutcomeCompleted, job.OutcomeUnknown:
-		default:
-			return nil, fmt.Errorf("unsupported Job outcome %q", currentJob.Terminal.Outcome)
-		}
-	default:
-		return nil, fmt.Errorf("unsupported Job status %q", currentJob.Status)
+	if err := jobquery.CheckRawState(currentJob); err != nil {
+		return nil, err
 	}
 	if s.profileStore == nil {
-		return nil, ErrResultUnavailable
+		return nil, ErrResultStoreUnavailable
 	}
 	published, err := s.isPublished(ctx, requestID)
 	if err != nil {
@@ -270,136 +380,9 @@ func (s *Service) RawProfiles(
 	}, nil
 }
 
-// Capabilities returns the versioned static Profiling capability table.
-func (*Service) Capabilities() []profilingdomain.Capability {
-	return profilingdomain.Capabilities()
-}
-
-// ResultURL returns a Job-scoped dashboard URL only for published results.
-func (s *Service) ResultURL(
-	ctx context.Context,
-	resultJob *job.Job,
-) (*string, error) {
-	if s.dashboardBaseURL == "" || resultJob == nil || resultJob.EndedAt.IsZero() {
-		return nil, nil
-	}
-	if resultJob.Status != job.StatusTerminal || resultJob.Terminal == nil ||
-		(resultJob.Terminal.Outcome != job.OutcomeCompleted &&
-			resultJob.Terminal.Outcome != job.OutcomeUnknown) {
-		return nil, nil
-	}
-	if s.profileStore == nil {
-		return nil, nil
-	}
-	published, err := s.isPublished(ctx, resultJob.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !published {
-		return nil, nil
-	}
-	filter := &profilingstore.Filter{
-		ID:    resultJob.ID,
-		Limit: 1,
-	}
-	regions, err := s.profileStore.Values(ctx, filter, "region")
-	if err != nil {
-		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
-	}
-	profileTypes, err := s.profileStore.Values(ctx, filter, "profile_type")
-	if err != nil {
-		return nil, normalizeResultStoreError(ctx, resultJob.ID, err)
-	}
-	if len(regions) == 0 || len(profileTypes) == 0 {
-		return nil, nil
-	}
-
-	return buildDashboardURL(s.dashboardBaseURL, resultJob, regions[0], profileTypes[0]), nil
-}
-
-func (s *Service) isPublished(ctx context.Context, requestID string) (bool, error) {
-	published, err := s.profileStore.IsCommitted(ctx, requestID)
-	if err != nil {
-		return false, normalizeResultStoreError(ctx, requestID, err)
-	}
-	return published, nil
-}
-
-func normalizeResultStoreError(ctx context.Context, requestID string, err error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	log.WithError(err).WithField("request_id", requestID).Warn("profiling result query failed")
-
-	if errors.Is(err, driver.ErrResultWindowExceeded) {
-		return ErrResultWindowExceeded
-	}
-
-	return ErrResultStoreUnavailable
-}
-
-func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType string) *string {
-	if baseURL == "" || resultJob == nil || resultJob.Spec.Profiling == nil {
-		return nil
-	}
-	switch resultJob.Spec.Profiling.Type {
-	case profilingdomain.TypeCPU, profilingdomain.TypeMemory, profilingdomain.TypeIRQ:
-	default:
-		return nil
-	}
-	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
-		Region:      region,
-		Hostname:    resultJob.Hostname,
-		TaskID:      resultJob.ID,
-		Scope:       resultJob.Scope,
-		ContainerID: resultJob.ContainerID,
-		ProfileType: profileType,
-		StartTime:   resultJob.CreatedAt,
-		EndTime:     resultJob.EndedAt.Add(time.Second),
-	}}
-	viewURL, err := profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, selection)
-	if err != nil || viewURL == "" {
-		return nil
-	}
-	return &viewURL
-}
-
-// NormalizePage applies the public pagination defaults.
-func NormalizePage(limit, offset *int) (int, int) {
-	normalizedLimit := httpserver.DefaultListLimit
-	if limit != nil {
-		normalizedLimit = *limit
-	}
-	normalizedOffset := 0
-	if offset != nil {
-		normalizedOffset = *offset
-	}
-	return normalizedLimit, normalizedOffset
-}
-
-// NormalizeRawProfilePage applies the raw Profile pagination defaults.
-func NormalizeRawProfilePage(limit, offset *int) (int, int) {
-	normalizedLimit := defaultRawProfilePageSize
-	if limit != nil {
-		normalizedLimit = *limit
-	}
-	normalizedOffset := 0
-	if offset != nil {
-		normalizedOffset = *offset
-	}
-	return normalizedLimit, normalizedOffset
-}
-
-func validateCreateInput(input *CreateInput) error {
-	if input == nil {
-		return errors.New("profiling input is required")
-	}
-	if input.Hostname == "" || strings.TrimSpace(input.Hostname) != input.Hostname {
-		return errors.New("hostname must be a non-empty trimmed value")
-	}
-	if input.DurationSeconds <= 0 || input.DurationSeconds > math.MaxInt64/int64(time.Second) {
-		return errors.New("duration_seconds is outside the supported range")
-	}
-	return nil
+type RawProfilePage struct {
+	Items   []*RawProfile
+	Limit   int
+	Offset  int
+	HasMore bool
 }
