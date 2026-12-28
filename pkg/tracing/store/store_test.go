@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,6 +34,7 @@ import (
 )
 
 type testBackend struct {
+	query       driver.Query
 	saved       []driver.Record
 	saveContext context.Context
 	saveOptions driver.SaveOptions
@@ -176,6 +178,7 @@ func (*testBackend) DeleteByQuery(context.Context, driver.DeleteQuery) (int64, e
 }
 
 func (b *testBackend) Query(_ context.Context, q driver.Query, _ func([]driver.Record) error) error {
+	b.query = q
 	return nil
 }
 
@@ -658,6 +661,31 @@ func TestStoredObservationDefinitions(t *testing.T) {
 				t.Fatalf("observation identity changed: %+v", document)
 			}
 		})
+	}
+}
+
+func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
+	backend := &testBackend{}
+	persistence, err := storage.NewStore[*Document](t.Context(), "memory", backend, Collection, mapper{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Store{queryStore: persistence}
+	more, err := store.SearchTask(t.Context(), "shared", 2, 1, 2, func([]*Document) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.Filter{
+		{Field: "tracer_type.keyword", Op: driver.OpEq, Value: "tracing"},
+		{Field: "task_id.keyword", Op: driver.OpEq, Value: "shared"},
+	}
+	sorts := []driver.Sort{
+		{Field: types.DocumentFieldUploadedTimestamp, Desc: true, UnmappedType: "date"},
+		{Field: types.DocumentFieldTracerID + ".keyword", UnmappedType: "keyword"},
+	}
+	if more || !reflect.DeepEqual(backend.query.Filters, want) || !reflect.DeepEqual(backend.query.Sorts, sorts) ||
+		backend.query.Offset != 1 || backend.query.Limit != 3 || backend.query.BatchSize != 2 {
+		t.Fatalf("unexpected result query: %+v", backend.query)
 	}
 }
 

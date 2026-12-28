@@ -35,8 +35,8 @@ type Filter struct {
 	ByUploadTime  bool
 	TracerRunType string
 	TracerNames   []string
-	TaskIDs       []string
 	TracerIDs     []string
+	TaskIDs       []string
 	Extra         []driver.Filter
 	Limit         int
 	Offset        int
@@ -242,4 +242,42 @@ func BuildFieldFilter(field string, operator driver.Op, values []string) (driver
 		return driver.Filter{}, fmt.Errorf("%w: operator %q is not supported for tracing field %q", driver.ErrInvalidQuery, operator, field)
 	}
 	return result, nil
+}
+
+// SearchTask reads on-demand tracing observations sharing a task ID.
+func (s *Store) SearchTask(ctx context.Context, taskID string, limit, offset, batchSize int, consume func([]*Document) error) (bool, error) {
+	if s == nil || s.queryStore == nil {
+		return false, fmt.Errorf("%w: tracing query storage is not configured", driver.ErrUnsupported)
+	}
+	if taskID == "" || limit <= 0 || offset < 0 {
+		return false, fmt.Errorf("%w: task and valid pagination are required", driver.ErrInvalidQuery)
+	}
+	return s.queryStore.QueryPage(ctx, driver.Query{
+		Filters: []driver.Filter{
+			{
+				Field: types.DocumentFieldTracerType + ".keyword",
+				Op:    driver.OpEq,
+				Value: types.TracerRunTypeTracing,
+			},
+			{
+				Field: types.DocumentFieldTaskID + ".keyword",
+				Op:    driver.OpEq,
+				Value: taskID,
+			},
+		},
+		Sorts: []driver.Sort{
+			{
+				Field:        types.DocumentFieldUploadedTimestamp,
+				Desc:         true,
+				UnmappedType: "date",
+			},
+			{
+				Field:        types.DocumentFieldTracerID + ".keyword",
+				UnmappedType: "keyword",
+			},
+		},
+		Limit:     limit,
+		BatchSize: batchSize,
+		Offset:    offset,
+	}, consume)
 }
