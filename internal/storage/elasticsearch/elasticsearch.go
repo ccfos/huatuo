@@ -89,7 +89,7 @@ func init() {
 
 // NewBackend creates a backend that connects to Elasticsearch v7/v8 or OpenSearch.
 func NewBackend(cfg *Config) (*Storage, error) {
-	if strings.TrimSpace(cfg.Index) == "" {
+	if cfg == nil || strings.TrimSpace(cfg.Index) == "" {
 		return nil, errors.New("elasticsearch backend: index is required")
 	}
 	clientConfig := elasticsearch.Config{Addresses: cfg.Addresses, Username: cfg.Username, Password: cfg.Password}
@@ -128,7 +128,12 @@ func NewBackend(cfg *Config) (*Storage, error) {
 		return nil, fmt.Errorf("elasticsearch bulk indexer: %w", err)
 	}
 
-	return &Storage{transport: client, queryTransport: queryClient, bulk: bulk, index: cfg.Index}, nil
+	return &Storage{
+		transport:      client,
+		queryTransport: queryClient,
+		bulk:           bulk,
+		index:          cfg.Index,
+	}, nil
 }
 
 // Close flushes any pending bulk operations and stops the indexer workers.
