@@ -118,6 +118,7 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 	}
 
 	metadata, err := w.documents.Build(&document.Input{
+		TaskID:           request.TaskID,
 		TracerName:       request.ToolName,
 		TracerID:         request.TaskID,
 		ContainerID:      window.ContainerID,

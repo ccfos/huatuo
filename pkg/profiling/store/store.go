@@ -55,6 +55,7 @@ type Filter struct {
 	ContainerNamespace string
 	ContainerType      string
 	ContainerQoS       string
+	TaskID             string
 	TracerID           string
 	StartTime          time.Time
 	Window             *observation.TimeRange
@@ -145,7 +146,7 @@ func (s *Store) GetCommitted(ctx context.Context, id string) (*Document, error) 
 	if err != nil {
 		return nil, err
 	}
-	published, err := s.IsCommitted(ctx, document.TracerID)
+	published, err := s.IsCommitted(ctx, document.TaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +296,7 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 			Value: value,
 		})
 	}
+	appendTextFilter(types.DocumentFieldTaskID, filter.TaskID)
 	appendTextFilter(observation.FieldRegion, filter.Region)
 	appendTextFilter(observation.FieldContainerID, filter.ContainerID)
 	appendTextFilter(observation.FieldContainerName, filter.ContainerName)
@@ -334,6 +336,7 @@ func normalizeAggregationField(field string) (string, error) {
 		observation.FieldContainerType,
 		observation.FieldContainerQoS,
 		types.DocumentFieldTracerName,
+		types.DocumentFieldTaskID,
 		types.DocumentFieldTracerID,
 		types.DocumentFieldTracerType:
 		return field, nil
@@ -391,9 +394,10 @@ func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error)
 	result := []observation.LabelDefinition{
 		{
 			Name:      "tracer_id",
-			Help:      "Profiling task ID",
+			Help:      "Profiling observation ID",
 			ValueKind: "string",
 		},
+		{Name: types.DocumentFieldTaskID, Help: "Profiling task ID", ValueKind: "string"},
 		{
 			Name:      "scope",
 			Help:      "Host or container scope",

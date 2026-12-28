@@ -42,6 +42,7 @@ const (
 	DocumentFieldKernelObservedTimestamp = "kernel_observed_timestamp"
 	DocumentFieldTracerName              = "tracer_name"
 	DocumentFieldTracerID                = "tracer_id"
+	DocumentFieldTaskID                  = "task_id"
 	DocumentFieldTracerType              = "tracer_type"
 )
 
@@ -65,6 +66,7 @@ type Document struct {
 	ObservedTimestamp       *timeutil.Timestamp `json:"observed_timestamp,omitempty"`
 	KernelObservedTimestamp *timeutil.Timestamp `json:"kernel_observed_timestamp,omitempty"`
 
+	TaskID        string `json:"task_id,omitempty"`
 	TracerName    string `json:"tracer_name,omitempty"`
 	TracerID      string `json:"tracer_id,omitempty"`
 	TracerRunType string `json:"tracer_type,omitempty"`

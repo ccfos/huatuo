@@ -74,6 +74,9 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
 	}
+	if document.TaskID != "" {
+		fields[types.DocumentFieldTaskID] = document.TaskID
+	}
 	document.Metadata.AddFields(fields)
 	if document.StartedTimestamp != nil {
 		fields[types.DocumentFieldStartedTimestamp] = *document.StartedTimestamp
@@ -89,6 +92,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
+		{Field: types.DocumentFieldTaskID},
 		{Field: fieldRecordID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},

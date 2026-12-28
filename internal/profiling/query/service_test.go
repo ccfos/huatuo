@@ -2582,7 +2582,7 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
+	wantNames := []string{"id", "task_id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
 	if !slices.Equal(names.Names, wantNames) {
 		t.Fatalf("legacy empty LabelNames order = %v, want %v", names.Names, wantNames)
 	}

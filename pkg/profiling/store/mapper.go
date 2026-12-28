@@ -64,6 +64,9 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		types.DocumentFieldTracerType:        document.TracerRunType,
 		fieldProfileType:                     document.ProfileData.ProfileType,
 	}
+	if document.TaskID != "" {
+		fields[types.DocumentFieldTaskID] = document.TaskID
+	}
 	document.Metadata.AddFields(fields)
 
 	return fields, nil
@@ -71,6 +74,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
+		{Field: types.DocumentFieldTaskID},
 		{Field: fieldID},
 		{Field: types.DocumentFieldTracerID},
 		{Field: observation.FieldHostname},

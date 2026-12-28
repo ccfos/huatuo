@@ -31,6 +31,7 @@ import (
 
 // WriteRequest carries one heterogeneous tracing event.
 type WriteRequest struct {
+	TaskID                  string
 	TracerName              string
 	TracerID                string
 	ContainerID             string
@@ -89,6 +90,7 @@ func SaveContext(ctx context.Context, request *WriteRequest) error {
 		runType = types.TracerRunTypeEvent
 	}
 	metadata, err := current.documents.Build(&document.Input{
+		TaskID:                  request.TaskID,
 		TracerName:              request.TracerName,
 		TracerID:                tracerID,
 		ContainerID:             request.ContainerID,
