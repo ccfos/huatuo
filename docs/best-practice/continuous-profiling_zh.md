@@ -129,7 +129,7 @@ echo "Job ID: $JOB_ID"
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
-  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, result_url}'
+  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, flamegraph_view_url}'
 ```
 
 正常结束后应看到 `status=terminal`、`terminal.outcome=completed`。若仍为 `pending` 或 `running`，稍后重查；失败时根据 `terminal.reason` 和 `terminal.message` 排查节点及采集工具。

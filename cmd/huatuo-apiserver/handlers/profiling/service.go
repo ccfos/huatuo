@@ -351,7 +351,7 @@ func buildDashboardURL(baseURL string, resultJob *job.Job, region, profileType s
 	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
 		Region:      region,
 		Hostname:    resultJob.Hostname,
-		ID:          resultJob.ID,
+		TaskID:      resultJob.ID,
 		Scope:       resultJob.Scope,
 		ContainerID: resultJob.ContainerID,
 		ProfileType: profileType,

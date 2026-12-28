@@ -129,7 +129,7 @@ Query status using the returned `JOB_ID`. Collection duration excludes queueing 
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
-  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, result_url}'
+  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, flamegraph_view_url}'
 ```
 
 Normal completion reports `status=terminal` and `terminal.outcome=completed`. If still `pending` or `running`, check again later. On failure, use `terminal.reason` and `terminal.message` to investigate the node and collection tool.

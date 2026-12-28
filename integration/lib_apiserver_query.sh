@@ -209,6 +209,23 @@ profile_view_window() {
 		.rows[] | select(._id == $id) | .view_url | split("?") as [$path, $query] |
 		select($path == "d/continuous-profiling") |
 		$query | split("&") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries |
-		select(.["var-task_id"] == $id and .["var-type"] == ($type|@uri)) |
+		select(.["var-tracer_id"] == $id and .["var-task_id"] == ("$__all"|@uri) and .["var-type"] == ($type|@uri)) |
 		{from,to} | select((.from|tonumber) < (.to|tonumber))' <<< "$response"
+}
+
+# Only terminal fixtures are changed so the job supervisor cannot race this write.
+mark_test_job_unknown() {
+	python3 - "${HUATUO_BAMAI_TEST_TMPDIR}/jobs.db" "$1" << 'PYJOB'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as db:
+    updated = db.execute(
+        """UPDATE jobs SET data=CAST(json_set(CAST(data AS TEXT), '$.terminal',
+           json('{"outcome":"unknown"}')) AS BLOB)
+           WHERE id=? AND json_extract(fields,'$.status')='terminal'""", (sys.argv[2],)
+    )
+    if updated.rowcount != 1:
+        raise SystemExit("expected one terminal test job")
+PYJOB
 }

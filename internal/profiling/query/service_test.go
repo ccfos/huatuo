@@ -954,6 +954,16 @@ func TestLabelValuesRejectsConflictingMatchers(t *testing.T) {
 	}
 }
 
+func TestTaskAndObservationSelectors(t *testing.T) {
+	selector, err := ParseSelector(`{task_id="P",tracer_id="W1"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selector.DocumentFilter.TaskID != "P" || selector.DocumentFilter.TracerID != "W1" {
+		t.Fatalf("selector=%+v", selector.DocumentFilter)
+	}
+}
+
 func TestLabelNamesIncludesPublicMetadata(t *testing.T) {
 	service := newQueryServiceWithoutStorage(t)
 	response, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{})
@@ -2829,7 +2839,7 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 				if params.Get("var-id") != "task" {
 					t.Fatalf("missing perf document ID: %s", view)
 				}
-			} else if params.Get("var-task_id") != "task" || params.Get("var-type") != tc.profileType {
+			} else if params.Get("var-tracer_id") != "task" || params.Get("var-type") != tc.profileType {
 				t.Fatalf("missing profile selection: %s", view)
 			}
 		})
@@ -2889,7 +2899,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parameters := parsed.Query()
-	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
+	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-tracer_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
 	selection.SampleMatchers = nil
@@ -2898,7 +2908,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed, err = url.Parse(raw)
-	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-task_id") != "task-a" {
+	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-tracer_id") != "task-a" || parsed.Query().Get("var-task_id") != "$__all" {
 		t.Fatalf("view URL retained stale selection parameters: %q, %v", raw, err)
 	}
 	selection.DocumentFilter.Window = &observation.TimeRange{
@@ -2930,7 +2940,7 @@ func TestBuildViewURLDashboardBases(t *testing.T) {
 		idParam string
 	}{
 		{ViewPanelPerf, "/autotracing-flame-redirect", "var-id"},
-		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-task_id"},
+		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-tracer_id"},
 	} {
 		t.Run(string(panel.kind), func(t *testing.T) {
 			for _, base := range []struct {

@@ -146,7 +146,12 @@ func setContinuousProfilingViewParams(values url.Values, selector *Selector) boo
 	if id == "" {
 		id = "$__all"
 	}
-	values.Set("var-task_id", id)
+	values.Set("var-tracer_id", id)
+	taskID := filter.TaskID
+	if taskID == "" {
+		taskID = "$__all"
+	}
+	values.Set("var-task_id", taskID)
 	switch filter.Scope {
 	case observation.ScopeTypeHost:
 		values.Set("var-scope", "NOT _exists_:container_id")
