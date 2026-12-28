@@ -37,7 +37,7 @@ const tcpSharkToolName = "tcpshark"
 
 func init() {
 	tracing.RegisterEventTracing(types.TracerNameTCPRetransmit, newTCPRetransmit)
-	toolstream.RegisterDefault[types.TCPRetransmitTracing](tcpSharkToolName, handleTCPRetransmitEvent)
+	tracing.Register(tcpSharkToolName, prepareTCPRetransmit)
 }
 
 func newTCPRetransmit() (*tracing.EventTracingAttr, error) {
@@ -52,7 +52,7 @@ func newTCPRetransmit() (*tracing.EventTracingAttr, error) {
 }
 
 // Start launches tcpshark in retransmit mode and waits for it to finish.
-// Events are received via the default toolstream server registered in init.
+// The shared tracing receiver converts its native samples.
 func (c *tcpRetransmitTracing) Start(ctx context.Context) error {
 	result, err := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, tcpSharkToolName),
@@ -75,7 +75,7 @@ func tcpRetransmitArgs(config TCPRetransmitConfig) []string {
 		"--mode", "retransmit",
 		"--output-storage", toolstream.DefaultSockPath,
 		"--max-events-per-second", strconv.FormatUint(config.MaxEventsPerSecond, 10),
-		"--source-types", toolstream.SourceTypeEvent,
+		"--tracer-type", types.TracerRunTypeEvent,
 	}
 	if config.EnableDropwatch {
 		args = append(
@@ -98,11 +98,7 @@ func tcpRetransmitArgs(config TCPRetransmitConfig) []string {
 	return args
 }
 
-func handleTCPRetransmitEvent(_ context.Context, request *toolstream.Request[types.TCPRetransmitTracing]) error {
-	if request.Data == nil {
-		return nil
-	}
-	ev := request.Data
+func prepareTCPRetransmit(_ tracing.OutputMeta, ev *types.TCPRetransmitTracing) (tracing.PreparedOutput, error) {
 	if ev.ContainerID == "" {
 		ev.ContainerID = pod.ContainerIDByCgroupNetNamespace(pod.ContainerCgroupNetNamespace{
 			MemoryCgroupCSSAddr: kernaddr.ParseOrZero(ev.MemoryCgroupCSSAddr),
@@ -112,7 +108,7 @@ func handleTCPRetransmitEvent(_ context.Context, request *toolstream.Request[typ
 	}
 
 	if ev.ObservedTimestamp.IsZero() {
-		return errors.New("tcp retransmit observed timestamp is required")
+		return tracing.PreparedOutput{}, errors.New("tcp retransmit observed timestamp is required")
 	}
 	var kernelObservedTimestamp timeutil.Timestamp
 	if ev.KernelObservedTimestamp != nil {
@@ -121,11 +117,11 @@ func handleTCPRetransmitEvent(_ context.Context, request *toolstream.Request[typ
 	tracerData := *ev
 	tracerData.ObservedTimestamp = timeutil.Timestamp{}
 	tracerData.KernelObservedTimestamp = nil
-	return tracing.Save(&tracing.WriteRequest{
+	return tracing.PreparedOutput{Event: &tracing.WriteRequest{
 		TracerName:              types.TracerNameTCPRetransmit,
 		ContainerID:             ev.ContainerID,
 		ObservedTimestamp:       ev.ObservedTimestamp,
 		KernelObservedTimestamp: kernelObservedTimestamp,
 		TracerData:              &tracerData,
-	})
+	}}, nil
 }

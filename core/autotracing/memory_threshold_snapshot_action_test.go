@@ -598,7 +598,7 @@ func newMemorySnapshotTestStore(t *testing.T, config tracingstore.Config) *traci
 			t.Error(err)
 		}
 	})
-	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+	if _, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
 		Region:   "test",
 		Hostname: "test-node",
 	})); err != nil {

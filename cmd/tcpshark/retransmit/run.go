@@ -39,17 +39,20 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 
 	// Establish output before attaching probes; deferred cleanup ends it last.
 	sink, sinkCleanup, err := newWriter(groupCtx, cfg.Output, &writerOptions{
-		outputFormat: cfg.OutputFormat,
-		socketPath:   cfg.OutputStorage,
-		toolName:     cfg.ToolName,
-		version:      cfg.Version,
-		taskID:       cfg.TaskID,
+		outputFormat:          cfg.OutputFormat,
+		socketPath:            cfg.OutputStorage,
+		toolName:              cfg.ToolName,
+		version:               cfg.Version,
+		taskID:                cfg.TaskID,
+		syncMode:              cfg.SyncMode,
+		tracerType:            cfg.TracerType,
+		tracerStartedUnixNano: cfg.TracerStartedUnixNano,
 	})
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := sinkCleanup(); err != nil && !errors.Is(returnErr, err) {
+		if err := sinkCleanup(returnErr); err != nil && !errors.Is(returnErr, err) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("close output: %w", err))
 		}
 	}()
@@ -73,7 +76,7 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 	}()
 
 	if cfg.Dropwatch == nil {
-		return writeRetransmitEvents(groupCtx, retransmitTracer.ReadInto, sink, cfg.SourceType)
+		return writeRetransmitEvents(groupCtx, retransmitTracer.ReadInto, sink)
 	}
 
 	dropTracer, err := dropwatch.Open(groupCtx, cfg.Dropwatch)
@@ -108,7 +111,6 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 			dropwatchEvents:     dropwatchEvents,
 			readDropwatchStatus: dropTracer.ReadStatus,
 			sink:                sink,
-			sourceType:          cfg.SourceType,
 		})
 	})
 	return group.Wait()

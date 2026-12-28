@@ -35,7 +35,6 @@ const (
 	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
-	cliFlagSourceTypes = "source-types"
 	cliFlagEnablePProf = "enable-pprof"
 )
 
@@ -48,6 +47,9 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		toolcli.SyncModeFlag(),
+		toolcli.TracerTypeFlag(),
+		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
 		toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
@@ -85,11 +87,6 @@ func appFlags() []cli.Flag {
 			Usage: "rate limit to N events/sec (0 = unlimited)",
 			Value: 0,
 		},
-		&cli.StringFlag{
-			Name:   cliFlagSourceTypes,
-			Value:  toolstream.SourceTypeTool,
-			Hidden: true,
-		},
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -104,6 +101,9 @@ func validateFlags(c *cli.Context) error {
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
 	}
+	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--output-sync-mode sync requires --output-storage")
+	}
 
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
 		return fmt.Errorf("invalid --output %q; want json or text", v)
@@ -113,16 +113,6 @@ func validateFlags(c *cli.Context) error {
 	}
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
-	}
-	switch sourceType := c.String(cliFlagSourceTypes); sourceType {
-	case toolstream.SourceTypeEvent, toolstream.SourceTypeTool:
-	default:
-		return fmt.Errorf(
-			"invalid --source-types %q; want %q or %q",
-			sourceType,
-			toolstream.SourceTypeTool,
-			toolstream.SourceTypeEvent,
-		)
 	}
 	if c.String(cliFlagTaskID) != "" && c.String(cliFlagOutputStorage) == "" {
 		return errors.New("--task-id requires --output-storage")

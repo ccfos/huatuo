@@ -103,7 +103,7 @@ Local copies depend on backend enablement, write success, and rotation and reten
 
 ## Profiling Window Commit
 
-The IRQ CLI uses the shared profiler runner and single-window Pipeline to send `types.ProfilingWindow` through Toolstream. The handler registered by `internal/profiling.Register` calls `pkg/profiling/store.SaveSync` to save the window. On an error-free commit request, the same handler calls `Store.Commit` to write a durable completion marker.
+The IRQ CLI uses the shared profiler runner and single-window Pipeline to send a `types.AggregationWindow` over Toolstream. The node receiver converts it to a `types.ProfilingWindow` and writes the profiling document with `Store.SaveSync`. On an error-free commit request, the same handler calls `Store.Commit` to write a durable completion marker.
 
 After remote output succeeds, the tool sends `end + commit` and waits for the daemon's storage and publication ACK. The task succeeds only when the profile is queryable and publication succeeds. Ordinary End, collection failure, and disconnection do not publish a completion marker. If the ACK is lost, results may already be published; callers should query by task ID. See [IRQ Tracing](/docs/best-practice/irqtracing_en.md#invocation-by-huatuo-bamai) for deployment dependencies and upgrade requirements.
 
@@ -189,7 +189,7 @@ Direct writes and deletes retain primary-shard success semantics on replica fail
 
 HTTP errors include the response status and available Elasticsearch error details. Unrecognized or oversized error bodies are reported verbatim up to 4 KiB, with a truncation marker when needed.
 
-Profiling windows share their execution start in `started_timestamp`; `observed_timestamp` identifies each window independently.
+Tracing and profiling outputs from one execution share `started_timestamp`. Event documents omit it. Each tool sample supplies its own event, snapshot, or profile window time as `observed_timestamp`. An automatic diagnosis includes its independent observation time when available.
 
 ## Kernel Observation Time
 

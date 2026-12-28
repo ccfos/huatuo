@@ -24,9 +24,9 @@ import (
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/config"
-	"github.com/ccfos/huatuo/internal/toolstream"
 
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/urfave/cli/v2"
 
@@ -282,17 +282,17 @@ func TestResolveFilterExpression(t *testing.T) {
 	}
 }
 
-func TestAppSourceTypes(t *testing.T) {
+func TestAppTracerType(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{name: "tracing by default", want: toolstream.SourceTypeTool},
+		{name: "tracing by default", want: types.TracerRunTypeTracing},
 		{
 			name: "events",
-			args: []string{"--source-types", toolstream.SourceTypeEvent},
-			want: toolstream.SourceTypeEvent,
+			args: []string{"--tracer-type", types.TracerRunTypeEvent},
+			want: types.TracerRunTypeEvent,
 		},
 	}
 
@@ -300,7 +300,7 @@ func TestAppSourceTypes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var tracerType string
 			app := newTestApp(func(c *cli.Context) error {
-				tracerType = c.String(cliFlagSourceTypes)
+				tracerType = c.String(toolcli.TracerTypeFlagName)
 				return nil
 			})
 			args := []string{"tcpshark", "--mode", "retransmit", "--bpf-path", "unused.o"}
@@ -316,7 +316,7 @@ func TestAppSourceTypes(t *testing.T) {
 	}
 }
 
-func TestAppHelpHidesSourceTypes(t *testing.T) {
+func TestAppHelpHidesTracerType(t *testing.T) {
 	var output bytes.Buffer
 	app := newTestApp(func(_ *cli.Context) error { return nil })
 	app.Writer = &output
@@ -324,8 +324,8 @@ func TestAppHelpHidesSourceTypes(t *testing.T) {
 	if err := app.Run([]string{"tcpshark", "--help"}); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if strings.Contains(output.String(), cliFlagSourceTypes) {
-		t.Fatalf("help output contains hidden flag %q", cliFlagSourceTypes)
+	if strings.Contains(output.String(), toolcli.TracerTypeFlagName) {
+		t.Fatalf("help output contains hidden flag %q", toolcli.TracerTypeFlagName)
 	}
 }
 
@@ -352,8 +352,8 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		},
 		{
 			name:      "tracer type validated before filter compilation",
-			args:      []string{"--source-types", "unknown", "--filter", "("},
-			wantError: "invalid --source-types",
+			args:      []string{"--tracer-type", "unknown", "--filter", "("},
+			wantError: "invalid tracer type",
 		},
 		{
 			name:      "task id without storage",
@@ -362,8 +362,8 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		},
 		{
 			name:      "unknown tracer type",
-			args:      []string{"--source-types", "unknown"},
-			wantError: `invalid --source-types "unknown"`,
+			args:      []string{"--tracer-type", "unknown"},
+			wantError: `invalid tracer type "unknown"`,
 		},
 		{
 			name:      "unknown output format",
@@ -531,7 +531,7 @@ func TestResolveRunOptions(t *testing.T) {
 			}
 			if cfg.Output != &output || cfg.OutputFormat != retransmit.OutputJSON ||
 				cfg.ToolName != tcpSharkToolName || cfg.Version != "test-version" ||
-				cfg.SourceType != toolstream.SourceTypeTool {
+				cfg.TracerType != types.TracerRunTypeTracing {
 				t.Fatalf("session config = %+v", cfg)
 			}
 			if (cfg.Dropwatch != nil) != test.wantDropwatch {

@@ -168,7 +168,7 @@ func BenchmarkAsyncCorrelation(b *testing.B) {
 		return runRetransmitDropCorrelation(ctx, &retransmitDropSession{
 			retransmitEvents: retransmits, dropwatchEvents: drops,
 			readDropwatchStatus: func() (types.DropwatchStatus, error) { return types.DropwatchStatus{HasMapCounters: true}, nil },
-			sink:                sink, sourceType: "tools",
+			sink:                sink,
 		})
 	})
 	defer func() {

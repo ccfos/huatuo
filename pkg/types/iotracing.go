@@ -14,6 +14,8 @@
 
 package types
 
+import "github.com/ccfos/huatuo/internal/timeutil"
+
 // TracerNameIOTracing identifies stored iotracing observations.
 const TracerNameIOTracing = "iotracing"
 
@@ -25,9 +27,10 @@ const IOTracingFailureReader = "reader_error"
 // sent to huatuo-bamai over toolstream. The condition snapshot is
 // attached by the daemon after receipt and is not part of this payload.
 type IOTracingSnapshot struct {
-	FailureReason string               `json:"failure_reason,omitempty"`
-	Processes     []ProcessFileIOStats `json:"process_file_io_stats"`
-	StallStacks   []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
+	ObservedTimestamp timeutil.Timestamp   `json:"observed_timestamp"`
+	FailureReason     string               `json:"failure_reason,omitempty"`
+	Processes         []ProcessFileIOStats `json:"process_file_io_stats"`
+	StallStacks       []IOScheduleEvent    `json:"io_schedule_timeout_stacks"`
 }
 
 // IOScheduleEvent records one task that spent longer than the configured

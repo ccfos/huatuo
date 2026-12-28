@@ -28,13 +28,12 @@ import (
 	"unsafe"
 
 	"capnproto.org/go/capnp/v3"
+	"github.com/stretchr/testify/assert"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	"github.com/stretchr/testify/assert"
 )
 
 func TestBPFFilesystemIOLayout(t *testing.T) {
@@ -95,7 +94,7 @@ func TestReportAfterCollectionCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	traceErr := errors.New("collection failed after snapshot")
-	if err := writeToolstreamReport(ctx, client, &types.IOTracingSnapshot{}, traceErr); !errors.Is(err, traceErr) || errors.Is(err, toolstream.ErrOutputCanceled) {
+	if err := writeToolstreamReport(ctx, client, &types.IOTracingSnapshot{}, traceErr, types.TracerRunTypeTracing, time.Now().UnixNano(), toolstream.SyncModeAsync); !errors.Is(err, traceErr) || errors.Is(err, toolstream.ErrOutputCanceled) {
 		t.Fatalf("report = %v, want collection error only", err)
 	}
 	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -156,7 +155,7 @@ func TestReportDeadlineUnblocksWrite(t *testing.T) {
 	go func() {
 		done <- writeToolstreamReport(t.Context(), client, &types.IOTracingSnapshot{
 			StallStacks: []types.IOScheduleEvent{{Comm: strings.Repeat("x", 1<<20)}},
-		}, nil)
+		}, nil, types.TracerRunTypeTracing, time.Now().UnixNano(), toolstream.SyncModeAsync)
 	}()
 	select {
 	case err := <-done:

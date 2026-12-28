@@ -30,3 +30,7 @@
 {"region":"test","hostname":"node-a","container_id":" container.*\"\\ ","container_name":"other","tracer_id":"trace-filter-id-only","tracer_type":"autotracing","tracer_name":"iotracing","started_timestamp":"2025-01-01T00:40:02Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"fixture":"and-filter"}}
 {"index":{"_id":"trace-filter-name-only"}}
 {"region":"test","hostname":"node-a","container_id":"other-container","container_name":"worker","tracer_id":"trace-filter-name-only","tracer_type":"autotracing","tracer_name":"iotracing","started_timestamp":"2025-01-01T00:40:03Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"fixture":"and-filter"}}
+{"index":{"_id":"cli-drop-1"}}
+{"region":"test","hostname":"node-a","tracer_id":"cli-drop-1","task_id":"cli-drop","tracer_type":"tracing","tracer_name":"dropwatch","started_timestamp":"2025-01-01T00:00:00Z","observed_timestamp":"2025-01-01T00:41:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"sequence":1}}
+{"index":{"_id":"cli-drop-2"}}
+{"region":"test","hostname":"node-a","tracer_id":"cli-drop-2","task_id":"cli-drop","tracer_type":"tracing","tracer_name":"dropwatch","started_timestamp":"2025-01-01T00:00:00Z","observed_timestamp":"2025-01-01T00:42:00Z","uploaded_timestamp":"2025-01-02T00:00:00Z","tracer_data":{"sequence":2}}

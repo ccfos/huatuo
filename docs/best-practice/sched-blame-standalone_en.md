@@ -7,10 +7,7 @@ date: 2026-10-26
 weight: 8
 ---
 
-The `sched-blame` command runs the SchedBlame tracer independently of the Huatuo
-daemon. It uses the same target selection, BPF program, attribution, ratio
-history, and diagnostics. Anomaly events are appended to a human-readable file;
-no Elasticsearch or other storage backend is initialized.
+The `sched-blame` command runs its own scheduler probe. It discovers containers locally through kubelet and cgroup BPF probes. File output works independently of huatuo-bamai. Remote output uses the daemon’s toolstream socket.
 
 ## Build
 
@@ -20,9 +17,7 @@ The normal build discovers `cmd/sched-blame` automatically:
 make build
 ```
 
-The executable is `_output/bin/sched-blame`. Use `_output/bpf` for its BPF
-objects, including those required for container discovery. Build these objects
-on the target architecture.
+The executable is `_output/bin/sched-blame`. Build all three objects for the target architecture. The default `_output/bpf/` directory contains `sched_blame.o` for scheduling, `cgroup_css_sync.o` for existing cgroups, and `cgroup_css_events.o` for lifecycle changes.
 
 If the BPF objects are already built, compile just the command with:
 
@@ -39,14 +34,12 @@ container cgroups.
 ```bash
 sudo ./_output/bin/sched-blame \
     --config ./huatuo-bamai.conf \
-    --bpf-dir ./_output/bpf \
     --output-file ./sched-blame-events.log \
     --log-debug
 ```
 
-The command reads `Log`, `Pod`, and `AutoTracing` from the normal Huatuo TOML
-configuration and ignores unrelated sections. `Pod` settings control kubelet
-synchronization exactly as for the daemon.
+Configure kubelet access under `Pod.KubeletSync` in the file passed to `--config`.
+The command reads the same `Pod`, `Log`, and `AutoTracing.SchedBlame` settings as huatuo-bamai.
 
 ```toml
 [Pod.KubeletSync]
@@ -64,7 +57,7 @@ synchronization exactly as for the daemon.
     PollIntervalMs = 100
 ```
 
-`--output-file` is required. Events include the target identity, external and
+Provide exactly one of `--output-file` or `--output-storage`. Toolstream output also accepts `--task-id`; `--duration` stops collection after the specified seconds (zero runs until stopped). Events include the target identity, external and
 internal contention percentages, historical P99, anomaly threshold, runtime,
 contention and throttle durations, and the top external competitors.
 An unavailable internal percentage is `N/A`; a valid zero is `0.0000%`.
@@ -72,8 +65,7 @@ Anomalies require at least 60 valid previous external-ratio samples and a
 positive P99 baseline. The event file is therefore not a per-second recording.
 
 Operational logs and highlighted-container diagnostics use the normal Huatuo
-logger: stdout by default, or `Log.File` when configured. Anomaly event data goes
-only to the output file. `--log-debug` enables debug logging.
+logger: stdout by default, or `Log.File` when configured. Anomaly events use the selected file or toolstream socket. `--log-debug` enables debug logging.
 
 The command runs until SIGHUP, SIGQUIT, SIGINT, or SIGTERM. Normal shutdown uses
 the tracer's final drain and event-upload queue to finish pending accounting
@@ -84,8 +76,9 @@ and file writes.
 | Option | Meaning |
 | --- | --- |
 | `--config PATH` | TOML file; defaults to `../conf/huatuo-bamai.conf` relative to the executable directory. |
-| `--bpf-dir PATH` | BPF object directory; defaults to `../bpf` relative to the executable directory. |
-| `--output-file PATH` | Required append-only anomaly file. Parent directories are created when needed. |
+| `--bpf-path-dir DIR` | Object directory, defaults to `../bpf` relative to the executable directory. |
+| `--bpf-path FILE` | Override only `sched_blame.o`. The two cgroup objects are read from the default object directory. Mutually exclusive with `--bpf-path-dir`. |
+| `--output-file PATH` | Append-only anomaly file; mutually exclusive with `--output-storage`. Parent directories are created when needed. |
 | `--highlight-container VALUE` | Overrides `HighlightContainer` with a container ID, unique prefix, or hostname. |
 | `--ratio-debug-file PATH` | Overrides `ExternalRatioDebugFile` with a per-second CSV path. |
 | `--log-debug` | Enables debug logs and the configured highlight's diagnostics. |
@@ -105,7 +98,7 @@ To record ratios and show one container's debug diagnostics:
 
 ```bash
 sudo ./_output/bin/sched-blame \
-    --config ./huatuo-bamai.conf --bpf-dir ./_output/bpf \
+    --config ./huatuo-bamai.conf \
     --output-file ./sched-blame-events.log \
     --highlight-container CONTAINER_ID \
     --ratio-debug-file ./ratios.csv --log-debug

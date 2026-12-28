@@ -29,11 +29,10 @@ import (
 	"capnproto.org/go/capnp/v3"
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/ccfos/huatuo/internal/toolstream/transport"
-
 	"github.com/ccfos/huatuo/internal/timeutil"
-
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/toolstream/transport"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -194,31 +193,31 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 				KernelObservedNS:        123456789,
 				KernelObservedTimestamp: &timeutil.Timestamp{Time: time.Date(2026, 7, 23, 2, 14, 40, 0, time.UTC)},
 				TCPReason:               "RTO",
-				Source:                  toolstream.SourceTypeTool,
-				Comm:                    "worker thread",
-				PID:                     1420,
-				ContainerID:             "container-1",
-				MemoryCgroupCSSAddr:     "0xffff888012345678",
-				NetNamespaceCookie:      2,
-				NetNamespaceInum:        4026531992,
-				TCPState:                "ESTABLISHED",
-				TCPSaddr:                "127.0.0.1",
-				TCPDaddr:                "127.0.0.1",
-				TCPSport:                19996,
-				TCPDport:                42128,
-				Phase:                   "data",
-				EventType:               "tcp_retransmit_skb",
-				CaState:                 4,
-				IcskRetransmits:         4,
-				IcskPending:             1,
-				ReordSeen:               2,
-				DsackDups:               3,
-				TCPSeq:                  3154974646,
-				TCPAckSeq:               948393597,
-				TCPEndSeq:               3154991030,
-				TCPFlags:                "ACK|PSH",
-				SkbAddr:                 "0xffff931c14fdf800",
-				DropLocation:            "software",
+
+				Comm:                "worker thread",
+				PID:                 1420,
+				ContainerID:         "container-1",
+				MemoryCgroupCSSAddr: "0xffff888012345678",
+				NetNamespaceCookie:  2,
+				NetNamespaceInum:    4026531992,
+				TCPState:            "ESTABLISHED",
+				TCPSaddr:            "127.0.0.1",
+				TCPDaddr:            "127.0.0.1",
+				TCPSport:            19996,
+				TCPDport:            42128,
+				Phase:               "data",
+				EventType:           "tcp_retransmit_skb",
+				CaState:             4,
+				IcskRetransmits:     4,
+				IcskPending:         1,
+				ReordSeen:           2,
+				DsackDups:           3,
+				TCPSeq:              3154974646,
+				TCPAckSeq:           948393597,
+				TCPEndSeq:           3154991030,
+				TCPFlags:            "ACK|PSH",
+				SkbAddr:             "0xffff931c14fdf800",
+				DropLocation:        "software",
 			},
 			want: "2026-07-23T02:14:40.304775546Z " +
 				"[data/RTO] 127.0.0.1:19996 > 127.0.0.1:42128 " +
@@ -227,8 +226,7 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 				"ack=948393597 flags=ACK|PSH pid=1420 comm=worker thread " +
 				"ca=4 retrans=4 icsk_pending=1 reord_seen=2 dsack_dups=3 " +
 				"container_id=container-1 memory_cgroup_css_addr=0xffff888012345678 net_namespace_cookie=2 " +
-				"net_namespace_inum=4026531992 drop_location=software " +
-				"source=tools\n",
+				"net_namespace_inum=4026531992 drop_location=software\n",
 		},
 		{
 			name: "omitempty fields",
@@ -359,8 +357,8 @@ func TestNewWriterUsesInjectedOutput(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newWriter() error = %v", err)
 			}
-			if err := cleanup(); err != nil {
-				t.Fatalf("cleanup() error = %v", err)
+			if err := cleanup(nil); err != nil {
+				t.Fatalf("cleanup(nil) error = %v", err)
 			}
 
 			switch tt.wantType {
@@ -440,31 +438,31 @@ func benchmarkEvent() *types.TCPRetransmitTracing {
 		ObservedTimestamp:       timeutil.Timestamp{Time: time.Date(2026, 7, 23, 2, 14, 40, 304775546, time.UTC)},
 		KernelObservedTimestamp: &timeutil.Timestamp{Time: time.Date(2026, 7, 23, 2, 14, 40, 304000000, time.UTC)},
 		TCPReason:               "RTO",
-		Source:                  toolstream.SourceTypeTool,
-		Comm:                    "worker",
-		PID:                     1420,
-		ContainerID:             "container-1",
-		MemoryCgroupCSSAddr:     "0xffff888012345678",
-		NetNamespaceCookie:      2,
-		NetNamespaceInum:        4026531992,
-		TCPState:                "ESTABLISHED",
-		TCPSaddr:                "127.0.0.1",
-		TCPDaddr:                "127.0.0.1",
-		TCPSport:                19996,
-		TCPDport:                42128,
-		Phase:                   "data",
-		EventType:               "tcp_retransmit_skb",
-		CaState:                 4,
-		IcskRetransmits:         4,
-		IcskPending:             1,
-		ReordSeen:               2,
-		DsackDups:               3,
-		TCPSeq:                  3154974646,
-		TCPAckSeq:               948393597,
-		TCPEndSeq:               3154991030,
-		TCPFlags:                "ACK|PSH",
-		SkbAddr:                 "0xffff931c14fdf800",
-		DropLocation:            "software",
+
+		Comm:                "worker",
+		PID:                 1420,
+		ContainerID:         "container-1",
+		MemoryCgroupCSSAddr: "0xffff888012345678",
+		NetNamespaceCookie:  2,
+		NetNamespaceInum:    4026531992,
+		TCPState:            "ESTABLISHED",
+		TCPSaddr:            "127.0.0.1",
+		TCPDaddr:            "127.0.0.1",
+		TCPSport:            19996,
+		TCPDport:            42128,
+		Phase:               "data",
+		EventType:           "tcp_retransmit_skb",
+		CaState:             4,
+		IcskRetransmits:     4,
+		IcskPending:         1,
+		ReordSeen:           2,
+		DsackDups:           3,
+		TCPSeq:              3154974646,
+		TCPAckSeq:           948393597,
+		TCPEndSeq:           3154991030,
+		TCPFlags:            "ACK|PSH",
+		SkbAddr:             "0xffff931c14fdf800",
+		DropLocation:        "software",
 	}
 }
 
@@ -544,7 +542,7 @@ func TestSocketOutputCancellation(t *testing.T) {
 		<-done
 		t.Fatal("blocked output exceeded send timeout")
 	}
-	if err := cleanup(); err != nil {
+	if err := cleanup(nil); err != nil {
 		t.Fatalf("cleanup after cancellation: %v", err)
 	}
 }
@@ -602,7 +600,7 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	if err := sink.Write(&types.TCPRetransmitTracing{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cleanup(); err != nil {
+	if err := cleanup(nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, wantEnd := range []bool{false, true} {
@@ -640,11 +638,11 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	received := make(chan *types.TCPRetransmitTracing, 1)
-	toolstream.Register(server, "tcpshark", func(_ context.Context, request *toolstream.Request[types.TCPRetransmitTracing]) error {
+	toolstream.Register(server, tracingdomain.StoreServiceName, func(_ context.Context, request *toolstream.Request[tracingdomain.Output[*types.TCPRetransmitTracing]]) error {
 		if request.Data == nil {
 			return nil
 		}
-		event := request.Data
+		event := request.Data.Sample
 		select {
 		case received <- event:
 			return nil
@@ -662,6 +660,7 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 	})
 	sink, closeSink, err := newWriter(t.Context(), nil, &writerOptions{
 		socketPath: socketPath,
+		syncMode:   toolstream.SyncModeSync,
 		toolName:   "tcpshark",
 		version:    "test",
 	})
@@ -669,7 +668,7 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := closeSink(); err != nil {
+		if err := closeSink(nil); err != nil {
 			t.Error(err)
 		}
 	})
@@ -735,5 +734,36 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("timed out receiving drop metadata through toolstream")
 		}
+	}
+}
+
+func TestSynchronousCleanupPreservesConfirmationTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sync.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sink, cleanup, err := newWriter(ctx, io.Discard, &writerOptions{
+		socketPath: path,
+		toolName:   "test",
+		version:    "1",
+		syncMode:   toolstream.SyncModeSync,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.(*socketWriter).client.Close() }()
+	peer, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	cancel()
+	// With no acknowledgement, a normal collection stop must still fail confirmation.
+	if err := cleanup(nil); !errors.Is(err, toolstream.ErrOutputTimeout) {
+		t.Fatalf("cleanup = %v; expected confirmation timeout", err)
 	}
 }

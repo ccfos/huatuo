@@ -16,7 +16,10 @@
 package store
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -27,9 +30,16 @@ type Document struct {
 	TracerData any `json:"tracer_data,omitempty"`
 }
 
-func (d *Document) validate() error {
+func (d *Document) validate(payload json.RawMessage) error {
 	if d == nil {
 		return errors.New("tracing document is required")
 	}
-	return d.Document.Validate()
+	if err := d.Document.Validate(); err != nil {
+		return err
+	}
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
+		return fmt.Errorf("missing tracer_data for %q", d.TracerName)
+	}
+	return nil
 }

@@ -38,7 +38,6 @@ type DropWatchTracing struct {
 	DropReason              string              `json:"drop_reason"`
 	DropReasonGroup         string              `json:"drop_reason_group,omitempty"`
 	DropLocation            string              `json:"drop_location,omitempty"`
-	Source                  string              `json:"source,omitempty"`
 	Comm                    string              `json:"comm"`
 	PID                     uint64              `json:"pid"`
 	ContainerID             string              `json:"container_id,omitempty"`

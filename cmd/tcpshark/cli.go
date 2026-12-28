@@ -42,7 +42,6 @@ const (
 	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
-	cliFlagSourceTypes = "source-types"
 	cliFlagEnablePProf = "enable-pprof"
 )
 
@@ -54,6 +53,9 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		toolcli.SyncModeFlag(),
+		toolcli.TracerTypeFlag(),
+		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagMode,
 			Usage: "required for capture: retransmit",
@@ -106,11 +108,6 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagTaskID,
 			Usage: "task ID to associate with this session (requires --output-storage)",
 		},
-		&cli.StringFlag{
-			Name:   cliFlagSourceTypes,
-			Value:  toolstream.SourceTypeTool,
-			Hidden: true,
-		},
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -122,22 +119,15 @@ func validateFlags(c *cli.Context) error {
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
 	}
+	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--output-sync-mode sync requires --output-storage")
+	}
 
 	if mode := c.String(cliFlagMode); mode != modeRetransmit {
 		return fmt.Errorf("invalid --mode %q; capture requires --mode %s", mode, modeRetransmit)
 	}
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
-	}
-	switch sourceType := c.String(cliFlagSourceTypes); sourceType {
-	case toolstream.SourceTypeEvent, toolstream.SourceTypeTool:
-	default:
-		return fmt.Errorf(
-			"invalid --source-types %q; want %q or %q",
-			sourceType,
-			toolstream.SourceTypeTool,
-			toolstream.SourceTypeEvent,
-		)
 	}
 	outputStorage := c.String(cliFlagOutputStorage)
 	if outputStorage == "" {
@@ -199,13 +189,14 @@ func resolveRunOptions(c *cli.Context, version string) runOptions {
 			MaxEventsPerSecond: c.Uint64(cliFlagMaxEventsPerSecond),
 			TLPEnabled:         c.Bool(cliFlagEnableTLP),
 		},
-		SourceType:    c.String(cliFlagSourceTypes),
+		TracerType:    c.String(toolcli.TracerTypeFlagName),
 		Output:        c.App.Writer,
 		OutputFormat:  c.String(cliFlagOutput),
 		OutputStorage: c.String(cliFlagOutputStorage),
 		ToolName:      tcpSharkToolName,
 		Version:       version,
 		TaskID:        c.String(cliFlagTaskID),
+		SyncMode:      toolcli.SyncMode(c),
 	}
 	if c.Bool(cliFlagWithDropwatch) {
 		cfg.Dropwatch = &dropwatch.Config{

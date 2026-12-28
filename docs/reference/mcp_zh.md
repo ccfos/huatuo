@@ -85,7 +85,7 @@ curl -sS --max-time 40 http://localhost:12740/v1/mcp \
   }}'
 ```
 
-对象查询返回的 `objects[].object.ref` 可直接用于后续事件、追踪、目录或 Profile 查询。窗口使用绝对时间和 `[start,end)`。事件记录按 `observed_timestamp` 筛选，AutoTracing 记录按 `started_timestamp` 筛选。`query_profiles` 使用请求的 `selector.window` 按 Profile 的 `started_timestamp` 筛选。
+对象查询返回的 `objects[].object.ref` 可直接用于后续事件、追踪、目录或 Profile 查询。窗口使用绝对时间和 `[start,end)`。事件和按需 tracing 样本按 `observed_timestamp` 筛选，AutoTracing 记录按 `started_timestamp` 筛选。`query_profiles` 使用请求的 `selector.window` 按每个 Profile 窗口的 `observed_timestamp` 筛选。
 
 ### 结果解释与限制
 

@@ -26,26 +26,32 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type dropwatchOptions struct {
-	bpfPath            string
-	filterExpression   string
-	device             string
-	deviceExcluded     string
-	durationSeconds    int
-	outputFormat       string
-	outputStorage      string
-	taskID             string
-	maxEventsPerSecond uint64
-	sourceType         string
-	version            string
-	output             io.Writer
+	bpfPath               string
+	filterExpression      string
+	device                string
+	deviceExcluded        string
+	durationSeconds       int
+	outputFormat          string
+	outputStorage         string
+	syncMode              toolstream.SyncMode
+	taskID                string
+	maxEventsPerSecond    uint64
+	tracerType            string
+	tracerStartedUnixNano int64
+	version               string
+	output                io.Writer
 }
 
 func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error) {
 	if ctx.Err() != nil {
+		if options.syncMode == toolstream.SyncModeSync {
+			return ctx.Err()
+		}
 		return nil
 	}
 
@@ -69,6 +75,28 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		)
 		defer durationCancel()
 	}
+
+	sink, sinkCleanup, err := newWriter(runCtx, options.output, &writerOptions{
+		outputFormat:          options.outputFormat,
+		socketPath:            options.outputStorage,
+		toolName:              dropwatchToolName,
+		version:               options.version,
+		taskID:                options.taskID,
+		syncMode:              options.syncMode,
+		tracerType:            options.tracerType,
+		tracerStartedUnixNano: options.tracerStartedUnixNano,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if options.syncMode == toolstream.SyncModeSync && ctx.Err() != nil {
+			returnErr = errors.Join(returnErr, ctx.Err())
+		}
+		if err := sinkCleanup(returnErr); err != nil && !errors.Is(returnErr, err) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close event sink: %w", err))
+		}
+	}()
 
 	var included, excluded []string
 	if options.device != "" {
@@ -103,22 +131,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		log.Warn("devlink trap tracepoint unsupported; hardware drop tracing disabled")
 	}
 
-	sink, sinkCleanup, err := newWriter(runCtx, options.output, &writerOptions{
-		outputFormat: options.outputFormat,
-		socketPath:   options.outputStorage,
-		toolName:     dropwatchToolName,
-		version:      options.version,
-		taskID:       options.taskID,
-	})
-	if err != nil {
-		return err
-	}
-
-	streamErr := streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names, options.sourceType)
-	if err := sinkCleanup(); err != nil && !errors.Is(streamErr, err) {
-		streamErr = errors.Join(streamErr, fmt.Errorf("close event sink: %w", err))
-	}
-	return streamErr
+	return streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names)
 }
 
 func streamDropwatchEvents(
@@ -126,7 +139,6 @@ func streamDropwatchEvents(
 	readInto func(*abi.DropwatchPacketEvent) error,
 	sink writer,
 	names dropwatch.ReasonNames,
-	sourceType string,
 ) error {
 	for {
 		if ctx.Err() != nil {
@@ -145,7 +157,7 @@ func streamDropwatchEvents(
 			return fmt.Errorf("read event: %w", err)
 		}
 
-		event, err := formatEvent(&ev, names, sourceType)
+		event, err := formatEvent(&ev, names)
 		if err != nil {
 			return err
 		}

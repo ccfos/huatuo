@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/toolstream"
-
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/observation"
+	domain "github.com/ccfos/huatuo/pkg/tracing"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -39,36 +39,70 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+	writer, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
 		Region:   "test",
 		Hostname: "test-node",
-	})); err != nil {
+	}))
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(tracing.DisableDocumentWriter)
+	socket := t.TempDir() + "/events.sock"
+	server, err := toolstream.NewServer(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tracing.RegisterStoreService(server, writer); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	send := func(tool string, event any) error {
+		client, err := toolstream.NewClient(&toolstream.ClientOptions{SockPath: socket, ServiceName: domain.StoreServiceName, ToolName: tool, TaskID: "tool-call-" + tool, Version: "1", SyncMode: toolstream.SyncModeAsync})
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		return client.Send(t.Context(), domain.Output[any]{TracerType: types.TracerRunTypeEvent, Sample: event}, toolstream.SendOptions{End: true})
+	}
 	events, cancel := store.Subscribe()
 	defer cancel()
 	const observed = "2026-09-15T02:00:01Z"
 	const kernel = "2026-09-15T02:00:00Z"
 	tests := []struct {
-		name string
-		send func(string) error
+		name   string
+		taskID string
+		send   func(string) error
 	}{
-		{name: "tcp retransmit", send: func(timestamp string) error {
-			var event types.TCPRetransmitTracing
-			if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
-				return err
-			}
-			event.KernelObservedNS = 12345
-			return handleTCPRetransmitEvent(t.Context(), &toolstream.Request[types.TCPRetransmitTracing]{Data: &event})
-		}},
-		{name: "dropwatch", send: func(timestamp string) error {
-			var event types.DropWatchTracing
-			if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
-				return err
-			}
-			return handleDropwatchEvent(t.Context(), &toolstream.Request[types.DropWatchTracing]{Data: &event})
-		}},
+		{
+			name:   "tcp retransmit",
+			taskID: "tool-call-" + tcpSharkToolName,
+			send: func(timestamp string) error {
+				var event types.TCPRetransmitTracing
+				if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
+					return err
+				}
+				event.KernelObservedNS = 12345
+				return send(tcpSharkToolName, &event)
+			},
+		},
+		{
+			name:   "dropwatch",
+			taskID: "tool-call-" + types.TracerNameDropwatch,
+			send: func(timestamp string) error {
+				var event types.DropWatchTracing
+				if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
+					return err
+				}
+				return send(types.TracerNameDropwatch, &event)
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,6 +111,9 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			}
 			select {
 			case doc := <-events:
+				if doc.TaskID != tt.taskID || doc.TracerID == "" || doc.TracerID == doc.TaskID {
+					t.Fatalf("tool invocation association was lost or replaced the event identity: %+v", doc)
+				}
 				if doc.KernelObservedTimestamp == nil || doc.KernelObservedTimestamp.Format(time.RFC3339Nano) != kernel {
 					t.Fatalf("kernel timestamp = %v", doc.KernelObservedTimestamp)
 				}
@@ -122,11 +159,28 @@ func TestRASKernelObservationTime(t *testing.T) {
 	}
 }
 
+func TestDropwatchNoiseFilterUsesTracerType(t *testing.T) {
+	previous := configSnapshot()
+	t.Cleanup(func() { Set(previous) })
+	cfg := previous.Clone()
+	cfg.IssuesList = [][]string{{"noisy drop", "noisy_frame"}}
+	Set(cfg)
+	sample := &types.DropWatchTracing{
+		ContainerID: "container", Stack: "noisy_frame", ObservedTimestamp: timeutil.Now(),
+	}
+	for _, kind := range []string{types.TracerRunTypeEvent, types.TracerRunTypeTracing} {
+		out, err := prepareDropwatch(tracing.OutputMeta{TracerType: kind}, sample)
+		if err != nil || (out.Event == nil) != (kind == types.TracerRunTypeEvent) {
+			t.Fatalf("dropwatch sample classified as %s: event=%v, error=%v", kind, out.Event, err)
+		}
+	}
+}
+
 func TestToolEventsRequireObservationTime(t *testing.T) {
-	if err := handleDropwatchEvent(t.Context(), &toolstream.Request[types.DropWatchTracing]{Data: &types.DropWatchTracing{}}); err == nil {
+	if _, err := prepareDropwatch(tracing.OutputMeta{}, &types.DropWatchTracing{}); err == nil {
 		t.Fatal("dropwatch event without observation time accepted")
 	}
-	if err := handleTCPRetransmitEvent(t.Context(), &toolstream.Request[types.TCPRetransmitTracing]{Data: &types.TCPRetransmitTracing{}}); err == nil {
+	if _, err := prepareTCPRetransmit(tracing.OutputMeta{}, &types.TCPRetransmitTracing{}); err == nil {
 		t.Fatal("TCP retransmit event without observation time accepted")
 	}
 }

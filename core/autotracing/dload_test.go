@@ -546,7 +546,7 @@ func subscribeAutotracingEvents(t *testing.T) <-chan *tracingstore.Document {
 			t.Errorf("close tracing store: %v", err)
 		}
 	})
-	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+	if _, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
 		Hostname: "node",
 		Region:   "test",
 	})); err != nil {

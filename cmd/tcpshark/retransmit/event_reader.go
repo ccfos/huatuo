@@ -59,7 +59,6 @@ func writeRetransmitEvents(
 	ctx context.Context,
 	readInto func(*abi.TCPRetransmitEvent) error,
 	sink writer,
-	sourceType string,
 ) error {
 	var event retransmitEvent
 	for {
@@ -69,7 +68,7 @@ func writeRetransmitEvents(
 			}
 			return err
 		}
-		tracing, err := event.tracing(sourceType)
+		tracing, err := event.tracing()
 		if err != nil {
 			return err
 		}

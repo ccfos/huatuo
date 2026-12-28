@@ -115,6 +115,7 @@ func TestMapperDecodeRejectsIncompleteDocument(t *testing.T) {
 	encoded, err := json.Marshal(&Document{Document: types.Document{
 		UploadedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)},
 		StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
+		ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
 		TracerID:          "profile-task-1",
 		TracerRunType:     types.TracerRunTypeProfiling,
 	}})
@@ -584,6 +585,47 @@ func TestProfileObservationWindow(t *testing.T) {
 			tc.mutate(&candidate)
 			if err := validateObservationWindow(&candidate); !errors.Is(err, driver.ErrInvalidQuery) {
 				t.Fatalf("invalid window error=%v", err)
+			}
+		})
+	}
+}
+
+func TestProfilingWindowValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		tracerType   string
+		omitStarted  bool
+		omitObserved bool
+		wantError    string
+	}{
+		{name: "autotracing without observation", tracerType: types.TracerRunTypeAutotracing, omitObserved: true, wantError: "tracer_type"},
+		{name: "event without start", tracerType: types.TracerRunTypeEvent, omitStarted: true, wantError: "tracer_type"},
+		{name: "tracing with both timestamps", tracerType: types.TracerRunTypeTracing, wantError: "tracer_type"},
+		{name: "profiling without start", tracerType: types.TracerRunTypeProfiling, omitStarted: true, wantError: "started timestamp"},
+		{name: "profiling without observation", tracerType: types.TracerRunTypeProfiling, omitObserved: true, wantError: "observed timestamp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, backend := newTestStore(t)
+			doc := validDocument()
+			doc.TracerRunType = tc.tracerType
+			if tc.omitStarted {
+				doc.StartedTimestamp = nil
+			}
+			if tc.omitObserved {
+				doc.ObservedTimestamp = nil
+			}
+			if err := s.SaveSync(t.Context(), doc); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("SaveSync() error = %v, want %q", err, tc.wantError)
+			}
+			if backend.syncSaves != 0 || backend.asyncSaves != 0 {
+				t.Fatal("invalid profiling window reached the storage backend")
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := (mapper{}).Decode(driver.Record{Data: data}); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Decode() error = %v, want %q", err, tc.wantError)
 			}
 		})
 	}

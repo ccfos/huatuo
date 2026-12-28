@@ -26,7 +26,6 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/packet"
 	"github.com/ccfos/huatuo/internal/timeutil"
-	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -210,20 +209,19 @@ func newIPv6DropwatchTCPRecord(
 func TestTracingPreservesCaptureTimeAndOwnsOutput(t *testing.T) {
 	event := testRetransmitEvent(42, "192.0.2.1", "192.0.2.2", 100, 200, 10, 20)
 	before := *event
-	first, err := event.tracing("tools")
+	first, err := event.tracing()
 	if err != nil {
 		t.Fatal(err)
 	}
 	first.DropLocation = "software"
-	second, err := event.tracing("tools")
+	second, err := event.tracing()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if *event != before || first == second || second.DropLocation != "" {
 		t.Fatal("formatting did not isolate capture data and output")
 	}
-	if !second.ObservedTimestamp.Equal(event.observedAt) ||
-		second.Source != "tools" {
+	if !second.ObservedTimestamp.Equal(event.observedAt) {
 		t.Fatalf("output capture metadata = %+v", second)
 	}
 }
@@ -256,7 +254,7 @@ func TestFormatEventSkbAddr(t *testing.T) {
 				SKBAddr:   tt.skbAddr,
 				EventType: uint8(abi.TCPRetransmitEventSKB),
 				Family:    unix.AF_INET,
-			}, toolstream.SourceTypeTool)
+			})
 			if event.SkbAddr != tt.want {
 				t.Fatalf("SkbAddr = %q, want %q", event.SkbAddr, tt.want)
 			}
@@ -309,7 +307,7 @@ func TestFormatEventMemoryCgroupCSSAddr(t *testing.T) {
 				MemcgCSSAddr: tt.addr,
 				EventType:    uint8(abi.TCPRetransmitEventSKB),
 				Family:       unix.AF_INET,
-			}, toolstream.SourceTypeTool)
+			})
 			if event.MemoryCgroupCSSAddr != tt.want {
 				t.Fatalf("MemoryCgroupCSSAddr = %q, want %q", event.MemoryCgroupCSSAddr, tt.want)
 			}
@@ -342,7 +340,7 @@ func TestFormatEventNetNamespaceIDs(t *testing.T) {
 		NetNamespaceInum:   4026531992,
 		EventType:          uint8(abi.TCPRetransmitEventSKB),
 		Family:             unix.AF_INET,
-	}, toolstream.SourceTypeTool)
+	})
 	if event.NetNamespaceCookie != 0x2000 {
 		t.Fatalf("NetNamespaceCookie = %d, want %d", event.NetNamespaceCookie, uint64(0x2000))
 	}
@@ -363,18 +361,6 @@ func TestFormatEventNetNamespaceIDs(t *testing.T) {
 	}
 	if got := fields["net_namespace_inum"]; got != float64(4026531992) {
 		t.Fatalf("net_namespace_inum = %v, want %d", got, uint32(4026531992))
-	}
-}
-
-func TestFormatEventSource(t *testing.T) {
-	t.Parallel()
-
-	event := mustRetransmitEvent(t, &abi.TCPRetransmitEvent{
-		EventType: uint8(abi.TCPRetransmitEventSKB),
-		Family:    unix.AF_INET,
-	}, toolstream.SourceTypeTool)
-	if event.Source != toolstream.SourceTypeTool {
-		t.Fatalf("Source = %q, want %q", event.Source, toolstream.SourceTypeTool)
 	}
 }
 
@@ -409,7 +395,7 @@ func TestFormatEventTCPFlags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			event := mustRetransmitEvent(t, tt.ev, toolstream.SourceTypeTool)
+			event := mustRetransmitEvent(t, tt.ev)
 			if event.TCPFlags != tt.want {
 				t.Fatalf("TCPFlags = %q, want %q", event.TCPFlags, tt.want)
 			}
@@ -437,7 +423,7 @@ func TestFormatEventTLP(t *testing.T) {
 		Family:    unix.AF_INET,
 		TCPSeq:    123,
 		TCPAck:    100,
-	}, toolstream.SourceTypeTool)
+	})
 
 	if event.EventType != "tcp_send_loss_probe" {
 		t.Errorf("EventType = %q, want tcp_send_loss_probe", event.EventType)
@@ -494,7 +480,7 @@ func TestFormatEventAddresses(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			event := mustRetransmitEvent(t, tt.ev, toolstream.SourceTypeTool)
+			event := mustRetransmitEvent(t, tt.ev)
 			if event.TCPSaddr != tt.wantSaddr {
 				t.Fatalf("TCPSaddr = %q, want %q", event.TCPSaddr, tt.wantSaddr)
 			}
@@ -513,7 +499,7 @@ func TestFormatEventKernelObservation(t *testing.T) {
 		EventType:        uint8(abi.TCPRetransmitEventSKB),
 		Family:           unix.AF_INET,
 		TCPFlags:         0x18,
-	}, toolstream.SourceTypeTool)
+	})
 	if event.KernelObservedNS != 42 {
 		t.Fatalf("KernelObservedNS = %d, want 42", event.KernelObservedNS)
 	}
@@ -556,7 +542,7 @@ func TestFormatEventHandlesUnknownABIValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			event := mustRetransmitEvent(t, &tt.event, toolstream.SourceTypeTool)
+			event := mustRetransmitEvent(t, &tt.event)
 			if event.EventType != tt.wantEventType {
 				t.Fatalf("EventType = %q, want %q", event.EventType, tt.wantEventType)
 			}
@@ -588,7 +574,7 @@ func BenchmarkFormatEvent(b *testing.B) {
 	var formatted *types.TCPRetransmitTracing
 	for b.Loop() {
 		event.observedAt = time.Now()
-		formatted, err = event.tracing(toolstream.SourceTypeTool)
+		formatted, err = event.tracing()
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -596,10 +582,10 @@ func BenchmarkFormatEvent(b *testing.B) {
 	_ = formatted
 }
 
-func mustRetransmitEvent(t *testing.T, record *abi.TCPRetransmitEvent, sourceType string) *types.TCPRetransmitTracing {
+func mustRetransmitEvent(t *testing.T, record *abi.TCPRetransmitEvent) *types.TCPRetransmitTracing {
 	t.Helper()
 	event := retransmitEvent{record: *record, observedAt: time.Now()}
-	tracing, err := event.tracing(sourceType)
+	tracing, err := event.tracing()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +602,7 @@ func TestKernelObservationUsesEventTime(t *testing.T) {
 	}
 	record := abi.TCPRetransmitEvent{KernelObservedNS: monotonicNS - uint64(time.Second)}
 	capture := retransmitEvent{record: record, observedAt: time.Now()}
-	event, err := capture.tracing("tools")
+	event, err := capture.tracing()
 	if err != nil {
 		t.Fatal(err)
 	}

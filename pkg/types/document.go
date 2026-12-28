@@ -22,10 +22,17 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 )
 
+// MaxDocumentBytes bounds a stored on-demand observation after business conversion.
+// The page budget reserves the same amount for normalized metadata and framing.
+const MaxDocumentBytes = 32 << 20
+
+// MaxPageBytes leaves room for one bounded document and response metadata.
+const MaxPageBytes = 2 * MaxDocumentBytes
+
 const (
 	// TracerRunTypeProfiling identifies an API-requested profiling observation.
 	TracerRunTypeProfiling = "profiling"
-	// TracerRunTypeTracing identifies an API-requested tracing observation.
+	// TracerRunTypeTracing identifies stored observations explicitly classified as tracing.
 	TracerRunTypeTracing = "tracing"
 	// TracerRunTypeAutotracing identifies an automatically triggered observation.
 	TracerRunTypeAutotracing = "autotracing"
@@ -52,8 +59,8 @@ const (
 // another:
 //   - UploadedTimestamp is assigned by storage immediately before persistence.
 //   - StartedTimestamp is supplied by profiling, tracing, and autotracing
-//     producers and marks the beginning of the represented observation.
-//   - ObservedTimestamp marks when the event producer observed the event in userspace.
+//     producers and identifies the start of the execution shared by its outputs.
+//   - ObservedTimestamp marks the observation time of an event, snapshot or profile window.
 //   - KernelObservedTimestamp is optional and marks when the kernel observed the
 //     event, converted from the host monotonic clock to UTC by the producer.
 //
@@ -87,11 +94,14 @@ func (d *Document) Validate() error {
 			return fmt.Errorf("document started timestamp is required for tracer type %q", d.TracerRunType)
 		}
 	case TracerRunTypeEvent:
-		if d.ObservedTimestamp == nil || d.ObservedTimestamp.IsZero() {
-			return errors.New("document observed timestamp is required for tracer type \"event\"")
+		if d.StartedTimestamp != nil {
+			return errors.New("event document cannot carry an execution start timestamp")
 		}
 	default:
 		return fmt.Errorf("document tracer type %q is not supported", d.TracerRunType)
+	}
+	if d.TracerRunType != TracerRunTypeAutotracing && (d.ObservedTimestamp == nil || d.ObservedTimestamp.IsZero()) {
+		return fmt.Errorf("document observed timestamp is required for tracer type %q", d.TracerRunType)
 	}
 
 	return nil

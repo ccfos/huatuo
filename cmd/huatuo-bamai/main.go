@@ -23,6 +23,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/tracing"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	_ "github.com/ccfos/huatuo/core/metrics"
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/log"
@@ -33,11 +38,6 @@ import (
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
-
-	"github.com/prometheus/client_golang/prometheus"
-
-	_ "github.com/ccfos/huatuo/core/events"
-	_ "github.com/ccfos/huatuo/core/metrics"
 )
 
 const (
@@ -90,6 +90,7 @@ type Daemon struct {
 	operationManager *operation.Manager
 	profilingService *nodeprofiling.Service
 	tracingService   *nodetracing.Service
+	tracingWriter    *tracing.DocumentWriter
 	tracingStore     *tracingstore.Store
 	apiServer        *httpserver.Server
 }
@@ -161,9 +162,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 		{"storage", setupStorage},
 		{"pod", setupPodManager},
 		{"metrics", setupMetrics},
+		{"operations", startOperations},
 		{"toolstream", startToolstream},
 		{"tracing", startTracing},
-		{"operations", startOperations},
 		{"handlers", startHandlers},
 		{"cgroup-cpu-quota", applyCgroupCPUQuota},
 	}

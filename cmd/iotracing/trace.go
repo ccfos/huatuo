@@ -26,6 +26,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/timeutil"
+
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/process"
@@ -87,13 +89,14 @@ func collectReport(b bpf.BPF, reader bpf.PerfEventReader, cfg ioConfig, started 
 	}
 
 	// The configured deadline is not the sample duration after an early exit.
-	elapsed := time.Since(started)
+	observed := timeutil.Now()
+	elapsed := observed.Sub(started)
 	processes, err := dumpAndAggregate(b, cfg, elapsed)
 	if err != nil {
 		return nil, err
 	}
 
-	snapshot := &types.IOTracingSnapshot{Processes: processes, StallStacks: stalls}
+	snapshot := &types.IOTracingSnapshot{ObservedTimestamp: observed, Processes: processes, StallStacks: stalls}
 	if collectErr != nil {
 		snapshot.FailureReason = types.IOTracingFailureReader
 	}

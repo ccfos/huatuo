@@ -114,7 +114,7 @@ func TestWatchEventsWritesCloudEvent(t *testing.T) {
 
 	observedTimestamp := time.Unix(1_700_000_000, 0).UTC()
 	kernelObservedTimestamp := observedTimestamp.Add(-time.Second)
-	if err := store.Save(&tracingstore.Document{Document: types.Document{
+	if err := store.Save(&tracingstore.Document{TracerData: map[string]int{"cpu": 1}, Document: types.Document{
 		Metadata: observation.Metadata{
 			Hostname:           "node-1",
 			Region:             "cn",

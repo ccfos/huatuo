@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/ccfos/huatuo/internal/log"
-
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 )
 
@@ -212,13 +210,4 @@ func (s *Server) dispatch(session *transport.Session, chunk transport.ChunkMsg) 
 		return fmt.Errorf("no handler registered for service %q", session.ServiceName)
 	}
 	return handler(session.Context, session, chunk)
-}
-
-// RegisterDefault binds a typed handler on the default server.
-func RegisterDefault[T any](serviceName string, handler func(context.Context, *Request[T]) error) {
-	srv, err := NewServerDefault()
-	if err != nil {
-		log.Fatalf("default server: %v", err)
-	}
-	Register(srv, serviceName, handler)
 }

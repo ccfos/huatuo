@@ -227,7 +227,6 @@ sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -
 | `drop_reason`            | string   | 软件丢包为 `SKB_DROP_REASON_*`；无法从内核 BTF 解析时记录 warning 并回退为数字。硬件丢包为 devlink trap 名称 |
 | `drop_reason_group`      | string   | devlink trap 分组名称，用于归类硬件丢包；软件丢包不输出该字段 |
 | `drop_location`          | string   | 软件丢包的 `kfree_skb` 调用地址（十六进制）；硬件丢包不输出该字段 |
-| `source`                 | string   | 事件来源；独立运行 dropwatch 时为 `tools`，由 huatuo-bamai 启动时为 `events` |
 | `comm`                   | string   | 丢包时的进程名                                |
 | `pid`                    | uint64   | 进程 TGID                                     |
 | `container_id`           | string   | 容器 ID（由 huatuo-bamai 解析填充，omitempty）|

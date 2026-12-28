@@ -74,13 +74,16 @@ func TestDocumentToWatchEvent(t *testing.T) {
 
 func newTestDocument(tracerName, runType string) *tracingstore.Document {
 	observedTimestamp := time.Unix(1_700_000_000, 0).UTC()
-	startedTimestamp := observedTimestamp
-	return &tracingstore.Document{Document: types.Document{
+	var started *timeutil.Timestamp
+	if runType != types.TracerRunTypeEvent {
+		started = &timeutil.Timestamp{Time: observedTimestamp}
+	}
+	return &tracingstore.Document{TracerData: map[string]int{"count": 1}, Document: types.Document{
 		Metadata: observation.Metadata{
 			Hostname: "node-1",
 			Region:   "cn",
 		},
-		StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
+		StartedTimestamp:  started,
 		ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
 		TracerName:        tracerName,
 		TracerRunType:     runType,

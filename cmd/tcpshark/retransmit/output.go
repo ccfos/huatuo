@@ -23,7 +23,9 @@ import (
 	"strconv"
 
 	"github.com/ccfos/huatuo/internal/symbol"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -153,10 +155,6 @@ func (s *textWriter) Write(ev *types.TCPRetransmitTracing) error {
 		line = append(line, " dropwatch_rate_limited="...)
 		line = strconv.AppendUint(line, status.RateLimited, 10)
 	}
-	if ev.Source != "" {
-		line = append(line, " source="...)
-		line = append(line, ev.Source...)
-	}
 	line = append(line, '\n')
 
 	n, err := s.w.Write(line)
@@ -188,27 +186,38 @@ func (s *jsonWriter) Write(ev *types.TCPRetransmitTracing) error {
 }
 
 type socketWriter struct {
-	client    *toolstream.Client
-	outputCtx context.Context
+	tracerType            string
+	tracerStartedUnixNano int64
+	client                *toolstream.Client
+	outputCtx             context.Context
 }
 
 func (s *socketWriter) Write(ev *types.TCPRetransmitTracing) error {
-	return s.client.Send(s.outputCtx, ev, toolstream.SendOptions{})
+	return s.client.Send(s.outputCtx, tracingdomain.Output[*types.TCPRetransmitTracing]{
+		TracerType:            s.tracerType,
+		TracerStartedUnixNano: s.tracerStartedUnixNano,
+		Sample:                ev,
+	}, toolstream.SendOptions{})
 }
 
 type writerOptions struct {
-	outputFormat string
-	socketPath   string
-	toolName     string
-	version      string
-	taskID       string
+	tracerType            string
+	tracerStartedUnixNano int64
+	outputFormat          string
+	socketPath            string
+	toolName              string
+	version               string
+	taskID                string
+	syncMode              toolstream.SyncMode
 }
 
-func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func() error, error) {
+func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
 	if options.socketPath != "" {
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    options.socketPath,
-			ServiceName: options.toolName,
+			ServiceName: tracingdomain.StoreServiceName,
+			SyncMode:    options.syncMode,
+			ToolName:    options.toolName,
 			Version:     options.version,
 			TaskID:      options.taskID,
 		})
@@ -216,9 +225,9 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 			return nil, nil, fmt.Errorf("--output-storage: %w", err)
 		}
 		outputCtx := context.WithoutCancel(runCtx)
-		cleanup := func() error {
-			endErr := client.Send(outputCtx, nil, toolstream.SendOptions{End: true})
-			if runCtx.Err() != nil && errors.Is(endErr, toolstream.ErrOutputTimeout) {
+		cleanup := func(failure error) error {
+			endErr := toolcli.EndOutput(outputCtx, client, options.syncMode, failure)
+			if options.syncMode != toolstream.SyncModeSync && runCtx.Err() != nil && errors.Is(endErr, toolstream.ErrOutputTimeout) {
 				endErr = nil
 			}
 
@@ -230,8 +239,10 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		}
 
 		return &socketWriter{
-			client:    client,
-			outputCtx: outputCtx,
+			tracerType:            options.tracerType,
+			tracerStartedUnixNano: options.tracerStartedUnixNano,
+			client:                client,
+			outputCtx:             outputCtx,
 		}, cleanup, nil
 	}
 	if output == nil {
@@ -240,9 +251,9 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 
 	switch options.outputFormat {
 	case OutputJSON:
-		return &jsonWriter{w: output}, func() error { return nil }, nil
+		return &jsonWriter{w: output}, func(error) error { return nil }, nil
 	case OutputText:
-		return &textWriter{w: output}, func() error { return nil }, nil
+		return &textWriter{w: output}, func(error) error { return nil }, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported output %q", options.outputFormat)
 	}

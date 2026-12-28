@@ -35,9 +35,3 @@ const (
 	StatusIncomplete = transport.CommitStatus_incomplete
 	StatusFailed     = transport.CommitStatus_failed
 )
-
-// Values for tracing event Source fields.
-const (
-	SourceTypeEvent = "events"
-	SourceTypeTool  = "tools"
-)

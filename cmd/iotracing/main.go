@@ -21,6 +21,8 @@ import (
 	"io"
 	"os"
 
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -90,6 +92,11 @@ func main() {
 }
 
 func mainAction(c *cli.Context) (returnErr error) {
+	tracerType := c.String(toolcli.TracerTypeFlagName)
+	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, tracerType)
+	if err != nil {
+		return err
+	}
 	cfg, filters, err := loadConfig(c)
 	if err != nil {
 		return err
@@ -132,10 +139,10 @@ func mainAction(c *cli.Context) (returnErr error) {
 
 	result, err := runTrace(c.Context, toolcli.BPFObjectPath(c, "iotracing.o"), cfg, filters)
 	if client != nil {
-		return writeToolstreamReport(c.Context, client, result, err)
+		return writeToolstreamReport(c.Context, client, result, err, tracerType, tracerStartedUnixNano, toolcli.SyncMode(c))
 	}
 
-	return writeReport(newWriter(c.Context, c.String(cliFlagOutput), nil), result, err)
+	return writeReport(newWriter(c.String(cliFlagOutput)), result, err)
 }
 
 func writeToolstreamReport(
@@ -143,11 +150,13 @@ func writeToolstreamReport(
 	client *toolstream.Client,
 	result *types.IOTracingSnapshot,
 	traceErr error,
+	tracerType string, tracerStartedUnixNano int64,
+	syncMode toolstream.SyncMode,
 ) error {
 	outputCtx := context.WithoutCancel(ctx)
 
-	writeErr := writeReport(newWriter(outputCtx, "", client), result, traceErr)
-	endErr := client.Send(outputCtx, nil, toolstream.SendOptions{End: true})
+	writeErr := writeReport(&socketWriter{client: client, outputCtx: outputCtx, tracerType: tracerType, tracerStartedUnixNano: tracerStartedUnixNano}, result, traceErr)
+	endErr := toolcli.EndOutput(outputCtx, client, syncMode, writeErr)
 	if endErr != nil && errors.Is(writeErr, endErr) {
 		endErr = nil
 	}
@@ -182,7 +191,9 @@ func openToolstream(c *cli.Context) (*toolstream.Client, error) {
 
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    path,
-		ServiceName: types.TracerNameIOTracing,
+		ServiceName: tracingdomain.StoreServiceName,
+		SyncMode:    toolcli.SyncMode(c),
+		ToolName:    iotracingToolName,
 		Version:     versionInfo.Version,
 		TaskID:      c.String(cliFlagTaskID),
 	})

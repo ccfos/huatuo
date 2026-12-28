@@ -22,6 +22,7 @@ import (
 	"os"
 
 	"github.com/ccfos/huatuo/internal/toolstream"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -52,27 +53,25 @@ func (s *jsonWriter) Write(snapshot *types.IOTracingSnapshot) error {
 }
 
 type socketWriter struct {
-	client    *toolstream.Client
-	outputCtx context.Context
+	tracerType            string
+	tracerStartedUnixNano int64
+	client                *toolstream.Client
+	outputCtx             context.Context
 }
 
 func (s *socketWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	return s.client.Send(s.outputCtx, snapshot, toolstream.SendOptions{})
+	return s.client.Send(s.outputCtx, tracingdomain.Output[*types.IOTracingSnapshot]{
+		TracerType:            s.tracerType,
+		TracerStartedUnixNano: s.tracerStartedUnixNano,
+		Sample:                snapshot,
+	}, toolstream.SendOptions{})
 }
 
-// newWriter returns the appropriate writer based on flags. client may be nil.
-func newWriter(ctx context.Context, outputFmt string, client *toolstream.Client) writer {
-	switch {
-	case client != nil:
-		return &socketWriter{
-			client:    client,
-			outputCtx: ctx,
-		}
-	case outputFmt == "json":
+func newWriter(outputFmt string) writer {
+	if outputFmt == "json" {
 		return &jsonWriter{w: os.Stdout}
-	default:
-		return &textWriter{w: os.Stdout}
 	}
+	return &textWriter{w: os.Stdout}
 }
 
 // printIOTracingSnapshot renders the snapshot as two tables: a per-process

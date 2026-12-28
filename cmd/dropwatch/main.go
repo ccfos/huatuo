@@ -56,6 +56,11 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 	app.Action = func(c *cli.Context) (returnErr error) {
+		tracerType := c.String(toolcli.TracerTypeFlagName)
+		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, tracerType)
+		if err != nil {
+			return err
+		}
 		if c.Bool(cliFlagEnablePProf) {
 			server, err := serverpprof.StartDefault(c.Context)
 			if err != nil {
@@ -69,18 +74,20 @@ func main() {
 		}
 
 		return mainAction(c.Context, &dropwatchOptions{
-			bpfPath:            toolcli.BPFObjectPath(c, "net_dropwatch.o"),
-			filterExpression:   c.String(cliFlagFilter),
-			device:             c.String(cliFlagDevice),
-			deviceExcluded:     c.String(cliFlagDeviceExcluded),
-			durationSeconds:    c.Int(cliFlagDuration),
-			outputFormat:       c.String(cliFlagOutput),
-			outputStorage:      c.String(cliFlagOutputStorage),
-			taskID:             c.String(cliFlagTaskID),
-			maxEventsPerSecond: c.Uint64(cliFlagMaxEventsPerSecond),
-			sourceType:         c.String(cliFlagSourceTypes),
-			version:            versionInfo.Version,
-			output:             c.App.Writer,
+			bpfPath:               toolcli.BPFObjectPath(c, "net_dropwatch.o"),
+			filterExpression:      c.String(cliFlagFilter),
+			device:                c.String(cliFlagDevice),
+			deviceExcluded:        c.String(cliFlagDeviceExcluded),
+			durationSeconds:       c.Int(cliFlagDuration),
+			outputFormat:          c.String(cliFlagOutput),
+			outputStorage:         c.String(cliFlagOutputStorage),
+			syncMode:              toolcli.SyncMode(c),
+			taskID:                c.String(cliFlagTaskID),
+			maxEventsPerSecond:    c.Uint64(cliFlagMaxEventsPerSecond),
+			tracerType:            tracerType,
+			tracerStartedUnixNano: tracerStartedUnixNano,
+			version:               versionInfo.Version,
+			output:                c.App.Writer,
 		})
 	}
 

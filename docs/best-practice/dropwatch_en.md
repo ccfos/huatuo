@@ -228,7 +228,6 @@ Each drop event is an NDJSON object (`types.DropWatchTracing`).
 | `drop_reason` | string | Software: `SKB_DROP_REASON_*`; if kernel BTF resolution fails, log a warning and fall back to a number. Hardware: devlink trap name |
 | `drop_reason_group` | string | Devlink trap group for categorizing hardware drops; omitted for software drops |
 | `drop_location` | string | Hexadecimal `kfree_skb` call address for software drops; omitted for hardware drops |
-| `source` | string | `tools` when dropwatch runs independently; `events` when started by huatuo-bamai |
 | `comm` | string | Process name at the time of the drop |
 | `pid` | uint64 | Process TGID |
 | `container_id` | string | Container ID resolved by huatuo-bamai (omitempty) |

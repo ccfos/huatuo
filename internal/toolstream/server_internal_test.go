@@ -16,10 +16,13 @@ package toolstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
+	"github.com/ccfos/huatuo/pkg/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestRequestsContinueAfterFrameFailures(t *testing.T) {
@@ -92,6 +95,54 @@ func TestRequestDecodeFailureDiscardsPartialData(t *testing.T) {
 			err = server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
 			if !called || err == nil {
 				t.Fatalf("called=%v, session error=%v", called, err)
+			}
+		})
+	}
+}
+
+// Measure dispatch and native sample decoding for each wire representation.
+func BenchmarkTracingToolDecode(b *testing.B) {
+	benchmarkToolDecode(b, "dropwatch", types.DropWatchTracing{ContainerID: "container", Stack: "net_rx_action;do_softirq"})
+	benchmarkToolDecode(b, "tcpshark", types.TCPRetransmitTracing{ContainerID: "container", DropStack: "kfree_skb", CorrelationReason: types.CorrelationWarmup})
+}
+
+func benchmarkToolDecode[T any](b *testing.B, name string, sample T) {
+	payload, err := json.Marshal(sample)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, route := range []string{"typed", "shared", "capture"} {
+		b.Run(name+"/"+route, func(b *testing.B) {
+			srv, err := NewServer(b.TempDir() + "/decode.sock")
+			if err != nil {
+				b.Fatal(err)
+			}
+			frame := transport.ChunkMsg{Data: payload}
+			switch route {
+			case "typed":
+				Register(srv, name, func(_ context.Context, req *Request[T]) error { return req.Err })
+			case "shared":
+				Register(srv, name, func(_ context.Context, req *Request[json.RawMessage]) error {
+					var decoded T
+					return json.Unmarshal(*req.Data, &decoded)
+				})
+			case "capture":
+				frame.Data, err = json.Marshal(tracing.Output[T]{TracerType: types.TracerRunTypeEvent, Sample: sample})
+				if err != nil {
+					b.Fatal(err)
+				}
+				Register(srv, name, func(_ context.Context, req *Request[json.RawMessage]) error {
+					var decoded tracing.Output[*T]
+					return json.Unmarshal(*req.Data, &decoded)
+				})
+			}
+			session := &transport.Session{ServiceName: name, ToolName: name, Context: b.Context()}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(frame.Data)))
+			for b.Loop() {
+				if err := srv.dispatch(session, frame); err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}

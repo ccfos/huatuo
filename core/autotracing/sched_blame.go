@@ -45,6 +45,15 @@ import (
 
 func init() {
 	tracing.RegisterEventTracing("sched_blame", newSchedBlameTracing)
+	tracing.Register("sched-blame", prepareSchedBlame)
+}
+
+func prepareSchedBlame(_ tracing.OutputMeta, event *tracing.WriteRequest) (tracing.PreparedOutput, error) {
+	if event.TracerName == "" {
+		return tracing.PreparedOutput{}, errors.New("sched-blame event has no tracer name")
+	}
+	event.ContainerMetadata = nil
+	return tracing.PreparedOutput{Event: event}, nil
 }
 
 func newSchedBlameTracing() (*tracing.EventTracingAttr, error) {
@@ -63,16 +72,26 @@ type schedBlameEventWriter func(
 	request *tracing.WriteRequest,
 ) error
 
-// RunSchedBlame runs the tracer with the published autotracing configuration
-// and delivers anomaly events to write instead of the daemon's storage writer.
-func RunSchedBlame(
-	ctx context.Context,
-	write func(context.Context, *tracing.WriteRequest) error,
-) error {
-	if write == nil {
+// SchedBlameOptions supplies the standalone tracer's scheduler object and event output.
+type SchedBlameOptions struct {
+	BPFPath              string
+	RequireDrainedOutput bool
+	Write                func(context.Context, *tracing.WriteRequest) error
+}
+
+func RunSchedBlame(ctx context.Context, opts SchedBlameOptions) error {
+	if opts.Write == nil {
 		return errors.New("sched-blame: event writer is required")
 	}
-	return (&schedBlameTracing{eventWriter: write}).Start(ctx)
+	if opts.BPFPath == "" {
+		return errors.New("sched-blame: scheduler BPF object path is required")
+	}
+	tracer := schedBlameTracing{
+		eventWriter:          opts.Write,
+		requireDrainedOutput: opts.RequireDrainedOutput,
+		bpfPath:              opts.BPFPath,
+	}
+	return tracer.Start(ctx)
 }
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/sched_blame.c -o $BPF_DIR/sched_blame.o
@@ -1900,6 +1919,8 @@ func (runner *schedBlameRunner) run(ctx context.Context) error {
 }
 
 type schedBlameTracing struct {
+	bpfPath              string
+	requireDrainedOutput bool
 	*schedBlameMetricCollector
 	eventWriter schedBlameEventWriter
 }
@@ -1916,7 +1937,7 @@ func schedBlameSliceKeepThreshold(sliceDropPercent uint32) (uint32, uint32) {
 	return uint32(threshold), 0
 }
 
-func (tracer *schedBlameTracing) Start(ctx context.Context) error {
+func (tracer *schedBlameTracing) Start(ctx context.Context) (returnErr error) {
 	if collector := tracer.schedBlameMetricCollector; collector != nil {
 		defer collector.latest.Store(nil)
 	}
@@ -1926,21 +1947,34 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) error {
 		return fmt.Errorf("sched-blame: subscribe to container lifecycle: %w", err)
 	}
 	defer subscription.Close()
+
 	// The shared producer initializes asynchronously. A pending view does not
 	// establish that a configured highlight is absent.
 	for {
-		if _, err := subscription.DrainEvents(); err == nil {
+		_, err = subscription.DrainEvents()
+		if err == nil {
 			break
-		} else if ctx.Err() != nil {
-			return types.ErrExitByCancelCtx
-		} else if !errors.Is(err, pod.ErrContainersUnavailable) {
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		if !errors.Is(err, pod.ErrContainersUnavailable) {
 			return fmt.Errorf("sched-blame: initial container view: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return types.ErrExitByCancelCtx
-		case <-subscription.Notify():
+			continue
+		case _, open := <-subscription.Notify():
+			if !open && ctx.Err() == nil {
+				return pod.ErrContainerSubscriptionClosed
+			}
 		}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return types.ErrExitByCancelCtx
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("sched-blame: waiting for the initial container snapshot: %w", err)
 	}
 	initialTargets := [schedBlameMaxTargets]schedBlameTarget{}
 	targets, err := resolveSchedBlameTargets(
@@ -1960,7 +1994,11 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) error {
 		"__KEEP_ALL_SLICES__":      keepAllSlices,
 		"__SLICE_BATCH_SIZE__":     sliceBatchSize,
 	}
-	b, err := ibpf.LoadBPF("sched_blame.o", constants)
+	object := ibpf.FromFile("sched_blame.o")
+	if tracer.bpfPath != "" {
+		object = ibpf.FromPath("sched_blame.o", tracer.bpfPath)
+	}
+	b, err := ibpf.LoadWithOptions(ibpf.LoadOptions{ObjectSource: object, Constants: constants})
 	if err != nil {
 		var verifierErr *cebpf.VerifierError
 		if errors.As(err, &verifierErr) {
@@ -1988,7 +2026,11 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) error {
 	defer reader.Close()
 
 	uploader := newSchedBlameUploader(tracer.eventWriter)
-	defer uploader.close()
+	defer func() {
+		if err := uploader.close(); err != nil && tracer.requireDrainedOutput {
+			returnErr = errors.Join(returnErr, err)
+		}
+	}()
 	ratioDebugWriter, err := newSchedBlameExternalRatioDebugWriter(
 		runtimeConfig.externalRatioDebugFile,
 	)

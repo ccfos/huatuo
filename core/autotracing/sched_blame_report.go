@@ -452,6 +452,7 @@ type schedBlameUpload struct {
 }
 
 type schedBlameUploader struct {
+	writeErr     error // Published by run when done closes.
 	queue        chan schedBlameUpload
 	done         chan struct{}
 	ctx          context.Context
@@ -482,6 +483,9 @@ func (uploader *schedBlameUploader) run() {
 	defer close(uploader.done)
 	for upload := range uploader.queue {
 		if err := uploader.write(uploader.ctx, upload.request); err != nil {
+			if uploader.writeErr == nil {
+				uploader.writeErr = err
+			}
 			if uploader.ctx.Err() != nil {
 				uploader.dropped.Add(1)
 			} else {
@@ -509,15 +513,22 @@ func (uploader *schedBlameUploader) enqueue(
 	}
 }
 
-func (uploader *schedBlameUploader) close() {
+func (uploader *schedBlameUploader) close() error {
+	defer uploader.cancel()
 	close(uploader.queue)
 	timer := time.NewTimer(uploader.drainTimeout)
 	defer timer.Stop()
 	select {
 	case <-uploader.done:
-		uploader.cancel()
+		if uploader.writeErr != nil {
+			return fmt.Errorf("write sched-blame output: %w", uploader.writeErr)
+		}
+		if n := uploader.dropped.Load(); n != 0 {
+			return fmt.Errorf("sched-blame dropped %d queued events", n)
+		}
+		return nil
 	case <-timer.C:
-		uploader.cancel()
+		return fmt.Errorf("drain sched-blame output within %s: %w", uploader.drainTimeout, context.DeadlineExceeded)
 	}
 }
 

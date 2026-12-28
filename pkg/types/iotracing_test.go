@@ -17,12 +17,16 @@ package types
 import (
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/ccfos/huatuo/internal/timeutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestIOTracingSnapshotJSON(t *testing.T) {
+	observed := timeutil.Timestamp{Time: time.Unix(1, 0).UTC()}
 	tests := []struct {
 		name     string
 		snapshot IOTracingSnapshot
@@ -30,8 +34,9 @@ func TestIOTracingSnapshotJSON(t *testing.T) {
 	}{
 		{
 			name:     "empty snapshot",
-			snapshot: IOTracingSnapshot{},
+			snapshot: IOTracingSnapshot{ObservedTimestamp: observed},
 			wantJSON: `{
+				"observed_timestamp": "1970-01-01T00:00:01.000000000Z",
 				"process_file_io_stats": null,
 				"io_schedule_timeout_stacks": null
 			}`,
@@ -39,7 +44,7 @@ func TestIOTracingSnapshotJSON(t *testing.T) {
 		{
 			name: "all fields",
 			snapshot: IOTracingSnapshot{
-				Processes: []ProcessFileIOStats{{
+				ObservedTimestamp: observed, Processes: []ProcessFileIOStats{{
 					PID:               42,
 					Comm:              "worker",
 					ContainerHostname: "container-1",
@@ -76,6 +81,7 @@ func TestIOTracingSnapshotJSON(t *testing.T) {
 				}},
 			},
 			wantJSON: `{
+				"observed_timestamp": "1970-01-01T00:00:01.000000000Z",
 				"process_file_io_stats": [{
 					"pid": 42,
 					"comm": "worker",

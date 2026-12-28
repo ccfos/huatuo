@@ -21,38 +21,40 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // CLI tests must run serially: urfave/cli adds the shared HelpFlag to each app
 // and mutates it during App.Run, even when appFlags returns fresh flags.
-func TestAppSourceTypes(t *testing.T) {
+func TestAppTracerType(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{name: "tools by default", want: toolstream.SourceTypeTool},
+		{name: "tracing by default", want: types.TracerRunTypeTracing},
 		{
 			name: "events",
-			args: []string{"--source-types", toolstream.SourceTypeEvent},
-			want: toolstream.SourceTypeEvent,
+			args: []string{"--tracer-type", types.TracerRunTypeEvent},
+			want: types.TracerRunTypeEvent,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var sourceTypes string
+			var tracerType string
 			app := &cli.App{
 				Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
 				Writer: io.Discard, ErrWriter: io.Discard,
 				Action: func(c *cli.Context) error {
-					sourceTypes = c.String(cliFlagSourceTypes)
+					tracerType = c.String(toolcli.TracerTypeFlagName)
 					return nil
 				},
 			}
@@ -62,8 +64,8 @@ func TestAppSourceTypes(t *testing.T) {
 			if err := app.Run(args); err != nil {
 				t.Fatalf("Run() error = %v", err)
 			}
-			if sourceTypes != tt.want {
-				t.Fatalf("source types = %q, want %q", sourceTypes, tt.want)
+			if tracerType != tt.want {
+				t.Fatalf("tracer type = %q, want %q", tracerType, tt.want)
 			}
 		})
 	}
@@ -106,7 +108,7 @@ func TestStreamDropwatchEventsCancellation(t *testing.T) {
 				}
 				return tt.readErr
 			}
-			err := streamDropwatchEvents(ctx, readInto, nil, nil, "tools")
+			err := streamDropwatchEvents(ctx, readInto, nil, nil)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("stream = %v, want %v", err, tt.wantErr)
 			}
@@ -114,7 +116,7 @@ func TestStreamDropwatchEventsCancellation(t *testing.T) {
 	}
 }
 
-func TestAppHelpHidesSourceTypes(t *testing.T) {
+func TestAppHelpHidesTracerType(t *testing.T) {
 	var output bytes.Buffer
 	app := &cli.App{
 		Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
@@ -126,8 +128,8 @@ func TestAppHelpHidesSourceTypes(t *testing.T) {
 	if err := app.Run([]string{"dropwatch", "--help"}); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if strings.Contains(output.String(), cliFlagSourceTypes) {
-		t.Fatalf("help output contains hidden flag %q", cliFlagSourceTypes)
+	if strings.Contains(output.String(), toolcli.TracerTypeFlagName) {
+		t.Fatalf("help output contains hidden flag %q", toolcli.TracerTypeFlagName)
 	}
 }
 
@@ -139,9 +141,16 @@ func TestValidateFlags(t *testing.T) {
 	}{
 		{name: "negative duration", args: []string{"--duration", "-1"}, want: "invalid --duration"},
 		{name: "duration overflow", args: []string{"--duration", "9223372037"}, want: "invalid --duration"},
+		{
+			name: "sync without storage",
+			args: []string{"--output-sync-mode", "sync"},
+			want: "--output-sync-mode sync requires --output-storage",
+		},
+		{name: "invalid sync mode", args: []string{"--output-sync-mode", "SYNC"}, want: "expected sync or async"},
+		{name: "empty sync mode", args: []string{"--output-sync-mode="}, want: "expected sync or async"},
 		{name: "task ID without storage", args: []string{"--task-id", "task"}, want: "--task-id requires --output-storage"},
 		{name: "mutually exclusive devices", args: []string{"--device", "eth0", "--device-excluded", "eth1"}, want: "mutually exclusive"},
-		{name: "invalid source type", args: []string{"--source-types", "invalid"}, want: "invalid --source-types"},
+		{name: "invalid tracer type", args: []string{"--tracer-type", "invalid"}, want: "invalid tracer type"},
 		{name: "unexpected argument", args: []string{"extra"}, want: `unexpected positional argument "extra"`},
 	}
 
@@ -155,6 +164,64 @@ func TestValidateFlags(t *testing.T) {
 			err := app.Run(append([]string{"dropwatch", "--bpf-path", "unused.o"}, tt.args...))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Run() error = %v, want substring %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSyncModes(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		mode toolstream.SyncMode
+	}{
+		{nil, toolstream.SyncModeAsync},
+		{[]string{"--output-sync-mode", "async"}, toolstream.SyncModeAsync},
+		{[]string{"--output-storage", "/unused", "--output-sync-mode=sync"}, toolstream.SyncModeSync},
+	} {
+		app := &cli.App{Flags: appFlags(), Before: validateFlags, Action: func(ctx *cli.Context) error {
+			if got := toolcli.SyncMode(ctx); got != tc.mode {
+				t.Errorf("SyncMode with %v = %v", tc.args, got)
+			}
+			return nil
+		}}
+		if err := app.Run(append([]string{"dropwatch", "--bpf-path", "unused.o"}, tc.args...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTracerStartedTimestamp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    int64
+		wantErr bool
+	}{
+		{name: "inherited offset", args: []string{"--tracer-started-timestamp", "1970-01-01T08:00:01.123456789+08:00"}, want: 1123456789},
+		{name: "event omits start", args: []string{"--tracer-type", "event"}},
+		{name: "event rejects start", args: []string{"--tracer-type", "event", "--tracer-started-timestamp", "2026-01-01T00:00:00Z"}, wantErr: true},
+		{name: "invalid time", args: []string{"--tracer-started-timestamp", "yesterday"}, wantErr: true},
+		{name: "out of range", args: []string{"--tracer-started-timestamp", "3000-01-01T00:00:00Z"}, wantErr: true},
+		{name: "default start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := time.Now().UnixNano()
+			var got int64
+			app := &cli.App{Flags: appFlags(), Action: func(c *cli.Context) error {
+				var err error
+				got, err = toolcli.ResolveTracerStartedUnixNano(c, c.String(toolcli.TracerTypeFlagName))
+				return err
+			}}
+			err := app.Run(append([]string{"dropwatch"}, tc.args...))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("start %d, error %v", got, err)
+			}
+			if len(tc.args) == 0 {
+				if got < before || got > time.Now().UnixNano() {
+					t.Fatalf("default start %d is outside command execution", got)
+				}
+			} else if got != tc.want {
+				t.Fatalf("start %d, want %d", got, tc.want)
 			}
 		})
 	}

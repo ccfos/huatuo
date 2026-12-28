@@ -29,9 +29,11 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -75,8 +77,6 @@ func (s *textWriter) Write(ev *types.DropWatchTracing) error {
 	line = append(line, ev.Comm...)
 	line = append(line, "] addr="...)
 	line = append(line, ev.PacketSkbAddr...)
-	line = append(line, " source="...)
-	line = append(line, ev.Source...)
 	line = append(line, '\n')
 	n, err := s.w.Write(line)
 	if err != nil {
@@ -109,27 +109,38 @@ func (s *jsonWriter) Write(ev *types.DropWatchTracing) error {
 }
 
 type socketWriter struct {
-	client    *toolstream.Client
-	outputCtx context.Context
+	tracerType            string
+	tracerStartedUnixNano int64
+	client                *toolstream.Client
+	outputCtx             context.Context
 }
 
 func (s *socketWriter) Write(ev *types.DropWatchTracing) error {
-	return s.client.Send(s.outputCtx, ev, toolstream.SendOptions{})
+	return s.client.Send(s.outputCtx, tracingdomain.Output[*types.DropWatchTracing]{
+		TracerType:            s.tracerType,
+		TracerStartedUnixNano: s.tracerStartedUnixNano,
+		Sample:                ev,
+	}, toolstream.SendOptions{})
 }
 
 type writerOptions struct {
-	outputFormat string
-	socketPath   string
-	toolName     string
-	version      string
-	taskID       string
+	tracerType            string
+	tracerStartedUnixNano int64
+	outputFormat          string
+	socketPath            string
+	toolName              string
+	version               string
+	taskID                string
+	syncMode              toolstream.SyncMode
 }
 
-func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func() error, error) {
+func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
 	if options.socketPath != "" {
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    options.socketPath,
-			ServiceName: options.toolName,
+			ServiceName: tracingdomain.StoreServiceName,
+			SyncMode:    options.syncMode,
+			ToolName:    options.toolName,
 			Version:     options.version,
 			TaskID:      options.taskID,
 		})
@@ -137,8 +148,8 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 			return nil, nil, fmt.Errorf("create event sink: %w", err)
 		}
 		outputCtx := context.WithoutCancel(runCtx)
-		cleanup := func() error {
-			endErr := client.Send(outputCtx, nil, toolstream.SendOptions{End: true})
+		cleanup := func(failure error) error {
+			endErr := toolcli.EndOutput(outputCtx, client, options.syncMode, failure)
 			if closeErr := client.Close(); closeErr != nil {
 				return errors.Join(endErr, closeErr)
 			}
@@ -147,22 +158,24 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		}
 
 		return &socketWriter{
-			client:    client,
-			outputCtx: outputCtx,
+			tracerType:            options.tracerType,
+			tracerStartedUnixNano: options.tracerStartedUnixNano,
+			client:                client,
+			outputCtx:             outputCtx,
 		}, cleanup, nil
 	}
 
 	switch options.outputFormat {
 	case "json":
-		return &jsonWriter{w: output}, func() error { return nil }, nil
+		return &jsonWriter{w: output}, func(error) error { return nil }, nil
 	case "text":
-		return &textWriter{w: output}, func() error { return nil }, nil
+		return &textWriter{w: output}, func(error) error { return nil }, nil
 	default:
 		return nil, nil, fmt.Errorf("unsupported output format %q", options.outputFormat)
 	}
 }
 
-func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sourceType string) (*types.DropWatchTracing, error) {
+func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames) (*types.DropWatchTracing, error) {
 	observedTimestamp := timeutil.Now()
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(ev.Meta.KernelObservedNS)
 	if err != nil {
@@ -198,6 +211,5 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames, sour
 		PacketLenBytes:          ev.PktHdr.PacketLenBytes,
 		Layers:                  p,
 		Stack:                   stackStr,
-		Source:                  sourceType,
 	}, nil
 }

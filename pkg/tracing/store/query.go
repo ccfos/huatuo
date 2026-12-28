@@ -87,7 +87,7 @@ func (s *Store) Values(ctx context.Context, filter *Filter, field string) ([]str
 // TimestampField selects the field used to filter and order records.
 func TimestampField(runType string) (string, error) {
 	switch runType {
-	case types.TracerRunTypeEvent:
+	case types.TracerRunTypeEvent, types.TracerRunTypeTracing:
 		return types.DocumentFieldObservedTimestamp, nil
 	case types.TracerRunTypeAutotracing:
 		return types.DocumentFieldStartedTimestamp, nil

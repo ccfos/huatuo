@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ccfos/huatuo/internal/toolstream"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/toolcli"
@@ -51,6 +53,9 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		toolcli.SyncModeFlag(),
+		toolcli.TracerTypeFlag(),
+		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
 		toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
@@ -110,6 +115,9 @@ func validateFlags(c *cli.Context) error {
 	}
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
+	}
+	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--output-sync-mode sync requires --output-storage")
 	}
 
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {

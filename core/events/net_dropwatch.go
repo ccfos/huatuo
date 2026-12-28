@@ -36,7 +36,7 @@ type dropWatchTracing struct{}
 
 func init() {
 	tracing.RegisterEventTracing(types.TracerNameDropwatch, newDropWatch)
-	toolstream.RegisterDefault[types.DropWatchTracing](types.TracerNameDropwatch, handleDropwatchEvent)
+	tracing.Register(types.TracerNameDropwatch, prepareDropwatch)
 }
 
 func newDropWatch() (*tracing.EventTracingAttr, error) {
@@ -48,7 +48,7 @@ func newDropWatch() (*tracing.EventTracingAttr, error) {
 }
 
 // Start launches dropwatch as a subprocess and waits for it to finish.
-// Events are received via the default toolstream server registered in init.
+// The shared tracing receiver converts its native samples.
 func (c *dropWatchTracing) Start(ctx context.Context) error {
 	cfg := configSnapshot()
 	args := []string{
@@ -56,7 +56,7 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 		"--output-storage", toolstream.DefaultSockPath,
 		"--filter", cfg.Dropwatch.Filter,
 		"--max-events-per-second", strconv.FormatUint(cfg.Dropwatch.MaxEventsPerSecond, 10),
-		"--source-types", toolstream.SourceTypeEvent,
+		"--tracer-type", types.TracerRunTypeEvent,
 	}
 
 	result, err := executil.Run(ctx, executil.Spec{
@@ -75,13 +75,9 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 	return nil
 }
 
-func handleDropwatchEvent(_ context.Context, request *toolstream.Request[types.DropWatchTracing]) error {
-	if request.Data == nil {
-		return nil
-	}
-	ev := request.Data
-	if ignoreDropwatch(ev) {
-		return nil
+func prepareDropwatch(meta tracing.OutputMeta, ev *types.DropWatchTracing) (tracing.PreparedOutput, error) {
+	if meta.TracerType == types.TracerRunTypeEvent && ignoreDropwatch(ev) {
+		return tracing.PreparedOutput{}, nil
 	}
 
 	if ev.ContainerID == "" {
@@ -93,7 +89,7 @@ func handleDropwatchEvent(_ context.Context, request *toolstream.Request[types.D
 	}
 
 	if ev.ObservedTimestamp.IsZero() {
-		return errors.New("dropwatch observed timestamp is required")
+		return tracing.PreparedOutput{}, errors.New("dropwatch observed timestamp is required")
 	}
 	var kernelObservedTimestamp timeutil.Timestamp
 	if ev.KernelObservedTimestamp != nil {
@@ -102,13 +98,13 @@ func handleDropwatchEvent(_ context.Context, request *toolstream.Request[types.D
 	tracerData := *ev
 	tracerData.ObservedTimestamp = timeutil.Timestamp{}
 	tracerData.KernelObservedTimestamp = nil
-	return tracing.Save(&tracing.WriteRequest{
+	return tracing.PreparedOutput{Event: &tracing.WriteRequest{
 		TracerName:              types.TracerNameDropwatch,
 		ContainerID:             ev.ContainerID,
 		ObservedTimestamp:       ev.ObservedTimestamp,
 		KernelObservedTimestamp: kernelObservedTimestamp,
 		TracerData:              &tracerData,
-	})
+	}}, nil
 }
 
 // ignoreDropwatch returns true for configured noisy events that should not be forwarded.
