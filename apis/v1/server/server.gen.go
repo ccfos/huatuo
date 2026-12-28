@@ -81,6 +81,9 @@ type ServerInterface interface {
 	// (GET /v1/tracing/{request_id})
 	GetTracingJob(c *gin.Context, requestID RequestID)
 
+	// (GET /v1/tracing/{request_id}/raw)
+	GetRawTracing(c *gin.Context, requestID RequestID, params GetRawTracingParams)
+
 	// (POST /v1/tracing/{request_id}/stop)
 	StopTracingJob(c *gin.Context, requestID RequestID)
 }
@@ -455,6 +458,52 @@ func (siw *ServerInterfaceWrapper) GetTracingJob(c *gin.Context) {
 	siw.Handler.GetTracingJob(c, requestID)
 }
 
+// GetRawTracing operation middleware
+func (siw *ServerInterfaceWrapper) GetRawTracing(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_id" -------------
+	var requestID RequestID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_id", c.Param("request_id"), &requestID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter request_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetRawTracingParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", c.Request.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter limit: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", c.Request.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter offset: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetRawTracing(c, requestID, params)
+}
+
 // StopTracingJob operation middleware
 func (siw *ServerInterfaceWrapper) StopTracingJob(c *gin.Context) {
 
@@ -525,6 +574,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/v1/tracing", wrapper.ListTracingJobs)
 	router.POST(options.BaseURL+"/v1/tracing", wrapper.CreateTracingJob)
 	router.GET(options.BaseURL+"/v1/tracing/:request_id", wrapper.GetTracingJob)
+	router.GET(options.BaseURL+"/v1/tracing/:request_id/raw", wrapper.GetRawTracing)
 	router.POST(options.BaseURL+"/v1/tracing/:request_id/stop", wrapper.StopTracingJob)
 }
 
@@ -2045,6 +2095,142 @@ func (response GetTracingJob500JSONResponse) VisitGetTracingJobResponse(w http.R
 	return err
 }
 
+type GetRawTracingRequestObject struct {
+	RequestID RequestID `json:"request_id"`
+	Params    GetRawTracingParams
+}
+
+type GetRawTracingResponseObject interface {
+	VisitGetRawTracingResponse(w http.ResponseWriter) error
+}
+
+type GetRawTracing200JSONResponse RawTracingPageResponse
+
+func (response GetRawTracing200JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetRawTracing400JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing401JSONResponse struct{ UnauthenticatedJSONResponse }
+
+func (response GetRawTracing401JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", fmt.Sprint(response.Headers.WWWAuthenticate))
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing403JSONResponse struct{ PermissionDeniedJSONResponse }
+
+func (response GetRawTracing403JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetRawTracing404JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetRawTracing409JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing413JSONResponse struct{ RequestTooLargeJSONResponse }
+
+func (response GetRawTracing413JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetRawTracing500JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRawTracing503JSONResponse struct{ ServiceUnavailableJSONResponse }
+
+func (response GetRawTracing503JSONResponse) VisitGetRawTracingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StopTracingJobRequestObject struct {
 	RequestID RequestID `json:"request_id"`
 }
@@ -2188,6 +2374,9 @@ type StrictServerInterface interface {
 
 	// (GET /v1/tracing/{request_id})
 	GetTracingJob(ctx context.Context, request GetTracingJobRequestObject) (GetTracingJobResponseObject, error)
+
+	// (GET /v1/tracing/{request_id}/raw)
+	GetRawTracing(ctx context.Context, request GetRawTracingRequestObject) (GetRawTracingResponseObject, error)
 
 	// (POST /v1/tracing/{request_id}/stop)
 	StopTracingJob(ctx context.Context, request StopTracingJobRequestObject) (StopTracingJobResponseObject, error)
@@ -2664,6 +2853,33 @@ func (sh *strictHandler) GetTracingJob(ctx *gin.Context, requestID RequestID) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(GetTracingJobResponseObject); ok {
 		if err := validResponse.VisitGetTracingJobResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRawTracing operation middleware
+func (sh *strictHandler) GetRawTracing(ctx *gin.Context, requestID RequestID, params GetRawTracingParams) {
+	var request GetRawTracingRequestObject
+
+	request.RequestID = requestID
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRawTracing(ctx, request.(GetRawTracingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRawTracing")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetRawTracingResponseObject); ok {
+		if err := validResponse.VisitGetRawTracingResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

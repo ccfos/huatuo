@@ -22,6 +22,7 @@ import (
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -95,4 +96,27 @@ func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, err
 		Profile:           json.RawMessage(data),
 	}
 	return result, nil
+}
+
+func rawTracingEvent(event *tracingstore.Document) (serverapi.RawTracingEvent, error) {
+	data, err := json.Marshal(event.TracerData)
+	if err != nil {
+		return serverapi.RawTracingEvent{}, err
+	}
+	return serverapi.RawTracingEvent{
+		TaskID:                  event.TaskID,
+		TracerID:                event.TracerID,
+		TracerName:              event.TracerName,
+		Hostname:                event.Hostname,
+		Region:                  event.Region,
+		UploadedTimestamp:       event.UploadedTimestamp,
+		StartedTimestamp:        *event.StartedTimestamp,
+		ObservedTimestamp:       *event.ObservedTimestamp,
+		KernelObservedTimestamp: event.KernelObservedTimestamp,
+		ContainerID:             optionalString(event.ContainerID),
+		ContainerHostname:       optionalString(event.ContainerHostname),
+		ContainerType:           optionalString(event.ContainerType),
+		ContainerQoS:            optionalString(event.ContainerQoS),
+		TracerData:              data,
+	}, nil
 }

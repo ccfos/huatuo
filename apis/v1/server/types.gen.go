@@ -18,6 +18,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	externalRef0 "github.com/ccfos/huatuo/apis/v1"
@@ -338,6 +339,37 @@ type RawProfilePageResponse struct {
 	Data RawProfilePage `json:"data"`
 }
 
+// RawTracingEvent defines model for RawTracingEvent.
+type RawTracingEvent struct {
+	ContainerHostname       *string             `json:"container_hostname,omitempty"`
+	ContainerID             *string             `json:"container_id,omitempty"`
+	ContainerQoS            *string             `json:"container_qos,omitempty"`
+	ContainerType           *string             `json:"container_type,omitempty"`
+	Hostname                string              `json:"hostname"`
+	KernelObservedTimestamp *timeutil.Timestamp `json:"kernel_observed_timestamp,omitempty"`
+	ObservedTimestamp       timeutil.Timestamp  `json:"observed_timestamp"`
+	Region                  string              `json:"region"`
+	StartedTimestamp        timeutil.Timestamp  `json:"started_timestamp"`
+	TaskID                  string              `json:"task_id"`
+	TracerData              json.RawMessage     `json:"tracer_data"`
+	TracerID                string              `json:"tracer_id"`
+	TracerName              string              `json:"tracer_name"`
+	UploadedTimestamp       timeutil.Timestamp  `json:"uploaded_timestamp"`
+}
+
+// RawTracingPage defines model for RawTracingPage.
+type RawTracingPage struct {
+	HasMore bool              `json:"has_more"`
+	Items   []RawTracingEvent `json:"items"`
+	Limit   int               `json:"limit"`
+	Offset  int               `json:"offset"`
+}
+
+// RawTracingPageResponse defines model for RawTracingPageResponse.
+type RawTracingPageResponse struct {
+	Data RawTracingPage `json:"data"`
+}
+
 // TracingJob defines model for TracingJob.
 type TracingJob struct {
 	Args                    []string   `json:"args"`
@@ -442,6 +474,13 @@ type ListTracingJobsParams struct {
 	// Limit Maximum items in this page. Must be positive; omission uses the default.
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *Offset `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetRawTracingParams defines parameters for GetRawTracing.
+type GetRawTracingParams struct {
+	// Limit Maximum raw profiles in this page. Must be positive; omission uses the default.
+	Limit  *RawProfileLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *Offset          `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // CreateProfilingJobJSONRequestBody defines body for CreateProfilingJob for application/json ContentType.

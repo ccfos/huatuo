@@ -447,6 +447,40 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/tracing/{request_id}/raw:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      operationId: getRawTracing
+      tags: [tracing]
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RawProfileLimit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Visible observations for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RawTracingPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 x-error-codes:
   execution_capacity_exceeded:
     httpStatus: 429
@@ -1001,3 +1035,72 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/RawProfilePage'
+    RawTracingEvent:
+      type: object
+      required: [task_id, tracer_id, tracer_name, hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, tracer_data]
+      properties:
+        task_id:
+          type: string
+        tracer_id:
+          type: string
+        tracer_name:
+          type: string
+        hostname:
+          type: string
+        region:
+          type: string
+        uploaded_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        started_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        observed_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        kernel_observed_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        container_id:
+          type: string
+        container_hostname:
+          type: string
+        container_type:
+          type: string
+        container_qos:
+          type: string
+          x-go-name: ContainerQoS
+        tracer_data:
+          x-go-type: json.RawMessage
+    RawTracingPage:
+      type: object
+      required: [items, limit, offset, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RawTracingEvent'
+        limit:
+          type: integer
+        offset:
+          type: integer
+        has_more:
+          type: boolean
+    RawTracingPageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/RawTracingPage'

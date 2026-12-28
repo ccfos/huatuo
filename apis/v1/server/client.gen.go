@@ -155,6 +155,9 @@ type ClientInterface interface {
 	// GetTracingJob request
 	GetTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetRawTracing request
+	GetRawTracing(ctx context.Context, requestID RequestID, params *GetRawTracingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// StopTracingJob request
 	StopTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
@@ -365,6 +368,18 @@ func (c *Client) CreateTracingJob(ctx context.Context, body CreateTracingJobJSON
 
 func (c *Client) GetTracingJob(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTracingJobRequest(c.Server, requestID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetRawTracing(ctx context.Context, requestID RequestID, params *GetRawTracingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRawTracingRequest(c.Server, requestID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1021,6 +1036,79 @@ func NewGetTracingJobRequest(server string, requestID RequestID) (*http.Request,
 	return req, nil
 }
 
+// NewGetRawTracingRequest generates requests for GetRawTracing
+func NewGetRawTracingRequest(server string, requestID RequestID, params *GetRawTracingParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "request_id", requestID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tracing/%s/raw", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewStopTracingJobRequest generates requests for StopTracingJob
 func NewStopTracingJobRequest(server string, requestID RequestID) (*http.Request, error) {
 	var err error
@@ -1149,6 +1237,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetTracingJobWithResponse request
 	GetTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*GetTracingJobResponse, error)
+
+	// GetRawTracingWithResponse request
+	GetRawTracingWithResponse(ctx context.Context, requestID RequestID, params *GetRawTracingParams, reqEditors ...RequestEditorFn) (*GetRawTracingResponse, error)
 
 	// StopTracingJobWithResponse request
 	StopTracingJobWithResponse(ctx context.Context, requestID RequestID, reqEditors ...RequestEditorFn) (*StopTracingJobResponse, error)
@@ -1706,6 +1797,44 @@ func (r GetTracingJobResponse) ContentType() string {
 	return ""
 }
 
+type GetRawTracingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *RawTracingPageResponse
+	JSON400      *BadRequest
+	JSON401      *Unauthenticated
+	JSON403      *PermissionDenied
+	JSON404      *NotFound
+	JSON409      *Conflict
+	JSON413      *RequestTooLarge
+	JSON500      *InternalError
+	JSON503      *ServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRawTracingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRawTracingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetRawTracingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type StopTracingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1899,6 +2028,15 @@ func (c *ClientWithResponses) GetTracingJobWithResponse(ctx context.Context, req
 		return nil, err
 	}
 	return ParseGetTracingJobResponse(rsp)
+}
+
+// GetRawTracingWithResponse request returning *GetRawTracingResponse
+func (c *ClientWithResponses) GetRawTracingWithResponse(ctx context.Context, requestID RequestID, params *GetRawTracingParams, reqEditors ...RequestEditorFn) (*GetRawTracingResponse, error) {
+	rsp, err := c.GetRawTracing(ctx, requestID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRawTracingResponse(rsp)
 }
 
 // StopTracingJobWithResponse request returning *StopTracingJobResponse
@@ -2821,6 +2959,88 @@ func ParseGetTracingJobResponse(rsp *http.Response) (*GetTracingJobResponse, err
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetRawTracingResponse parses an HTTP response from a GetRawTracingWithResponse call
+func ParseGetRawTracingResponse(rsp *http.Response) (*GetRawTracingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRawTracingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RawTracingPageResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest PermissionDenied
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest RequestTooLarge
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
 
 	}
 

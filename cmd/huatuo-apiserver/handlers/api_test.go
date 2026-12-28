@@ -35,8 +35,11 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestGetReadiness(t *testing.T) {
@@ -313,6 +316,73 @@ func testProfileSpec(input *profiling.Spec) job.Spec {
 	return data
 }
 
+func TestRawResponseSize(t *testing.T) {
+	timestamp := timeutil.Now()
+	event, err := rawTracingEvent(&tracingstore.Document{
+		Document:   types.Document{StartedTimestamp: &timestamp, ObservedTimestamp: &timestamp},
+		TracerData: json.RawMessage(`{"value":9007199254740993,"escaped":"<"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := rawProfile(&profilinghandler.RawProfile{
+		Profile: &profilev1.Profile{StringTable: []string{"<host>", "stack"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hasMore := range []bool{true, false} {
+		for _, count := range []int{0, 1, 2} {
+			profiles := serverapi.GetRawProfiles200JSONResponse{Data: serverapi.RawProfilePage{
+				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawProfile{},
+			}}
+			tracing := serverapi.GetRawTracing200JSONResponse{Data: serverapi.RawTracingPage{
+				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawTracingEvent{},
+			}}
+			emptyProfiles, emptyTracing := profiles, tracing
+			for range count {
+				profiles.Data.Items = append(profiles.Data.Items, profile)
+				tracing.Data.Items = append(tracing.Data.Items, event)
+			}
+			recorder := httptest.NewRecorder()
+			if err := profiles.VisitGetRawProfilesResponse(recorder); err != nil {
+				t.Fatal(err)
+			}
+			assertRawPageBoundary(t, &emptyProfiles, profiles.Data.Items, recorder.Body.Len())
+			recorder = httptest.NewRecorder()
+			if err := tracing.VisitGetRawTracingResponse(recorder); err != nil {
+				t.Fatal(err)
+			}
+			if count > 0 && !strings.Contains(recorder.Body.String(), `"value":9007199254740993`) {
+				t.Fatal("lost event precision")
+			}
+			assertRawPageBoundary(t, &emptyTracing, tracing.Data.Items, recorder.Body.Len())
+		}
+	}
+}
+
+func assertRawPageBoundary[T any](t *testing.T, emptyPage any, items []T, bodyBytes int) {
+	t.Helper()
+	for _, limit := range []int{1, bodyBytes - 1, bodyBytes, bodyBytes + 1} {
+		size := rawPageSize{maxBytes: limit}
+		var err error
+		for i := range items {
+			if err = size.addItem(&items[i]); err != nil {
+				break
+			}
+		}
+		if limit == 1 && len(items) > 0 && !errors.Is(err, errRawResponseTooLarge) {
+			t.Fatal("oversized item did not stop page consumption")
+		}
+		if err == nil {
+			err = size.checkEnvelope(emptyPage)
+		}
+		if limit < bodyBytes && !errors.Is(err, errRawResponseTooLarge) || limit >= bodyBytes && err != nil {
+			t.Fatalf("%T: body=%d limit=%d error=%v", emptyPage, bodyBytes, limit, err)
+		}
+	}
+}
+
 func TestPageBounds(t *testing.T) {
 	for _, defaultLimit := range []int{20, 100} {
 		if n, off := pageBounds(nil, nil, defaultLimit); n != defaultLimit || off != 0 {
@@ -343,53 +413,6 @@ func TestJobRawState(t *testing.T) {
 		err := jobquery.CheckRawState(&job.Job{Status: tc.status, Terminal: tc.terminal})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("state %s/%v: got %v, want %v", tc.status, tc.terminal, err, tc.want)
-		}
-	}
-}
-
-func assertRawPageBoundary[T any](t *testing.T, emptyPage any, items []T, bodyBytes int) {
-	t.Helper()
-	for _, limit := range []int{1, bodyBytes - 1, bodyBytes, bodyBytes + 1} {
-		size := rawPageSize{maxBytes: limit}
-		var err error
-		for i := range items {
-			if err = size.addItem(&items[i]); err != nil {
-				break
-			}
-		}
-		if limit == 1 && len(items) > 0 && !errors.Is(err, errRawResponseTooLarge) {
-			t.Fatal("oversized item did not stop page consumption")
-		}
-		if err == nil {
-			err = size.checkEnvelope(emptyPage)
-		}
-		if limit < bodyBytes && !errors.Is(err, errRawResponseTooLarge) || limit >= bodyBytes && err != nil {
-			t.Fatalf("%T: body=%d limit=%d error=%v", emptyPage, bodyBytes, limit, err)
-		}
-	}
-}
-
-func TestRawResponseSize(t *testing.T) {
-	profile, err := rawProfile(&profilinghandler.RawProfile{
-		Profile: &profilev1.Profile{StringTable: []string{"<host>", "stack"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, hasMore := range []bool{true, false} {
-		for _, count := range []int{0, 1, 2} {
-			profiles := serverapi.GetRawProfiles200JSONResponse{Data: serverapi.RawProfilePage{
-				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawProfile{},
-			}}
-			emptyProfiles := profiles
-			for range count {
-				profiles.Data.Items = append(profiles.Data.Items, profile)
-			}
-			recorder := httptest.NewRecorder()
-			if err := profiles.VisitGetRawProfilesResponse(recorder); err != nil {
-				t.Fatal(err)
-			}
-			assertRawPageBoundary(t, &emptyProfiles, profiles.Data.Items, recorder.Body.Len())
 		}
 	}
 }

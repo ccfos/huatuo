@@ -716,6 +716,122 @@
         ],
         "type": "object"
       },
+      "RawTracingEvent": {
+        "properties": {
+          "container_hostname": {
+            "type": "string"
+          },
+          "container_id": {
+            "type": "string"
+          },
+          "container_qos": {
+            "type": "string",
+            "x-go-name": "ContainerQoS"
+          },
+          "container_type": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "kernel_observed_timestamp": {
+            "format": "date-time",
+            "type": "string",
+            "x-go-type": "timeutil.Timestamp",
+            "x-go-type-import": {
+              "path": "github.com/ccfos/huatuo/internal/timeutil"
+            }
+          },
+          "observed_timestamp": {
+            "format": "date-time",
+            "type": "string",
+            "x-go-type": "timeutil.Timestamp",
+            "x-go-type-import": {
+              "path": "github.com/ccfos/huatuo/internal/timeutil"
+            }
+          },
+          "region": {
+            "type": "string"
+          },
+          "started_timestamp": {
+            "format": "date-time",
+            "type": "string",
+            "x-go-type": "timeutil.Timestamp",
+            "x-go-type-import": {
+              "path": "github.com/ccfos/huatuo/internal/timeutil"
+            }
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "tracer_data": {
+            "x-go-type": "json.RawMessage"
+          },
+          "tracer_id": {
+            "type": "string"
+          },
+          "tracer_name": {
+            "type": "string"
+          },
+          "uploaded_timestamp": {
+            "format": "date-time",
+            "type": "string",
+            "x-go-type": "timeutil.Timestamp",
+            "x-go-type-import": {
+              "path": "github.com/ccfos/huatuo/internal/timeutil"
+            }
+          }
+        },
+        "required": [
+          "task_id",
+          "tracer_id",
+          "tracer_name",
+          "hostname",
+          "region",
+          "uploaded_timestamp",
+          "started_timestamp",
+          "observed_timestamp",
+          "tracer_data"
+        ],
+        "type": "object"
+      },
+      "RawTracingPage": {
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RawTracingEvent"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "has_more"
+        ],
+        "type": "object"
+      },
+      "RawTracingPageResponse": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RawTracingPage"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "TracingJob": {
         "allOf": [
           {
@@ -1555,6 +1671,68 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "tags": [
+          "tracing"
+        ]
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestID"
+        }
+      ]
+    },
+    "/v1/tracing/{request_id}/raw": {
+      "get": {
+        "operationId": "getRawTracing",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RawProfileLimit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawTracingPageResponse"
+                }
+              }
+            },
+            "description": "Visible observations for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/PermissionDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
           }
         },
         "security": [

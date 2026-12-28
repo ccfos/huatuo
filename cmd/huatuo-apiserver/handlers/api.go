@@ -40,6 +40,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 )
 
 const (
@@ -714,6 +715,38 @@ func optionalTime(value time.Time) *time.Time {
 	}
 	result := value
 	return &result
+}
+
+// GetRawTracing returns the stored business data of an authorized tracing task.
+func (h *APIHandler) GetRawTracing(ctx context.Context, request serverapi.GetRawTracingRequestObject) (serverapi.GetRawTracingResponseObject, error) {
+	limit, offset := pageBounds(request.Params.Limit, request.Params.Offset, defaultRawPageSize)
+	size := rawPageSize{maxBytes: maxRawResponseBytes}
+	items := []serverapi.RawTracingEvent{}
+	hasMore, err := h.tracing.ReadRaw(ctx, requestPrincipal(ctx), request.RequestID, limit, offset, rawResultBatchSize, func(document *tracingstore.Document) error {
+		item, err := rawTracingEvent(document)
+		if err != nil {
+			return err
+		}
+		if err := size.addItem(&item); err != nil {
+			return err
+		}
+		items = append(items, item)
+		return nil
+	})
+	if err != nil {
+		return nil, serverAPIError(err)
+	}
+	result := serverapi.GetRawTracing200JSONResponse{Data: serverapi.RawTracingPage{
+		HasMore: hasMore,
+		Limit:   limit,
+		Offset:  offset,
+		Items:   []serverapi.RawTracingEvent{},
+	}}
+	if err := size.checkEnvelope(&result); err != nil {
+		return nil, serverAPIError(err)
+	}
+	result.Data.Items = items
+	return result, nil
 }
 
 func pageBounds(limit, offset *int, defaultLimit int) (int, int) {

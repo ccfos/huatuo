@@ -151,19 +151,6 @@ func (s *Service) Stop(
 	return s.jobs.Stop(ctx, requestID)
 }
 
-func validateCreateInput(input *CreateInput) error {
-	if input == nil {
-		return errors.New("tracing request is required")
-	}
-	if input.Hostname == "" || strings.TrimSpace(input.Hostname) != input.Hostname {
-		return errors.New("hostname must be a non-empty trimmed value")
-	}
-	if input.ExecutionTimeoutSeconds <= 0 || input.ExecutionTimeoutSeconds > math.MaxInt64/int64(time.Second) {
-		return errors.New("execution_timeout_seconds is outside the supported range")
-	}
-	return nil
-}
-
 // ReadRaw visits the task's visible events and reports whether another event exists.
 func (s *Service) ReadRaw(
 	ctx context.Context,
@@ -209,4 +196,17 @@ func (s *Service) ReadRaw(
 		return false, ErrResultStoreUnavailable
 	}
 	return hasMore, nil
+}
+
+func validateCreateInput(input *CreateInput) error {
+	if input == nil {
+		return errors.New("tracing request is required")
+	}
+	if input.Hostname == "" || strings.TrimSpace(input.Hostname) != input.Hostname {
+		return errors.New("hostname must be a non-empty trimmed value")
+	}
+	if input.ExecutionTimeoutSeconds <= 0 || input.ExecutionTimeoutSeconds > math.MaxInt64/int64(time.Second) {
+		return errors.New("execution_timeout_seconds is outside the supported range")
+	}
+	return nil
 }
