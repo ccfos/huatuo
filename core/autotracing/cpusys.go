@@ -244,7 +244,7 @@ func (c *cpuSysTracing) shouldTrace(state *cpuSysState, sampledAt time.Time) boo
 }
 
 func (c *cpuSysTracing) saveCPUSysTrace(
-	traceTime timeutil.Timestamp,
+	traceTime timeutil.Timestamp, sampledAt time.Time,
 	state *cpuSysState,
 	tool string,
 	result profileResult,
@@ -267,11 +267,12 @@ func (c *cpuSysTracing) saveCPUSysTrace(
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameCPUSys,
-		StartedTimestamp: traceTime,
-		TracerID:         result.taskID,
-		TracerData:       &tracerData,
-		TracerRunType:    types.TracerRunTypeAutotracing,
+		TracerName:        types.TracerNameCPUSys,
+		StartedTimestamp:  traceTime,
+		ObservedTimestamp: timeutil.Timestamp{Time: sampledAt},
+		TracerID:          result.taskID,
+		TracerData:        &tracerData,
+		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
 		return fmt.Errorf("save cpu system trace: %w", err)
 	}
@@ -320,13 +321,14 @@ func (c *cpuSysTracing) Start(ctx context.Context) error {
 				Info("starting system-wide cpu profiling")
 
 			result, err := runProfileCommand(ctx, profileRequest{
+				started:  traceTime,
 				tool:     tool,
 				duration: c.traceDuration,
 			})
 			if err != nil {
 				return err
 			}
-			if err := c.saveCPUSysTrace(traceTime, &state, tool, result); err != nil {
+			if err := c.saveCPUSysTrace(traceTime, sampledAt, &state, tool, result); err != nil {
 				return err
 			}
 			c.lastTraceAt = traceTime.Time

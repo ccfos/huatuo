@@ -222,7 +222,7 @@ func buildSearchQuery(filter *Filter) driver.Query {
 	}
 	timestampField := types.DocumentFieldUploadedTimestamp
 	if filter != nil && (filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage) {
-		timestampField = types.DocumentFieldStartedTimestamp
+		timestampField = types.DocumentFieldObservedTimestamp
 	}
 	query.Sorts = []driver.Sort{{
 		Field:        timestampField,
@@ -244,7 +244,7 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 	// Live snapshots are selected by observation time, independent of delivery lag.
 	timestampField := types.DocumentFieldUploadedTimestamp
 	if filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage {
-		timestampField = types.DocumentFieldStartedTimestamp
+		timestampField = types.DocumentFieldObservedTimestamp
 	}
 	if filter.Window != nil {
 		query.Filters = append(

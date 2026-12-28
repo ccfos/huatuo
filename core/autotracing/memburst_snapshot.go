@@ -48,6 +48,7 @@ type burstProcessSnapshot struct {
 type burstSnapshotJob struct {
 	processes []*processMemInfo
 	started   time.Time
+	observed  time.Time
 }
 
 func collectBurstSnapshots(ctx context.Context, processes []*processMemInfo) []burstProcessSnapshot {
@@ -150,11 +151,12 @@ func (*memBurstTracing) saveBurst(job *burstSnapshotJob, snapshots []burstProces
 		return
 	}
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameMemBurst,
-		ContainerID:      "",
-		StartedTimestamp: timeutil.Timestamp{Time: job.started},
-		TracerData:       data,
-		TracerRunType:    types.TracerRunTypeAutotracing,
+		TracerName:        types.TracerNameMemBurst,
+		ContainerID:       "",
+		StartedTimestamp:  timeutil.Timestamp{Time: job.started},
+		ObservedTimestamp: timeutil.Timestamp{Time: job.observed},
+		TracerData:        data,
+		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
 		log.WithError(err).Warn("save memburst snapshot")
 	}

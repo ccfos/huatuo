@@ -20,6 +20,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/pkg/types"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -44,6 +47,10 @@ var (
 )
 
 func mainAction(cliCtx *cli.Context) (returnErr error) {
+	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(cliCtx, types.TracerRunTypeProfiling)
+	if err != nil {
+		return err
+	}
 	cfg, err := loadConfig(cliCtx)
 	if err != nil {
 		return err
@@ -76,12 +83,13 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
 		requireProfile:           cfg.output == profileroutput.FormatRemoteStore,
 	})
-	return profile.Run(ctx, profile.RunConfig{
-		ID:                cliCtx.String(cliFlagTaskID),
-		Duration:          duration,
-		OutputFormat:      cfg.output,
-		OutputDestination: cliCtx.String(cliFlagOutputPath),
-		Signals:           signals,
+	return profile.Run(ctx, &profile.RunConfig{
+		TracerStartedUnixNano: tracerStartedUnixNano,
+		ID:                    cliCtx.String(cliFlagTaskID),
+		Duration:              duration,
+		OutputFormat:          cfg.output,
+		OutputDestination:     cliCtx.String(cliFlagOutputPath),
+		Signals:               signals,
 	}, task)
 }
 

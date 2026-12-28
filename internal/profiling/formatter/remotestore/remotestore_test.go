@@ -52,7 +52,7 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 			commits.Add(1)
 		}
 
-		if request.Version != "3" {
+		if request.Version != "4" {
 			t.Errorf("version = %q", request.Version)
 		}
 

@@ -61,7 +61,7 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				})
 				version := "2"
 				if tool == "profiler" {
-					version = "3"
+					version = "4"
 				}
 
 				client, err := toolstream.NewClient(&toolstream.ClientOptions{
@@ -86,7 +86,8 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 					var payload any = window
 					if tool == "profiler" {
 						payload = &types.AggregationWindow{
-							ProfileType: window.ProfileType,
+							TracerStartedUnixNano: window.TracerStartedUnixNano,
+							ProfileType:           window.ProfileType,
 							Aggregated: types.AggregatedProfile{
 								TimeNanos: window.Profile.TimeNanos,
 								Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},

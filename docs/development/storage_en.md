@@ -187,6 +187,8 @@ Direct writes and deletes retain primary-shard success semantics on replica fail
 
 HTTP errors include the response status and available Elasticsearch error details. Unrecognized or oversized error bodies are reported verbatim up to 4 KiB, with a truncation marker when needed.
 
+Profiling windows share their execution start in `started_timestamp`; `observed_timestamp` identifies each window independently.
+
 ## Kernel Observation Time
 
 Event documents may contain a top-level `kernel_observed_timestamp` in UTC. `observed_timestamp` is user-space observation time; `uploaded_timestamp` is storage write time. None substitutes for another. Older documents and events without kernel time omit the new field; historical data is not migrated automatically. Raw `kernel_observed_ns` is used only for in-process correlation and is not written to new documents.

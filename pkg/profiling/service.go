@@ -16,3 +16,6 @@ package profiling
 
 // StoreServiceName routes profiling windows independently of their source tool.
 const StoreServiceName = "profiling_store_service"
+
+// AggregationWindowVersion carries a shared execution start with every window.
+const AggregationWindowVersion = "4"

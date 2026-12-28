@@ -413,12 +413,13 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameCPUIdle,
-		ContainerID:      state.containerID,
-		StartedTimestamp: traceTime,
-		TracerID:         result.taskID,
-		TracerData:       &tracerData,
-		TracerRunType:    types.TracerRunTypeAutotracing,
+		TracerName:        types.TracerNameCPUIdle,
+		ContainerID:       state.containerID,
+		StartedTimestamp:  traceTime,
+		ObservedTimestamp: timeutil.Timestamp{Time: state.lastSampleAt},
+		TracerID:          result.taskID,
+		TracerData:        &tracerData,
+		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
 		return fmt.Errorf("save container cpu trace: %w", err)
 	}
@@ -460,6 +461,7 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 				Info("starting container cpu profiling")
 
 			result, err := runProfileCommand(ctx, profileRequest{
+				started:     traceTime,
 				tool:        tool,
 				duration:    c.traceDuration,
 				containerID: traceTarget.containerID,

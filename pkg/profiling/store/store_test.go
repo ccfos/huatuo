@@ -297,9 +297,10 @@ func validDocument() *Document {
 	startedTimestamp := time.Date(2026, 8, 28, 2, 0, 0, 0, time.UTC)
 	return &Document{
 		Document: types.Document{
-			StartedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
-			TracerID:         "profile-task-1",
-			TracerRunType:    types.TracerRunTypeProfiling,
+			StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
+			ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
+			TracerID:          "profile-task-1",
+			TracerRunType:     types.TracerRunTypeProfiling,
 		},
 		ProfileData: &ProfileData{
 			ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
@@ -349,13 +350,13 @@ func TestPhysicalUsageQueryUsesObservationTime(t *testing.T) {
 		StartTime:   start,
 		EndTime:     start.Add(time.Second),
 	})
-	if len(query.Sorts) != 1 || query.Sorts[0].Field != types.DocumentFieldStartedTimestamp || !query.Sorts[0].Desc {
+	if len(query.Sorts) != 1 || query.Sorts[0].Field != types.DocumentFieldObservedTimestamp || !query.Sorts[0].Desc {
 		t.Fatalf("sorts=%+v", query.Sorts)
 	}
 
 	for _, filter := range query.Filters {
 		if filter.Op == driver.OpGte || filter.Op == driver.OpLte {
-			if filter.Field != types.DocumentFieldStartedTimestamp {
+			if filter.Field != types.DocumentFieldObservedTimestamp {
 				t.Fatalf("time filter=%+v", filter)
 			}
 		}
@@ -542,17 +543,17 @@ func TestProfileObservationWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := buildSearchQuery(filter)
-	if query.Sorts[0].Field != types.DocumentFieldStartedTimestamp {
+	if query.Sorts[0].Field != types.DocumentFieldObservedTimestamp {
 		t.Fatalf("sort=%v", query.Sorts)
 	}
 	for _, want := range []driver.Filter{
 		{
-			Field: types.DocumentFieldStartedTimestamp,
+			Field: types.DocumentFieldObservedTimestamp,
 			Op:    driver.OpGte,
 			Value: timeutil.FormatUTC(start),
 		},
 		{
-			Field: types.DocumentFieldStartedTimestamp,
+			Field: types.DocumentFieldObservedTimestamp,
 			Op:    driver.OpLt,
 			Value: timeutil.FormatUTC(start.Add(time.Second)),
 		},

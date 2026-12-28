@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/timeutil"
+
 	"github.com/stretchr/testify/assert"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
@@ -112,7 +114,8 @@ func TestRunIRQTracingPassesArguments(t *testing.T) {
 	path := writeIRQTracingTestCommand(t, `printf '%s\n' "$@" > "$0.args"
 exit 2`)
 
-	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
+	started := timeutil.Now()
+	err := runIRQTracing(t.Context(), "irq-task", started, 4, 3*time.Second, 1000)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
 		t.Fatalf("runIRQTracing() error = %v, want exit code 2", err)
@@ -130,6 +133,7 @@ exit 2`)
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
 		"--task-id", "irq-task",
+		"--tracer-started-timestamp", started.FormatUTC(),
 	}
 	assert.Equal(t, want, args)
 }
@@ -141,7 +145,7 @@ head -c 70000 /dev/zero | tr '\000' y >&2
 printf 'stderr-tail\n' >&2
 exit 2`)
 
-	err := runIRQTracing(t.Context(), "irq-task", 4, 3*time.Second, 1000)
+	err := runIRQTracing(t.Context(), "irq-task", timeutil.Now(), 4, 3*time.Second, 1000)
 	if err == nil {
 		t.Fatal("runIRQTracing() error = nil")
 	}
@@ -216,7 +220,7 @@ func TestIRQTracingEventFields(t *testing.T) {
 			if !ok {
 				t.Fatalf("expected mode %q", test.mode)
 			}
-			if err := tracer.buildTracingAndSave(t.Context(), match); err != nil {
+			if err := tracer.buildTracingAndSave(t.Context(), match, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			event := readAutotracingEvent(t, events)

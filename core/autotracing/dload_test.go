@@ -613,7 +613,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
 			}
 			started := timeutil.Now()
-			if err := d.publishAndSaveDloadEvent(t.Context(), container, &DloadLoadStats{NrUninterruptible: 1}, started, target, nil, socket); err != nil {
+			if err := d.publishAndSaveDloadEvent(t.Context(), container, &DloadLoadStats{NrUninterruptible: 1}, started, started.Add(-time.Second), target, nil, socket); err != nil {
 				t.Fatal(err)
 			}
 			saved := readAutotracingEvent(t, events)
@@ -691,7 +691,7 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 		Labels:   map[string]any{observation.FieldContainerNamespace: "test"},
 	}
 	socket := filepath.Join(t.TempDir(), "unavailable.sock")
-	if err := d.publishAndSaveDloadEvent(t.Context(), container, nil, timeutil.Now(),
+	if err := d.publishAndSaveDloadEvent(t.Context(), container, nil, timeutil.Now(), time.Time{},
 		[]dloadTaskStack{{raw: "kernel_frame\n"}}, nil, socket); err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +850,7 @@ func checkDloadCaptureFailuresAndEmptyTarget(t *testing.T, emptyCgroup string) {
 				stats = nil
 			}
 
-			err = d.buildAndSave(t.Context(), container, stats, "")
+			err = d.buildAndSave(t.Context(), container, stats, time.Now(), "")
 			if test.errorPrefix == "" {
 				if err != nil {
 					t.Fatalf("empty target reached host capture: %v", err)

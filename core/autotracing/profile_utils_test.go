@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/timeutil"
+
 	"github.com/google/go-cmp/cmp"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
@@ -152,7 +154,9 @@ exit 2`,
 			if err := os.Chmod(toolPath, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			started := timeutil.Now()
 			result, err := runProfileCommand(t.Context(), profileRequest{
+				started:     started,
 				tool:        tt.tool,
 				duration:    3 * time.Second,
 				containerID: tt.containerID,
@@ -201,6 +205,7 @@ exit 2`,
 					"--duration", "3", "--aggr-interval", "3",
 					"--output-format", "remote-store", "--output-path", toolstream.DefaultSockPath,
 					"--task-id", result.taskID,
+					"--tracer-started-timestamp", started.FormatUTC(),
 				}
 			}
 			if tt.containerID != "" {
@@ -234,6 +239,7 @@ func TestRunProfileCommandCancellation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
 			_, err := runProfileCommand(ctx, profileRequest{
+				started:  timeutil.Now(),
 				tool:     tool,
 				duration: time.Second,
 			})

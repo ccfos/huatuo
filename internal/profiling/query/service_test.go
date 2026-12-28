@@ -93,7 +93,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 	t.Helper()
 	var cleared atomic.Bool
 	position, size := 0, 0
-	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
+	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
 	if len(documents) == 0 {
 		documents = []json.RawMessage{document}
 	}
@@ -360,7 +360,8 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 					"region":             "test",
 					"tracer_id":          "job-1",
 					"uploaded_timestamp": "2026-10-08T00:00:00Z",
-					"started_timestamp":  "2026-10-08T00:00:00Z",
+					"started_timestamp":  "2026-10-07T23:59:00Z",
+					"observed_timestamp": "2026-10-08T00:00:00Z",
 					"tracer_type":        "profiling",
 					"profile_data": profilingstore.ProfileData{
 						ProfileType: declaredType,
@@ -534,7 +535,7 @@ func TestSelectMergeStacktracesPhysicalUsageSelectsLatestIncludingZero(t *testin
 	for _, latestValue := range []int64{0, 4096} {
 		t.Run(fmt.Sprint(latestValue), func(t *testing.T) {
 			document := func(observed, uploaded, value int64) json.RawMessage {
-				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
+				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
 			}
 			// Delivery order differs from observation order. The latest zero must win.
 			store := newProfileQueryStore(t, 3, false,
@@ -1279,7 +1280,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			}
 			document, err := json.Marshal(map[string]any{
 				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
-				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z",
+				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-07T23:59:00Z", "observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":  "profiling",
 				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
 			})
@@ -1702,7 +1703,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				"tracer_id":          "job-1",
 				"container_id":       "container-1",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z",
-				"started_timestamp":  "2026-10-08T00:00:00Z",
+				"started_timestamp":  "2026-10-07T23:59:00Z",
+				"observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":        "profiling",
 				"profile_data": profilingstore.ProfileData{
 					ProfileType: profileType,
@@ -1906,7 +1908,8 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 		"region":             "test",
 		"tracer_id":          "job-1",
 		"uploaded_timestamp": "2026-10-08T00:00:00Z",
-		"started_timestamp":  "2026-10-08T00:00:00Z",
+		"started_timestamp":  "2026-10-07T23:59:00Z",
+		"observed_timestamp": "2026-10-08T00:00:00Z",
 		"tracer_type":        "profiling",
 		"profile_data": profilingstore.ProfileData{
 			ProfileType: profileType,
@@ -3012,5 +3015,39 @@ func TestProfileQueryErrorContract(t *testing.T) {
 	err = normalizeQueryError(t.Context(), fmt.Errorf("private diagnostics: %w", context.DeadlineExceeded))
 	if !errors.Is(err, ErrQueryTimeout) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("backend deadline misclassified as caller deadline: %v", err)
+	}
+}
+
+func TestSelectStacksSeparatesUnresolvedLocationsAcrossWindows(t *testing.T) {
+	const profileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+	const raw = `{
+  "region":"test", "hostname":"node-1", "tracer_type":"profiling", "tracer_id":"task",
+  "started_timestamp":"2026-10-07T23:59:00Z", "uploaded_timestamp":"2026-10-08T01:00:00Z",
+  "observed_timestamp":%q,
+  "profile_data":{"profile_type":%q, "profile":{
+    "time_nanos":%d, "string_table":["","cpu","nanoseconds","work"],
+    "sample_type":[{"type":1,"unit":2}], "function":[{"id":1,"name":3}],
+    "location":[{"id":1,"line":[{"function_id":1}]}],
+    "sample":[{"location_id":[1],"value":[1]}]
+  }}
+}`
+	first := time.Date(2026, 10, 8, 0, 0, 0, 0, time.UTC)
+	second := first.Add(time.Minute)
+	var windows []json.RawMessage
+	for _, at := range []time.Time{first, second} {
+		windows = append(windows, json.RawMessage(fmt.Sprintf(raw, at.Format(time.RFC3339Nano), profileType, at.UnixNano())))
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, len(windows), false, windows...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.SelectStacks(t.Context(), &Selector{DocumentFilter: profilingstore.Filter{
+		Window: &observation.TimeRange{Start: first, End: second.Add(time.Minute)}, ProfileType: profileType, Region: "test", Hostname: "node-1",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.HasUnresolvedFrames || len(result.Stacks) != 2 {
+		t.Fatalf("unresolved windows merged: %+v", result.Stacks)
 	}
 }

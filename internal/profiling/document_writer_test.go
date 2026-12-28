@@ -22,14 +22,14 @@ import (
 	"testing"
 	"time"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
+
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 )
 
 func TestNewDocumentWriterRequiresConcreteDependencies(t *testing.T) {
@@ -110,6 +110,13 @@ func TestDocumentWriterPersistsEveryWindowSynchronously(t *testing.T) {
 		if err := writer.Handle(t.Context(), session); err != nil {
 			t.Fatalf("DocumentWriter.Handle() error = %v", err)
 		}
+		var doc profilingstore.Document
+		if err := json.Unmarshal(backend.lastRecord.Data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.StartedTimestamp == nil || doc.ObservedTimestamp == nil || doc.StartedTimestamp.UnixNano() != window.TracerStartedUnixNano || doc.ObservedTimestamp.UnixNano() != window.Profile.TimeNanos {
+			t.Fatalf("window %d has start %v and observation %v", i, doc.StartedTimestamp, doc.ObservedTimestamp)
+		}
 	}
 
 	if backend.syncWrites != 2 || backend.asyncWrites != 0 {
@@ -142,11 +149,16 @@ func TestDocumentWriterRejectsIncompleteWindow(t *testing.T) {
 			want: "profile is required",
 		},
 		{
-			name: "missing profile start timestamp",
+			name:   "missing execution start timestamp",
+			modify: func(window *types.ProfilingWindow) { window.TracerStartedUnixNano = 0 },
+			want:   "execution start timestamp is required",
+		},
+		{
+			name: "missing window observation timestamp",
 			modify: func(window *types.ProfilingWindow) {
 				window.Profile.TimeNanos = 0
 			},
-			want: "profile start timestamp is required",
+			want: "window observation timestamp is required",
 		},
 	}
 
@@ -183,7 +195,8 @@ func TestDocumentWriterRejectsIncompleteWindow(t *testing.T) {
 
 func validProfilingWindow() *types.ProfilingWindow {
 	return &types.ProfilingWindow{
-		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+		TracerStartedUnixNano: time.Date(2026, 8, 28, 2, 0, 0, 0, time.UTC).UnixNano(),
+		ProfileType:           "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 		Profile: &profilev1.Profile{
 			TimeNanos: time.Date(
 				2026,
@@ -365,19 +378,20 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 		},
 		{
 			name:    "missing frame",
-			version: "3",
+			version: "4",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Stacks = [][]uint32{{3}} },
 		},
 		{
 			name:    "missing stack",
-			version: "3",
+			version: "4",
 			modify:  func(w *types.AggregationWindow) { w.Aggregated.Samples[0].UserStack = 2 },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writer, backend := newPersistentDocumentWriter(t)
 			w := &types.AggregationWindow{
-				ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+				TracerStartedUnixNano: 100,
+				ProfileType:           "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 				Aggregated: types.AggregatedProfile{
 					TimeNanos: 123,
 					Frames:    []types.ProfileFrame{{Name: "work"}},

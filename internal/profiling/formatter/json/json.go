@@ -47,10 +47,11 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 	}
 
 	return stdjson.NewEncoder(writer).Encode(&types.ProfilingWindow{
-		ContainerID:    window.ContainerID,
-		ProfileType:    window.ProfileType,
-		Profile:        p,
-		DroppedSamples: window.DroppedSamples,
+		TracerStartedUnixNano: window.TracerStartedUnixNano,
+		ContainerID:           window.ContainerID,
+		ProfileType:           window.ProfileType,
+		Profile:               p,
+		DroppedSamples:        window.DroppedSamples,
 	})
 }
 

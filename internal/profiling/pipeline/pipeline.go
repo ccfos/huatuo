@@ -41,12 +41,13 @@ type queuedBatch struct {
 // Pipeline is a single-use processor. Run exclusively owns aggregation and output.
 // The caller stops and waits for the producer before closing input.
 type Pipeline struct {
-	formatter           output.Formatter
-	aggregationMode     AggregationMode
-	aggregationInterval time.Duration
-	tracerID            string
-	containerID         string
-	profileType         string
+	tracerStartedUnixNano int64
+	formatter             output.Formatter
+	aggregationMode       AggregationMode
+	aggregationInterval   time.Duration
+	tracerID              string
+	containerID           string
+	profileType           string
 
 	queue chan queuedBatch
 
@@ -62,15 +63,20 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		interval = defaultAggregationInterval
 	}
 
+	tracerStartedUnixNano := config.TracerStartedUnixNano
+	if tracerStartedUnixNano == 0 {
+		tracerStartedUnixNano = time.Now().UnixNano()
+	}
 	p := &Pipeline{
-		formatter:           config.Formatter,
-		aggregationMode:     config.AggregationMode,
-		aggregationInterval: interval,
-		tracerID:            randomid.NewIfEmpty(config.TracerID),
-		containerID:         config.ContainerID,
-		profileType:         config.ProfileType,
-		queue:               make(chan queuedBatch, pipelineQueueCapacity),
-		aggregator:          aggregation.New(),
+		tracerStartedUnixNano: tracerStartedUnixNano,
+		formatter:             config.Formatter,
+		aggregationMode:       config.AggregationMode,
+		aggregationInterval:   interval,
+		tracerID:              randomid.NewIfEmpty(config.TracerID),
+		containerID:           config.ContainerID,
+		profileType:           config.ProfileType,
+		queue:                 make(chan queuedBatch, pipelineQueueCapacity),
+		aggregator:            aggregation.New(),
 	}
 
 	return p
@@ -201,9 +207,10 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	}
 
 	sealed := types.AggregationWindow{
-		ContainerID:    p.containerID,
-		ProfileType:    p.profileType,
-		DroppedSamples: p.droppedSamples,
+		TracerStartedUnixNano: p.tracerStartedUnixNano,
+		ContainerID:           p.containerID,
+		ProfileType:           p.profileType,
+		DroppedSamples:        p.droppedSamples,
 	}
 	if retain {
 		sealed.Aggregated = p.aggregator.CopyProfile()

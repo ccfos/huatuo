@@ -209,6 +209,8 @@ API 分页仅在未传 `limit` 时填默认值：
 HTTP 错误包含响应状态码和可用的 Elasticsearch 错误详情。无法识别或过大的错误响应体
 以原文报告，限制为 4 KiB，并在截断时追加标记。
 
+Profiling 窗口通过 `started_timestamp` 共享执行开始时间，`observed_timestamp` 表示各窗口独立的观测时间。
+
 ## 内核观测时间
 
 事件文档可包含顶层 `kernel_observed_timestamp`，其值为 UTC 日期时间。

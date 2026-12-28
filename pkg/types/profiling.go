@@ -24,10 +24,11 @@ const (
 // ProfilingWindow is the legacy complete pprof envelope. It preserves metadata
 // that the scalar aggregation protocol cannot represent.
 type ProfilingWindow struct {
-	ContainerID    string             `json:"container_id,omitempty"`
-	ProfileType    string             `json:"profile_type"`
-	Profile        *profilev1.Profile `json:"profile,omitempty"`
-	DroppedSamples map[string]uint64  `json:"dropped_samples,omitempty"`
+	TracerStartedUnixNano int64              `json:"started_unix_nano"`
+	ContainerID           string             `json:"container_id,omitempty"`
+	ProfileType           string             `json:"profile_type"`
+	Profile               *profilev1.Profile `json:"profile,omitempty"`
+	DroppedSamples        map[string]uint64  `json:"dropped_samples,omitempty"`
 }
 
 const (
@@ -37,10 +38,11 @@ const (
 
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
-	ContainerID    string            `json:"container_id,omitempty"`
-	ProfileType    string            `json:"profile_type"`
-	DroppedSamples map[string]uint64 `json:"dropped_samples,omitempty"`
-	Aggregated     AggregatedProfile `json:"aggregated"`
+	TracerStartedUnixNano int64             `json:"started_unix_nano"`
+	ContainerID           string            `json:"container_id,omitempty"`
+	ProfileType           string            `json:"profile_type"`
+	DroppedSamples        map[string]uint64 `json:"dropped_samples,omitempty"`
+	Aggregated            AggregatedProfile `json:"aggregated"`
 }
 
 type ProfileFrame struct {

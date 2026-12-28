@@ -33,9 +33,12 @@ import (
 // ctx must have no deadline; use RunConfig.Duration so expiry preserves final samples.
 func Run(
 	ctx context.Context,
-	cfg RunConfig,
+	cfg *RunConfig,
 	p *ProfilerMeta,
 ) (returnErr error) {
+	if cfg == nil {
+		return errors.New("profiling run config is required")
+	}
 	if _, ok := ctx.Deadline(); ok {
 		return errors.New("profiling context must not have a deadline; use RunConfig.Duration")
 	}
@@ -50,7 +53,7 @@ func Run(
 
 func run(
 	ctx context.Context,
-	cfg RunConfig,
+	cfg *RunConfig,
 	p *ProfilerMeta,
 	finalizationTimeout time.Duration,
 ) error {
@@ -58,24 +61,25 @@ func run(
 		return err
 	}
 
-	cfg.ID = randomid.NewIfEmpty(cfg.ID)
+	execution := *cfg
+	execution.ID = randomid.NewIfEmpty(cfg.ID)
 
 	formatter, err := factory.NewFormatter(output.Config{
 		Format:      cfg.OutputFormat,
 		Destination: cfg.OutputDestination,
-		TaskID:      cfg.ID,
+		TaskID:      execution.ID,
 		ToolName:    p.ToolName,
 	})
 	if err != nil {
 		return fmt.Errorf("create profiling formatter: %w", err)
 	}
 
-	return executeProfiling(ctx, cfg, p, finalizationTimeout, formatter)
+	return executeProfiling(ctx, &execution, p, finalizationTimeout, formatter)
 }
 
 func executeProfiling(
 	ctx context.Context,
-	cfg RunConfig,
+	cfg *RunConfig,
 	p *ProfilerMeta,
 	finalizationTimeout time.Duration,
 	formatter output.Formatter,
@@ -139,11 +143,12 @@ func executeProfiling(
 	}
 
 	pipelineConfig := pipeline.PipelineConfig{
-		AggregationConfig:   p.AggregationConfig,
-		AggregationMode:     p.AggregationMode,
-		AggregationInterval: cfg.AggregationInterval,
-		TracerID:            cfg.ID,
-		Formatter:           formatter,
+		TracerStartedUnixNano: cfg.TracerStartedUnixNano,
+		AggregationConfig:     p.AggregationConfig,
+		AggregationMode:       p.AggregationMode,
+		AggregationInterval:   cfg.AggregationInterval,
+		TracerID:              cfg.ID,
+		Formatter:             formatter,
 	}
 	if err := pipelineConfig.Validate(); err != nil {
 		return err

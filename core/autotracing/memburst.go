@@ -158,12 +158,13 @@ func (c *memBurstTracing) Start(ctx context.Context) error {
 
 	for {
 		var topProcesses []*processMemInfo
+		var sampledAt time.Time
 		for len(topProcesses) == 0 {
 			select {
 			case <-ctx.Done():
 				log.Info("Caller request to stop")
 				return nil
-			case <-ticker.C:
+			case sampledAt = <-ticker.C:
 				topProcesses, err = checkAndRecordMemoryUsage(&currentIndex, &isHistoryFull, memTotal, history, historySamples, topNProcesses, burstRatio, anonThreshold)
 				if err != nil {
 					log.Errorf("Fail to checkAndRecordMemoryUsage")
@@ -181,6 +182,7 @@ func (c *memBurstTracing) Start(ctx context.Context) error {
 		c.enqueueBurst(ctx, &burstSnapshotJob{
 			processes: topProcesses,
 			started:   currentTime.Time,
+			observed:  sampledAt,
 		})
 	}
 }

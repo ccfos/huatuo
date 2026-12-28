@@ -223,7 +223,7 @@ func (d *dloadTracing) traceDebugContainer(
 			continue
 		}
 
-		return d.buildAndSave(ctx, container, nil, profileSocketPath)
+		return d.buildAndSave(ctx, container, nil, time.Time{}, profileSocketPath)
 	}
 
 	return nil
@@ -258,6 +258,7 @@ func (d *dloadTracing) buildAndSave(
 	ctx context.Context,
 	container *pod.Container,
 	loadStats *DloadLoadStats,
+	sampledAt time.Time,
 	profileSocketPath string,
 ) error {
 	startedTimestamp := timeutil.Now()
@@ -280,14 +281,14 @@ func (d *dloadTracing) buildAndSave(
 	if err != nil {
 		return fmt.Errorf("capture host task stacks: %w", err)
 	}
-	return d.publishAndSaveDloadEvent(ctx, container, loadStats, startedTimestamp, cgroupTasks, hostTasks, profileSocketPath)
+	return d.publishAndSaveDloadEvent(ctx, container, loadStats, startedTimestamp, sampledAt, cgroupTasks, hostTasks, profileSocketPath)
 }
 
 func (d *dloadTracing) publishAndSaveDloadEvent(
 	ctx context.Context,
 	container *pod.Container,
 	loadStats *DloadLoadStats,
-	startedTimestamp timeutil.Timestamp,
+	startedTimestamp timeutil.Timestamp, sampledAt time.Time,
 	cgroupTasks, hostTasks []dloadTaskStack,
 	profileSocketPath string,
 ) error {
@@ -333,6 +334,7 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 		TracerID:          taskID,
 		ContainerMetadata: &containerMetadata,
 		StartedTimestamp:  startedTimestamp,
+		ObservedTimestamp: timeutil.Timestamp{Time: sampledAt},
 		TracerData:        data,
 		TracerRunType:     types.TracerRunTypeAutotracing,
 	}); err != nil {
@@ -502,7 +504,7 @@ func (d *dloadTracing) Start(ctx context.Context) error {
 				continue
 			}
 
-			if err := d.buildAndSave(ctx, container.container, loadStats, profileSocketPath); err != nil {
+			if err := d.buildAndSave(ctx, container.container, loadStats, sampledAt, profileSocketPath); err != nil {
 				return err
 			}
 			container.lastTraceAt = sampledAt
