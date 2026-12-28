@@ -304,7 +304,7 @@ func nodeAPIError(err error) error {
 	case errors.Is(err, operation.ErrNotFound):
 		return response.NewAPIError(nodeapi.ErrorCodeOperationNotFound, "operation was not found")
 	case errors.Is(err, operation.ErrRequestIDConflict):
-		return response.NewAPIError(nodeapi.ErrorCodeRequestIDConflict, "request ID belongs to another operation kind")
+		return response.NewAPIError(nodeapi.ErrorCodeRequestIDConflict, "request_id is already in use with a different operation kind or different request parameters")
 	case errors.Is(err, operation.ErrLimitExceeded):
 		return response.NewAPIError(nodeapi.ErrorCodeOperationLimitExceeded, "operation capacity is exhausted")
 	case errors.Is(err, operation.ErrShuttingDown):

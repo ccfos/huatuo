@@ -92,7 +92,7 @@ paths:
               $ref: '#/components/schemas/StartOperationRequest'
       responses:
         '200':
-          description: Existing idempotent Operation.
+          description: The node returned the existing Operation for the same request_id, kind, and request parameters.
           content:
             application/json:
               schema:
@@ -254,7 +254,7 @@ x-error-codes:
     description: The requested Operation does not exist.
   request_id_conflict:
     httpStatus: 409
-    description: The request ID belongs to another Operation kind.
+    description: An existing Operation uses this request_id with a different kind or different request parameters.
   service_not_implemented:
     httpStatus: 501
     description: The service protocol exists but has no executor.
@@ -309,7 +309,7 @@ components:
           schema:
             $ref: '../components.yaml#/components/schemas/ErrorResponse'
     Conflict:
-      description: Request ID conflicts with another Operation kind.
+      description: An existing Operation uses this request_id with a different kind or different request parameters. Use a new request_id for the changed request.
       content:
         application/json:
           schema:

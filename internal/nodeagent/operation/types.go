@@ -29,7 +29,7 @@ var (
 	ErrInvalidRequest = errors.New("operation: invalid request")
 	// ErrNotFound indicates that an operation is absent or no longer retained.
 	ErrNotFound = errors.New("operation: not found")
-	// ErrRequestIDConflict indicates that a request ID belongs to another kind.
+	// ErrRequestIDConflict indicates reuse of a request ID with a different kind or request fingerprint.
 	ErrRequestIDConflict = errors.New("operation: request id conflict")
 	// ErrLimitExceeded indicates that all operation capacity is occupied.
 	ErrLimitExceeded = errors.New("operation: limit exceeded")
@@ -118,9 +118,10 @@ type Config struct {
 
 // StartRequest contains the common input needed to create an operation.
 type StartRequest struct {
-	RequestID string
-	Kind      Kind
-	Executor  Executor
+	RequestFingerprint [32]byte
+	RequestID          string
+	Kind               Kind
+	Executor           Executor
 }
 
 func isTerminal(status Status) bool {

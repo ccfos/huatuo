@@ -39,7 +39,7 @@
             }
           }
         },
-        "description": "Request ID conflicts with another Operation kind."
+        "description": "An existing Operation uses this request_id with a different kind or different request parameters. Use a new request_id for the changed request."
       },
       "ContainerNotFound": {
         "content": {
@@ -912,7 +912,7 @@
                 }
               }
             },
-            "description": "Existing idempotent Operation."
+            "description": "The node returned the existing Operation for the same request_id, kind, and request parameters."
           },
           "202": {
             "content": {
@@ -1117,7 +1117,7 @@
       "httpStatus": 404
     },
     "request_id_conflict": {
-      "description": "The request ID belongs to another Operation kind.",
+      "description": "An existing Operation uses this request_id with a different kind or different request parameters.",
       "httpStatus": 409
     },
     "service_not_implemented": {

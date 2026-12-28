@@ -32,6 +32,7 @@ type executionRuntime struct {
 }
 
 type managedOperation struct {
+	fingerprint  [32]byte
 	state        Operation
 	execution    *executionRuntime
 	isFinalizing bool
@@ -83,7 +84,7 @@ func NewManager(config Config) (*Manager, error) {
 
 // Start synchronously registers an operation and starts its lifecycle in the
 // background.
-func (m *Manager) Start(request StartRequest) (operation *Operation, created bool, err error) {
+func (m *Manager) Start(request *StartRequest) (operation *Operation, created bool, err error) {
 	if err := validateStartRequest(request); err != nil {
 		return nil, false, err
 	}
@@ -93,7 +94,7 @@ func (m *Manager) Start(request StartRequest) (operation *Operation, created boo
 	if existing, ok := m.operations[request.RequestID]; ok {
 		if m.isExpiredLocked(existing, now) {
 			delete(m.operations, request.RequestID)
-		} else if existing.state.Kind != request.Kind {
+		} else if existing.state.Kind != request.Kind || existing.fingerprint != request.RequestFingerprint {
 			m.mu.Unlock()
 			return nil, false, ErrRequestIDConflict
 		} else {
@@ -122,7 +123,8 @@ func (m *Manager) Start(request StartRequest) (operation *Operation, created boo
 			Status:    StatusPending,
 			CreatedAt: now,
 		},
-		execution: runtime,
+		execution:   runtime,
+		fingerprint: request.RequestFingerprint,
 	}
 	m.operations[request.RequestID] = managed
 	m.activeCount++
@@ -223,8 +225,8 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func validateStartRequest(request StartRequest) error {
-	if request.RequestID == "" {
+func validateStartRequest(request *StartRequest) error {
+	if request == nil || request.RequestID == "" {
 		return fmt.Errorf("%w: request ID is required", ErrInvalidRequest)
 	}
 	if !isValidKind(request.Kind) {
@@ -347,4 +349,18 @@ func (m *Manager) isExpiredLocked(managed *managedOperation, now time.Time) bool
 		managed.execution == nil &&
 		!managed.expiresAt.IsZero() &&
 		!now.Before(managed.expiresAt)
+}
+
+// Resolve verifies immutable request identity before applying current admission policy.
+func (m *Manager) Resolve(requestID string, kind Kind, fingerprint [32]byte) (*Operation, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	existing := m.operations[requestID]
+	if existing == nil || m.isExpiredLocked(existing, m.now()) {
+		return nil, ErrNotFound
+	}
+	if existing.state.Kind != kind || existing.fingerprint != fingerprint {
+		return nil, ErrRequestIDConflict
+	}
+	return cloneOperation(&existing.state), nil
 }
