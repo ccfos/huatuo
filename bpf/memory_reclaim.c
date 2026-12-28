@@ -17,10 +17,9 @@ struct mem_cgroup_metric {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
-	__uint(map_flags, COMPAT_BPF_F_NO_PREALLOC);
 	__type(key, u64);
 	__type(value, struct mem_cgroup_metric);
-	__uint(max_entries, 10241);
+	__uint(max_entries, 513); /* 512 memory cgroups plus the host. */
 } memory_cgroup_allocpages_stall SEC(".maps");
 
 SEC("tracepoint/vmscan/mm_vmscan_memcg_reclaim_begin")
