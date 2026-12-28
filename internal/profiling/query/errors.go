@@ -28,6 +28,7 @@ var (
 	ErrInvalidQuery = errors.New("invalid profile query")
 	// ErrProfilesAbsent indicates that the selection contains no stored profiles.
 	ErrProfilesAbsent = errors.New("profiles not found")
+
 	// ErrResultWindowExceeded requires a narrower profile selection.
 	ErrResultWindowExceeded = errors.New("profile query result window exceeded")
 	// ErrQueryTimeout indicates a profile query or backend deadline was exceeded.

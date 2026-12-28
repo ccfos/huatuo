@@ -22,6 +22,7 @@ type QueryTracingRequest struct {
 	Window      TimeRange     `json:"window"`
 	TracerTypes []string      `json:"tracer_types,omitempty"`
 	TracerNames []string      `json:"tracer_names,omitempty"`
+	TaskIDs     []string      `json:"task_ids,omitempty"`
 	TracerIDs   []string      `json:"tracer_ids,omitempty"`
 	Filters     []LabelFilter `json:"filters,omitempty"`
 	Page        PageRequest   `json:"page,omitempty"`
