@@ -55,8 +55,8 @@ type Filter struct {
 	ContainerNamespace string
 	ContainerType      string
 	ContainerQoS       string
-	TaskID             string
 	TracerID           string
+	TaskID             string
 	StartTime          time.Time
 	Window             *observation.TimeRange
 	EndTime            time.Time
@@ -170,26 +170,22 @@ func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Docu
 	return s.store.Query(ctx, buildSearchQuery(filter), consume)
 }
 
-// ListByTracerID returns one page of profiling windows for a task.
-func (s *Store) ListByTracerID(
+// SearchPage delivers matching windows in stable order and reports whether another window exists.
+func (s *Store) SearchPage(
 	ctx context.Context,
-	tracerID string,
-	limit int,
-	offset int,
-) ([]*Document, error) {
-	var documents []*Document
-	err := s.Search(ctx, &Filter{
-		TracerID: tracerID,
-		Limit:    limit,
-		Offset:   offset,
-	}, func(batch []*Document) error {
-		documents = append(documents, batch...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	filter *Filter,
+	consume func([]*Document) error,
+) (hasMore bool, err error) {
+	if s == nil || s.store == nil {
+		return false, errors.New("profile storage is not initialized")
 	}
-	return documents, nil
+	if err := validateObservationWindow(filter); err != nil {
+		return false, err
+	}
+
+	q := buildSearchQuery(filter)
+	q.Sorts = append(q.Sorts, driver.Sort{Field: fieldID + ".keyword", UnmappedType: "keyword"})
+	return s.store.QueryPage(ctx, q, consume)
 }
 
 // Values returns distinct indexed values matching filter.
@@ -431,4 +427,26 @@ func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error)
 		},
 	)
 	return result, nil
+}
+
+// ListByTracerID returns one page of profiling windows for a task.
+func (s *Store) ListByTracerID(
+	ctx context.Context,
+	tracerID string,
+	limit int,
+	offset int,
+) ([]*Document, error) {
+	var documents []*Document
+	err := s.Search(ctx, &Filter{
+		TracerID: tracerID,
+		Limit:    limit,
+		Offset:   offset,
+	}, func(batch []*Document) error {
+		documents = append(documents, batch...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return documents, nil
 }
