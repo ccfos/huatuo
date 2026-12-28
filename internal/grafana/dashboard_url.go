@@ -17,6 +17,7 @@ package grafana
 import (
 	"fmt"
 	"net/url"
+	"strings"
 )
 
 func ParseDashboardBaseURL(raw string) (*url.URL, error) {
@@ -32,6 +33,9 @@ func ParseDashboardBaseURL(raw string) (*url.URL, error) {
 	}
 	if base.User != nil {
 		return nil, fmt.Errorf("Grafana dashboard base URL must not include credentials")
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return nil, fmt.Errorf("Grafana dashboard base URL must not include a query or fragment")
 	}
 	if base.Path == "" || base.Path == "/" {
 		base = base.JoinPath("d")
