@@ -305,14 +305,21 @@ type RawProfile struct {
 	ContainerType     *string `json:"container_type,omitempty"`
 
 	// DroppedSamples Dropped sample counts by reason; nonzero values indicate incomplete collection.
-	DroppedSamples *map[string]uint64 `json:"dropped_samples,omitempty"`
-	Hostname       string             `json:"hostname"`
-	Profile        interface{}        `json:"profile"`
-	ProfileType    string             `json:"profile_type"`
-	Region         string             `json:"region"`
+	DroppedSamples    *map[string]uint64 `json:"dropped_samples,omitempty"`
+	FlamegraphViewURL *string            `json:"flamegraph_view_url,omitempty"`
+	Hostname          string             `json:"hostname"`
 
-	// StartedTimestamp UTC timestamp emitted with nine fractional digits.
+	// ObservedTimestamp Observation time of this profile window (pprof time_nanos).
+	ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+	Profile           interface{}        `json:"profile"`
+	ProfileType       string             `json:"profile_type"`
+	Region            string             `json:"region"`
+
+	// StartedTimestamp Start of the profiling execution, shared by all its windows.
 	StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
+	TaskID           *string            `json:"task_id,omitempty"`
+	TracerID         *string            `json:"tracer_id,omitempty"`
+	TracerName       *string            `json:"tracer_name,omitempty"`
 
 	// UploadedTimestamp UTC timestamp emitted with nine fractional digits.
 	UploadedTimestamp timeutil.Timestamp `json:"uploaded_timestamp"`

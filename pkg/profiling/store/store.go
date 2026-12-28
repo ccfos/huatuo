@@ -428,25 +428,3 @@ func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error)
 	)
 	return result, nil
 }
-
-// ListByTracerID returns one page of profiling windows for a task.
-func (s *Store) ListByTracerID(
-	ctx context.Context,
-	tracerID string,
-	limit int,
-	offset int,
-) ([]*Document, error) {
-	var documents []*Document
-	err := s.Search(ctx, &Filter{
-		TracerID: tracerID,
-		Limit:    limit,
-		Offset:   offset,
-	}, func(batch []*Document) error {
-		documents = append(documents, batch...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return documents, nil
-}

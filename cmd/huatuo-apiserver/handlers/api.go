@@ -37,7 +37,6 @@ import (
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
-	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -346,34 +345,34 @@ func (h *APIHandler) GetRawProfiles(
 	ctx context.Context,
 	request serverapi.GetRawProfilesRequestObject,
 ) (serverapi.GetRawProfilesResponseObject, error) {
-	principal := requestPrincipal(ctx)
-	limit, offset := pageBounds(
-		request.Params.Limit,
-		request.Params.Offset,
-		defaultRawPageSize,
-	)
-	page, err := h.profiling.RawProfiles(
-		ctx,
-		principal,
-		request.RequestID,
-		limit,
-		offset,
-	)
+	limit, offset := pageBounds(request.Params.Limit, request.Params.Offset, defaultRawPageSize)
+	size := rawPageSize{maxBytes: maxRawResponseBytes}
+	items := []serverapi.RawProfile{}
+	hasMore, err := h.profiling.ReadRaw(ctx, requestPrincipal(ctx), request.RequestID, limit, offset, rawResultBatchSize, func(document *profilinghandler.RawProfile) error {
+		item, err := rawProfile(document)
+		if err != nil {
+			return err
+		}
+		if err := size.addItem(&item); err != nil {
+			return err
+		}
+		items = append(items, item)
+		return nil
+	})
 	if err != nil {
 		return nil, serverAPIError(err)
 	}
-	items, err := rawProfiles(page.Items, maxRawProfileResponseBytes)
-	if err != nil {
+	result := serverapi.GetRawProfiles200JSONResponse{Data: serverapi.RawProfilePage{
+		HasMore: hasMore,
+		Limit:   limit,
+		Offset:  offset,
+		Items:   []serverapi.RawProfile{},
+	}}
+	if err := size.checkEnvelope(&result); err != nil {
 		return nil, serverAPIError(err)
 	}
-	return serverapi.GetRawProfiles200JSONResponse(serverapi.RawProfilePageResponse{
-		Data: serverapi.RawProfilePage{
-			Items:   items,
-			Limit:   page.Limit,
-			Offset:  page.Offset,
-			HasMore: page.HasMore,
-		},
-	}), nil
+	result.Data.Items = items
+	return result, nil
 }
 
 // CreateTracingJob creates one independent Tracing Job.
@@ -679,7 +678,7 @@ func serverAPIError(err error) error {
 			serverapi.ErrorCodeResultUnavailable,
 			"Job state does not provide a complete result",
 		)
-	case errors.Is(err, errRawProfileResponseTooLarge):
+	case errors.Is(err, errRawResponseTooLarge):
 		return response.NewAPIError(
 			serverapi.ErrorCodeResultTooLarge,
 			"Job result response is too large; reduce limit",
@@ -726,56 +725,3 @@ func pageBounds(limit, offset *int, defaultLimit int) (int, int) {
 	}
 	return defaultLimit, *offset
 }
-
-func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, int, error) {
-	data, err := json.Marshal(profile.Profile)
-	if err != nil {
-		return serverapi.RawProfile{}, 0, fmt.Errorf("map raw Profile: encode payload: %w", err)
-	}
-	var droppedSamples *map[string]uint64
-	if len(profile.DroppedSamples) > 0 {
-		droppedSamples = &profile.DroppedSamples
-	}
-	return serverapi.RawProfile{
-		Hostname:          profile.Hostname,
-		Region:            profile.Region,
-		UploadedTimestamp: timeutil.Timestamp{Time: profile.UploadedTimestamp},
-		StartedTimestamp:  timeutil.Timestamp{Time: profile.StartedTimestamp},
-		ContainerID:       optionalString(profile.ContainerID),
-		ContainerHostname: optionalString(profile.ContainerHostname),
-		ContainerType:     optionalString(profile.ContainerType),
-		ContainerQos:      optionalString(profile.ContainerQoS),
-		ProfileType:       profile.ProfileType,
-		DroppedSamples:    droppedSamples,
-		Profile:           json.RawMessage(data),
-	}, len(data), nil
-}
-
-func rawProfiles(
-	profiles []*profilinghandler.RawProfile,
-	maxResponseBytes int,
-) ([]serverapi.RawProfile, error) {
-	items := make([]serverapi.RawProfile, len(profiles))
-	responseBytes := 0
-	for i := range profiles {
-		var profileBytes int
-		var err error
-		items[i], profileBytes, err = rawProfile(profiles[i])
-		if err != nil {
-			return nil, err
-		}
-		responseBytes += profileBytes
-		if responseBytes > maxResponseBytes {
-			return nil, fmt.Errorf(
-				"%w: encoded payload exceeds %d bytes; reduce limit",
-				errRawProfileResponseTooLarge,
-				maxResponseBytes,
-			)
-		}
-	}
-	return items, nil
-}
-
-const maxRawProfileResponseBytes = 64 << 20
-
-var errRawProfileResponseTooLarge = errors.New("profiling result response is too large")

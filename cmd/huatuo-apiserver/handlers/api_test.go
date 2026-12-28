@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -157,7 +158,7 @@ func TestServerAPIErrorMapsStableResultErrors(t *testing.T) {
 		{err: profilinghandler.ErrResultNotFound, wantCode: serverapi.ErrorCodeResultNotFound},
 		{err: jobquery.ErrUnavailable, wantCode: serverapi.ErrorCodeResultUnavailable},
 		{
-			err:      errRawProfileResponseTooLarge,
+			err:      errRawResponseTooLarge,
 			wantCode: serverapi.ErrorCodeResultTooLarge,
 		},
 		{
@@ -222,7 +223,7 @@ func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
 				Profile:        &profilev1.Profile{},
 				DroppedSamples: map[string]uint64{"collection": 42},
 			}
-			result, _, err := rawProfile(source)
+			result, err := rawProfile(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +231,7 @@ func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
 				t.Fatalf("raw diagnostics = %+v", result.DroppedSamples)
 			}
 			source.DroppedSamples = nil
-			result, _, err = rawProfile(source)
+			result, err = rawProfile(source)
 			if err != nil || result.DroppedSamples != nil {
 				t.Fatalf("absent diagnostics = %v, error %v", result.DroppedSamples, err)
 			}
@@ -346,11 +347,49 @@ func TestJobRawState(t *testing.T) {
 	}
 }
 
-func TestRawProfilesRejectsOversizedEncodedPage(t *testing.T) {
-	_, err := rawProfiles([]*profilinghandler.RawProfile{{
-		Profile: &profilev1.Profile{StringTable: []string{"profile payload"}},
-	}}, 1)
-	if !errors.Is(err, errRawProfileResponseTooLarge) {
-		t.Fatalf("rawProfiles() error = %v, want ErrResponseTooLarge", err)
+func assertRawPageBoundary[T any](t *testing.T, emptyPage any, items []T, bodyBytes int) {
+	t.Helper()
+	for _, limit := range []int{1, bodyBytes - 1, bodyBytes, bodyBytes + 1} {
+		size := rawPageSize{maxBytes: limit}
+		var err error
+		for i := range items {
+			if err = size.addItem(&items[i]); err != nil {
+				break
+			}
+		}
+		if limit == 1 && len(items) > 0 && !errors.Is(err, errRawResponseTooLarge) {
+			t.Fatal("oversized item did not stop page consumption")
+		}
+		if err == nil {
+			err = size.checkEnvelope(emptyPage)
+		}
+		if limit < bodyBytes && !errors.Is(err, errRawResponseTooLarge) || limit >= bodyBytes && err != nil {
+			t.Fatalf("%T: body=%d limit=%d error=%v", emptyPage, bodyBytes, limit, err)
+		}
+	}
+}
+
+func TestRawResponseSize(t *testing.T) {
+	profile, err := rawProfile(&profilinghandler.RawProfile{
+		Profile: &profilev1.Profile{StringTable: []string{"<host>", "stack"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hasMore := range []bool{true, false} {
+		for _, count := range []int{0, 1, 2} {
+			profiles := serverapi.GetRawProfiles200JSONResponse{Data: serverapi.RawProfilePage{
+				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawProfile{},
+			}}
+			emptyProfiles := profiles
+			for range count {
+				profiles.Data.Items = append(profiles.Data.Items, profile)
+			}
+			recorder := httptest.NewRecorder()
+			if err := profiles.VisitGetRawProfilesResponse(recorder); err != nil {
+				t.Fatal(err)
+			}
+			assertRawPageBoundary(t, &emptyProfiles, profiles.Data.Items, recorder.Body.Len())
+		}
 	}
 }

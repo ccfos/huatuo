@@ -230,7 +230,7 @@ Task information is in `data`:
 | `updated_at` | Last task status update time |
 | `started_at` | Actual start time; omitted until execution is observed |
 | `ended_at` | Time of entering a terminal state; omitted while running |
-| `result_url` | Dashboard link returned by the single-task detail endpoint when complete results are available |
+| `flamegraph_view_url` | Optional flamegraph link on job details and raw profile windows after publication |
 
 Task states:
 
@@ -247,7 +247,9 @@ Task states:
 
 ## Get Results
 
-`GET /v1/profiling/:request_id/raw` returns raw windows for tasks with `terminal.outcome` of `completed` or `unknown` only while the durable publication marker exists. A missing or expired marker returns `result_not_found`. Active states return `result_not_ready`; `failed` and `stopped` return `result_unavailable`.
+`GET /v1/profiling/:request_id/raw` returns raw windows for tasks with `terminal.outcome` of `completed` or `unknown` only while the durable publication marker exists. The result query filters by both `task_id = request_id` and `tracer_type = profiling` before pagination. Windows are ordered by upload time, newest first. The task flame graph uses the same task ID to select windows. An observation link selects by `tracer_id`. Historical windows without the task ID are excluded. A missing or expired marker returns `result_not_found`. Active states return `result_not_ready`; `failed` and `stopped` return `result_unavailable`.
+
+Each new API Job gets its own task ID. If a manual CLI run reuses a published Job's ID in `--task-id`, both runs share its publication marker. New windows can appear in the Job's raw response before the manual run commits. Use a fresh task ID to query the runs separately.
 
 Responses may be large; save them directly to a file:
 
@@ -258,7 +260,7 @@ curl -sS \
   "${API_BASE}/v1/profiling/${JOB_ID}/raw?limit=100&offset=0"
 ```
 
-Windows are in `data.items`; `data.limit`, `data.offset`, and `data.has_more` describe pagination. Each record includes `uploaded_timestamp`, `started_timestamp`, `profile_type`, and pprof-compatible `profile` data.
+Windows are in `data.items`; `data.limit`, `data.offset`, and `data.has_more` describe pagination. Each item includes `uploaded_timestamp`, `started_timestamp`, `observed_timestamp`, `profile_type`, and pprof-compatible `profile` data. Windows in one execution share the start time. The observation time is the window’s pprof time, or the instantaneous snapshot time for physical usage.
 
 Memory profiles use `memory:<mode>:bytes:space:bytes`, where `<mode>` is
 `virtual_alloc`, `physical_alloc`, `physical_usage`, `object_alloc`, or `object_usage`.
@@ -269,7 +271,7 @@ A nonzero `collection` count indicates incomplete results due to rate limiting
 or collection capacity. The Grafana timeline shows this count on the right axis;
 label filters affect only the flame graph.
 
-A durably published empty result succeeds with an empty `items` array. Explicit `limit=0` is invalid; only omission uses the default. `limit` defaults to 20 and is capped at 100. Encoded Profile data above 64 MiB returns `413 result_too_large`; reduce `limit` and retry.
+A durably published empty result succeeds with an empty `items` array. Explicit `limit=0` is invalid; only omission uses the default. `limit` defaults to 20 and is capped at 100. A complete raw JSON response above 64 MiB returns `413 result_too_large`; reduce `limit` and retry.
 
 Each flame graph request can query at most 100000 windows, 1000000 samples, and 10000000 labels, counted before sample filtering. If a limit is exceeded, narrow the time range or add document filters. Query failures return no partial results. Raw Profile page limits do not cap flame graph aggregation.
 
@@ -307,7 +309,7 @@ The root `total` shows the total weight for the query. Label groups use
 For Dload, use `scope="container"` for the profile. Within it, `stack_scope`
 selects container or host stacks, `comm` selects the sampled task name, and
 `pid` selects the host process ID (TGID) as a decimal string. Combine them
-in a selector such as `{scope="container",id="job-1",stack_scope="host",comm="worker",pid="1234"}`.
+in a selector such as `{scope="container",tracer_id="event-1",stack_scope="host",comm="worker",pid="1234"}`.
 Only profiles collected after the upgrade contain the new labels. Older
 profiles with `stack_scope` still support filtering by collection scope.
 
@@ -321,7 +323,7 @@ events with unpublished profiles or unusable timestamps and returns links for th
 Storage query failures return `502`.
 
 Grafana uses the Pyroscope-compatible endpoints under `/v1/profiling/flamegraph/querier.v1.QuerierService/`.
-Requests and successful responses use binary `application/proto` and require administrator access. The `id` condition filters data without enforcing task ownership.
+Requests and successful responses use binary `application/proto` and require administrator access. The selectors filter data. Access to this endpoint requires the administrator role.
 
 Error responses use JSON. Invalid parameters or an exceeded pagination result window return
 `400/invalid_request`; `SelectMergeStacktraces` returns `404/result_not_found` when no profiles match.
@@ -331,12 +333,12 @@ check the server logs and storage configuration.
 
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.
-Container queries require `container_id` or one task `id`. Host queries cannot include container filters.
-For example: `{region="example",hostname="node-01",scope="container",container_id="…",id="…"}`.
+Use `task_id` to select all windows for a task, or `tracer_id` (alias `id`) to select an observation. Combining the selectors returns their intersection. Container queries require a container ID, a task ID, or an observation ID. Host queries cannot include container filters.
+For example: `{region="example",hostname="node-01",scope="container",container_id="…",task_id="…"}`.
 
 Document labels (node, container, task, and similar metadata) accept one equality condition. On this endpoint the wildcard values `*`, `all`,
 and the empty string only drop the restriction for that label, so
-`{scope="host",hostname="*",id="job-1"}` still selects one task; `scope` is still required.
+`{scope="host",hostname="*",task_id="job-1"}` still selects one task; `scope` is still required.
 Container filters also support `container_name`, `container_hostname`, `container_namespace`, `container_type`, and `container_qos`, each matching the complete field value. Names and namespaces do not replace the container ID.
 Repeating a label with the same value is accepted, while contradictory duplicates such as
 `{hostname="host-a",hostname="host-b"}` are rejected with `400` and the error reports both
@@ -344,7 +346,7 @@ values, because one query cannot select two hosts. A document matcher that uses 
 than `=` is rejected as well, including `hostname!="*"`.
 
 Sample labels `pid`, `comm`, `cpu`, and extension labels support `=` and `=~`, combined with AND.
-For example, `{scope="host",id="job-1",pid="1234",cpu="0"}` filters by host PID and CPU 0.
+For example, `{scope="host",task_id="job-1",pid="1234",cpu="0"}` filters by host PID and CPU 0.
 Native on-CPU `cpu` identifies the CPU at sampling time. Native off-CPU `cpu` identifies the
 original switch-out CPU, preserved across blocked/runqueue phases even if the thread wakes
 or resumes on another CPU. `pid` is the host TGID; `comm` is the sampled thread's name,
@@ -365,7 +367,7 @@ Native off-CPU samples use `offcpu_reason` to attribute time away from the CPU:
 | `runqueue_missed_wakeup` | No wakeup was observed, so blocked and run queue time cannot be separated |
 | `unknown` | Unrecognized event kind |
 
-For example, `{scope="host",id="job-1",offcpu_reason="blocked"}` selects blocked time.
+For example, `{scope="host",task_id="job-1",offcpu_reason="blocked"}` selects blocked time.
 `offcpu_reason=~"runqueue.*"` selects all reasons with the `runqueue` prefix;
 `runqueue_missed_wakeup` does not establish that the interval was spent on a run queue.
 Sample weights are in nanoseconds.
@@ -374,7 +376,7 @@ Label queries use `LabelNames` and `LabelValues`:
 
 | Field | Constraints |
 | --- | --- |
-| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` sample labels, both methods require the type and one task `id`. |
+| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` sample labels, both methods require the type and one `task_id` or `tracer_id`. |
 | `name` | Required label name for `LabelValues`, such as `pid`. |
 | `start`, `end` | Unix milliseconds, with `end >= start`. Omitted fields become `0`, not an unbounded range. |
 
@@ -383,7 +385,7 @@ Example request fields; encode as Protobuf before sending:
 ```json
 {
   "name": "pid",
-  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",id=\"job-1\"}"],
+  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",task_id=\"job-1\"}"],
   "start": "1787565600000",
   "end": "1787565660000"
 }
@@ -391,6 +393,10 @@ Example request fields; encode as Protobuf before sending:
 
 Responses contain a `names` list, such as `{"names":["1234","5678"]}`. Sample-label results are sorted and deduplicated; unknown sample labels return an empty list. Without `matchers`, `LabelNames` returns the document-label list; with conditions, it returns that list plus observed sample labels. More than 1000 sample-label names or values for one sample label returns an error. Document-label queries return at most 100 values and reject sample filters. `scope` always returns `host` and `container`; unknown labels beginning with `__` are rejected.
 
-`result_url` includes the stored windows' Region and actual profile type. Results without windows do not provide a dashboard link.
+`flamegraph_view_url` includes the stored windows' Region and actual profile type. Results without windows do not provide a dashboard link.
 
 For Grafana label-filter controls, see [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph).
+
+flamegraph_view_url uses the observation hostname rather than the job node routing address.
+
+Remote-store output waits for storage confirmation for both standalone tools and profiling jobs.

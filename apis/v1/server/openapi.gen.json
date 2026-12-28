@@ -615,8 +615,21 @@
             "description": "Dropped sample counts by reason; nonzero values indicate incomplete collection.",
             "type": "object"
           },
+          "flamegraph_view_url": {
+            "format": "uri",
+            "type": "string"
+          },
           "hostname": {
             "type": "string"
+          },
+          "observed_timestamp": {
+            "description": "Observation time of this profile window (pprof time_nanos).",
+            "format": "date-time",
+            "type": "string",
+            "x-go-type": "timeutil.Timestamp",
+            "x-go-type-import": {
+              "path": "github.com/ccfos/huatuo/internal/timeutil"
+            }
           },
           "profile": {},
           "profile_type": {
@@ -626,13 +639,22 @@
             "type": "string"
           },
           "started_timestamp": {
-            "description": "UTC timestamp emitted with nine fractional digits.",
+            "description": "Start of the profiling execution, shared by all its windows.",
             "format": "date-time",
             "type": "string",
             "x-go-type": "timeutil.Timestamp",
             "x-go-type-import": {
               "path": "github.com/ccfos/huatuo/internal/timeutil"
             }
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "tracer_id": {
+            "type": "string"
+          },
+          "tracer_name": {
+            "type": "string"
           },
           "uploaded_timestamp": {
             "description": "UTC timestamp emitted with nine fractional digits.",
@@ -649,6 +671,7 @@
           "region",
           "uploaded_timestamp",
           "started_timestamp",
+          "observed_timestamp",
           "profile_type",
           "profile"
         ],

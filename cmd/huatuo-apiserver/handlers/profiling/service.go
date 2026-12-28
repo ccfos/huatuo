@@ -194,6 +194,88 @@ func (s *Service) Stop(
 	return s.jobs.Stop(ctx, requestID)
 }
 
+// ReadRaw visits published profiling windows and reports whether another window exists.
+func (s *Service) ReadRaw(
+	ctx context.Context,
+	principal auth.Principal,
+	requestID string,
+	limit, offset, batchSize int,
+	consume func(*RawProfile) error,
+) (bool, error) {
+	if limit <= 0 || limit > maxRawProfilePageSize || offset < 0 {
+		return false, fmt.Errorf(
+			"%w: raw profile limit must be between 1 and %d and offset must be non-negative",
+			job.ErrInvalidQuery,
+			maxRawProfilePageSize,
+		)
+	}
+	currentJob, err := s.Get(ctx, principal, requestID)
+	if err != nil {
+		return false, err
+	}
+	if err := jobquery.CheckRawState(currentJob); err != nil {
+		return false, err
+	}
+	if s.profileStore == nil {
+		return false, ErrResultStoreUnavailable
+	}
+	published, err := s.isPublished(ctx, requestID)
+	if err != nil {
+		return false, err
+	}
+	if !published {
+		return false, fmt.Errorf(
+			"%w: profiling result %q has no publication marker",
+			ErrResultNotFound,
+			requestID,
+		)
+	}
+
+	var consumeErr error
+	hasMore, err := s.profileStore.SearchPage(ctx, &profilingstore.Filter{
+		TaskID:    currentJob.ID,
+		Limit:     limit,
+		Offset:    offset,
+		BatchSize: batchSize,
+	}, func(batch []*profilingstore.Document) error {
+		for _, document := range batch {
+			var droppedSamples map[string]uint64
+			if document.ProfileData.Metrics != nil {
+				droppedSamples = maps.Clone(document.ProfileData.Metrics.DroppedSamples)
+			}
+			consumeErr = consume(&RawProfile{
+				FlamegraphViewURL: buildDashboardURL(s.cfg.DashboardBaseURL, currentJob, document.Region, document.Hostname, document.ProfileData.ProfileType),
+				TaskID:            document.TaskID,
+				TracerID:          document.TracerID,
+				TracerName:        document.TracerName,
+				Hostname:          document.Hostname,
+				Region:            document.Region,
+				UploadedTimestamp: document.UploadedTimestamp.Time,
+				StartedTimestamp:  document.StartedTimestamp.Time,
+				ObservedTimestamp: document.ObservedTimestamp.Time,
+				ContainerID:       document.ContainerID,
+				ContainerHostname: document.ContainerHostname,
+				ContainerType:     document.ContainerType,
+				ContainerQoS:      document.ContainerQoS,
+				ProfileType:       document.ProfileData.ProfileType,
+				Profile:           document.ProfileData.Profile,
+				DroppedSamples:    droppedSamples,
+			})
+			if consumeErr != nil {
+				return consumeErr
+			}
+		}
+		return nil
+	})
+	if consumeErr != nil {
+		return false, consumeErr
+	}
+	if err != nil {
+		return false, normalizeResultStoreError(ctx, requestID, err)
+	}
+	return hasMore, nil
+}
+
 // Capabilities returns the versioned static Profiling capability table.
 func (*Service) Capabilities() []profilingdomain.Capability {
 	return profilingdomain.Capabilities()
@@ -305,84 +387,4 @@ func validateCreateInput(input *CreateInput) error {
 		return errors.New("duration_seconds is outside the supported range")
 	}
 	return nil
-}
-
-// RawProfiles returns an authorized page of published result records.
-func (s *Service) RawProfiles(
-	ctx context.Context,
-	principal auth.Principal,
-	requestID string,
-	limit int,
-	offset int,
-) (*RawProfilePage, error) {
-	if limit <= 0 || limit > maxRawProfilePageSize || offset < 0 {
-		return nil, fmt.Errorf(
-			"%w: raw profile limit must be between 1 and %d and offset must be non-negative",
-			job.ErrInvalidQuery,
-			maxRawProfilePageSize,
-		)
-	}
-	currentJob, err := s.Get(ctx, principal, requestID)
-	if err != nil {
-		return nil, err
-	}
-	if err := jobquery.CheckRawState(currentJob); err != nil {
-		return nil, err
-	}
-	if s.profileStore == nil {
-		return nil, ErrResultStoreUnavailable
-	}
-	published, err := s.isPublished(ctx, requestID)
-	if err != nil {
-		return nil, err
-	}
-	if !published {
-		return nil, fmt.Errorf(
-			"%w: profiling result %q has no publication marker",
-			ErrResultNotFound,
-			requestID,
-		)
-	}
-
-	documents, err := s.profileStore.ListByTracerID(ctx, requestID, limit+1, offset)
-	if err != nil {
-		return nil, normalizeResultStoreError(ctx, requestID, err)
-	}
-	hasMore := len(documents) > limit
-	if hasMore {
-		documents = documents[:limit]
-	}
-	items := make([]*RawProfile, 0, len(documents))
-	for _, document := range documents {
-		var droppedSamples map[string]uint64
-		if document.ProfileData.Metrics != nil {
-			droppedSamples = maps.Clone(document.ProfileData.Metrics.DroppedSamples)
-		}
-		items = append(items, &RawProfile{
-			Hostname:          document.Hostname,
-			Region:            document.Region,
-			UploadedTimestamp: document.UploadedTimestamp.Time,
-			StartedTimestamp:  document.StartedTimestamp.Time,
-			ContainerID:       document.ContainerID,
-			ContainerHostname: document.ContainerHostname,
-			ContainerType:     document.ContainerType,
-			ContainerQoS:      document.ContainerQoS,
-			ProfileType:       document.ProfileData.ProfileType,
-			Profile:           document.ProfileData.Profile,
-			DroppedSamples:    droppedSamples,
-		})
-	}
-	return &RawProfilePage{
-		Items:   items,
-		Limit:   limit,
-		Offset:  offset,
-		HasMore: hasMore,
-	}, nil
-}
-
-type RawProfilePage struct {
-	Items   []*RawProfile
-	Limit   int
-	Offset  int
-	HasMore bool
 }
