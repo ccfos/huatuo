@@ -180,7 +180,7 @@ func (c *cgroupTracker) ProcessMemoryEvents(ctx context.Context, events []memory
 			if err := c.unregister(ctx, entry); err != nil {
 				return cgroupUpdate{}, err
 			}
-			log.WithField("cgroup", entry.cgroup.Path).WithError(event.Err).Warn("memory watch target unavailable; skipping cgroup instance")
+			log.WithField("cgroup", entry.cgroup.Path).WithError(event.Err).Info("memory watch target unavailable; skipping cgroup instance")
 		}
 	}
 	return cgroupUpdate{
@@ -242,7 +242,7 @@ func (c *cgroupTracker) createContainer(ctx context.Context, ref pod.ContainerRe
 			return nil
 		}
 
-		log.WithField("container", ref.Key.ID).WithError(err).Warn("memory watch registration failed; skipping container instance")
+		log.WithField("container", ref.Key.ID).WithError(err).Info("memory watch registration failed; skipping container instance")
 	}
 
 	return nil
