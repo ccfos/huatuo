@@ -45,10 +45,11 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return err
 	}
 
-	return f.client.Send(ctx, nil, toolstream.SendOptions{
-		End:    true,
-		Commit: true,
-	})
+	ack, err := f.client.Commit(ctx, nil)
+	if err != nil {
+		return err
+	}
+	return ack.Err()
 }
 
 // NewFormatter connects remote output.

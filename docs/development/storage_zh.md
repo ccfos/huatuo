@@ -109,6 +109,8 @@ IRQ 采集 CLI 接入公共 profiler runner 和单窗口 Pipeline，通过 Tools
 
 新写入的 profiling 窗口用 `id` 保存其 ES 文档 ID。
 
+节点按连接统计失败数据帧。后续有效窗口继续写入。此前有数据帧失败且末帧处理成功时，回执为 `incomplete`，附失败帧总数。末帧处理或发布失败时返回 `failed`。零窗口成功提交也写入任务发布标记。
+
 ## 过滤条件语义
 
 内部存储查询 API 使用 AND 组合过滤条件。SQLite 和 Elasticsearch 对非 null

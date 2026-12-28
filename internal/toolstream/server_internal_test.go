@@ -37,27 +37,31 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 		return nil
 	})
 	session := &transport.Session{Context: t.Context(), ServiceName: "test", ToolName: "source", TaskID: "task", Version: "v1"}
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("1")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("bad json")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true})
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("1")}); !errors.Is(err, failure) {
+		t.Fatalf("first frame: %v", err)
+	}
+	session.PriorFailed = true
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("bad json")}); err == nil {
+		t.Fatal("missing decoding error")
+	}
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true}); err != nil {
+		t.Fatal(err)
+	}
 	if len(requests) != 3 {
 		t.Fatalf("handler received %d frames", len(requests))
 	}
-	if requests[0].PriorErr != nil || requests[0].Err != nil {
+	if requests[0].PriorFailed || requests[0].Err != nil {
 		t.Fatal("first frame inherited later errors")
 	}
-	if !errors.Is(requests[1].PriorErr, failure) || requests[1].Err == nil || requests[1].Data != nil {
+	if !requests[1].PriorFailed || requests[1].Err == nil || requests[1].Data != nil {
 		t.Fatalf("invalid decoding request: %+v", requests[1])
 	}
 	last := requests[2]
-	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !errors.Is(last.PriorErr, failure) {
+	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !last.PriorFailed {
 		t.Fatalf("final frame not delivered with prior error: %+v", last)
 	}
 	if last.ToolName != "source" || last.ServiceName != "test" || last.TaskID != "task" || last.Version != "v1" {
 		t.Fatalf("metadata=%+v", last)
-	}
-	if !errors.Is(session.Err, failure) {
-		t.Fatalf("session error lost: %v", session.Err)
 	}
 }
 
@@ -85,9 +89,9 @@ func TestRequestDecodeFailureDiscardsPartialData(t *testing.T) {
 			})
 
 			session := &transport.Session{Context: t.Context(), ServiceName: "test"}
-			server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
-			if !called || session.Err == nil {
-				t.Fatalf("called=%v, session error=%v", called, session.Err)
+			err = server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
+			if !called || err == nil {
+				t.Fatalf("called=%v, session error=%v", called, err)
 			}
 		})
 	}

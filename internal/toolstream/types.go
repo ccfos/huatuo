@@ -14,6 +14,28 @@
 
 package toolstream
 
+import "github.com/ccfos/huatuo/internal/toolstream/transport"
+
+// SyncMode declares the storage acknowledgement contract for a connection.
+type SyncMode = transport.SyncMode
+
+const (
+	SyncModeAsync = transport.SyncMode_async
+	SyncModeSync  = transport.SyncMode_sync
+)
+
+type (
+	CommitStatus  = transport.CommitStatus
+	CommitAck     = transport.CommitAck
+	FinalizeError = transport.FinalizeError
+)
+
+const (
+	StatusCommitted  = transport.CommitStatus_committed
+	StatusIncomplete = transport.CommitStatus_incomplete
+	StatusFailed     = transport.CommitStatus_failed
+)
+
 // Values for tracing event Source fields.
 const (
 	SourceTypeEvent = "events"

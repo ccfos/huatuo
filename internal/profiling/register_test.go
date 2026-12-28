@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -106,12 +105,12 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				}
 
 				defer client.Close()
-				commitErr := client.Send(t.Context(), nil, toolstream.SendOptions{
-					End:    true,
-					Commit: true,
-				})
-				if (commitErr != nil) != failWrite {
-					t.Fatalf("Send(commit): %v", commitErr)
+				ack, err := client.Commit(t.Context(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (ack.Err() != nil) != failWrite {
+					t.Fatalf("unexpected ack: %+v", ack)
 				}
 
 				if err := server.Close(); err != nil {
@@ -119,8 +118,8 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				}
 
 				if failWrite {
-					if !strings.Contains(commitErr.Error(), writeErr.Error()) || backend.commits != 0 {
-						t.Fatalf("error=%v publications=%d", commitErr, backend.commits)
+					if ack.Status != toolstream.StatusIncomplete || ack.FailedDataFrames != uint64(count) || backend.commits != 0 {
+						t.Fatalf("error=%v publications=%d", ack, backend.commits)
 					}
 
 					return
@@ -184,15 +183,12 @@ func TestCommitPropagatesPublicationFailure(t *testing.T) {
 	}
 
 	defer client.Close()
-	err = client.Send(t.Context(), nil, toolstream.SendOptions{
-		End:    true,
-		Commit: true,
-	})
+	ack, err := client.Commit(t.Context(), nil)
 	if closeErr := server.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
 
-	if err == nil || !strings.Contains(err.Error(), backend.commitErr.Error()) || backend.commits != 1 {
+	if err != nil || ack.Status != toolstream.StatusFailed || ack.FailedDataFrames != 0 || backend.commits != 1 {
 		t.Fatalf("error=%v calls=%d", err, backend.commits)
 	}
 }

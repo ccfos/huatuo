@@ -427,7 +427,17 @@ After the collection duration or SIGINT (Ctrl+C), the CLI stops collection, read
 
 API stop requests abort tasks without publishing a result completion marker. See [Stop a Task](/docs/reference/profiling-api_en.md#stop-a-task) for result rules. Output is not transactional: windows or local data written before failure may remain.
 
-Remote results receive a completion marker only after `remote-store` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success. Upgrade receivers before senders in the remote collection path. Unified windows use application protocol version 3; legacy versions 1/2 support only the older complete pprof payloads.
+Remote results receive a completion marker only after `remote-store` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success.
+
+### Upgrading remote profiling
+
+The node's toolstream receiver accepts only transport protocol v5. It rejects other versions during the handshake. Upgrade each node in this order.
+
+1. Pause new remote captures on the node and wait for active captures to finish committing their data.
+2. Upgrade `huatuo-bamai` and the CLIs that use its toolstream socket, including `profiler` and `irqtracing`, to the same release. Then start the updated `huatuo-bamai`.
+3. Run a `remote-store` capture with a new `--task-id`. Resume regular captures once the command exits successfully.
+
+Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 4. Each window carries the execution start time and the pprof window time separately. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time. Senders using complete pprof payloads (v1 or v2) also need a v5 connection and must supply `started_unix_nano`.
 
 ### Sample Loss
 

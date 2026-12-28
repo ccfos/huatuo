@@ -31,9 +31,8 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 
-	"github.com/ccfos/huatuo/internal/toolstream/transport"
-
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/toolstream/transport"
 )
 
 func TestCommitAcknowledgesAllWindowsAndPublication(t *testing.T) {
@@ -57,7 +56,7 @@ func TestCommitAcknowledgesAllWindowsAndPublication(t *testing.T) {
 				if request.End && !request.Commit {
 					return errors.New("missing commit")
 				}
-				if !request.Commit || request.PriorErr != nil || request.Err != nil {
+				if !request.Commit || request.PriorFailed || request.Err != nil {
 					return nil
 				}
 				if windows.Load() != 2 {
@@ -95,14 +94,11 @@ func TestCommitAcknowledgesAllWindowsAndPublication(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				err = client.Send(ctx, nil, toolstream.SendOptions{
-					End:    true,
-					Commit: true,
-				})
+				err = checkCommit(client.Commit(ctx, nil))
 				if (err != nil) != (failure != "") {
 					t.Fatalf("Send(commit): %v", err)
 				}
-				if failure == "window" && !strings.Contains(err.Error(), "first window failed") {
+				if failure == "window" && !strings.Contains(err.Error(), "remote commit incomplete: failed data frames: 1") {
 					t.Fatal(err)
 				}
 			}
@@ -153,10 +149,7 @@ func TestCommitCancellationDoesNotClaimRollback(t *testing.T) {
 	defer cancel()
 	result := make(chan error, 1)
 	go func() {
-		result <- client.Send(ctx, nil, toolstream.SendOptions{
-			End:    true,
-			Commit: true,
-		})
+		result <- checkCommit(client.Commit(ctx, nil))
 	}()
 	<-entered
 	cancel()
@@ -193,7 +186,7 @@ func TestConcurrentServicesAndDuplicateConnection(t *testing.T) {
 						return errors.New("window storage failed")
 					}
 				}
-				if request.Commit && request.PriorErr == nil && request.Err == nil {
+				if request.Commit && !request.PriorFailed && request.Err == nil {
 					profilerCommits.Add(1)
 				}
 				return nil
@@ -238,24 +231,15 @@ func TestConcurrentServicesAndDuplicateConnection(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			if err := connect("profiler", "second").Send(ctx, nil, toolstream.SendOptions{
-				End:    true,
-				Commit: true,
-			}); err == nil || !strings.Contains(err.Error(), "already belongs") {
+			if err := checkCommit(connect("profiler", "second").Commit(ctx, nil)); err == nil || !strings.Contains(err.Error(), "remote commit failed: failed data frames: 0") {
 				t.Fatalf("duplicate Send(commit): %v", err)
 			}
 			// IRQ must finish while the profiler's storage handler remains blocked.
-			if err := connect("irqtracing", "").Send(ctx, nil, toolstream.SendOptions{
-				End:    true,
-				Commit: true,
-			}); err != nil {
+			if err := checkCommit(connect("irqtracing", "").Commit(ctx, nil)); err != nil {
 				t.Fatalf("IRQ Send(commit): %v", err)
 			}
 			unblock()
-			if err := owner.Send(ctx, nil, toolstream.SendOptions{
-				End:    true,
-				Commit: true,
-			}); (err != nil) != failWindow {
+			if err := checkCommit(owner.Commit(ctx, nil)); (err != nil) != failWindow {
 				t.Fatalf("owner Send(commit): %v", err)
 			}
 			want := int32(1)
@@ -309,13 +293,7 @@ func TestSendFinalDataAndCommitInOneFrame(t *testing.T) {
 	defer client.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := client.Send(ctx, 42, toolstream.SendOptions{Commit: true}); err == nil {
-		t.Fatal("commit without end was accepted")
-	}
-	if err := client.Send(ctx, 42, toolstream.SendOptions{
-		End:    true,
-		Commit: true,
-	}); err != nil {
+	if err := checkCommit(client.Commit(ctx, 42)); err != nil {
 		t.Fatal(err)
 	}
 	if windows.Load() != 1 || commits.Load() != 1 {
@@ -563,10 +541,7 @@ func TestClientCommitDeadlinePreservesUnconfirmedOutcome(t *testing.T) {
 	defer cancel(context.Canceled)
 	done := make(chan error, 1)
 	go func() {
-		done <- client.Send(ctx, nil, toolstream.SendOptions{
-			End:    true,
-			Commit: true,
-		})
+		done <- checkCommit(client.Commit(ctx, nil))
 	}()
 	message, err := capnp.NewDecoder(peer).Decode()
 	if err != nil {
@@ -586,45 +561,63 @@ func TestClientCommitDeadlinePreservesUnconfirmedOutcome(t *testing.T) {
 	}
 }
 
-func TestClientRemoteFailureKeepsItsCause(t *testing.T) {
-	client, peer := newClientPeer(t, 0)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- client.Send(ctx, nil, toolstream.SendOptions{
-			End:    true,
-			Commit: true,
+func TestClientValidatesCommitAck(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status transport.CommitStatus
+		failed uint64
+		valid  bool
+	}{
+		{"remote failure", transport.CommitStatus_failed, 0, true},
+		{"unrecognized", transport.CommitStatus(200), 0, false},
+		{"missing status", transport.CommitStatus_unknown, 0, false},
+		{"contradictory success", transport.CommitStatus_committed, 1, false},
+		{"empty incomplete", transport.CommitStatus_incomplete, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, peer := newClientPeer(t, time.Second)
+			done := make(chan struct{})
+			var ack *toolstream.CommitAck
+			var callErr error
+			go func() {
+				defer close(done)
+				ack, callErr = client.Commit(t.Context(), nil)
+			}()
+			frame, err := capnp.NewDecoder(peer).Decode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame.Release()
+			message, seg, err := capnp.NewMessage(capnp.SingleSegment(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer message.Release()
+			root, err := transport.NewRootMessage(seg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := root.NewAck()
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire.SetStatus(tc.status)
+			wire.SetFailedDataFrames(tc.failed)
+			if err := capnp.NewEncoder(peer).Encode(message); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			if tc.valid {
+				if callErr != nil || ack == nil || ack.Status != tc.status || ack.Err() == nil {
+					t.Fatalf("remote failure: ack=%v error=%v", ack, callErr)
+				}
+			} else if callErr == nil || ack != nil {
+				t.Fatalf("invalid ack accepted: ack=%v error=%v", ack, callErr)
+			}
+			if err := client.Send(t.Context(), 1, toolstream.SendOptions{}); err == nil {
+				t.Fatal("accepted data after commit")
+			}
 		})
-	}()
-	request, err := capnp.NewDecoder(peer).Decode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Release()
-	message, segment, err := capnp.NewMessage(capnp.SingleSegment(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer message.Release()
-	root, err := transport.NewRootMessage(segment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := root.NewResult()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := result.SetError("storage rejected commit"); err != nil {
-		t.Fatal(err)
-	}
-	if err := capnp.NewEncoder(peer).Encode(message); err != nil {
-		t.Fatal(err)
-	}
-	err = <-done
-	cancel()
-	if err == nil || !strings.Contains(err.Error(), "storage rejected commit") || errors.Is(err, toolstream.ErrOutputCanceled) || errors.Is(err, toolstream.ErrOutputTimeout) {
-		t.Fatalf("Send(commit) = %v", err)
 	}
 }
 
@@ -817,10 +810,7 @@ func TestClientCommitUsesEarlierDeadline(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				done <- client.Send(ctx, nil, toolstream.SendOptions{
-					End:    true,
-					Commit: true,
-				})
+				done <- checkCommit(client.Commit(ctx, nil))
 			}()
 			message, err := capnp.NewDecoder(peer).Decode()
 			if err != nil {
@@ -849,10 +839,7 @@ func TestClientCommitSharesWriteDeadline(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		done <- client.Send(context.Background(), strings.Repeat("x", 1<<20), toolstream.SendOptions{
-			End:    true,
-			Commit: true,
-		})
+		done <- checkCommit(client.Commit(context.Background(), strings.Repeat("x", 1<<20)))
 	}()
 	var first [1]byte
 	if _, err := io.ReadFull(peer, first[:]); err != nil {
@@ -944,5 +931,55 @@ func TestClientDefaultSendTimeout(t *testing.T) {
 		_ = client.Close()
 		<-done
 		t.Fatal("zero SendTimeout did not select the default")
+	}
+}
+
+func checkCommit(ack *toolstream.CommitAck, err error) error {
+	if err != nil {
+		return err
+	}
+	return ack.Err()
+}
+
+func TestCommitCountsEachFailedFrameOnce(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "frames.sock")
+	server, err := toolstream.NewServer(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolstream.Register(server, "frames", func(_ context.Context, req *toolstream.Request[int]) error {
+		if req.Data != nil && *req.Data < 0 {
+			return errors.Join(errors.New("backend A"), errors.New("backend B"))
+		}
+		if req.Commit && !req.PriorFailed && req.Data != nil && *req.Data == 0 {
+			return &toolstream.FinalizeError{Err: errors.New("publish")}
+		}
+		return nil
+	})
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	for _, tc := range []struct {
+		first, last int
+		want        toolstream.CommitAck
+	}{
+		{1, 2, toolstream.CommitAck{Status: toolstream.StatusCommitted}},
+		{-1, 2, toolstream.CommitAck{Status: toolstream.StatusIncomplete, FailedDataFrames: 1}},
+		{-1, -2, toolstream.CommitAck{Status: toolstream.StatusFailed, FailedDataFrames: 2}},
+		{1, 0, toolstream.CommitAck{Status: toolstream.StatusFailed}},
+	} {
+		client, err := toolstream.NewClient(&toolstream.ClientOptions{SockPath: socket, ServiceName: "frames", Version: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Send(t.Context(), tc.first, toolstream.SendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		ack, err := client.Commit(t.Context(), tc.last)
+		_ = client.Close()
+		if err != nil || ack == nil || *ack != tc.want {
+			t.Fatalf("frames %d,%d: ack=%+v err=%v, want %+v", tc.first, tc.last, ack, err, tc.want)
+		}
 	}
 }

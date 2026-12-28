@@ -16,6 +16,7 @@
 package toolstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/ccfos/huatuo/internal/log"
+
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 )
 
@@ -33,11 +35,12 @@ type Request[T any] struct {
 	ToolName    string
 	Version     string
 	TaskID      string
+	SyncMode    SyncMode
 	Data        *T
 	End         bool
 	Commit      bool
-	// PriorErr contains failures from earlier frames only.
-	PriorErr error
+	// PriorFailed describes earlier frames only.
+	PriorFailed bool
 	// Err contains tool, protocol or decoding failures for this frame.
 	Err error
 }
@@ -108,18 +111,21 @@ func Register[T any](srv *Server, serviceName string, handler func(context.Conte
 	defer srv.handlersMu.Unlock()
 	srv.handlers[serviceName] = func(ctx context.Context, session *transport.Session, chunk transport.ChunkMsg) error {
 		request := &Request[T]{
-			ServiceName: session.ServiceName, ToolName: session.ToolName, Version: session.Version,
-			TaskID: session.TaskID, End: chunk.End, Commit: chunk.Commit, PriorErr: session.Err,
+			ServiceName: session.ServiceName,
+			ToolName:    session.ToolName,
+			Version:     session.Version,
+			TaskID:      session.TaskID,
+			SyncMode:    session.SyncMode,
+			End:         chunk.End,
+			Commit:      chunk.Commit,
+			PriorFailed: session.PriorFailed,
 		}
 		if chunk.Err != "" {
 			request.Err = errors.New(chunk.Err)
 		}
 		if len(chunk.Data) != 0 {
-			if err := json.Unmarshal(chunk.Data, &request.Data); err != nil {
-				request.Data = nil
+			if err := request.decodePayload(chunk.Data); err != nil {
 				request.Err = errors.Join(request.Err, fmt.Errorf("unmarshal for %s: %w", serviceName, err))
-			} else if request.Data == nil {
-				request.Err = errors.Join(request.Err, errors.New("event payload must not be null"))
 			}
 		}
 		frameErr := request.Err
@@ -127,13 +133,29 @@ func Register[T any](srv *Server, serviceName string, handler func(context.Conte
 	}
 }
 
-// RegisterDefault binds a typed handler on the default server.
-func RegisterDefault[T any](serviceName string, handler func(context.Context, *Request[T]) error) {
-	srv, err := NewServerDefault()
-	if err != nil {
-		log.Fatalf("default server: %v", err)
+// Raw handlers dispatch heterogeneous schemas themselves. Keep an owned JSON slice
+// so a backend may retain the observation after the transport releases its frame.
+func (req *Request[T]) decodePayload(data []byte) error {
+	if raw, ok := any(&req.Data).(**json.RawMessage); ok {
+		if !json.Valid(data) {
+			return errors.New("invalid JSON payload")
+		}
+		data = bytes.TrimSpace(data)
+		if bytes.Equal(data, []byte("null")) {
+			return errors.New("event payload must not be null")
+		}
+		value := json.RawMessage(bytes.Clone(data))
+		*raw = &value
+		return nil
 	}
-	Register(srv, serviceName, handler)
+	if err := json.Unmarshal(data, &req.Data); err != nil {
+		req.Data = nil
+		return err
+	}
+	if req.Data == nil {
+		return errors.New("event payload must not be null")
+	}
+	return nil
 }
 
 // Start listens in the background; call Close to stop.
@@ -182,21 +204,21 @@ func (s *Server) Close() error {
 	return inner.Close()
 }
 
-func (s *Server) dispatch(session *transport.Session, chunk transport.ChunkMsg) {
+func (s *Server) dispatch(session *transport.Session, chunk transport.ChunkMsg) error {
 	s.handlersMu.RLock()
 	handler := s.handlers[session.ServiceName]
 	s.handlersMu.RUnlock()
-	var err error
 	if handler == nil {
-		err = errors.New("no handler registered")
-		if chunk.Err != "" {
-			err = errors.Join(errors.New(chunk.Err), err)
-		}
-	} else {
-		err = handler(session.Context, session, chunk)
+		return fmt.Errorf("no handler registered for service %q", session.ServiceName)
 	}
+	return handler(session.Context, session, chunk)
+}
+
+// RegisterDefault binds a typed handler on the default server.
+func RegisterDefault[T any](serviceName string, handler func(context.Context, *Request[T]) error) {
+	srv, err := NewServerDefault()
 	if err != nil {
-		session.Err = errors.Join(session.Err, err)
-		log.Warnf("%s: handler: %v", session.ServiceName, err)
+		log.Fatalf("default server: %v", err)
 	}
+	Register(srv, serviceName, handler)
 }

@@ -109,6 +109,8 @@ After remote output succeeds, the tool sends `end + commit` and waits for the da
 
 New profiling windows store their Elasticsearch document ID in `id`.
 
+The node counts rejected data frames per connection. Later valid windows are still saved. A clean final frame after earlier data failures returns `incomplete` and the failure count. A failed final frame or publication returns `failed`. A successful empty stream publishes the same task marker as a stream with windows.
+
 ## Filter Semantics
 
 The internal storage query API combines filters with AND. SQLite and Elasticsearch use these rules for non-null scalar values:

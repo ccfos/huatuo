@@ -70,10 +70,11 @@ sudo ./_output/bin/irqtracing \
 
 ### JSON
 
-Use `--output-format json --output-path irqtracing.json` to save the same window data locally. JSON content:
+Use `--output-format json --output-path irqtracing.json` to save the windows locally. The example shows selected fields from one window. All windows in a capture share the same execution start time in `started_unix_nano`. Each IRQ window has its own start time in `profile.time_nanos`. Both are Unix timestamps in nanoseconds.
 
 ```json
 {
+  "started_unix_nano": 1789999999000000000,
   "profile_type": "irqtracing:irq:count:irq:count",
   "profile": {
     "time_nanos": 1790000000000000000,
@@ -124,8 +125,7 @@ An automatic capture writes an event with `tracer_name=irqtracing` and
 shares the event's `tracer_id`. Query profiles through the profiling API using
 `irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
 Historical tracing documents remain accessible through tracing queries.
-Protocol version 3 replaced the `flamedata`/`nmissed` transport format and
-requires matching CLI and daemon versions.
+For the node and CLI upgrade procedure, see [Upgrading remote profiling](continuous-profiling_en.md#upgrading-remote-profiling).
 
 ### Grafana
 

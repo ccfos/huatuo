@@ -76,20 +76,17 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var writeErr error
 	if request.Data != nil {
-		writeErr = w.writeWindow(ctx, request)
-	}
-
-	if writeErr != nil {
-		return writeErr
+		if err := w.writeWindow(ctx, request); err != nil {
+			return err
+		}
 	}
 
 	if request.End && !request.Commit {
 		return errors.New("profiling result stream ended without commit")
 	}
 
-	if !request.Commit || request.PriorErr != nil || request.Err != nil {
+	if !request.Commit || request.PriorFailed || request.Err != nil {
 		return nil
 	}
 
@@ -100,7 +97,10 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 	started := time.Now()
 	err := w.store.Commit(ctx, request.TaskID)
 	log.Debugf("profiling publication commit: request_id=%s elapsed=%s error=%v", request.TaskID, time.Since(started), err)
-	return err
+	if err != nil {
+		return &toolstream.FinalizeError{Err: err}
+	}
+	return nil
 }
 
 func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Request[types.ProfilingWindow]) error {
@@ -169,7 +169,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 		TaskID:      request.TaskID,
 		End:         request.End,
 		Commit:      request.Commit,
-		PriorErr:    request.PriorErr,
+		PriorFailed: request.PriorFailed,
 		Err:         request.Err,
 	}
 	if request.Data != nil {

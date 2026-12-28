@@ -148,10 +148,20 @@ func TestExecutorCommitClient(t *testing.T) {
 	if socket == "" {
 		return
 	}
-	client, err := toolstream.NewClient(&toolstream.ClientOptions{ServiceName: profilingapi.StoreServiceName, SockPath: socket, ToolName: "profiler", Version: "test", TaskID: "job"})
+	client, err := toolstream.NewClient(&toolstream.ClientOptions{
+		ServiceName: profilingapi.StoreServiceName,
+		SockPath:    socket,
+		ToolName:    "profiler",
+		Version:     "test",
+		TaskID:      "job",
+	})
 	if err == nil {
 		defer client.Close()
-		err = client.Send(t.Context(), nil, toolstream.SendOptions{End: true, Commit: true})
+		var ack *toolstream.CommitAck
+		ack, err = client.Commit(t.Context(), nil)
+		if err == nil {
+			err = ack.Err()
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -218,7 +228,7 @@ func TestExecutorWaitIncludesCommitResult(t *testing.T) {
 			if (err != nil) != fail {
 				t.Fatalf("Wait(): %v", err)
 			}
-			if fail && !strings.Contains(err.Error(), "publication unavailable") {
+			if fail && !strings.Contains(err.Error(), "remote commit failed") {
 				t.Fatalf("Wait() lost commit error: %v", err)
 			}
 			if err := executor.Finalize(ctx, operation.FinalizePublish); err != nil {

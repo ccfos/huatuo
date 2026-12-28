@@ -105,7 +105,7 @@ func run() error {
 		}
 		req := &querier.SelectMergeStacktracesRequest{
 			ProfileTypeID: os.Args[5],
-			LabelSelector: fmt.Sprintf("{scope=%q,id=%q}", scope, os.Args[3]),
+			LabelSelector: fmt.Sprintf("{scope=%q,task_id=%q}", scope, os.Args[3]),
 			Start:         start.Add(-time.Second).UnixMilli(),
 			End:           end.Add(time.Second).UnixMilli(),
 		}

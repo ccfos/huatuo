@@ -309,7 +309,7 @@ func TestHandleStoresFinalWindowBeforeConditionalCommit(t *testing.T) {
 			sentinel := errors.New("storage failure")
 			switch failure {
 			case "prior":
-				request.PriorErr = sentinel
+				request.PriorFailed = true
 			case "current":
 				request.Err = sentinel
 			case "write":

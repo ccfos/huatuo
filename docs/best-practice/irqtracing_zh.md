@@ -71,10 +71,11 @@ sudo ./_output/bin/irqtracing \
 
 ### JSON
 
-使用 `--output-format json --output-path irqtracing.json` 可将相同的窗口数据保存到本地。JSON 内容：
+使用 `--output-format json --output-path irqtracing.json` 可将窗口保存到本地。以下示例节选了一个窗口的字段。`started_unix_nano` 是本次采集的执行开始时间，各窗口共用。`profile.time_nanos` 是当前 IRQ 窗口的开始时间。两者均为 Unix 纳秒时间戳。
 
 ```json
 {
+  "started_unix_nano": 1789999999000000000,
   "profile_type": "irqtracing:irq:count:irq:count",
   "profile": {
     "time_nanos": 1790000000000000000,
@@ -122,8 +123,7 @@ sudo ./_output/bin/irqtracing \
 独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_id`。
 通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询 profile。
 [宿主机 IRQ 事件字段](../reference/autotracing_zh.md#宿主机-irq)描述事件内容。
-历史 tracing 文档仍可通过 tracing 查询读取。协议版本 3 替换了
-`flamedata`/`nmissed` 传输格式，要求 CLI 和守护进程版本匹配。
+历史 tracing 文档仍可通过 tracing 查询读取。节点与 CLI 的配套升级步骤见[升级远端采集](continuous-profiling_zh.md#升级远端采集)。
 
 ### Grafana
 
