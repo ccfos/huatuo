@@ -426,3 +426,20 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentWriterRejectsOversizedProfile(t *testing.T) {
+	writer, backend := newPersistentDocumentWriter(t)
+	window := validProfilingWindow()
+	window.Profile.StringTable = append(window.Profile.StringTable, strings.Repeat("x", types.MaxDocumentBytes))
+	err := writer.Handle(t.Context(), &toolstream.Request[types.ProfilingWindow]{
+		ToolName: "profiler",
+		TaskID:   "task",
+		Data:     window,
+	})
+	if err == nil || !strings.Contains(err.Error(), "profiling document exceeds") {
+		t.Fatalf("oversized profile: %v", err)
+	}
+	if backend.syncWrites != 0 || backend.asyncWrites != 0 {
+		t.Fatal("oversized profile was published")
+	}
+}

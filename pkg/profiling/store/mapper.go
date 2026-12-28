@@ -16,6 +16,7 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -37,7 +38,14 @@ func (mapper) ID(document *Document) string {
 }
 
 func (mapper) Encode(document *Document) ([]byte, error) {
-	return json.Marshal(document)
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > types.MaxDocumentBytes {
+		return nil, fmt.Errorf("profiling document exceeds the %d-byte limit", types.MaxDocumentBytes)
+	}
+	return encoded, nil
 }
 
 func (mapper) Decode(record driver.Record) (*Document, error) {
@@ -59,6 +67,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		fieldID:                              document.ID,
 		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
 		types.DocumentFieldStartedTimestamp:  *document.StartedTimestamp,
+		types.DocumentFieldObservedTimestamp: *document.ObservedTimestamp,
 		types.DocumentFieldTracerName:        document.TracerName,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
@@ -74,13 +83,14 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
-		{Field: types.DocumentFieldTaskID},
 		{Field: fieldID},
+		{Field: types.DocumentFieldTaskID},
 		{Field: types.DocumentFieldTracerID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},
 		{Field: types.DocumentFieldUploadedTimestamp},
 		{Field: types.DocumentFieldStartedTimestamp},
+		{Field: types.DocumentFieldObservedTimestamp},
 		{Field: observation.FieldContainerID},
 		{Field: observation.FieldContainerName},
 		{Field: observation.FieldContainerHostname},

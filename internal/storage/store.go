@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 )
@@ -195,25 +196,66 @@ func (s *Store[T]) query(ctx context.Context, q driver.Query, consume func([]T) 
 		return err
 	}
 	return s.backend.Query(ctx, q, func(records []driver.Record) error {
-		values := make([]T, 0, len(records))
-		for i := range records {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			value, err := s.mapper.Decode(records[i])
-			if err != nil {
-				if skipInvalid {
-					continue
-				}
-				return fmt.Errorf("%w: %w", driver.ErrDecodeFailed, err)
-			}
-			values = append(values, value)
-		}
+		return s.decodeBatch(ctx, records, consume, skipInvalid)
+	})
+}
+
+// QueryPage decodes at most q.Limit records and probes one more for pagination.
+func (s *Store[T]) QueryPage(ctx context.Context, q driver.Query, consume func([]T) error) (bool, error) {
+	if err := validateQuery(q); err != nil {
+		return false, err
+	}
+	if consume == nil {
+		return false, fmt.Errorf("%w: query consumer is required", driver.ErrInvalidQuery)
+	}
+	if q.Limit == math.MaxInt {
+		return false, fmt.Errorf("%w: page limit leaves no room for lookahead", driver.ErrInvalidQuery)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	remaining := q.Limit
+	q.Limit++
+	var more bool
+	err := s.backend.Query(ctx, q, func(records []driver.Record) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return consume(values)
+		n := min(remaining, len(records))
+		if len(records) > n {
+			more = true
+		}
+		if n == 0 {
+			return nil
+		}
+		remaining -= n
+		return s.decodeBatch(ctx, records[:n], consume, false)
 	})
+	if err != nil {
+		return false, err
+	}
+	return more, nil
+}
+
+func (s *Store[T]) decodeBatch(ctx context.Context, records []driver.Record, consume func([]T) error, skipInvalid bool) error {
+	values := make([]T, 0, len(records))
+	for i := range records {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		value, err := s.mapper.Decode(records[i])
+		if err != nil {
+			if skipInvalid {
+				continue
+			}
+			return fmt.Errorf("%w: %w", driver.ErrDecodeFailed, err)
+		}
+		values = append(values, value)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return consume(values)
 }
 
 // Count uses only q.Filters so pagination cannot truncate the matching total.
