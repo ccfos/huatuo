@@ -21,11 +21,12 @@ import (
 	"strings"
 
 	"github.com/urfave/cli/v2"
+
+	"github.com/ccfos/huatuo/internal/toolcli"
 )
 
 // Flag names. Centralized so that registration and lookup cannot drift.
 const (
-	cliFlagBpfPath        = "bpf-path"
 	cliFlagDevice         = "device"
 	cliFlagOutput         = "output"
 	cliFlagOutputStorage  = "output-storage"
@@ -50,11 +51,8 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{
-			Name:     cliFlagBpfPath,
-			Required: true,
-			Usage:    "path to the iotracing BPF object file",
-		},
+		toolcli.BPFPathFlag(),
+		toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagDevice,
 			Usage: "filter by device(s) (format: major:minor, multiple devices separated by comma, e.g., 8:0 or 8:0,253:0)",
@@ -107,6 +105,13 @@ func appFlags() []cli.Flag {
 // validateFlags rejects invalid --output values and the --output / --output-storage
 // conflict before the BPF stack is touched.
 func validateFlags(c *cli.Context) error {
+	if err := toolcli.ValidateRootArgs(c); err != nil {
+		return err
+	}
+	if err := toolcli.ValidateBPFPaths(c); err != nil {
+		return err
+	}
+
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
 		return fmt.Errorf("--output: invalid value %q, want json or text", v)
 	}

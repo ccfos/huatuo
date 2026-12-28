@@ -142,7 +142,7 @@ func TestValidateFlags(t *testing.T) {
 		{name: "task ID without storage", args: []string{"--task-id", "task"}, want: "--task-id requires --output-storage"},
 		{name: "mutually exclusive devices", args: []string{"--device", "eth0", "--device-excluded", "eth1"}, want: "mutually exclusive"},
 		{name: "invalid source type", args: []string{"--source-types", "invalid"}, want: "invalid --source-types"},
-		{name: "unexpected argument", args: []string{"extra"}, want: "unexpected arguments"},
+		{name: "unexpected argument", args: []string{"extra"}, want: `unexpected positional argument "extra"`},
 	}
 
 	for _, tt := range tests {

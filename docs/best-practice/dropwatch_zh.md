@@ -135,7 +135,8 @@ dropwatch [flags]
 
 | 参数                          | 默认值 | 说明                                                         |
 | ----------------------------- | ------ | ------------------------------------------------------------ |
-| `--bpf-path <path>`           | 必填   | `dropwatch` eBPF 对象文件路径                                |
+| `--bpf-path <path>` | 可选 | 指定 `net_dropwatch.o` 文件 |
+| `--bpf-path-dir <dir>` | 可执行文件目录下的 `../bpf` | 对象目录，与 `--bpf-path` 互斥 |
 | `--filter <expr>`             | （无） | tcpdump 风格过滤表达式                                       |
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |

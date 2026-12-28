@@ -43,8 +43,8 @@ tcpshark --mode retransmit [flags]
 |------|--------|------|
 | `--mode retransmit` | Required | Select TCP retransmission tracing. |
 | `--enable-tlp`, `--tlp` | Disabled | Also attach `tcp_send_loss_probe` and emit TLP events. |
-| `--bpf-path <path>` | Required without correlation | Path to a single `tcp_retransmit.o` file. |
-| `--bpf-path-dir <dir>` | Required with correlation | Directory containing both `tcp_retransmit.o` and `net_dropwatch.o`. |
+| `--bpf-path <path>` | Optional without correlation | Path to a single `tcp_retransmit.o` file. |
+| `--bpf-path-dir <dir>` | `../bpf` relative to the executable directory | Object directory for either mode. Correlation loads both `tcp_retransmit.o` and `net_dropwatch.o`. Excludes `--bpf-path`. |
 | `--with-dropwatch` | Disabled | Load embedded dropwatch and correlate its events with retransmissions. |
 | `--filter <expr>` | None | L3-compatible tcpdump-style filter shared by the three retransmission hooks and, in local mode, embedded dropwatch; see "Filter Expressions." |
 | `--device <names>` | None | Comma-separated device allowlist, as in dropwatch; filters embedded dropwatch only and requires `--with-dropwatch`. |

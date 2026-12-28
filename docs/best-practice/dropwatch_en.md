@@ -136,7 +136,8 @@ dropwatch [flags]
 
 | Flag | Default | Description |
 | ----------------------------- | ------ | ------------------------------------------------------------ |
-| `--bpf-path <path>` | Required | Path to the `dropwatch` eBPF object |
+| `--bpf-path <path>` | Optional | Override the single `net_dropwatch.o` file |
+| `--bpf-path-dir <dir>` | `../bpf` relative to the executable directory | Object directory, mutually exclusive with `--bpf-path` |
 | `--filter <expr>` | None | tcpdump-style filter expression |
 | `--device <names>` | None | Device allowlist: collect drops only on these comma-separated devices, such as `eth0,eth1` |
 | `--device-excluded <names>` | None | Device denylist; mutually exclusive with `--device` |

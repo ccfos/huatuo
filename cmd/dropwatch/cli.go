@@ -21,11 +21,11 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
-	cliFlagBpfPath            = "bpf-path"
 	cliFlagFilter             = "filter"
 	cliFlagDevice             = "device"
 	cliFlagDeviceExcluded     = "device-excluded"
@@ -34,8 +34,9 @@ const (
 	cliFlagOutputStorage      = "output-storage"
 	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
-	cliFlagSourceTypes        = "source-types"
-	cliFlagEnablePProf        = "enable-pprof"
+
+	cliFlagSourceTypes = "source-types"
+	cliFlagEnablePProf = "enable-pprof"
 )
 
 const (
@@ -47,11 +48,8 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{
-			Name:     cliFlagBpfPath,
-			Usage:    "path to compiled BPF object",
-			Required: true,
-		},
+		toolcli.BPFPathFlag(),
+		toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagFilter,
 			Usage: `pcap filter expression (e.g. "tcp and port 80")`,
@@ -100,9 +98,13 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
-	if c.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
+	if err := toolcli.ValidateRootArgs(c); err != nil {
+		return err
 	}
+	if err := toolcli.ValidateBPFPaths(c); err != nil {
+		return err
+	}
+
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
 		return fmt.Errorf("invalid --output %q; want json or text", v)
 	}

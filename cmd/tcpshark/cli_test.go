@@ -17,16 +17,21 @@ package main
 import (
 	"bytes"
 	"io"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/toolstream"
+
+	"github.com/ccfos/huatuo/internal/toolcli"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/tcpshark/retransmit"
 	"github.com/ccfos/huatuo/internal/dropwatch"
-	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 func TestAppModeValidation(t *testing.T) {
@@ -38,7 +43,7 @@ func TestAppModeValidation(t *testing.T) {
 		{
 			name:      "mode is required",
 			args:      []string{"tcpshark", "--bpf-path", "unused.o"},
-			wantError: "Required flag \"mode\" not set",
+			wantError: `capture requires --mode retransmit`,
 		},
 		{
 			name: "retransmit mode",
@@ -51,7 +56,7 @@ func TestAppModeValidation(t *testing.T) {
 			args: []string{
 				"tcpshark", "--mode", "invalid", "--bpf-path", "unused.o",
 			},
-			wantError: `invalid --mode "invalid"; want "retransmit"`,
+			wantError: `invalid --mode "invalid"; capture requires --mode retransmit`,
 		},
 	}
 
@@ -156,6 +161,9 @@ func TestAppBPFPathAndFilterValidation(t *testing.T) {
 			args: []string{"--bpf-path", "tcp_retransmit.o"},
 		},
 		{
+			name: "dropwatch rejects explicit file alone", args: []string{"--with-dropwatch", "--bpf-path", "a.o"}, wantError: "--bpf-path cannot be used with --with-dropwatch",
+		},
+		{
 			name: "dropwatch directory",
 			args: []string{
 				"--with-dropwatch",
@@ -188,9 +196,7 @@ func TestAppBPFPathAndFilterValidation(t *testing.T) {
 			wantError: "invalid --filter for synthetic retransmit packet",
 		},
 		{
-			name:      "dropwatch requires directory",
-			args:      []string{"--with-dropwatch"},
-			wantError: "--bpf-path-dir is required with --with-dropwatch",
+			name: "dropwatch default directory", args: []string{"--with-dropwatch"},
 		},
 		{
 			name: "dropwatch rejects file",
@@ -199,16 +205,14 @@ func TestAppBPFPathAndFilterValidation(t *testing.T) {
 				"--bpf-path", "tcp_retransmit.o",
 				"--bpf-path-dir", "bpf",
 			},
-			wantError: "--bpf-path cannot be used with --with-dropwatch",
+			wantError: "--bpf-path and --bpf-path-dir are mutually exclusive",
 		},
 		{
-			name:      "retransmit requires file",
-			wantError: "--bpf-path is required without --with-dropwatch",
+			name: "retransmit default object",
 		},
 		{
-			name:      "directory requires dropwatch",
-			args:      []string{"--bpf-path-dir", "bpf"},
-			wantError: "--bpf-path-dir requires --with-dropwatch",
+			name: "retransmit directory",
+			args: []string{"--bpf-path-dir", "bpf"},
 		},
 	}
 
@@ -284,7 +288,7 @@ func TestAppSourceTypes(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "tools by default", want: toolstream.SourceTypeTool},
+		{name: "tracing by default", want: toolstream.SourceTypeTool},
 		{
 			name: "events",
 			args: []string{"--source-types", toolstream.SourceTypeEvent},
@@ -294,9 +298,9 @@ func TestAppSourceTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var sourceType string
+			var tracerType string
 			app := newTestApp(func(c *cli.Context) error {
-				sourceType = c.String(cliFlagSourceTypes)
+				tracerType = c.String(cliFlagSourceTypes)
 				return nil
 			})
 			args := []string{"tcpshark", "--mode", "retransmit", "--bpf-path", "unused.o"}
@@ -305,8 +309,8 @@ func TestAppSourceTypes(t *testing.T) {
 			if err := app.Run(args); err != nil {
 				t.Fatalf("Run() error = %v", err)
 			}
-			if sourceType != tt.want {
-				t.Fatalf("source type = %q, want %q", sourceType, tt.want)
+			if tracerType != tt.want {
+				t.Fatalf("tracer type = %q, want %q", tracerType, tt.want)
 			}
 		})
 	}
@@ -339,15 +343,15 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		{
 			name:      "blank bpf path",
 			args:      []string{"--bpf-path", " \t "},
-			wantError: "--bpf-path is required",
+			wantError: "--bpf-path must name an object file",
 		},
 		{
 			name:      "blank bpf directory",
-			args:      []string{"--bpf-path", "", "--with-dropwatch", "--bpf-path-dir", " \t "},
-			wantError: "--bpf-path-dir is required",
+			args:      []string{"--with-dropwatch", "--bpf-path-dir", " \t "},
+			wantError: "--bpf-path-dir must name a directory",
 		},
 		{
-			name:      "source validated before filter compilation",
+			name:      "tracer type validated before filter compilation",
 			args:      []string{"--source-types", "unknown", "--filter", "("},
 			wantError: "invalid --source-types",
 		},
@@ -357,7 +361,7 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 			wantError: "--task-id requires --output-storage",
 		},
 		{
-			name:      "unknown source type",
+			name:      "unknown tracer type",
 			args:      []string{"--source-types", "unknown"},
 			wantError: `invalid --source-types "unknown"`,
 		},
@@ -369,7 +373,7 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		{
 			name:      "positional argument",
 			args:      []string{"unexpected"},
-			wantError: "unexpected arguments",
+			wantError: `unexpected positional argument "unexpected"`,
 		},
 		{
 			name:      "removed correlation mode",
@@ -391,7 +395,7 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			args := []string{
-				"tcpshark", "--mode", "retransmit", "--bpf-path", "unused.o",
+				"tcpshark", "--mode", "retransmit",
 			}
 			args = append(args, tt.args...)
 			err := newTestApp(func(_ *cli.Context) error { return nil }).Run(args)
@@ -456,10 +460,15 @@ func TestAppDurationUpperBound(t *testing.T) {
 
 func newTestApp(action cli.ActionFunc) *cli.App {
 	return &cli.App{
-		Name:      tcpSharkToolName,
-		Flags:     appFlags(),
-		Action:    action,
-		Before:    validateFlags,
+		Name:   tcpSharkToolName,
+		Flags:  appFlags(),
+		Before: toolcli.ValidateRootArgs,
+		Action: func(c *cli.Context) error {
+			if err := validateFlags(c); err != nil {
+				return err
+			}
+			return action(c)
+		},
 		Writer:    io.Discard,
 		ErrWriter: io.Discard,
 	}
@@ -473,6 +482,8 @@ func TestResolveRunOptions(t *testing.T) {
 		wantFilter    string
 		wantDropwatch bool
 	}{
+		{name: "installed object", wantPath: filepath.Join(config.CoreBpfDir, "tcp_retransmit.o")},
+		{name: "installed correlation objects", args: []string{"--with-dropwatch"}, wantPath: filepath.Join(config.CoreBpfDir, "tcp_retransmit.o"), wantFilter: "tcp", wantDropwatch: true},
 		{
 			name:     "retransmit only",
 			args:     []string{"--bpf-path", "/objects/tcp_retransmit.o"},
@@ -526,7 +537,7 @@ func TestResolveRunOptions(t *testing.T) {
 			if (cfg.Dropwatch != nil) != test.wantDropwatch {
 				t.Fatalf("dropwatch config = %+v, enabled = %t", cfg.Dropwatch, test.wantDropwatch)
 			}
-			if cfg.Dropwatch != nil && (cfg.Dropwatch.BPFPath != "/objects/net_dropwatch.o" ||
+			if cfg.Dropwatch != nil && (cfg.Dropwatch.BPFPath != filepath.Join(filepath.Dir(test.wantPath), "net_dropwatch.o") ||
 				cfg.Dropwatch.FilterExpression != cfg.Tracing.FilterExpression ||
 				cfg.Dropwatch.MaxEventsPerSecond != cfg.Tracing.MaxEventsPerSecond ||
 				cfg.Dropwatch.HardwareMode != dropwatch.HardwareAuto) {

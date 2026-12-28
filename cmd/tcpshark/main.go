@@ -26,6 +26,7 @@ import (
 
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -46,7 +47,7 @@ func main() {
 		Name:      tcpSharkToolName,
 		Usage:     "trace TCP events",
 		Flags:     appFlags(),
-		Before:    validateFlags,
+		Before:    toolcli.ValidateRootArgs,
 		Writer:    os.Stdout,
 		ErrWriter: os.Stderr,
 	}
@@ -57,6 +58,9 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 	app.Action = func(c *cli.Context) (returnErr error) {
+		if err := validateFlags(c); err != nil {
+			return err
+		}
 		options := resolveRunOptions(c, versionInfo.Version)
 		if c.Bool(cliFlagEnablePProf) {
 			server, err := serverpprof.StartDefault(c.Context)

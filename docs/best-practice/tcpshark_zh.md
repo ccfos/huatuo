@@ -43,8 +43,8 @@ tcpshark --mode retransmit [flags]
 |------|--------|------|
 | `--mode retransmit` | 必填 | 选择 TCP 重传追踪模式。 |
 | `--enable-tlp`、`--tlp` | 关闭 | 同时挂载 `tcp_send_loss_probe` 并输出 TLP 事件。 |
-| `--bpf-path <path>` | 非关联模式必填 | 单个 `tcp_retransmit.o` 文件路径。 |
-| `--bpf-path-dir <dir>` | 关联模式必填 | 同时包含 `tcp_retransmit.o` 和 `net_dropwatch.o` 的目录。 |
+| `--bpf-path <path>` | 非关联模式可选 | 单个 `tcp_retransmit.o` 文件路径。 |
+| `--bpf-path-dir <dir>` | 可执行文件目录下的 `../bpf` | 两种模式均可使用。关联模式从同一目录加载 `tcp_retransmit.o` 和 `net_dropwatch.o`，与 `--bpf-path` 互斥。 |
 | `--with-dropwatch` | 关闭 | 加载 embedded dropwatch 并与重传关联。 |
 | `--filter <expr>` | （无） | 三个重传 hook 共用的 L3 兼容 tcpdump 风格过滤器；local 模式下也与 embedded dropwatch 共用，见“过滤表达式”。 |
 | `--device <names>` | （无） | 与 dropwatch 相同的网卡白名单，逗号分隔；只过滤 embedded dropwatch，要求 `--with-dropwatch`。 |
