@@ -1029,14 +1029,14 @@ func TestIOControlHashBatchPropagatesErrno(t *testing.T) {
 				})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, writeOnly.Close()) })
-				items, err := dumpHashMapBatch(writeOnly)
+				items, err := bpf.DumpHashMapBatch(writeOnly)
 				require.ErrorIs(t, err, unix.EPERM)
 				require.Nil(t, items)
 			})
 
 			t.Run("bad fd", func(t *testing.T) {
 				require.NoError(t, m.Close())
-				items, err := dumpHashMapBatch(m)
+				items, err := bpf.DumpHashMapBatch(m)
 				require.ErrorIs(t, err, unix.EBADF)
 				require.Nil(t, items)
 			})

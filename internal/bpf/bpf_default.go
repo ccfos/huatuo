@@ -647,7 +647,18 @@ func (b *defaultBPF) DumpMapByName(mapName string) ([]MapItem, error) {
 		return nil, err
 	}
 
-	items, err := b.dumpMap(m)
+	// IO uses DumpMap by ID after ruling out batch support. Only probe
+	// here so its guarded fallback never repeats the failed syscall.
+	var items []MapItem
+	if m.Type() == ebpf.PerCPUHash {
+		// Bucket cursors survive deletion of the previous key.
+		items, err = DumpHashMapBatch(m)
+		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EOPNOTSUPP) {
+			items, err = dumpPerCPUMap(m)
+		}
+	} else {
+		items, err = b.dumpMap(m)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("dump map %q: %w", mapName, err)
 	}
