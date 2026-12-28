@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rs/xid"
+
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage"
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -102,8 +104,15 @@ func NewFromConfig(ctx context.Context, config Config) (*Store, error) {
 
 // SaveSync persists a profiling window and waits until subsequent queries can see it.
 func (s *Store) SaveSync(ctx context.Context, document *Document) error {
-	if err := s.prepareDocument(document); err != nil {
-		return err
+	if s == nil || s.store == nil {
+		return errors.New("profile storage is not initialized")
+	}
+	if document == nil {
+		return errors.New("profiling document is required")
+	}
+	document.UploadedTimestamp = timeutil.Now()
+	if document.ID == "" {
+		document.ID = xid.New().String()
 	}
 	return s.store.Save(ctx, document, driver.SaveOptions{WaitForVisibility: true})
 }
@@ -338,16 +347,6 @@ func normalizeValuesSize(filter *Filter) int {
 		return 100
 	}
 	return min(filter.Limit, maxValuesSize)
-}
-
-func (s *Store) prepareDocument(document *Document) error {
-	if s == nil || s.store == nil {
-		return errors.New("profile storage is not initialized")
-	}
-	if document != nil {
-		document.UploadedTimestamp = timeutil.Now()
-	}
-	return nil
 }
 
 // Commit publishes a task after its caller has persisted all windows successfully.

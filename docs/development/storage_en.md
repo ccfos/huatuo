@@ -107,6 +107,8 @@ The IRQ CLI uses the shared profiler runner and single-window Pipeline to send `
 
 After remote output succeeds, the tool sends `end + commit` and waits for the daemon's storage and publication ACK. The task succeeds only when the profile is queryable and publication succeeds. Ordinary End, collection failure, and disconnection do not publish a completion marker. If the ACK is lost, results may already be published; callers should query by task ID. See [IRQ Tracing](/docs/best-practice/irqtracing_en.md#invocation-by-huatuo-bamai) for deployment dependencies and upgrade requirements.
 
+New profiling windows store their Elasticsearch document ID in `id`.
+
 ## Filter Semantics
 
 The internal storage query API combines filters with AND. SQLite and Elasticsearch use these rules for non-null scalar values:

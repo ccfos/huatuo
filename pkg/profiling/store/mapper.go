@@ -20,21 +20,20 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	"github.com/rs/xid"
 )
 
 const (
 	// Collection is the storage collection for profiling aggregation windows.
 	Collection = "profiling_metadata"
 
+	fieldID          = "id"
 	fieldProfileType = "profile_data.profile_type"
 )
 
 type mapper struct{}
 
-func (mapper) ID(*Document) string {
-	return xid.New().String()
+func (mapper) ID(document *Document) string {
+	return document.ID
 }
 
 func (mapper) Encode(document *Document) ([]byte, error) {
@@ -57,6 +56,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		return nil, err
 	}
 	fields := map[string]any{
+		fieldID:                              document.ID,
 		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
 		types.DocumentFieldStartedTimestamp:  *document.StartedTimestamp,
 		types.DocumentFieldTracerName:        document.TracerName,
@@ -71,6 +71,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
+		{Field: fieldID},
 		{Field: types.DocumentFieldTracerID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},

@@ -27,6 +27,8 @@ import (
 type Document struct {
 	types.Document
 
+	ID string `json:"id,omitempty"`
+
 	ProfileData *ProfileData `json:"profile_data,omitempty"`
 }
 

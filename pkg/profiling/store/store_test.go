@@ -62,10 +62,48 @@ func TestStoreSaveSyncRejectsIncompleteDocument(t *testing.T) {
 
 func TestMapperIDIsUniquePerWindow(t *testing.T) {
 	document := validDocument()
+	s, _ := newTestStore(t)
+	if err := s.SaveSync(t.Context(), document); err != nil {
+		t.Fatal(err)
+	}
 	first := (mapper{}).ID(document)
-	second := (mapper{}).ID(document)
+	other := validDocument()
+	if err := s.SaveSync(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	second := (mapper{}).ID(other)
 	if first == "" || second == "" || first == second {
 		t.Fatalf("mapper IDs = (%q, %q), want distinct non-empty IDs", first, second)
+	}
+
+	if err := s.SaveSync(t.Context(), document); err != nil {
+		t.Fatal(err)
+	}
+	if document.ID != first {
+		t.Fatalf("saved document ID = %q, want %q", document.ID, first)
+	}
+
+	other.ID = "existing-window"
+	if err := s.SaveSync(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if other.ID != "existing-window" {
+		t.Fatalf("supplied document ID changed to %q", other.ID)
+	}
+
+	encoded, err := (mapper{}).Encode(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := (mapper{}).Decode(driver.Record{
+		ID:   first,
+		Data: encoded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ID != first {
+		t.Fatalf("decoded document ID = %q, want %q", decoded.ID, first)
 	}
 	if document.TracerID != "profile-task-1" {
 		t.Fatalf("document tracer ID = %q", document.TracerID)
@@ -397,6 +435,7 @@ func TestProfileValuesUseKeywordFields(t *testing.T) {
 
 func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	document := validDocument()
+	document.ID = "window-1"
 	document.UploadedTimestamp = timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)}
 	document.Metadata = observation.Metadata{
 		Region:             "region-a",
@@ -424,7 +463,7 @@ func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	for _, index := range (mapper{}).Indexes() {
 		indexes[index.Field] = true
 	}
-	for _, key := range []string{"region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
+	for _, key := range []string{"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
 		var value string
 		if err := json.Unmarshal(jsonFields[key], &value); err != nil {
 			t.Fatalf("JSON field %q: %v", key, err)

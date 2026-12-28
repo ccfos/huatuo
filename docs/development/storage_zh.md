@@ -107,6 +107,8 @@ IRQ 采集 CLI 接入公共 profiler runner 和单窗口 Pipeline，通过 Tools
 
 远端输出成功后，工具发送 `end + commit`，并等待守护进程返回存储和发布结果 ACK。只有 profile 已可查询且发布成功，采集任务才成功。普通 End、采集失败和断连均不发布任务完成标记。ACK 丢失时结果可能已发布，调用方应按任务 ID 查询确认。部署依赖及升级要求见 [IRQ 追踪](/docs/best-practice/irqtracing_zh.md#由-huatuo-bamai-调用)。
 
+新写入的 profiling 窗口用 `id` 保存其 ES 文档 ID。
+
 ## 过滤条件语义
 
 内部存储查询 API 使用 AND 组合过滤条件。SQLite 和 Elasticsearch 对非 null
