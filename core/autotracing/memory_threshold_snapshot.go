@@ -204,5 +204,5 @@ func logMemoryContainerViewUnavailable(err error, hasCompleteView bool) {
 		entry.Debug("memory snapshot waiting for a complete container view")
 		return
 	}
-	entry.Warn("memory snapshot waiting for a complete container view")
+	entry.Info("memory snapshot waiting for a complete container view")
 }

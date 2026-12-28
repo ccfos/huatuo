@@ -295,19 +295,19 @@ func TestMemoryContainerViewUnavailableLogLevel(t *testing.T) {
 			"lost established view",
 			pod.ErrContainersUnavailable,
 			true,
-			"warning",
+			"info",
 		},
 		{
 			"startup producer failure",
 			fmt.Errorf("%w: kubelet sync failed", pod.ErrContainersUnavailable),
 			false,
-			"warning",
+			"info",
 		},
 		{
 			"runtime producer failure",
 			fmt.Errorf("%w: kubelet sync failed", pod.ErrContainersUnavailable),
 			true,
-			"warning",
+			"info",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
