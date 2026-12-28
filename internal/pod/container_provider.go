@@ -130,7 +130,8 @@ func fetchContainerdStateRoot(ctx context.Context, endpoint string) (string, err
 	if err != nil {
 		return "", fmt.Errorf("parse containerd endpoint %q: %w", endpoint, err)
 	}
-	conn, err := grpc.NewClient("passthrough:///"+addr,
+	conn, err := grpc.NewClient(
+		"passthrough:///"+addr,
 		grpc.WithContextDialer(dial),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithAuthority("localhost"),

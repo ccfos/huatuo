@@ -119,7 +119,8 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 		conditions = append(conditions, driver.Filter{Field: observation.FieldRegion + ".keyword", Op: driver.OpIn, Value: filter.Regions})
 	}
 	query := driver.Query{
-		Filters: append(conditions,
+		Filters: append(
+			conditions,
 			driver.Filter{
 				Field: types.DocumentFieldTracerType + ".keyword",
 				Op:    driver.OpEq,
