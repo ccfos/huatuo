@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
@@ -61,6 +62,31 @@ func TestParseNodeOperationResponseRejectsProtocolViolations(t *testing.T) {
 			statusCode:  http.StatusAccepted,
 			body:        nodeOperationJSON("job-1", "pending"),
 			successMode: nodeSuccessResponseOK,
+		},
+		{
+			name:       "running without start time",
+			statusCode: http.StatusOK,
+			body:       nodeOperationJSON("job-1", "running"),
+		},
+		{
+			name:       "running with zero start time",
+			statusCode: http.StatusOK,
+			body:       `{"data":{"request_id":"job-1","kind":"profiling","status":"running","created_at":"2026-08-24T12:00:00Z","started_at":"0001-01-01T00:00:00Z"}}`,
+		},
+		{
+			name:       "missing kind",
+			statusCode: http.StatusOK,
+			body:       strings.Replace(nodeOperationJSON("job-1", "pending"), `"kind":"profiling",`, "", 1),
+		},
+		{
+			name:       "unknown kind",
+			statusCode: http.StatusOK,
+			body:       strings.Replace(nodeOperationJSON("job-1", "pending"), `"profiling"`, `"other"`, 1),
+		},
+		{
+			name:       "terminal with zero finish time",
+			statusCode: http.StatusOK,
+			body:       strings.Replace(nodeOperationJSON("job-1", "completed"), `"terminal":`, `"finished_at":"0001-01-01T00:00:00Z","terminal":`, 1),
 		},
 		{
 			name:       "mismatched response ID",
@@ -129,5 +155,13 @@ func TestParseNodeOperationResponseParsesTerminalOperation(t *testing.T) {
 			operation.Status,
 			nodeapi.OperationStatusTerminal,
 		)
+	}
+}
+
+func TestParseRunningOperationWithStartTime(t *testing.T) {
+	body := []byte(`{"data":{"request_id":"job-1","kind":"profiling","status":"running","created_at":"2026-08-24T12:00:00Z","started_at":"2026-08-24T12:00:01Z"}}`)
+	op, err := parseNodeOperation(http.StatusOK, body, "job-1")
+	if err != nil || op.StartedAt == nil || op.StartedAt.IsZero() {
+		t.Fatalf("parse running operation = (%+v, %v)", op, err)
 	}
 }

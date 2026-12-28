@@ -214,6 +214,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "For a terminal operation, omit or use null if unknown. A supplied timestamp must be nonzero.",
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -226,6 +227,7 @@
             "type": "string"
           },
           "started_at": {
+            "description": "Required and nonzero when the operation is running.",
             "format": "date-time",
             "nullable": true,
             "type": "string"

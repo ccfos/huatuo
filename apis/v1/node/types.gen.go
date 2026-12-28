@@ -236,13 +236,17 @@ type ContainerResponse struct {
 
 // Operation defines model for Operation.
 type Operation struct {
-	CreatedAt  time.Time          `json:"created_at"`
-	FinishedAt *time.Time         `json:"finished_at,omitempty"`
-	Kind       OperationKind      `json:"kind"`
-	RequestID  string             `json:"request_id"`
-	StartedAt  *time.Time         `json:"started_at,omitempty"`
-	Status     OperationStatus    `json:"status"`
-	Terminal   *OperationTerminal `json:"terminal,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// FinishedAt For a terminal operation, omit or use null if unknown. A supplied timestamp must be nonzero.
+	FinishedAt *time.Time    `json:"finished_at,omitempty"`
+	Kind       OperationKind `json:"kind"`
+	RequestID  string        `json:"request_id"`
+
+	// StartedAt Required and nonzero when the operation is running.
+	StartedAt *time.Time         `json:"started_at,omitempty"`
+	Status    OperationStatus    `json:"status"`
+	Terminal  *OperationTerminal `json:"terminal,omitempty"`
 }
 
 // OperationKind defines model for OperationKind.
