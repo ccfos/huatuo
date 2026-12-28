@@ -37,6 +37,8 @@ func runBefore(ctx *cli.Context) error {
 		level:   ctx.String("log-level"),
 		file:    ctx.String("log-file"),
 		size:    ctx.Int("log-size"),
+		binaryStdout: ctx.String("output-format") == string(output.FormatPprof) &&
+			output.IsStdoutDestination(ctx.String("output-path")),
 	}
 	if err := validateLoggingOptions(loggingOpts, ctx.IsSet("log-size")); err != nil {
 		return err

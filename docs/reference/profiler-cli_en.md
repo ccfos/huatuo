@@ -37,6 +37,8 @@ These pprof endpoints describe the profiler process's own Go runtime, not the `-
 
 Use `--output-format pprof --output-path ./cpu.pprof.gz` for a local gzip-compressed profile. The file is published after collection succeeds with samples. Overlapping windows contribute their measured weights and share one time span. Inspect it with `go tool pprof -top ./cpu.pprof.gz`. An output directory gets a generated `.pprof.gz` file.
 
+For a binary stream, use `--output-format pprof --output-path stdout > cpu.pprof.gz`. Diagnostics that would go to stdout, including `--verbose` output, go to stderr. Keep the streams separate. A stalled pipe write is interrupted when finalization times out. Discard partial output if the command fails.
+
 ## Terminal flame graph and replay
 
 `--output-format=tui` opens the flame graph in an interactive terminal after collection. Press `v` to cycle through the flame graph, the full frame list, and Top Table. Press `r` to return to the root of the current flame graph. Top Table sorts by descending `Self` by default. Press `s` to switch to descending `Total`.

@@ -24,6 +24,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/filerotate"
 	"github.com/ccfos/huatuo/internal/log"
+	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/timeutil"
 )
 
@@ -46,17 +47,17 @@ func (f *prefixFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 
 // loggingOptions holds the profiler CLI logging configuration.
 type loggingOptions struct {
-	verbose bool
-	level   string
-	file    string
-	size    int
+	verbose      bool
+	level        string
+	file         string
+	size         int
+	binaryStdout bool
 }
 
 // setupLogging configures the logger for the profiler CLI and returns the file
 // closer so buffered resources are released before the process exits.
 // --verbose unconditionally overrides log-level to debug and log-file to
-// stdout so that a single flag enables full diagnostic output regardless
-// of any explicit --log-level or --log-file values.
+// stdout. When stdout carries a binary profile, diagnostics use stderr.
 func setupLogging(opts loggingOptions) (io.Closer, error) {
 	if opts.verbose {
 		opts.level = "debug"
@@ -85,6 +86,10 @@ func setupLogging(opts loggingOptions) (io.Closer, error) {
 		return nil, fmt.Errorf("--log-size must be at least 0 MB")
 	}
 
+	if opts.binaryStdout && output.IsStdoutDestination(opts.file) {
+		log.SetOutput(os.Stderr)
+		return nil, nil
+	}
 	if opts.file == "stdout" {
 		log.SetOutput(os.Stdout)
 		return nil, nil

@@ -18,8 +18,12 @@ package pprof
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"syscall"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
@@ -43,7 +47,11 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &formatter{destination: dest, taskID: cfg.TaskID, aggregator: aggregation.New()}, nil
+	return &formatter{
+		destination: dest,
+		taskID:      cfg.TaskID,
+		aggregator:  aggregation.New(),
+	}, nil
 }
 
 func (*formatter) Name() output.OutputFormat { return output.FormatPprof }
@@ -79,7 +87,10 @@ func (f *formatter) Complete(ctx context.Context) error {
 	if err := ctx.Err(); err != nil || f.aggregator.Empty() {
 		return err
 	}
-	w := types.AggregationWindow{ProfileType: f.profileType, Aggregated: f.aggregator.CopyProfile()}
+	w := types.AggregationWindow{
+		ProfileType: f.profileType,
+		Aggregated:  f.aggregator.CopyProfile(),
+	}
 	w.Aggregated.TimeNanos = f.start
 	w.Aggregated.DurationNanos = f.end - f.start
 	if err := output.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
@@ -101,10 +112,54 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return gz.Close()
 	}
 	if f.destination.IsStdout() {
-		return f.destination.WriteAndClose(write)
+		return writeStdout(ctx, os.Stdout, write)
 	}
 	_, err = f.destination.SaveAtomically(ctx, ".pprof.gz", write)
 	return err
 }
 
 func (f *formatter) Close() error { return f.destination.Close() }
+
+// A full pipe must not pin finalization after its context expires. Reopen the
+// pipe with independent flags so Go can interrupt a blocked write, without
+// changing the caller's descriptor or leaving a writer behind on cancellation.
+func writeStdout(ctx context.Context, dst *os.File, write func(io.Writer) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	info, err := dst.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect pprof stdout: %w", err)
+	}
+	if info.Mode()&os.ModeNamedPipe == 0 {
+		return write(dst)
+	}
+	raw, err := dst.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("access pprof pipe: %w", err)
+	}
+	var pipe *os.File
+	var openErr error
+	if err := raw.Control(func(fd uintptr) {
+		path := fmt.Sprintf("/proc/self/fd/%d", fd)
+		pipe, openErr = os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	}); err != nil {
+		return fmt.Errorf("inspect pprof pipe: %w", err)
+	}
+	if openErr != nil {
+		return fmt.Errorf("open pprof pipe: %w", openErr)
+	}
+	defer pipe.Close()
+	if err := pipe.SetWriteDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("enable pprof pipe cancellation: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = pipe.SetWriteDeadline(time.Now())
+	})
+	defer stop()
+	err = write(pipe)
+	if errors.Is(err, os.ErrDeadlineExceeded) && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}

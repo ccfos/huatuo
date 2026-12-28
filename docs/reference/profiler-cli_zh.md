@@ -37,6 +37,8 @@ weight: 6
 
 使用 `--output-format pprof --output-path ./cpu.pprof.gz` 导出本地 gzip 压缩的 profile。采集成功且有样本时才写入文件。重叠窗口累加采样值，时间范围取各窗口的起止边界。运行 `go tool pprof -top ./cpu.pprof.gz` 查看结果。若指定输出目录，文件名自动生成，后缀为 `.pprof.gz`。
 
+使用 `--output-format pprof --output-path stdout > cpu.pprof.gz` 输出二进制数据流。原本发往标准输出的诊断日志（包括 `--verbose` 日志）会转到标准错误。请保持两个输出流分离。若管道写入阻塞，收尾超时会中断写入。命令失败时请丢弃不完整的输出。
+
 ## 终端火焰图和回看
 
 `--output-format=tui` 在采集完成后打开终端火焰图，需要交互终端。按 `v` 在火焰图、全部帧列表和 Top Table 之间循环。按 `r` 返回当前火焰图的根节点。Top Table 默认按 `Self` 降序，按 `s` 切换到 `Total` 降序。
