@@ -54,7 +54,7 @@ spec:
           command: ["./bin/huatuo-bamai"]
           args:
             - --region
-            - example
+            - pre-test
             - --config-dir
             - {{ dir .Values.config.mountPath | quote }}
             - --config

@@ -178,6 +178,7 @@ hostPaths:
 
 `config.mountPath` 是配置文件在容器内的完整路径，Chart 会将其目录和文件名传给
 采集器。`config.fileName` 是 ConfigMap 中的键名，可以与挂载后的文件名不同。
+Chart 沿用发布镜像的默认地域 `pre-test`。
 
 ```bash
 helm lint ./build/charts \
