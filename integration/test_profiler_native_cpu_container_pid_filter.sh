@@ -62,7 +62,7 @@ exercise_pid_container_intersection() (
 	assert_profiler_exit 0
 	start_cpu_profiler "${NATIVE_CONTAINER_WORK}/${runtime}/outside-excluded" c 2 2 \
 		--pid "${outside_pid}" --container-id "${container_id}"
-	assert_process_message "${PROFILER_OUTPUT_FD}" "${PROFILER_OUT}" 'data reading loop started'
+	wait_until 15 0.1 profiler_read_loop_started "${PROFILER_ERR}" || fatal "profiler did not start reading"
 	assert_profiler_exit 0
 	assert_process_alive "${outside_pid}" "${outside_start_time}" "outside workload during filter check" || fatal "workload process identity validation failed"
 	assert_process_alive "${container_pid}" "${container_start_time}" "container workload during filter check" || fatal "workload process identity validation failed"

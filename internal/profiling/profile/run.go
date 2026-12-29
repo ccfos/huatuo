@@ -67,10 +67,11 @@ func run(
 	}
 
 	formatter, err := factory.NewFormatter(output.Config{
-		Format:       cfg.OutputFormat,
-		Destination:  cfg.OutputDestination,
-		TracerTaskID: execution.ID,
-		ToolName:     p.ToolName,
+		CheckOutputFile: cfg.CheckOutputFile,
+		Format:          cfg.OutputFormat,
+		Destination:     cfg.OutputDestination,
+		TracerTaskID:    execution.ID,
+		ToolName:        p.ToolName,
 	})
 	if err != nil {
 		return fmt.Errorf("create profiling formatter: %w", err)

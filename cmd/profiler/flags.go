@@ -114,8 +114,8 @@ var appFlags = append(
 	},
 	&cli.StringFlag{
 		Name:  "log-file",
-		Usage: "Log output destination: file path for rotating logs, or \"stdout\" for standard output",
-		Value: "stdout",
+		Usage: "Log output destination: file path for rotating logs, or \"stderr\" for diagnostics",
+		Value: "stderr",
 	},
 	&cli.IntFlag{
 		Name:  "log-size",
@@ -128,7 +128,7 @@ var appFlags = append(
 	},
 	&cli.BoolFlag{
 		Name:  "verbose",
-		Usage: "Shorthand for --log-level debug --log-file stdout; overrides explicit values of both flags",
+		Usage: "Enable debug diagnostics",
 	},
 	&cli.BoolFlag{
 		Name:  "enable-pprof",

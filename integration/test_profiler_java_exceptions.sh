@@ -82,7 +82,7 @@ for test_case in some-killed all-killed interrupt terminate; do
 		start_cpu_profiler "${case_dir}" java "${duration}" "${interval}" \
 			--tool-path "${PROFILER_TOOL_DIR}" --pid "${target_pids[0]},${target_pids[1]}"
 		if [[ ${test_case} == interrupt ]]; then
-			assert_process_message "${PROFILER_OUTPUT_FD}" "${PROFILER_OUT}" 'data reading loop started'
+			wait_until 15 0.1 profiler_read_loop_started "${PROFILER_ERR}" || fatal "profiler did not start reading"
 			for index in 0 1; do
 				printf 'checkpoint\n' >&"${target_input_fds[index]}"
 				assert_process_message "${target_output_fds[index]}" "${case_dir}/checkpoint-${index}.out" checkpoint

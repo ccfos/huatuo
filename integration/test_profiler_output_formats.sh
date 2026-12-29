@@ -27,7 +27,7 @@ readonly OUTPUT_FORMATS_TARGET_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/target.log"
 readonly OUTPUT_FORMATS_TUI_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/profile.gob"
 readonly OUTPUT_FORMATS_TUI_REPORT_LINK="${HUATUO_BAMAI_TEST_TMPDIR}/report-link.gob"
 
-require_commands java javac jq python3 timeout script stty mkfifo
+require_commands java javac jq python3 timeout script stty mkfifo truncate
 
 target_pid=""
 output_formats_stop_pid=""
@@ -176,6 +176,30 @@ capture_args=(
 	--tool-path "${OUTPUT_FORMATS_TOOL_DIR}"
 	--freq 100 --aggr-interval 1 --log-level info
 )
+# Pause the sampler after logger rotation and before the JSON formatter opens its file.
+rotation_log="${HUATUO_BAMAI_TEST_TMPDIR}/rotating.log"
+rotation_result="${HUATUO_BAMAI_TEST_TMPDIR}/rotating.json"
+rotation_gate="${HUATUO_BAMAI_TEST_TMPDIR}/rotate-stop"
+rotation_err="${HUATUO_BAMAI_TEST_TMPDIR}/rotate.stderr"
+truncate -s 1M "${rotation_log}"
+mkfifo "${rotation_gate}"
+exec {rotation_fd}<> "${rotation_gate}"
+PPROF_FIXTURE_STOP_GATE="${rotation_gate}" timeout 20 "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" \
+	--duration 1 --log-file "${rotation_log}" --log-size 1 --output-format json --output-path "${rotation_result}" \
+	> /dev/null 2> "${rotation_err}" &
+output_formats_stop_pid=$!
+wait_until 10 0.1 test -s "${rotation_gate}.ready" || fatal "sampler did not reach the rotation fixture: $(< "${rotation_err}")"
+mv "${rotation_log}" "${rotation_result}"
+: > "${rotation_log}"
+printf 'resume\n' >&"${rotation_fd}"
+if wait "${output_formats_stop_pid}"; then
+	fatal "profiler wrote JSON to its active diagnostic log"
+fi
+output_formats_stop_pid=""
+exec {rotation_fd}>&-
+grep -Fq 'same destination' "${rotation_err}" || fatal "unexpected rotation error: $(< "${rotation_err}")"
+grep -Fq 'using profiler:' "${rotation_result}" || fatal "opening JSON output truncated the diagnostic log"
+
 : > "${OUTPUT_FORMATS_TUI_REPORT}"
 ln -s profile.gob "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
 profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 1 --output-path "${OUTPUT_FORMATS_TUI_REPORT_LINK}"

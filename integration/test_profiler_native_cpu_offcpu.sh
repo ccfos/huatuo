@@ -76,7 +76,7 @@ run_offcpu_cpu_list_case() {
 		--duration "${PROFILER_DURATION}" \
 		--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 		--log-level info \
-		--log-file stdout \
+		--log-file stderr \
 		--output-format collapsed \
 		--output-path "${output_dir}" \
 		> "${tool_out}" 2> "${tool_err}"; then
@@ -124,10 +124,10 @@ assert_profiler_offcpu_migration() {
 	"${TOOL_BIN}" --type cpu --language c --cpu-mode offcpu --offcpu-phase all \
 		--offcpu-min-duration-us 0 --cpu-list "${PROFILER_SELECTED_CPU}" --pid "${profiler_target_pid}" \
 		--duration "${PROFILER_DURATION}" --aggr-interval "${PROFILER_AGGR_INTERVAL}" \
-		--log-level debug --log-file stdout --output-format collapsed --output-path "${output_dir}" \
+		--log-level debug --log-file stderr --output-format collapsed --output-path "${output_dir}" \
 		> "${output_dir}/profiler.out" 2> "${output_dir}/profiler.err" &
 	profiler_collector_pid=$!
-	wait_until 10 0.1 profiler_read_loop_started "${output_dir}/profiler.out" \
+	wait_until 10 0.1 profiler_read_loop_started "${output_dir}/profiler.err" \
 		|| fatal "migration profiler did not become ready; see ${output_dir}/profiler.out"
 
 	kill -CONT "${profiler_target_pid}"

@@ -33,6 +33,21 @@ for output_flags_tool in profiler irqtracing; do
 	output_flags_command=("${ROOT_DIR}/_output/bin/${output_flags_tool}")
 	if [[ "${output_flags_tool}" == profiler ]]; then
 		output_flags_command+=(--type cpu --language c --pid "$$")
+		mkdir -p "${HUATUO_BAMAI_TEST_TMPDIR}/real/child"
+		ln -s real/child "${HUATUO_BAMAI_TEST_TMPDIR}/alias"
+		assert_output_flags_rejected 'same destination' --output-format json \
+			--output-path "${HUATUO_BAMAI_TEST_TMPDIR}/alias/../capture" \
+			--log-file "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture"
+		ln -s real/capture "${HUATUO_BAMAI_TEST_TMPDIR}/capture-link"
+		assert_output_flags_rejected 'broken symlink' --output-format json \
+			--output-path "${HUATUO_BAMAI_TEST_TMPDIR}/missing/../capture-link" \
+			--log-file "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture"
+		[[ ! -e ${HUATUO_BAMAI_TEST_TMPDIR}/real/capture ]] || fatal "validation created the log file"
+		echo 'existing diagnostic' > "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture"
+		assert_output_flags_rejected 'same destination' --output-format json \
+			--output-path "${HUATUO_BAMAI_TEST_TMPDIR}/missing/../capture-link" \
+			--log-file "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture"
+		[[ $(< "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture") == 'existing diagnostic' ]] || fatal "validation overwrote the log"
 	else
 		output_flags_command+=(--bpf-path unused.o)
 	fi

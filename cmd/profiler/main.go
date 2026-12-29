@@ -23,6 +23,7 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/log"
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	"github.com/ccfos/huatuo/internal/version"
 )
@@ -38,6 +39,7 @@ var (
 )
 
 func main() {
+	log.SetOutput(os.Stderr)
 	signalLog := &bytes.Buffer{}
 	app := &cli.App{
 		Name:          profilerToolName,

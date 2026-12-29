@@ -18,10 +18,12 @@ import (
 	"time"
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 )
 
 // RunConfig identifies the task and configures collection, window scheduling, and output.
 type RunConfig struct {
+	CheckOutputFile       localfile.FileCheck
 	TracerStartedUnixNano int64
 	ID                    string
 

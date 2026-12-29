@@ -80,6 +80,6 @@ profiler --tui-open p.gob
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--log-level` | `error` | `trace`、`debug`、`info`、`warn` 或 `error` |
-| `--log-file` | `stdout` | 日志文件路径，或 `stdout` |
+| `--log-file` | `stderr` | 日志文件路径，或 `stderr` |
 | `--log-size` | `100` | 日志轮转大小，单位 MB；`0` 表示不轮转，仅用于文件输出 |
-| `--verbose` | `false` | 等价于 `--log-level debug --log-file stdout`，并覆盖显式日志设置 |
+| `--verbose` | `false` | 将日志级别设为 debug，写入指定日志目的地。 |

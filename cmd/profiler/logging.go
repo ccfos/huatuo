@@ -24,6 +24,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/filerotate"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/timeutil"
 )
 
@@ -44,23 +45,25 @@ func (f *prefixFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 	return f.formatter.Format(entry)
 }
 
-// loggingOptions holds the profiler CLI logging configuration.
+type profilerLog struct {
+	io.Closer
+	checkOutput localfile.FileCheck
+}
+
 type loggingOptions struct {
-	verbose bool
-	level   string
-	file    string
-	size    int
+	checkFile    localfile.FileCheck
+	checkArchive localfile.FileCheck
+	verbose      bool
+	level        string
+	file         string
+	size         int
 }
 
 // setupLogging configures the logger for the profiler CLI and returns the file
 // closer so buffered resources are released before the process exits.
-// --verbose unconditionally overrides log-level to debug and log-file to
-// stdout so that a single flag enables full diagnostic output regardless
-// of any explicit --log-level or --log-file values.
 func setupLogging(opts loggingOptions) (io.Closer, error) {
 	if opts.verbose {
 		opts.level = "debug"
-		opts.file = "stdout"
 	}
 
 	log.SetFormatter(&prefixFormatter{
@@ -85,37 +88,21 @@ func setupLogging(opts loggingOptions) (io.Closer, error) {
 		return nil, fmt.Errorf("--log-size must be at least 0 MB")
 	}
 
-	if opts.file == "stdout" {
-		log.SetOutput(os.Stdout)
+	if opts.file == "stderr" {
+		log.SetOutput(os.Stderr)
 		return nil, nil
 	}
 
-	if opts.file == "" {
-		return nil, fmt.Errorf("--log-file must be a file path or stdout")
+	if opts.file == "" || localfile.IsStdoutPath(opts.file) {
+		return nil, fmt.Errorf("--log-file must be a file path or stderr")
 	}
 
-	if opts.size == 0 {
-		file, err := os.OpenFile(opts.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-		if err != nil {
-			return nil, fmt.Errorf("open log file %q: %w", opts.file, err)
-		}
-		log.SetOutput(file)
-		return file, nil
-	}
-
-	// Lumberjack opens files lazily, so preflight the path to fail during CLI
-	// startup instead of dropping the first log entry.
-	file, err := os.OpenFile(opts.file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	writer, err := filerotate.OpenLog(opts.file, opts.size, opts.checkFile, opts.checkArchive)
 	if err != nil {
-		return nil, fmt.Errorf("open log file %q: %w", opts.file, err)
+		return nil, err
 	}
-	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("close log file %q after validation: %w", opts.file, err)
-	}
-
-	rotator := filerotate.NewFileRotator(opts.file, 1, opts.size)
-	log.SetOutput(rotator)
-	return rotator, nil
+	log.SetOutput(writer)
+	return writer, nil
 }
 
 func closeLogging(ctx *cli.Context) error {

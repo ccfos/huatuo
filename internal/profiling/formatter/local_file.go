@@ -37,5 +37,10 @@ func NewLocalDestination(cfg Config) (*localfile.Destination, error) {
 		prefix, extension = "profile", ".gob"
 		mode = localfile.Atomic
 	}
-	return localfile.NewDestination(cfg.Destination, prefix, extension, mode, os.Stdout)
+	destination, err := localfile.NewDestination(cfg.Destination, prefix, extension, mode, os.Stdout)
+	if err != nil {
+		return nil, err
+	}
+	destination.CheckFile = cfg.CheckOutputFile
+	return destination, nil
 }

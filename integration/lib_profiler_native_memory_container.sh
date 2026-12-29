@@ -57,7 +57,7 @@ assert_native_container_memory_profile() {
 }
 
 native_container_memory_collect() {
-	local image container_start_time container_log_fd profiler_pid profiler_output_fd
+	local image container_start_time container_log_fd profiler_pid
 	require_commands docker mkfifo setsid timeout awk
 	require_readable /sys/kernel/btf/vmlinux
 	timeout --kill-after=2 10 docker info > /dev/null 2>&1 || skip "Docker daemon is unavailable"
@@ -85,9 +85,9 @@ native_container_memory_collect() {
 		--duration 30 --aggr-interval 30 \
 		--output-format collapsed --output-path "${TOOL_WORK_DIR}/result.folded" --verbose
 	profiler_pid=${PROCESS_PID}
-	profiler_output_fd=${PROCESS_OUTPUT_FD}
+	exec {PROCESS_OUTPUT_FD}<&-
 	exec {PROCESS_INPUT_FD}>&-
-	assert_process_message "${profiler_output_fd}" "${TOOL_OUT}" 'data reading loop started'
+	wait_until 15 0.1 profiler_read_loop_started "${TOOL_WORK_DIR}/profiler.err" || fatal "profiler did not start reading"
 
 	timeout --kill-after=2 10 docker kill --signal=USR1 "${native_container_id}" > "${TOOL_WORK_DIR}/signal.log"
 	assert_process_message "${container_log_fd}" "${TOOL_WORK_DIR}/container.log" 'final allocation complete'

@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/pod"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -76,6 +77,19 @@ func runBefore(ctx *cli.Context) error {
 		return err
 	}
 
+	var checkOutput localfile.FileCheck
+	if loggingOpts.file != "stderr" {
+		if err := toolcli.CheckOutputPaths(ctx.String(toolcli.PathFlag), loggingOpts.file); err != nil {
+			return err
+		}
+		var files toolcli.OutputFiles
+		result := &toolcli.OutputFile{Path: ctx.String(toolcli.PathFlag)}
+		diagnostic := &toolcli.OutputFile{Path: loggingOpts.file}
+		stdout := &toolcli.OutputFile{Path: "stdout"}
+		loggingOpts.checkFile = files.Check(diagnostic, result, stdout)
+		loggingOpts.checkArchive = files.Check(nil, result, stdout)
+		checkOutput = files.Check(result, diagnostic)
+	}
 	closer, err := setupLogging(loggingOpts)
 	if err != nil {
 		return err
@@ -84,7 +98,7 @@ func runBefore(ctx *cli.Context) error {
 		if ctx.App.Metadata == nil {
 			ctx.App.Metadata = make(map[string]any)
 		}
-		ctx.App.Metadata[loggingCloserKey] = closer
+		ctx.App.Metadata[loggingCloserKey] = profilerLog{Closer: closer, checkOutput: checkOutput}
 	}
 	return nil
 }
@@ -92,7 +106,6 @@ func runBefore(ctx *cli.Context) error {
 func validateLoggingOptions(opts loggingOptions, logSizeSet bool) error {
 	if opts.verbose {
 		opts.level = "debug"
-		opts.file = "stdout"
 	}
 
 	switch opts.level {
@@ -100,13 +113,13 @@ func validateLoggingOptions(opts loggingOptions, logSizeSet bool) error {
 	default:
 		return fmt.Errorf("invalid --log-level %q; allowed: trace, debug, info, warn, error", opts.level)
 	}
-	if opts.file == "" {
-		return fmt.Errorf("--log-file must be a file path or stdout")
+	if opts.file == "" || localfile.IsStdoutPath(opts.file) {
+		return fmt.Errorf("--log-file must be a file path or stderr")
 	}
 	if opts.size < 0 {
 		return fmt.Errorf("--log-size must be at least 0 MB")
 	}
-	if logSizeSet && opts.file == "stdout" {
+	if logSizeSet && opts.file == "stderr" {
 		return fmt.Errorf("--log-size applies only when --log-file is a file path")
 	}
 	return nil

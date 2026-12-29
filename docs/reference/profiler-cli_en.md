@@ -80,6 +80,6 @@ When the hardware PMU event or sampling is unsupported, the command exits with c
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `--log-level` | `error` | `trace`, `debug`, `info`, `warn`, or `error` |
-| `--log-file` | `stdout` | Log file path or `stdout` |
+| `--log-file` | `stderr` | Log file path or `stderr` |
 | `--log-size` | `100` | Log rotation size in MB; `0` disables rotation. File output only |
-| `--verbose` | `false` | Equivalent to `--log-level debug --log-file stdout`, overriding explicit log settings |
+| `--verbose` | `false` | Set the log level to debug and use the configured log destination. |
