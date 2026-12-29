@@ -126,20 +126,20 @@ func (m *Model) renderFlamegraph() (string, int) {
 		}
 		// Project sample offsets from the focus, since rounding each parent's
 		// width can shrink a hot path by a column at every level.
-		left := frameColumn(start, focus.Value, width)
-		right := frameColumn(end, focus.Value, width)
-		if left >= right {
+		screenLeft := frameColumn(start, focus.Value, width)
+		screenRight := frameColumn(end, focus.Value, width)
+		if screenLeft >= screenRight {
 			// Every descendant of a zero-width frame shares its column boundary.
 			if depth < len(selectedPath) && selectedPath[depth] == node {
-				cursorColumn = min(left, width-1)
+				cursorColumn = min(screenLeft, width-1)
 			}
 			return
 		}
 		if depth >= m.offset {
 			row := depth - m.offset
-			rows[row].WriteString(strings.Repeat(" ", left-columns[row]))
-			rows[row].WriteString(m.renderBlock(node, right-left, node == selected))
-			columns[row] = right
+			rows[row].WriteString(strings.Repeat(" ", screenLeft-columns[row]))
+			rows[row].WriteString(m.renderBlock(node, screenRight-screenLeft, node == selected))
+			columns[row] = screenRight
 			shown++
 		}
 
