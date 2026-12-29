@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -62,7 +63,26 @@ func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, e
 
 	d.apiServer = runningServer
 
-	return runningServer.Shutdown, nil
+	return func(ctx context.Context) error {
+		// The default 30s query timeout fits inside the 60s shutdown budget.
+		// Reserve its final five seconds for cancellation, jobs and PID cleanup.
+		return drainHTTP(ctx, runningServer, 5*time.Second)
+	}, nil
+}
+
+func drainHTTP(ctx context.Context, srv *httpserver.Server, cleanupReserve time.Duration) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return srv.Shutdown(ctx)
+	}
+	drainCtx, cancel := context.WithDeadline(ctx, deadline.Add(-cleanupReserve))
+	defer cancel()
+	err := srv.Shutdown(drainCtx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	// When the outer deadline expires Daemon.Run skips remaining cleanup.
+	return errors.Join(err, srv.CloseAndWait(ctx))
 }
 
 func authUsers(users []config.UserConfig) []httpserver.UserConfig {

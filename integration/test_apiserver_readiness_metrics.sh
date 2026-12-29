@@ -69,7 +69,39 @@ assert_metrics_endpoint() {
 		'API server build information in labels; always 1.' || fatal "API server build HELP differs"
 }
 
-integration_huatuo_apiserver_start write_config_apiserver_base \
+# Wait for a real request to enter pprof before signaling the daemon.
+readiness_profile_started() {
+	curl -fsS "${CURL_TIMEOUT[@]}" -H "Authorization: Bearer ${API_TOKEN}" \
+		"${APISERVER_ADDR}/debug/pprof/goroutine?debug=2" | grep -F 'net/http/pprof.Profile(' > /dev/null
+}
+
+run_apiserver_shutdown() {
+	local seconds=$1 expected=$2 client status=0 start elapsed
+	local output="${HUATUO_BAMAI_TEST_TMPDIR}/profile-${seconds}.pb.gz"
+	local pid_file="${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-apiserver.pid"
+	[[ $(< /var/run/huatuo-apiserver.pid) == "$(< "${pid_file}")" ]] || fatal "unexpected API server PID"
+	curl -fsS --max-time 85 -H "Authorization: Bearer ${API_TOKEN}" \
+		"${APISERVER_ADDR}/debug/pprof/profile?seconds=${seconds}" -o "${output}" &
+	client=$!
+	wait_until 5 0.1 readiness_profile_started || fatal "CPU profile did not start"
+	start=$SECONDS
+	local exit_status=0
+	if [[ ${expected} == interrupted ]]; then exit_status=1; fi
+	assert_daemon_shutdown_with_signal "${pid_file}" TERM "" 65 "${exit_status}"
+	elapsed=$((SECONDS - start))
+	wait "${client}" || status=$?
+	[[ ! -e /var/run/huatuo-apiserver.pid ]] || fatal "daemon did not remove its PID file"
+	if [[ ${expected} == completed ]]; then
+		((elapsed > 5)) || fatal "profile finished too early to exercise graceful draining"
+		[[ ${status} -eq 0 && -s ${output} ]] || fatal "graceful shutdown interrupted the profile"
+	else
+		grep -Fq 'context deadline exceeded' "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" || fatal "missing drain timeout diagnostic"
+		((elapsed >= 54)) || fatal "profile disconnected before the graceful drain expired"
+		[[ ${status} -eq 52 || ${status} -eq 56 || ${status} -eq 18 ]] || fatal "expected disconnect, curl exited ${status}"
+	fi
+}
+
+integration_huatuo_apiserver_start write_config_apiserver_base --enable-pprof \
 	--log-debug
 assert_readiness_endpoint "${APISERVER_ADDR}/readyz" "${HUATUO_BAMAI_TEST_TMPDIR}/readyz" \
 	|| fatal "apiserver readiness contract failed"
@@ -77,7 +109,18 @@ assert_metrics_endpoint
 assert_build_info "${APISERVER_ADDR}" huatuo_apiserver "" ""
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.log" huatuo-apiserver
 
-huatuo_apiserver_stop
+# Longer than the old 5s cutoff, then longer than the graceful drain. Restart
+# with the same job database after each shutdown to check resource release.
+run_apiserver_shutdown 15 completed
+# Keep the server write timeout above the profile duration, even if detecting
+# the start takes the full five seconds.
+write_config_apiserver_base > "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf"
+cat >> "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf" << 'EOF'
+[MCP]
+    ToolTimeout = "90s"
+EOF
+integration_huatuo_apiserver_start : --enable-pprof --log-debug
+run_apiserver_shutdown 75 interrupted
 write_config_apiserver_base > "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf"
 cat >> "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf" << 'EOF'
 [APIServer.RequestRateLimit]

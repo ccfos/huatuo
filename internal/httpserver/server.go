@@ -83,6 +83,41 @@ type serveExecution struct {
 	listener   net.Listener
 	done       chan struct{}
 	result     error
+
+	// Protected by Server.mu. Closing stops admission, while finished also
+	// requires Serve to have returned. Only then may the last handler detach.
+	active   int
+	closing  bool
+	finished bool
+	drained  chan struct{}
+}
+
+func (s *Server) track(e *serveExecution, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		if e.closing {
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		e.active++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			e.active--
+			s.finishIfIdleLocked(e)
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) finishIfIdleLocked(e *serveExecution) {
+	if s.activeExecution == e && e.finished && e.active == 0 {
+		s.activeExecution = nil
+		s.state = serverStateStopped
+		close(e.drained)
+	}
 }
 
 func (e *serveExecution) shutdown(ctx context.Context) error {
@@ -117,7 +152,6 @@ func (s *Server) Start(addr string) error {
 	}
 
 	httpServer := &http.Server{
-		Handler:           s.engine.Handler(),
 		ReadHeaderTimeout: s.config.ReadHeaderTimeout,
 		ReadTimeout:       s.config.ReadTimeout,
 		WriteTimeout:      s.config.WriteTimeout,
@@ -128,7 +162,9 @@ func (s *Server) Start(addr string) error {
 		httpServer: httpServer,
 		listener:   listener,
 		done:       make(chan struct{}),
+		drained:    make(chan struct{}),
 	}
+	httpServer.Handler = s.track(execution, s.engine.Handler())
 
 	s.mu.Lock()
 	switch s.state {
@@ -157,6 +193,16 @@ func (s *Server) Start(addr string) error {
 	return nil
 }
 
+// Addr returns the bound listener address, or an empty string when stopped.
+func (s *Server) Addr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeExecution == nil {
+		return ""
+	}
+	return s.activeExecution.listener.Addr().String()
+}
+
 // Shutdown stops accepting requests and waits for the serving goroutine.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
@@ -179,33 +225,57 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	s.finishExecution(execution)
-	return errors.Join(shutdownErr, serveResult)
+	return errors.Join(shutdownErr, serveResult, execution.waitHandlers(ctx))
 }
 
-// Close forcefully closes active HTTP connections after graceful draining fails.
+// Close interrupts connections. Restart remains blocked until handlers return.
 func (s *Server) Close() error {
+	_, err := s.closeConnections()
+	return err
+}
+
+// CloseAndWait interrupts active requests and waits for their handlers to
+// return. A timeout leaves dependencies owned by the outstanding handlers.
+func (s *Server) CloseAndWait(ctx context.Context) error {
+	execution, err := s.closeConnections()
+	if execution == nil {
+		return err
+	}
+	return errors.Join(err, execution.waitHandlers(ctx))
+}
+
+func (e *serveExecution) waitHandlers(ctx context.Context) error {
+	select {
+	case <-e.drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Server) closeConnections() (*serveExecution, error) {
 	s.mu.Lock()
 	execution := s.activeExecution
 	if execution == nil {
 		s.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	s.state = serverStateStopping
+	execution.closing = true
 	s.mu.Unlock()
 
 	closeErr := execution.httpServer.Close()
 	<-execution.done
 	s.finishExecution(execution)
-	return errors.Join(closeErr, execution.result)
+	return execution, errors.Join(closeErr, execution.result)
 }
 
 func (s *Server) finishExecution(execution *serveExecution) {
 	s.mu.Lock()
-	if s.activeExecution == execution {
-		s.activeExecution = nil
-		s.state = serverStateStopped
-	}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	execution.closing = true
+	execution.finished = true
+	s.finishIfIdleLocked(execution)
 }
 
 // Done is closed when the serving goroutine exits.

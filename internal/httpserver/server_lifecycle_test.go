@@ -167,6 +167,103 @@ func TestServerRejectsOperationsWhileStopping(t *testing.T) {
 	}
 }
 
+func TestCloseAndWaitTracksCanceledHandlers(t *testing.T) {
+	for _, expire := range []bool{false, true} {
+		name := "cleanup"
+		if expire {
+			name = "deadline"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := NewServer(nil)
+			started := make(chan struct{})
+			canceled := make(chan struct{})
+			finished := make(chan struct{})
+			release := make(chan struct{})
+			resume := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(func() { resume(); _ = srv.Close() })
+			srv.MustRegisterRoutes("", []Route{{
+				Method: http.MethodGet, Path: "/slow",
+				Handler: func(ctx *Context) error {
+					close(started)
+					<-ctx.Request().Context().Done()
+					close(canceled)
+					<-release
+					close(finished)
+					return nil
+				},
+			}})
+			if err := srv.Start("127.0.0.1:0"); err != nil {
+				t.Fatal(err)
+			}
+			addr := "http://" + testServerAddr(t, srv) + "/slow"
+			go func() {
+				if resp, err := http.Get(addr); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("handler did not start")
+			}
+			drain, stop := context.WithTimeout(t.Context(), time.Millisecond)
+			defer stop()
+			if err := srv.Shutdown(drain); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Shutdown() = %v, want deadline exceeded", err)
+			}
+			budget := 3 * time.Second
+			if expire {
+				budget = 200 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- srv.CloseAndWait(ctx) }()
+			select {
+			case <-canceled:
+			case <-time.After(time.Second):
+				t.Fatal("handler did not observe cancellation")
+			}
+			if expire {
+				if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("CloseAndWait() = %v, want deadline exceeded", err)
+				}
+				if err := srv.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := srv.Start("127.0.0.1:0"); !errors.Is(err, ErrServerStopping) {
+					t.Fatalf("restart while handler active = %v", err)
+				}
+				if err := srv.CloseAndWait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("second wait lost the outstanding handler: %v", err)
+				}
+				resume()
+				if err := srv.CloseAndWait(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := srv.Close(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("cleanup permitted before handler returned: %v", err)
+				case <-time.After(20 * time.Millisecond):
+				}
+				resume()
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case <-finished:
+			default:
+				t.Fatal("handler still using dependencies")
+			}
+		})
+	}
+}
+
 func testServerAddr(t *testing.T, srv *Server) string {
 	t.Helper()
 	srv.mu.Lock()
