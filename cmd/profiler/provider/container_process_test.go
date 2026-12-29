@@ -17,6 +17,7 @@ package provider
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -76,38 +77,69 @@ func TestFindProcessesMatchesExactExecutableName(t *testing.T) {
 	writeTestProcess(t, root, testProcess{pid: 100, executable: "/usr/bin/java", ppid: 1})
 	writeTestProcess(t, root, testProcess{pid: 101, executable: "/usr/bin/javac", ppid: 1})
 
-	got, err := findProcesses(
+	got, err := findProcessesInFS(
 		[]int32{100, 101},
 		procFS,
+		root,
 		executableFilter{ExecutableName: "java"},
 	)
 	if err != nil {
-		t.Fatalf("findProcesses() error = %v", err)
+		t.Fatalf("findProcessesInFS() error = %v", err)
 	}
 	want := map[int][]int{100: {100}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("findProcesses() = %v, want %v", got, want)
+		t.Fatalf("findProcessesInFS() = %v, want %v", got, want)
+	}
+}
+
+func TestFindProcessesIsolatesUnreadableRoot(t *testing.T) {
+	root, procFS := newTestProcFS(t)
+	marked := filepath.Join(root, "ruby (deleted)")
+	if err := os.WriteFile(marked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeTestProcess(t, root, testProcess{pid: 100, executable: marked, ppid: 1})
+	// ENOTDIR makes lookup fail even when tests run as root.
+	if err := os.WriteFile(filepath.Join(root, "100", "root"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeTestProcess(t, root, testProcess{pid: 101, executable: "/usr/bin/python3", ppid: 1})
+	got, err := findProcessesInFS([]int32{100, 101}, procFS, root, executableFilter{ExecutablePrefix: "python"})
+	if err != nil || !reflect.DeepEqual(got, map[int][]int{101: {101}}) {
+		t.Fatalf("findProcessesInFS() = %v, %v, want only PID 101", got, err)
+	}
+	// The reader can still identify the literal name by inode even though the
+	// target root is unreadable. It must not match the shortened name.
+	got, err = findProcessesInFS([]int32{100}, procFS, root, executableFilter{ExecutableName: "ruby"})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("shortened match = %v, %v, want none", got, err)
+	}
+	got, err = findProcessesInFS([]int32{100}, procFS, root, executableFilter{ExecutableName: "ruby (deleted)"})
+	if err != nil || !reflect.DeepEqual(got, map[int][]int{100: {100}}) {
+		t.Fatalf("literal match = %v, %v, want PID 100", got, err)
 	}
 }
 
 func TestFindProcessesMatchesUnlinkedExecutable(t *testing.T) {
 	root, procFS := newTestProcFS(t)
-	writeTestProcess(t, root, testProcess{pid: 100, executable: "/usr/bin/java (deleted)", ppid: 1})
+	javaPath := filepath.Join(root, "usr", "bin", "java")
+	writeTestProcess(t, root, testProcess{pid: 100, executable: javaPath + " (deleted)", ppid: 1})
 
-	got, err := findProcesses(
+	got, err := findProcessesInFS(
 		[]int32{100},
 		procFS,
+		root,
 		executableFilter{
 			ExecutableName: "java",
-			ExecutablePath: "/usr/bin/java",
+			ExecutablePath: javaPath,
 		},
 	)
 	if err != nil {
-		t.Fatalf("findProcesses() error = %v", err)
+		t.Fatalf("findProcessesInFS() error = %v", err)
 	}
 	want := map[int][]int{100: {100}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("findProcesses() = %v, want %v", got, want)
+		t.Fatalf("findProcessesInFS() = %v, want %v", got, want)
 	}
 }
 
@@ -126,20 +158,21 @@ func TestFindProcessesMatchesExactCommandLineArgument(t *testing.T) {
 		cmdline:    []string{"/usr/bin/python3", "/app/main.py.backup"},
 	})
 
-	got, err := findProcesses(
+	got, err := findProcessesInFS(
 		[]int32{100, 101},
 		procFS,
+		root,
 		executableFilter{
 			ExecutablePrefix: "python",
 			ExecutablePath:   "/app/main.py",
 		},
 	)
 	if err != nil {
-		t.Fatalf("findProcesses() error = %v", err)
+		t.Fatalf("findProcessesInFS() error = %v", err)
 	}
 	want := map[int][]int{100: {100}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("findProcesses() = %v, want %v", got, want)
+		t.Fatalf("findProcessesInFS() = %v, want %v", got, want)
 	}
 }
 
@@ -149,17 +182,18 @@ func TestFindProcessesMatchesPlatformPythonExecutable(t *testing.T) {
 	writeTestProcess(t, root, testProcess{pid: 101, executable: "/usr/libexec/platform-python", ppid: 1})
 	writeTestProcess(t, root, testProcess{pid: 102, executable: "/usr/bin/git", ppid: 1})
 
-	got, err := findProcesses(
+	got, err := findProcessesInFS(
 		[]int32{100, 101, 102},
 		procFS,
+		root,
 		executableFilter{ExecutablePrefix: "python"},
 	)
 	if err != nil {
-		t.Fatalf("findProcesses() error = %v", err)
+		t.Fatalf("findProcessesInFS() error = %v", err)
 	}
 	want := map[int][]int{100: {100}, 101: {101}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("findProcesses() = %v, want %v", got, want)
+		t.Fatalf("findProcessesInFS() = %v, want %v", got, want)
 	}
 }
 
@@ -171,16 +205,17 @@ func TestFindProcessesSkipsExitedProcess(t *testing.T) {
 		t.Fatalf("Remove(%q) error = %v", statPath, err)
 	}
 
-	got, err := findProcesses(
+	got, err := findProcessesInFS(
 		[]int32{100},
 		procFS,
+		root,
 		executableFilter{ExecutableName: "java"},
 	)
 	if err != nil {
-		t.Fatalf("findProcesses() error = %v", err)
+		t.Fatalf("findProcessesInFS() error = %v", err)
 	}
 	if len(got) != 0 {
-		t.Fatalf("findProcesses() = %v, want empty result", got)
+		t.Fatalf("findProcessesInFS() = %v, want empty result", got)
 	}
 }
 
@@ -192,13 +227,45 @@ func TestFindProcessesReturnsStatParseError(t *testing.T) {
 		t.Fatalf("WriteFile(%q) error = %v", statPath, err)
 	}
 
-	_, err := findProcesses(
+	_, err := findProcessesInFS(
 		[]int32{100},
 		procFS,
+		root,
 		executableFilter{ExecutableName: "java"},
 	)
 	if err == nil {
-		t.Fatal("findProcesses() error = nil, want stat parse error")
+		t.Fatal("findProcessesInFS() error = nil, want stat parse error")
+	}
+}
+
+func TestFindProcessesUsesTheGivenProcRoot(t *testing.T) {
+	root, procFS := newTestProcFS(t)
+	javaPath := filepath.Join(root, "usr", "bin", "java")
+	if err := os.MkdirAll(filepath.Dir(javaPath), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(javaPath), err)
+	}
+	if err := os.WriteFile(javaPath+" (deleted)", nil, 0o600); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", javaPath+" (deleted)", err)
+	}
+	writeTestProcess(t, root, testProcess{pid: 100, executable: javaPath + " (deleted)", ppid: 1})
+	if err := os.Symlink("/", filepath.Join(root, "100", "root")); err != nil {
+		t.Fatalf("Symlink(root) error = %v", err)
+	}
+
+	// The literal file exists only in the test tree. Resolving the marker
+	// against the default proc mount would drop it and report the wrong name.
+	got, err := findProcessesInFS(
+		[]int32{100},
+		procFS,
+		root,
+		executableFilter{ExecutableName: "java (deleted)"},
+	)
+	if err != nil {
+		t.Fatalf("findProcessesInFS() error = %v", err)
+	}
+	want := map[int][]int{100: {100}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("findProcessesInFS() = %v, want %v", got, want)
 	}
 }
 
@@ -236,11 +303,11 @@ func TestGroupProcessesByRootRejectsParentCycle(t *testing.T) {
 
 func newTestProcFS(t *testing.T) (string, procfs.FS) {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "proc")
+	base := t.TempDir()
+	root := filepath.Join(base, "proc")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatalf("MkdirAll(%q) error = %v", root, err)
 	}
-
 	procFS, err := procfs.NewFS(root)
 	if err != nil {
 		t.Fatalf("procfs.NewFS(%q) error = %v", root, err)
@@ -273,5 +340,98 @@ func writeTestProcess(t *testing.T, root string, process testProcess) {
 	cmdlinePath := filepath.Join(processPath, "cmdline")
 	if err := os.WriteFile(cmdlinePath, []byte(cmdline), 0o600); err != nil {
 		t.Fatalf("WriteFile(%q) error = %v", cmdlinePath, err)
+	}
+}
+
+func TestFindProcessesSkipsUnrelatedMarkedPython(t *testing.T) {
+	root, fs := newTestProcFS(t)
+	original := filepath.Join(root, "python3")
+	marked := original + procfs.DeletedMarker
+	// Simulate a path that cannot be traversed even when running as root.
+	// Reading the procfs link still works, but stat would fail with ELOOP.
+	if err := os.Symlink(marked, marked); err != nil {
+		t.Fatal(err)
+	}
+	writeTestProcess(t, root, testProcess{pid: 100, executable: marked, ppid: 1, cmdline: []string{original, "/other.py"}})
+
+	writeTestProcess(t, root, testProcess{pid: 101, executable: "/app/python", ppid: 1})
+	filter := executableFilter{ExecutablePrefix: "python", ExecutablePath: "/app/python"}
+	got, err := findProcessesInFS([]int32{100, 101}, fs, root, filter)
+	if err != nil || !reflect.DeepEqual(got, map[int][]int{101: {101}}) {
+		t.Fatalf("unrelated path: got %v, %v", got, err)
+	}
+	filter.ExecutablePath = original
+	if _, err := findProcessesInFS([]int32{100}, fs, root, filter); err == nil {
+		t.Fatal("expected error resolving the requested path")
+	}
+}
+
+// The kernel reports identical exe links for both processes. Start via PATH
+// with a relative or overridden argv[0] so neither is the absolute path.
+func TestFindProcessesDistinguishesHardLinkLaunchPaths(t *testing.T) {
+	image, err := os.ReadFile("/bin/sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"java", "python3"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			original := filepath.Join(dir, name)
+			linked := original + procfs.DeletedMarker
+			if err := os.WriteFile(original, image, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			start := func(file string) int32 {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), file, "30")
+				if name == "python3" {
+					cmd.Args[0] = "custom-launcher"
+				}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+				return int32(cmd.Process.Pid)
+			}
+			first := start(name)
+			if err := os.Link(original, linked); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(original); err != nil {
+				t.Fatal(err)
+			}
+			second := start(filepath.Base(linked))
+			for pid, want := range map[int32]string{first: original, second: linked} {
+				if err := validateExpectedExecPath([]int{int(pid)}, want); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := validateExpectedExecPath([]int{int(first)}, linked); err != nil {
+				t.Fatal(err)
+			}
+			if err := validateExpectedExecPath([]int{int(second)}, original); err == nil {
+				t.Fatal("literal executable matched shortened path")
+			}
+			for _, path := range []string{"", original, linked} {
+				filter := executableFilter{ExecutableName: name, ExecutablePath: path}
+				if name == "python3" {
+					filter = executableFilter{ExecutablePrefix: "python", ExecutablePath: path}
+				}
+				if path == linked && name == "java" {
+					filter.ExecutableName += procfs.DeletedMarker
+				}
+				want := map[int][]int{int(first): {int(first)}}
+				if path == linked {
+					want[int(second)] = []int{int(second)}
+				} else if path == "" && name == "python3" {
+					want[int(second)] = []int{int(second)}
+				}
+				got, err := findProcesses([]int32{first, second}, filter)
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("path %q: got %v, %v, want %v", path, got, err, want)
+				}
+			}
+		})
 	}
 }

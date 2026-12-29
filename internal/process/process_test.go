@@ -68,6 +68,229 @@ func TestExecutableMissing(t *testing.T) {
 	}
 }
 
+func TestResolveExecutablePath(t *testing.T) {
+	dir := t.TempDir()
+	oldExecutable := filepath.Join(dir, "old-python")
+	newExecutable := filepath.Join(dir, "python")
+	literalExecutable := filepath.Join(dir, "python (deleted)")
+	for _, path := range []string{oldExecutable, newExecutable, literalExecutable} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatalf("WriteFile(%q) error = %v", path, err)
+		}
+	}
+
+	procDir := filepath.Join(dir, "proc", "100")
+	if err := os.MkdirAll(procDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", procDir, err)
+	}
+	if err := os.Symlink("/", filepath.Join(procDir, "root")); err != nil {
+		t.Fatalf("Symlink(root) error = %v", err)
+	}
+	procExePath := filepath.Join(procDir, "exe")
+
+	tests := []struct {
+		name    string
+		path    string
+		procExe string
+		want    string
+	}{
+		{
+			name:    "plain path",
+			path:    newExecutable,
+			procExe: newExecutable,
+			want:    newExecutable,
+		},
+		{
+			name:    "literal suffix points at the running image",
+			path:    literalExecutable,
+			procExe: literalExecutable,
+			want:    literalExecutable,
+		},
+		{
+			name:    "marked path is not the running image",
+			path:    literalExecutable,
+			procExe: oldExecutable,
+			want:    newExecutable,
+		},
+		{
+			name:    "kernel marker with both paths removed",
+			path:    filepath.Join(dir, "gone", "python (deleted)"),
+			procExe: oldExecutable,
+			want:    filepath.Join(dir, "gone", "python"),
+		},
+		{
+			name:    "deleted literal suffix",
+			path:    filepath.Join(dir, "gone", "python (deleted) (deleted)"),
+			procExe: oldExecutable,
+			want:    filepath.Join(dir, "gone", "python (deleted)"),
+		},
+		{
+			name:    "replacement at the original path",
+			path:    newExecutable + procfs.DeletedMarker,
+			procExe: oldExecutable,
+			want:    newExecutable,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.Remove(procExePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("Remove(%q) error = %v", procExePath, err)
+			}
+			if err := os.Symlink(test.procExe, procExePath); err != nil {
+				t.Fatalf("Symlink(%q) error = %v", test.procExe, err)
+			}
+			got, err := ResolveExecutablePath(test.path, procExePath)
+			if err != nil {
+				t.Fatalf("ResolveExecutablePath(%q, %q) error = %v", test.path, test.procExe, err)
+			}
+			if got != test.want {
+				t.Errorf("ResolveExecutablePath(%q, %q) = %q, want %q", test.path, test.procExe, got, test.want)
+			}
+		})
+	}
+}
+
+func TestResolveExecutablePathUsesTargetProcessRoot(t *testing.T) {
+	dir := t.TempDir()
+	targetRoot := filepath.Join(dir, "container-root")
+	literalPath := filepath.Join(targetRoot, "app", "java (deleted)")
+	replacementPath := filepath.Join(targetRoot, "app", "java")
+	oldHostPath := filepath.Join(dir, "old-java")
+	for _, path := range []string{literalPath, replacementPath, oldHostPath} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(path), err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatalf("WriteFile(%q) error = %v", path, err)
+		}
+	}
+
+	procDir := filepath.Join(dir, "proc", "100")
+	if err := os.MkdirAll(procDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", procDir, err)
+	}
+	if err := os.Symlink(targetRoot, filepath.Join(procDir, "root")); err != nil {
+		t.Fatalf("Symlink(root) error = %v", err)
+	}
+	procExePath := filepath.Join(procDir, "exe")
+
+	tests := []struct {
+		name    string
+		path    string
+		procExe string
+		want    string
+	}{
+		{
+			path:    "/app/java (deleted)",
+			name:    "literal suffix exists in the target root",
+			procExe: literalPath,
+			want:    "/app/java (deleted)",
+		},
+		{
+			path:    "/app/java (deleted)",
+			name:    "kernel marker with a replacement in the target root",
+			procExe: oldHostPath,
+			want:    "/app/java",
+		},
+		{
+			name:    "chroot link already includes the reader-visible root",
+			path:    literalPath,
+			procExe: literalPath,
+			want:    literalPath,
+		},
+		{
+			name:    "reader-visible suffix names a different inode",
+			path:    literalPath,
+			procExe: oldHostPath,
+			want:    replacementPath,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.Remove(procExePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("Remove(%q) error = %v", procExePath, err)
+			}
+			if err := os.Symlink(test.procExe, procExePath); err != nil {
+				t.Fatalf("Symlink(%q) error = %v", test.procExe, err)
+			}
+			got, err := ResolveExecutablePath(test.path, procExePath)
+			if err != nil {
+				t.Fatalf("ResolveExecutablePath() error = %v", err)
+			}
+			if got != test.want {
+				t.Errorf("ResolveExecutablePath() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestResolveExecutablePathRejectsUnreadableTargetRoot(t *testing.T) {
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "python")
+	if err := os.WriteFile(executable, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", executable, err)
+	}
+
+	procDir := filepath.Join(dir, "proc", "100")
+	if err := os.MkdirAll(procDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", procDir, err)
+	}
+	// A regular file at root makes every candidate lookup fail with ENOTDIR
+	// instead of reporting the marked path as missing.
+	if err := os.WriteFile(filepath.Join(procDir, "root"), nil, 0o600); err != nil {
+		t.Fatalf("WriteFile(root) error = %v", err)
+	}
+	procExePath := filepath.Join(procDir, "exe")
+	if err := os.Symlink(executable, procExePath); err != nil {
+		t.Fatalf("Symlink(%q) error = %v", executable, err)
+	}
+
+	if _, err := ResolveExecutablePath("/app/python (deleted)", procExePath); err == nil {
+		t.Fatal("ResolveExecutablePath() error = nil, want a stat error")
+	}
+}
+
+func TestResolveExecutablePathKeepsAnAmbiguousHardLink(t *testing.T) {
+	dir := t.TempDir()
+	original := filepath.Join(dir, "python3.10")
+	if err := os.WriteFile(original, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", original, err)
+	}
+	// A hard link ending in the marker keeps the running image reachable after
+	// the original name is unlinked. /proc/<pid>/exe then reports the same text
+	// for a kernel marker and for this literal name, so the contract is that the
+	// live path is returned unchanged.
+	linked := original + procfs.DeletedMarker
+	if err := os.Link(original, linked); err != nil {
+		t.Fatalf("Link(%q, %q) error = %v", original, linked, err)
+	}
+	if err := os.Remove(original); err != nil {
+		t.Fatalf("Remove(%q) error = %v", original, err)
+	}
+
+	procDir := filepath.Join(dir, "proc", "100")
+	if err := os.MkdirAll(procDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", procDir, err)
+	}
+	if err := os.Symlink("/", filepath.Join(procDir, "root")); err != nil {
+		t.Fatalf("Symlink(root) error = %v", err)
+	}
+	procExePath := filepath.Join(procDir, "exe")
+	if err := os.Symlink(linked, procExePath); err != nil {
+		t.Fatalf("Symlink(%q) error = %v", linked, err)
+	}
+
+	got, err := ResolveExecutablePath(linked, procExePath)
+	if err != nil {
+		t.Fatalf("ResolveExecutablePath(%q) error = %v", linked, err)
+	}
+	if got != linked {
+		t.Errorf("ResolveExecutablePath(%q) = %q, want the live path", linked, got)
+	}
+}
+
 func TestPPID(t *testing.T) {
 	tmpRoot := setProcRoot(t)
 	procPath := filepath.Join(tmpRoot, "proc", "100")

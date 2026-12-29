@@ -25,14 +25,16 @@ import (
 )
 
 func pythonProcessName(pid int) (string, error) {
-	resolvedExe, err := hostprocess.Executable(pid)
+	// A trailing marker cannot change the interpreter prefix. Exact
+	// path checks still require a verified target inode.
+	exe, err := hostprocess.Executable(pid)
 	if err != nil {
 		return "", err
 	}
 
-	base := filepath.Base(resolvedExe)
-	if !hasExecutablePrefix(base, "python") {
-		return "", fmt.Errorf("process %d exe is %q, not a python process", pid, base)
+	name := filepath.Base(exe)
+	if !hasExecutablePrefix(name, "python") {
+		return "", fmt.Errorf("process %d exe is %q, not a python process", pid, name)
 	}
 
 	p, err := process.NewProcess(int32(pid))
