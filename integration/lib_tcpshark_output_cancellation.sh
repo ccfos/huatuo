@@ -146,7 +146,7 @@ run_tcpshark_output_cancellation() (
 	tc qdisc add dev lo root netem loss 100%
 	"${TOOL_BIN}" --mode retransmit --with-dropwatch --device-excluded lo \
 		--bpf-path-dir "${ROOT_DIR}/_output/bpf" --duration 60 \
-		--max-events-per-second 0 --output-storage "${TOOLSTREAM_SOCKET}" --tracer-task-id "${TOOLSTREAM_TASK}" \
+		--max-events-per-second 0 --output-format stream --output-sync-mode async --output-path "${TOOLSTREAM_SOCKET}" --tracer-task-id "${TOOLSTREAM_TASK}" \
 		> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 	toolstream_pid=$!
 	wait_until 10 0.1 toolstream_connection_logged connected || fatal "bamai did not accept tcpshark session ${TOOLSTREAM_TASK}"

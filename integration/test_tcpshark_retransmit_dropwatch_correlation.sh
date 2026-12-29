@@ -111,7 +111,7 @@ corr_netem_active=true
 	--bpf-path-dir "${CORR_BPF_DIR}" \
 	--filter "tcp and port ${CORR_PORT}" \
 	--duration 20 \
-	--output json \
+	--output-format json \
 	> "${CORR_OUTPUT}" 2> "${CORR_ERROR}" &
 corr_tcpshark_pid=$!
 

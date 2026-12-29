@@ -25,15 +25,26 @@ for tracing_tool in dropwatch tcpshark iotracing sched-blame; do
 		timeout 5 "${TOOL_BIN}" "${tracing_arg}" > "${TOOL_OUT}" 2> "${TOOL_ERR}" || fatal "${tracing_tool} ${tracing_arg}: $(< "${TOOL_ERR}")"
 		grep -q '^USAGE:' "${TOOL_OUT}" && grep -Fq "${tracing_tool}" "${TOOL_OUT}" || fatal "${tracing_tool} ${tracing_arg} omitted usage"
 	done
+	for flag in output-format output-path output-sync-mode; do
+		grep -Fq -- "--${flag}" "${TOOL_OUT}" || fatal "${tracing_tool} omitted --${flag}"
+	done
 	if timeout 5 "${TOOL_BIN}" --duration 3 help > "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
 		fatal "${tracing_tool} accepted a positional argument after --duration 3"
 	fi
 	grep -Eq 'unexpected positional argument .*help' "${TOOL_ERR}" || fatal "${tracing_tool}: $(< "${TOOL_ERR}")"
+	if [[ ${tracing_tool} == iotracing ]]; then
+		for format in text json; do
+			if timeout 5 "${TOOL_BIN}" --output-format "${format}" --tracer-task-id d0000000000000000010 > "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
+				fatal "iotracing accepted --tracer-task-id for ${format} output"
+			fi
+			grep -Fq -- '--tracer-task-id requires --output-format stream' "${TOOL_ERR}" || fatal "iotracing: $(< "${TOOL_ERR}")"
+		done
+	fi
 done
 
 error_log="${HUATUO_BAMAI_TEST_TMPDIR}/task-id.err"
 for tool in dropwatch tcpshark iotracing sched-blame profiler irqtracing; do
-	args=(--output-storage unused.sock)
+	args=(--output-format stream --output-path unused.sock)
 	case $tool in profiler | irqtracing) args=(--output-format remote-store --output-path unused.sock) ;; esac
 	for id in '*' all All '$__all' ' ' 'nightly#12' 00000000000000000000 d0000000000000000011; do
 		if timeout 5 "${ROOT_DIR}/_output/bin/$tool" "${args[@]}" --tracer-task-id "$id" > "$error_log" 2>&1; then

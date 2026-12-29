@@ -39,7 +39,7 @@ func loadConfigForTest(t *testing.T, content string, flags ...string) (*standalo
 		config, err = loadStandaloneConfig(ctx)
 		return err
 	}
-	args := []string{schedBlameToolName, "--config", path, "--output-file", "events.txt"}
+	args := []string{schedBlameToolName, "--config", path, "--output-path", "events.txt"}
 	err := app.Run(append(args, flags...))
 	return config, err
 }

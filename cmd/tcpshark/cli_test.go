@@ -23,15 +23,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ccfos/huatuo/internal/config"
-
-	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/tcpshark/retransmit"
+	"github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/dropwatch"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestAppModeValidation(t *testing.T) {
@@ -358,7 +356,7 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		{
 			name:      "task id without storage",
 			args:      []string{"--tracer-task-id", "d0000000000000000010"},
-			wantError: "--tracer-task-id requires --output-storage",
+			wantError: "--tracer-task-id requires --output-format stream",
 		},
 		{
 			name:      "unknown tracer type",
@@ -367,8 +365,8 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		},
 		{
 			name:      "unknown output format",
-			args:      []string{"--output", "yaml"},
-			wantError: `invalid --output "yaml"`,
+			args:      []string{"--output-format", "yaml"},
+			wantError: `unsupported output format "yaml"`,
 		},
 		{
 			name:      "positional argument",
@@ -406,35 +404,6 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 	}
 }
 
-func TestAppWritesOutputStorageWarningToStderr(t *testing.T) {
-	for _, output := range []string{"json", "yaml", ""} {
-		t.Run(output, func(t *testing.T) {
-			var stdout bytes.Buffer
-			var stderr bytes.Buffer
-			app := newTestApp(func(_ *cli.Context) error { return nil })
-			app.Writer = &stdout
-			app.ErrWriter = &stderr
-
-			err := app.Run([]string{
-				"tcpshark",
-				"--mode", "retransmit",
-				"--bpf-path", "unused.o",
-				"--output", output,
-				"--output-storage", "/tmp/unused.sock",
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if got := stdout.String(); got != "" {
-				t.Fatalf("stdout = %q, want empty", got)
-			}
-			if got := stderr.String(); got != "warning: --output is ignored because --output-storage is set\n" {
-				t.Fatalf("stderr = %q, want output warning", got)
-			}
-		})
-	}
-}
-
 func TestAppDurationUpperBound(t *testing.T) {
 	if strconv.IntSize < 64 {
 		t.Skip("duration bound exceeds the platform int range")
@@ -465,6 +434,9 @@ func newTestApp(action cli.ActionFunc) *cli.App {
 		Before: toolcli.ValidateRootArgs,
 		Action: func(c *cli.Context) error {
 			if err := validateFlags(c); err != nil {
+				return err
+			}
+			if _, err := toolcli.ParseOutput(c, toolcli.EventOutput); err != nil {
 				return err
 			}
 			return action(c)
@@ -509,13 +481,17 @@ func TestResolveRunOptions(t *testing.T) {
 			var options runOptions
 			var output bytes.Buffer
 			app := newTestApp(func(c *cli.Context) error {
-				options = resolveRunOptions(c, "test-version")
+				out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+				if err != nil {
+					return err
+				}
+				options = resolveRunOptions(c, "test-version", out)
 				return nil
 			})
 			app.Writer = &output
 			args := []string{
 				"tcpshark", "--mode", "retransmit", "--enable-tlp",
-				"--duration", "8", "--max-events-per-second", "12", "--output", "json",
+				"--duration", "8", "--max-events-per-second", "12", "--output-format", "json",
 			}
 			args = append(args, test.args...)
 			if err := app.Run(args); err != nil {
@@ -566,7 +542,11 @@ func TestDropwatchDeviceFlags(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var cfg *dropwatch.Config
 			app := newTestApp(func(c *cli.Context) error {
-				cfg = resolveRunOptions(c, "test").retransmit.Dropwatch
+				out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+				if err != nil {
+					return err
+				}
+				cfg = resolveRunOptions(c, "test", out).retransmit.Dropwatch
 				return nil
 			})
 			args := append([]string{"tcpshark", "--mode", "retransmit"}, test.args...)

@@ -20,8 +20,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ccfos/huatuo/internal/toolstream"
-
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/toolcli"
@@ -30,8 +28,6 @@ import (
 // Flag names. Centralized so that registration and lookup cannot drift.
 const (
 	cliFlagDevice         = "device"
-	cliFlagOutput         = "output"
-	cliFlagOutputStorage  = "output-storage"
 	cliFlagMaxStack       = "max-stack"
 	cliFlagMaxProcess     = "max-process"
 	cliFlagMaxFilesPerPid = "max-files-per-process"
@@ -41,7 +37,6 @@ const (
 )
 
 const (
-	outputText = "text"
 	outputJSON = "json"
 )
 
@@ -51,8 +46,8 @@ const (
 )
 
 func appFlags() []cli.Flag {
-	return []cli.Flag{
-		toolcli.SyncModeFlag(),
+	return append(
+		toolcli.OutputFlags(toolcli.EventOutput),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
@@ -60,11 +55,6 @@ func appFlags() []cli.Flag {
 		&cli.StringFlag{
 			Name:  cliFlagDevice,
 			Usage: "filter by device(s) (format: major:minor, multiple devices separated by comma, e.g., 8:0 or 8:0,253:0)",
-		},
-		&cli.StringFlag{
-			Name:  cliFlagOutput,
-			Value: outputText,
-			Usage: "output format: json or text; mutually exclusive with --output-storage",
 		},
 		&cli.IntFlag{
 			Name:  cliFlagMaxStack,
@@ -91,40 +81,19 @@ func appFlags() []cli.Flag {
 			Value: 8,
 			Usage: "tool duration in seconds",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagOutputStorage,
-			Usage: "unix socket path to send events to; mutually exclusive with --output",
-		},
 		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
 		},
-	}
+	)
 }
 
-// validateFlags rejects invalid --output values and the --output / --output-storage
-// conflict before the BPF stack is touched.
 func validateFlags(c *cli.Context) error {
 	if err := toolcli.ValidateRootArgs(c); err != nil {
 		return err
 	}
-	if err := toolcli.ValidateBPFPaths(c); err != nil {
-		return err
-	}
-	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
-		return errors.New("--output-sync-mode sync requires --output-storage")
-	}
-
-	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
-		return fmt.Errorf("--output: invalid value %q, want json or text", v)
-	}
-
-	if c.IsSet(cliFlagOutput) && c.String(cliFlagOutputStorage) != "" {
-		return errors.New("--output and --output-storage are mutually exclusive")
-	}
-
-	return nil
+	return toolcli.ValidateBPFPaths(c)
 }
 
 // loadConfig reads CLI flags into ioConfig and the BPF filter map. The

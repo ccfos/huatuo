@@ -95,7 +95,7 @@ log_info "dropwatch: rate=${DROPWATCH_RATE}/s, duration=${DROPWATCH_DURATION}s, 
 	--max-events-per-second "${DROPWATCH_RATE}" \
 	--duration "${DROPWATCH_DURATION}" \
 	--enable-pprof \
-	--output json \
+	--output-format json \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 dropwatch_pid=$!
 

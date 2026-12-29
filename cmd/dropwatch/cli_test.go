@@ -144,11 +144,11 @@ func TestValidateFlags(t *testing.T) {
 		{
 			name: "sync without storage",
 			args: []string{"--output-sync-mode", "sync"},
-			want: "--output-sync-mode sync requires --output-storage",
+			want: "--output-sync-mode requires --output-format stream",
 		},
-		{name: "invalid sync mode", args: []string{"--output-sync-mode", "SYNC"}, want: "expected sync or async"},
-		{name: "empty sync mode", args: []string{"--output-sync-mode="}, want: "expected sync or async"},
-		{name: "task ID without storage", args: []string{"--tracer-task-id", "d0000000000000000010"}, want: "--tracer-task-id requires --output-storage"},
+		{name: "invalid sync mode", args: []string{"--output-format", "stream", "--output-path", "/unused", "--output-sync-mode", "SYNC"}, want: "expected sync or async"},
+		{name: "empty sync mode", args: []string{"--output-format", "stream", "--output-path", "/unused", "--output-sync-mode="}, want: "expected sync or async"},
+		{name: "task ID without storage", args: []string{"--tracer-task-id", "d0000000000000000010"}, want: "--tracer-task-id requires --output-format stream"},
 		{name: "mutually exclusive devices", args: []string{"--device", "eth0", "--device-excluded", "eth1"}, want: "mutually exclusive"},
 		{name: "invalid tracer type", args: []string{"--tracer-type", "invalid"}, want: "invalid tracer type"},
 		{name: "unexpected argument", args: []string{"extra"}, want: `unexpected positional argument "extra"`},
@@ -158,7 +158,7 @@ func TestValidateFlags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			app := &cli.App{
 				Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
-				Action: func(_ *cli.Context) error { return nil },
+				Action: func(c *cli.Context) error { _, err := toolcli.ParseOutput(c, toolcli.EventOutput); return err },
 				Writer: io.Discard, ErrWriter: io.Discard,
 			}
 			err := app.Run(append([]string{"dropwatch", "--bpf-path", "unused.o"}, tt.args...))
@@ -174,12 +174,16 @@ func TestSyncModes(t *testing.T) {
 		args []string
 		mode toolstream.SyncMode
 	}{
-		{nil, toolstream.SyncModeAsync},
-		{[]string{"--output-sync-mode", "async"}, toolstream.SyncModeAsync},
-		{[]string{"--output-storage", "/unused", "--output-sync-mode=sync"}, toolstream.SyncModeSync},
+		{nil, 0},
+		{[]string{"--output-format", "stream", "--output-path", "/unused", "--output-sync-mode", "async"}, toolstream.SyncModeAsync},
+		{[]string{"--output-format", "stream", "--output-path", "/unused"}, toolstream.SyncModeSync},
 	} {
 		app := &cli.App{Flags: appFlags(), Before: validateFlags, Action: func(ctx *cli.Context) error {
-			if got := toolcli.SyncMode(ctx); got != tc.mode {
+			out, err := toolcli.ParseOutput(ctx, toolcli.EventOutput)
+			if err != nil {
+				return err
+			}
+			if got := out.SyncMode; got != tc.mode {
 				t.Errorf("SyncMode with %v = %v", tc.args, got)
 			}
 			return nil

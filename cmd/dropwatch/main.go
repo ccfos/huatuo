@@ -56,6 +56,10 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 	app.Action = func(c *cli.Context) (returnErr error) {
+		output, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+		if err != nil {
+			return err
+		}
 		tracerType := c.String(toolcli.TracerTypeFlagName)
 		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, tracerType)
 		if err != nil {
@@ -79,9 +83,9 @@ func main() {
 			device:                c.String(cliFlagDevice),
 			deviceExcluded:        c.String(cliFlagDeviceExcluded),
 			durationSeconds:       c.Int(cliFlagDuration),
-			outputFormat:          c.String(cliFlagOutput),
-			outputStorage:         c.String(cliFlagOutputStorage),
-			syncMode:              toolcli.SyncMode(c),
+			outputFormat:          output.Format,
+			outputPath:            output.Path,
+			syncMode:              output.SyncMode,
 			taskID:                c.String(toolcli.TracerTaskIDFlagName),
 			maxEventsPerSecond:    c.Uint64(cliFlagMaxEventsPerSecond),
 			tracerType:            tracerType,

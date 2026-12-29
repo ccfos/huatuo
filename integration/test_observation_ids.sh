@@ -44,7 +44,7 @@ main() {
 	for id in 'nightly#12' 'nightly#13' All 00000000000000000000 d0000000000000000011; do
 		post_node_operation 400 "$(jq -c --arg id "$id" '.request_id=$id' <<< "$node_body")"
 		jq -e '.error.code=="invalid_request"' "$TRACING_RESPONSE" > /dev/null || fatal "unexpected Node rejection: $(< "$TRACING_RESPONSE")"
-		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 			--output-sync-mode sync --tracer-task-id "$id" --events 1 > "$TRACING_RESPONSE" 2>&1; then
 			fatal "tracing store accepted invalid task ID $id"
 		fi

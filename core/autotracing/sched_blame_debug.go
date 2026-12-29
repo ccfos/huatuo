@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 )
 
 const schedBlameRatioDebugTimeLayout = "2006-01-02T15:04:05.999999999-07:00"
@@ -85,7 +87,7 @@ type schedBlameExternalRatioDebugWriter struct {
 }
 
 func newSchedBlameExternalRatioDebugWriter(
-	path string,
+	path string, check localfile.FileCheck,
 ) (*schedBlameExternalRatioDebugWriter, error) {
 	if path == "" {
 		return nil, nil
@@ -104,6 +106,11 @@ func newSchedBlameExternalRatioDebugWriter(
 	if err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("stat %q: %w", path, err)
+	}
+	if check != nil {
+		if err := check(path, stat); err != nil {
+			return nil, errors.Join(err, file.Close())
+		}
 	}
 	writer := &schedBlameExternalRatioDebugWriter{
 		file:   file,

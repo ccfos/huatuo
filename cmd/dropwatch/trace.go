@@ -37,7 +37,7 @@ type dropwatchOptions struct {
 	deviceExcluded        string
 	durationSeconds       int
 	outputFormat          string
-	outputStorage         string
+	outputPath            string
 	syncMode              toolstream.SyncMode
 	taskID                string
 	maxEventsPerSecond    uint64
@@ -78,7 +78,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 
 	sink, sinkCleanup, err := newWriter(runCtx, options.output, &writerOptions{
 		outputFormat:          options.outputFormat,
-		socketPath:            options.outputStorage,
+		outputPath:            options.outputPath,
 		toolName:              dropwatchToolName,
 		version:               options.version,
 		taskID:                options.taskID,

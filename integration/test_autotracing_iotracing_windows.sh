@@ -312,6 +312,8 @@ for window_index in "${!window_sequence_names[@]}"; do
 	window_wait_delivery closed
 done
 window_wait_until window_first_capture_ready
+jq -Rse 'split("\u0000") | index(["--output-sync-mode", "sync"]) != null' "/proc/${window_first_capture%%:*}/cmdline" > /dev/null \
+	|| fatal "automatic iotracing did not request synchronous storage confirmation"
 log_info "PASS: consecutive high input started the first real capture"
 
 # Keep the anomaly across two complete diagnostic periods during the first capture.

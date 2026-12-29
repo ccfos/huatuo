@@ -49,11 +49,11 @@ namespace_iptables "${NETNS_SERVER}" iptables -I INPUT 1 -p tcp --dport "${TEST_
 
 "${TCPSHARK_BIN}" --mode retransmit --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and dst host ${NETNS_SERVER_ADDR} and dst port ${TEST_PORT}" \
-	--duration 6 --output json > "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
+	--duration 6 --output-format json > "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
 TCPSHARK_PID=$!
 "${TCPSHARK_BIN}" --mode retransmit --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and dst host ${NETNS_SERVER_ADDR} and dst port ${SYN_REJECT_PORT}" \
-	--duration 6 --output json > "${OUTPUT_DIR}/rejected-events.json" \
+	--duration 6 --output-format json > "${OUTPUT_DIR}/rejected-events.json" \
 	2> "${OUTPUT_DIR}/rejected-stderr.log" &
 reject_tcpshark_pid=$!
 sleep 1

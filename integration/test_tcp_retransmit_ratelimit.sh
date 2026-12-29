@@ -60,7 +60,7 @@ namespace_iptables "${NETNS_CLIENT}" iptables -I INPUT 1 -p tcp --sport "${TEST_
 
 "${TCPSHARK_BIN}" --mode retransmit --bpf-path "${BPF_OBJ}" \
 	--max-events-per-second "${RATE}" \
-	--duration "${DURATION}" --output json \
+	--duration "${DURATION}" --output-format json \
 	> "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
 TCPSHARK_PID=$!
 sleep 1

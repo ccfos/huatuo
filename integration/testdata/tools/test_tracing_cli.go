@@ -35,15 +35,20 @@ import (
 
 func main() {
 	tracerType := flag.String("tracer-type", "tracing", "document tracer type")
-	socket := flag.String("output-storage", "", "toolstream socket")
+	format := flag.String("output-format", "", "fixture output format: stream")
+	socket := flag.String("output-path", "", "toolstream socket")
 	taskID := flag.String(toolcli.TracerTaskIDFlagName, "", "task ID to associate with remote observations")
-	mode := flag.String("output-sync-mode", "async", "remote output confirmation: sync or async")
+	mode := flag.String("output-sync-mode", "sync", "remote output confirmation: sync or async")
 	metadata := flag.String("stream-metadata", "", "override tracing stream metadata JSON")
 	count := flag.Int("events", 3, "events to emit")
 	payloadBytes := flag.Int("payload-bytes", 0, "padding bytes per event")
 	delay := flag.Duration("delay", 0, "wait before sending")
 	behavior := flag.String("mode", "commit", "commit, fail, invalid-storage, or stdin")
 	flag.Parse()
+	if *format != "stream" || *socket == "" {
+		fmt.Fprintln(os.Stderr, "fixture requires --output-format stream --output-path SOCKET")
+		os.Exit(2)
+	}
 	if err := tracingdomain.ValidateTracerType(*tracerType); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

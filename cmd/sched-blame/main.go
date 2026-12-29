@@ -34,6 +34,7 @@ import (
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
@@ -45,7 +46,6 @@ import (
 const (
 	schedBlameToolName     = "sched-blame"
 	flagConfig             = "config"
-	flagOutputFile         = "output-file"
 	flagHighlightContainer = "highlight-container"
 	flagRatioDebugFile     = "ratio-debug-file"
 	flagLogDebug           = "log-debug"
@@ -62,17 +62,13 @@ var (
 func newApp() *cli.App {
 	app := cli.NewApp()
 	app.Name = schedBlameToolName
-	app.Usage = "Trace cgroup CPU scheduling contention and record anomalies to a file"
+	app.Usage = "Trace cgroup CPU scheduling contention and report contention anomalies"
 	app.Before = toolcli.ValidateRootArgs
 	app.Action = mainAction
-	app.Flags = []cli.Flag{
-		toolcli.SyncModeFlag(),
+	app.Flags = append(
+		toolcli.OutputFlags(toolcli.EventOutput),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
-		&cli.StringFlag{
-			Name:  "output-storage",
-			Usage: "Unix socket for toolstream output; excludes --output-file",
-		},
 		toolcli.TracerTaskIDFlag(),
 		&cli.Int64Flag{
 			Name:  "duration",
@@ -85,10 +81,6 @@ func newApp() *cli.App {
 		},
 		toolcli.BPFPathFlag(),
 		toolcli.BPFPathDirFlag(),
-		&cli.StringFlag{
-			Name:  flagOutputFile,
-			Usage: "append human-readable anomaly events to this file",
-		},
 		&cli.StringFlag{
 			Name:  flagHighlightContainer,
 			Usage: "override HighlightContainer with an ID, unique prefix, or hostname",
@@ -105,7 +97,7 @@ func newApp() *cli.App {
 			Name:  flagPprofAddr,
 			Usage: "serve Go runtime profiles at this address, for example 127.0.0.1:6060",
 		},
-	}
+	)
 	version.Wire(app, version.Seed{
 		Name:      schedBlameToolName,
 		Version:   AppVersion,
@@ -116,6 +108,7 @@ func newApp() *cli.App {
 }
 
 func main() {
+	log.SetOutput(os.Stderr)
 	if err := newApp().Run(os.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", schedBlameToolName, err)
 		os.Exit(1)
@@ -135,12 +128,9 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if duration < 0 || duration > int64((1<<63-1)/time.Second) {
 		return errors.New("--duration is outside the supported range")
 	}
-	socket := cliCtx.String("output-storage")
-	if toolcli.SyncMode(cliCtx) == toolstream.SyncModeSync && socket == "" {
-		return errors.New("--output-sync-mode sync requires --output-storage")
-	}
-	if (socket == "") == (cliCtx.String(flagOutputFile) == "") {
-		return errors.New("provide exactly one of --output-storage or --output-file")
+	out, err := toolcli.ParseOutput(cliCtx, toolcli.EventOutput)
+	if err != nil {
+		return err
 	}
 	config, err := loadStandaloneConfig(cliCtx)
 	if err != nil {
@@ -149,10 +139,19 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if config.Pod.KubeletSync.Mode == pod.KubeletSyncDisabled {
 		return errors.New("sched-blame requires container discovery: enable Pod.KubeletSync.Mode in the configuration")
 	}
-	if socket != "" {
+	if out.Format == toolcli.Stream {
 		config.Log.File = ""
 		config.AutoTracing.SchedBlame.ExternalRatioDebugFile = ""
 	}
+	var files toolcli.OutputFiles
+	resultFile := &toolcli.OutputFile{Path: out.Path}
+	logFile := &toolcli.OutputFile{Path: config.Log.File}
+	ratioFile := &toolcli.OutputFile{Path: config.AutoTracing.SchedBlame.ExternalRatioDebugFile}
+	stdout := &toolcli.OutputFile{Path: "stdout"}
+	if err := toolcli.CheckOutputPaths(resultFile.Path, logFile.Path, ratioFile.Path); err != nil {
+		return err
+	}
+	log.SetOutput(cliCtx.App.ErrWriter)
 	autotracing.Set(&config.AutoTracing)
 	log.SetLevel(config.Log.Level)
 	if cliCtx.Bool(flagLogDebug) {
@@ -161,19 +160,25 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if config.Log.File != "" {
 		file, err := os.OpenFile(config.Log.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 		if err != nil {
-			log.Infof("failed to open log file %q, using stdout: %v", config.Log.File, err)
+			logFile.Path = ""
+			log.Warnf("failed to open log file %q, using stderr: %v", config.Log.File, err)
 		} else {
+			checkLog := files.Check(logFile, resultFile, ratioFile, stdout)
+			if err := checkLog.CheckOpened(file); err != nil {
+				return errors.Join(err, file.Close())
+			}
 			log.SetOutput(file)
 			defer func() {
-				log.SetOutput(os.Stdout)
+				log.SetOutput(cliCtx.App.ErrWriter)
 				returnErr = errors.Join(returnErr, file.Close())
 			}()
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(cliCtx.Context,
+	signalCtx, stop := signal.NotifyContext(cliCtx.Context,
 		syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx := signalCtx
 	var runCancel context.CancelFunc
 	if duration > 0 {
 		ctx, runCancel = context.WithTimeout(ctx, time.Duration(duration)*time.Second)
@@ -194,8 +199,8 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	}
 
 	var write func(context.Context, *tracing.WriteRequest) error
-	var stream *toolstream.Client
-	if socket != "" {
+	var checkRatioFile localfile.FileCheck
+	if out.Format == toolcli.Stream {
 		id, err := toolcli.RemoteTaskID(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
 		if err != nil {
 			return err
@@ -208,10 +213,11 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		if err != nil {
 			return fmt.Errorf("encode tracing stream metadata: %w", err)
 		}
-		stream, err = toolstream.NewClient(&toolstream.ClientOptions{
-			SockPath:    socket,
+
+		stream, err := toolstream.NewClient(&toolstream.ClientOptions{
+			SockPath:    out.Path,
 			ServiceName: tracingdomain.StoreServiceName,
-			SyncMode:    toolcli.SyncMode(cliCtx),
+			SyncMode:    out.SyncMode,
 			ToolName:    schedBlameToolName,
 			ID:          id,
 			Version:     "1",
@@ -221,17 +227,25 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		if err != nil {
 			return err
 		}
-		defer func() { returnErr = errors.Join(returnErr, stream.Close()) }()
+		defer func() {
+			returnErr = finishStream(signalCtx, stream, out.SyncMode, returnErr)
+		}()
 		write = func(ctx context.Context, event *tracing.WriteRequest) error {
 			return stream.Send(ctx, event, toolstream.SendOptions{})
 		}
 	} else {
-		output, err := newSchedBlameEventFile(cliCtx.String(flagOutputFile))
+		if ratioFile.Path != "" || logFile.Path != "" {
+			out.CheckFile = files.Check(resultFile, logFile, ratioFile)
+		}
+		if ratioFile.Path != "" {
+			checkRatioFile = files.Check(ratioFile, resultFile, logFile, stdout)
+		}
+		w, closeOutput, err := out.OpenLocal(cliCtx.App.Writer, schedBlameToolName, localfile.Append)
 		if err != nil {
 			return err
 		}
-		defer func() { returnErr = errors.Join(returnErr, output.Close()) }()
-		write = output.Write
+		defer func() { returnErr = errors.Join(returnErr, closeOutput()) }()
+		write = localEventWriter(w, out.Format)
 	}
 	bpf.DefaultObjDir = cliCtx.String(toolcli.BPFPathDirFlagName)
 	if err := bpf.Init(&bpf.Option{}); err != nil {
@@ -244,23 +258,32 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	defer pod.ReleaseManager()
 
 	bpfPath := toolcli.BPFObjectPath(cliCtx, "sched_blame.o")
-	log.Infof("sched-blame standalone: config=%s bpf=%s output=%s", cliCtx.String(flagConfig), bpfPath, cliCtx.String(flagOutputFile))
+	log.Infof("sched-blame standalone: config=%s bpf=%s output=%s", cliCtx.String(flagConfig), bpfPath, out.Path)
 	err = autotracing.RunSchedBlame(ctx, autotracing.SchedBlameOptions{
+		CheckRatioFile:       checkRatioFile,
 		BPFPath:              bpfPath,
-		RequireDrainedOutput: stream != nil,
+		RequireDrainedOutput: true,
 		Write:                write,
 	})
 	if ctx.Err() != nil && (err == types.ErrExitByCancelCtx || err == ctx.Err()) { //nolint:errorlint // Joined collection failures must propagate.
-		if ctx.Err() != context.DeadlineExceeded || cliCtx.Context.Err() != nil {
-			if toolcli.SyncMode(cliCtx) == toolstream.SyncModeSync {
+		if ctx.Err() != context.DeadlineExceeded || signalCtx.Err() != nil {
+			if out.SyncMode == toolstream.SyncModeSync {
 				return ctx.Err()
 			}
 			return nil
 		}
 		err = nil
 	}
-	if err == nil && stream != nil {
-		return toolcli.EndOutput(cliCtx.Context, stream, toolcli.SyncMode(cliCtx), nil)
-	}
 	return err
+}
+
+func finishStream(ctx context.Context, stream *toolstream.Client, mode toolstream.SyncMode, captureErr error) error {
+	if mode == toolstream.SyncModeAsync {
+		// Allow the final End after a signal, bounded by the client's send timeout.
+		ctx = context.WithoutCancel(ctx)
+	} else if captureErr == nil {
+		captureErr = ctx.Err()
+	}
+	endErr := toolcli.EndOutput(ctx, stream, mode, captureErr)
+	return errors.Join(captureErr, endErr, stream.Close())
 }

@@ -331,9 +331,10 @@ func TestSocketOutputCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -384,9 +385,10 @@ func TestSocketOutputCancellationPreservesCleanupFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -415,9 +417,10 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)

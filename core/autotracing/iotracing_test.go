@@ -43,10 +43,15 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
+type ioTracingSave struct {
+	record  driver.Record
+	options driver.SaveOptions
+}
+
 // A blocking backend observes the real writer path before persistence completes.
 type blockingIOTracingBackend struct {
 	driver.Backend
-	started chan driver.Record
+	started chan ioTracingSave
 	release chan struct{}
 	saveErr error
 }
@@ -58,9 +63,9 @@ func (*blockingIOTracingBackend) Init(context.Context, string, []driver.Index) e
 func (b *blockingIOTracingBackend) Save(
 	ctx context.Context,
 	record driver.Record,
-	_ driver.SaveOptions,
+	options driver.SaveOptions,
 ) error {
-	b.started <- record
+	b.started <- ioTracingSave{record: record, options: options}
 	select {
 	case <-b.release:
 		return b.saveErr
@@ -88,13 +93,14 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 		{name: "synchronous automatic snapshot", synchronous: true},
 		{name: "synchronous save failure", synchronous: true, saveErr: saveErr},
 		{name: "failed child keeps partial report", exitErr: exitErr},
+		{name: "failed synchronous child keeps partial report", synchronous: true, exitErr: exitErr},
 		{name: "save failure", saveErr: saveErr},
 		{name: "child and save failure", exitErr: exitErr, saveErr: saveErr},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			taskID := observation.NewID()
 			backend := &blockingIOTracingBackend{
-				started: make(chan driver.Record, 1),
+				started: make(chan ioTracingSave, 1),
 				release: make(chan struct{}),
 				saveErr: test.saveErr,
 			}
@@ -206,9 +212,15 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				return
 			}
 			require.NoError(t, client.Send(t.Context(), report, toolstream.SendOptions{End: !test.synchronous}))
+			if test.exitErr != nil {
+				// A failed capture can send its snapshot and disconnect without committing.
+				require.NoError(t, client.Close())
+			}
 			var record driver.Record
 			select {
-			case record = <-backend.started:
+			case save := <-backend.started:
+				require.Equal(t, test.synchronous, save.options.WaitForVisibility)
+				record = save.record
 			case <-time.After(time.Second):
 				t.Fatal("save did not start")
 			}
@@ -254,7 +266,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			case <-time.After(10 * time.Millisecond):
 			}
 			close(backend.release)
-			if test.synchronous {
+			if test.synchronous && test.exitErr == nil {
 				ack, err := client.Commit(t.Context(), nil)
 				require.NoError(t, err)
 				if test.saveErr != nil {

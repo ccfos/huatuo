@@ -15,11 +15,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -33,22 +33,13 @@ type writer interface {
 type textWriter struct{ w io.Writer }
 
 func (s *textWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	printIOTracingSnapshot(s.w, snapshot)
-	return nil
+	return printIOTracingSnapshot(s.w, snapshot)
 }
 
 type jsonWriter struct{ w io.Writer }
 
 func (s *jsonWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	b, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-
-	b = append(b, '\n')
-	_, err = s.w.Write(b)
-
-	return err
+	return json.NewEncoder(s.w).Encode(snapshot)
 }
 
 type socketWriter struct {
@@ -60,16 +51,10 @@ func (s *socketWriter) Write(snapshot *types.IOTracingSnapshot) error {
 	return s.client.Send(s.outputCtx, snapshot, toolstream.SendOptions{})
 }
 
-func newWriter(outputFmt string) writer {
-	if outputFmt == "json" {
-		return &jsonWriter{w: os.Stdout}
-	}
-	return &textWriter{w: os.Stdout}
-}
-
 // printIOTracingSnapshot renders the snapshot as two tables: a per-process
 // summary, then a per-file detail block for each process.
-func printIOTracingSnapshot(w io.Writer, snapshot *types.IOTracingSnapshot) {
+func printIOTracingSnapshot(dst io.Writer, snapshot *types.IOTracingSnapshot) error {
+	w := bufio.NewWriter(dst)
 	fmt.Fprintln(w, "PID      COMMAND              FS_READ FS_WRITE DISK_READ DISK_WRITE FILES")
 	fmt.Fprintln(w, "=======  ==================== ======= ======== ========= ========== =====")
 
@@ -132,6 +117,7 @@ func printIOTracingSnapshot(w io.Writer, snapshot *types.IOTracingSnapshot) {
 		}
 		fmt.Fprintln(w)
 	}
+	return w.Flush()
 }
 
 // formatBytes formats a byte count into a short human-readable string.

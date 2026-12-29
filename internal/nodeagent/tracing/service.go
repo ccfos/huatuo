@@ -142,7 +142,7 @@ func (s *Service) buildCommand(request *StartRequest) (executil.Spec, error) {
 	args := []string{
 		"--tracer-type", types.TracerRunTypeTracing,
 		"--output-sync-mode", "sync",
-		"--output-storage", s.config.ToolstreamSocketPath,
+		"--output-format", "stream", "--output-path", s.config.ToolstreamSocketPath,
 		"--tracer-task-id", request.RequestID,
 	}
 	return executil.Spec{

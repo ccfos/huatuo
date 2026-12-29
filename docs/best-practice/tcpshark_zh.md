@@ -52,11 +52,11 @@ tcpshark --mode retransmit [flags]
 | `--duration <n>` | 0 | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）。 |
 | `--max-events-per-second <n>` | 0 | BPF 侧事件限速，0 表示不限速。 |
 | `--enable-pprof` | `false` | 在 `127.0.0.1:6000` 暴露工具自身的 Go runtime profile。 |
-| `--output <json\|text>` | `text` | 输出格式；设置 `--output-storage` 时会被忽略。 |
-| `--output-storage <path>` | （无） | 通过 Unix socket 将事件发送给 huatuo-bamai。 |
-| `--tracer-task-id <id>` | （无） | toolstream 会话关联的任务 ID；必须与 `--output-storage` 一起使用。 |
+| `--output-format` | `text` | 观测格式为 `text`、`json` 或 `stream`。 |
+| `--output-path` | `stdout` | 普通文件、目录或标准输出。stream 需指定 Unix socket。 |
+| `--output-sync-mode` | `sync` | stream 支持 sync 或 async。 |
+| `--tracer-task-id <id>` | （无） | toolstream 会话关联的任务 ID；必须与 `--output-format stream` 一起使用。 |
 
-显式同时指定 `--output` 和 `--output-storage` 时，`--output` 会被忽略并打印警告。
 
 pprof 默认关闭；传入 `--enable-pprof` 后监听 `127.0.0.1:6000`，端口被占用时启动失败。采集的是本工具进程，不是 huatuo-bamai 或被追踪的目标进程。
 
@@ -67,7 +67,7 @@ pprof 默认关闭；传入 `--enable-pprof` 后监听 `127.0.0.1:6000`，端口
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o
 
 # NDJSON 格式输出
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output json
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output-format json
 
 # 在 BPF 侧过滤指定目标主机和端口的常规重传 SKB
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --filter "dst host 10.0.0.1 and dst port 443"
@@ -84,23 +84,23 @@ sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o \
   --max-events-per-second 100
 
 # 在用户态过滤全部格式化事件类型，只保留目标端口 443
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output json \
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output-format json \
   | jq -c 'select(.tcp_dport == 443)'
 
 # 运行 60 秒，仅保留分类为 RTO 的事件
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --duration 60 --output json \
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --duration 60 --output-format json \
   | jq -c 'select(.tcp_reason == "RTO")'
 
 # 将事件转发给正在运行的 huatuo-bamai 实例
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o \
-  --output-storage /var/run/huatuo-toolstream.sock
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock
 ```
 
 `jq -c` 将每条结果压缩成单行 JSON，便于保存为 NDJSON 或继续通过管道处理。
 
 ### 与 huatuo-bamai 集成
 
-tcpshark 与 dropwatch 使用相同的 `--output-storage` 和 toolstream 流程。通用存储方式请参考 [dropwatch 文档](/docs/best-practice/dropwatch_zh.md)。TCP 重传追踪增加以下配置：
+tcpshark 与 dropwatch 使用相同的 `--output-format stream` 和 toolstream 流程。通用存储方式请参考 [dropwatch 文档](/docs/best-practice/dropwatch_zh.md)。TCP 重传追踪增加以下配置：
 
 ```toml
 [EventTracing.TCPRetransmit]
@@ -308,7 +308,7 @@ sequenceDiagram
 ```bash
 # 使用与 dropwatch 相同的网卡和流量参数，查看匹配到的硬件 drop
 sudo tcpshark --mode retransmit --with-dropwatch --bpf-path-dir bpf \
-  --device eth0 --filter "tcp and port 443" --output json \
+  --device eth0 --filter "tcp and port 443" --output-format json \
   | jq -c 'select(.drop_source == "hardware")'
 ```
 

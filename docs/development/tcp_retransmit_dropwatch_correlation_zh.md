@@ -292,8 +292,7 @@ cmd/tcpshark/
 channel、关联 timer 或状态统计。
 
 CLI 先校验标量及参数组合，再编译检查 filter。
-设置非空 `--output-storage` 时不校验 `--output` 的值；若显式指定后者，
-向 stderr 提示其被忽略。未设置 storage 时仅接受 json 或 text。
+text、json 写入 stdout 或文件，stream 写入指定的 Unix socket。
 RunConfig.Tracing 是采集配置，
 Dropwatch 为 nil 时直接读取并输出；非 nil 时使用两个读取 worker 和单个关联
 循环。关联能力是重传功能的组合，不是通用采集框架。

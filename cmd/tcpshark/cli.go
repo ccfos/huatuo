@@ -26,7 +26,6 @@ import (
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/pcapfilter"
 	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
@@ -37,8 +36,6 @@ const (
 	cliFlagDevice             = "device"
 	cliFlagDeviceExcluded     = "device-excluded"
 	cliFlagDuration           = "duration"
-	cliFlagOutput             = "output"
-	cliFlagOutputStorage      = "output-storage"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
 	cliFlagEnablePProf = "enable-pprof"
@@ -51,8 +48,8 @@ const (
 )
 
 func appFlags() []cli.Flag {
-	return []cli.Flag{
-		toolcli.SyncModeFlag(),
+	return append(
+		toolcli.OutputFlags(toolcli.EventOutput),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
@@ -94,29 +91,17 @@ func appFlags() []cli.Flag {
 			Usage: "rate limit each enabled BPF input to N events/sec " +
 				"(0 = unlimited)",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagOutput,
-			Value: retransmit.OutputText,
-			Usage: "output format: json or text; ignored when --output-storage is set",
-		},
-		&cli.StringFlag{
-			Name:  cliFlagOutputStorage,
-			Usage: "unix socket path to send events to; when set, --output is ignored",
-		},
 		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
 		},
-	}
+	)
 }
 
 func validateFlags(c *cli.Context) error {
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
-	}
-	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
-		return errors.New("--output-sync-mode sync requires --output-storage")
 	}
 
 	if mode := c.String(cliFlagMode); mode != modeRetransmit {
@@ -125,16 +110,8 @@ func validateFlags(c *cli.Context) error {
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
 	}
-	outputStorage := c.String(cliFlagOutputStorage)
-	if outputStorage == "" {
-		switch output := c.String(cliFlagOutput); output {
-		case retransmit.OutputJSON, retransmit.OutputText:
-		default:
-			return fmt.Errorf("invalid --output %q; want json or text", output)
-		}
-	}
-	if taskID := c.String(toolcli.TracerTaskIDFlagName); taskID != "" && outputStorage == "" {
-		return errors.New("--tracer-task-id requires --output-storage")
+	if taskID := c.String(toolcli.TracerTaskIDFlagName); taskID != "" && c.String(toolcli.FormatFlag) != toolcli.Stream {
+		return errors.New("--tracer-task-id requires --output-format stream")
 	}
 	device := c.String(cliFlagDevice)
 	deviceExcluded := c.String(cliFlagDeviceExcluded)
@@ -157,11 +134,6 @@ func validateFlags(c *cli.Context) error {
 			return fmt.Errorf("invalid --filter for synthetic retransmit packet: %w", err)
 		}
 	}
-	if c.IsSet(cliFlagOutput) && outputStorage != "" {
-		if _, err := fmt.Fprintln(c.App.ErrWriter, "warning: --output is ignored because --output-storage is set"); err != nil {
-			return fmt.Errorf("write warning: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -177,7 +149,7 @@ func resolveFilterExpression(c *cli.Context) string {
 
 // resolveRunOptions consumes validated flags so feature code does not need
 // to interpret CLI path combinations or filter defaults.
-func resolveRunOptions(c *cli.Context, version string) runOptions {
+func resolveRunOptions(c *cli.Context, version string, output toolcli.OutputOptions) runOptions {
 	cfg := retransmit.RunConfig{
 		Tracing: retransmit.Config{
 			BPFPath:            toolcli.BPFObjectPath(c, "tcp_retransmit.o"),
@@ -185,14 +157,14 @@ func resolveRunOptions(c *cli.Context, version string) runOptions {
 			MaxEventsPerSecond: c.Uint64(cliFlagMaxEventsPerSecond),
 			TLPEnabled:         c.Bool(cliFlagEnableTLP),
 		},
-		TracerType:    c.String(toolcli.TracerTypeFlagName),
-		Output:        c.App.Writer,
-		OutputFormat:  c.String(cliFlagOutput),
-		OutputStorage: c.String(cliFlagOutputStorage),
-		ToolName:      tcpSharkToolName,
-		Version:       version,
-		TracerTaskID:  c.String(toolcli.TracerTaskIDFlagName),
-		SyncMode:      toolcli.SyncMode(c),
+		TracerType:   c.String(toolcli.TracerTypeFlagName),
+		Output:       c.App.Writer,
+		OutputFormat: output.Format,
+		OutputPath:   output.Path,
+		ToolName:     tcpSharkToolName,
+		Version:      version,
+		TracerTaskID: c.String(toolcli.TracerTaskIDFlagName),
+		SyncMode:     output.SyncMode,
 	}
 	if c.Bool(cliFlagWithDropwatch) {
 		cfg.Dropwatch = &dropwatch.Config{

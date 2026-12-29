@@ -33,7 +33,7 @@ bpf_tool_setup dropwatch net_dropwatch
 "${TOOL_BIN}" \
 	--bpf-path "${TOOL_BPF}" \
 	--duration 1 \
-	--output json \
+	--output-format json \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}"
 
 assert_log_has_no_failure "${TOOL_ERR}" "dropwatch"

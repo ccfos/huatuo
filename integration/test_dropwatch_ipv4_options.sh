@@ -55,7 +55,7 @@ done
 # includes warm-up frames so decoder reuse cannot hide the original EOL defect.
 "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
 	--filter "ip and dst host ${IPV4_OPTIONS_DESTINATION} and dst port ${ipv4_options_destination_port}" \
-	--duration "${IPV4_OPTIONS_TIMEOUT_SECONDS}" --output json \
+	--duration "${IPV4_OPTIONS_TIMEOUT_SECONDS}" --output-format json \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 ipv4_options_dropwatch_pid=$!
 

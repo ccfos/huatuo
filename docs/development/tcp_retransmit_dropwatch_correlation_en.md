@@ -228,7 +228,7 @@ cmd/tcpshark/
 
 The top level invokes `retransmit.Run(ctx, *RunConfig)` without handling ABI records, channels, correlation timers, or status counters.
 
-The CLI validates scalar values and argument combinations before compiling the filter. A nonempty `--output-storage` skips validation of `--output` and warns on stderr if the latter was explicitly set. Without storage, only json and text are accepted. RunConfig.Tracing defines collection settings. A nil Dropwatch reads and outputs directly; otherwise two read workers and one correlation loop run. Correlation composes the retransmission feature rather than forming a general collection framework.
+The CLI validates scalar values and argument combinations before compiling the filter. Use text or JSON for stdout and files, or stream with a Unix socket. RunConfig.Tracing defines collection settings. A nil Dropwatch reads and outputs directly; otherwise two read workers and one correlation loop run. Correlation composes the retransmission feature rather than forming a general collection framework.
 
 Ordinary mode creates no correlation channels or timers. The feature session handles conversion, classification, correlation, and output; Tracer owns low-level collection resources. See [Shutdown](#8-shutdown) for lifecycle details.
 

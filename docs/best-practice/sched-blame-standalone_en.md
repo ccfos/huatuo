@@ -34,7 +34,7 @@ container cgroups.
 ```bash
 sudo ./_output/bin/sched-blame \
     --config ./huatuo-bamai.conf \
-    --output-file ./sched-blame-events.log \
+    --output-path ./sched-blame-events.log \
     --log-debug
 ```
 
@@ -57,7 +57,11 @@ The command reads the same `Pod`, `Log`, and `AutoTracing.SchedBlame` settings a
     PollIntervalMs = 100
 ```
 
-Provide exactly one of `--output-file` or `--output-storage`. Toolstream output also accepts `--tracer-task-id`; `--duration` stops collection after the specified seconds (zero runs until stopped). Events include the target identity, external and
+The default is text on stdout. Choose JSON for one structured anomaly per line or stream for a Unix socket.
+Toolstream output also accepts `--tracer-task-id`. Use `--duration` to set the collection time in seconds (zero runs until stopped).
+Each local JSON record contains `observed_timestamp`, `tracer_name`, the full `container_id`, and `tracer_data`.
+Appending to a nonempty JSON file requires read access to check the last record boundary.
+Events include the target identity, external and
 internal contention percentages, historical P99, anomaly threshold, runtime,
 contention and throttle durations, and the top external competitors.
 An unavailable internal percentage is `N/A`; a valid zero is `0.0000%`.
@@ -65,7 +69,7 @@ Anomalies require at least 60 valid previous external-ratio samples and a
 positive P99 baseline. The event file is therefore not a per-second recording.
 
 Operational logs and highlighted-container diagnostics use the normal Huatuo
-logger: stdout by default, or `Log.File` when configured. Anomaly events use the selected file or toolstream socket. `--log-debug` enables debug logging.
+logger on stderr, or `Log.File` when configured for local output. Anomaly events use the selected output destination. `--log-debug` enables debug logging.
 
 The command runs until SIGHUP, SIGQUIT, SIGINT, or SIGTERM. Normal shutdown uses
 the tracer's final drain and event-upload queue to finish pending accounting
@@ -78,7 +82,9 @@ and file writes.
 | `--config PATH` | TOML file; defaults to `../conf/huatuo-bamai.conf` relative to the executable directory. |
 | `--bpf-path-dir DIR` | Object directory, defaults to `../bpf` relative to the executable directory. |
 | `--bpf-path FILE` | Override only `sched_blame.o`. The two cgroup objects are read from the default object directory. Mutually exclusive with `--bpf-path-dir`. |
-| `--output-file PATH` | Append-only anomaly file; mutually exclusive with `--output-storage`. Parent directories are created when needed. |
+| `--output-format` | text (default), json, or stream. |
+| `--output-path PATH` | stdout (default), named file, directory, or a Unix socket for stream. Event files are appended. |
+| `--output-sync-mode` | Stream only: sync (default) or async. |
 | `--highlight-container VALUE` | Overrides `HighlightContainer` with a container ID, unique prefix, or hostname. |
 | `--ratio-debug-file PATH` | Overrides `ExternalRatioDebugFile` with a per-second CSV path. |
 | `--log-debug` | Enables debug logs and the configured highlight's diagnostics. |
@@ -99,7 +105,7 @@ To record ratios and show one container's debug diagnostics:
 ```bash
 sudo ./_output/bin/sched-blame \
     --config ./huatuo-bamai.conf \
-    --output-file ./sched-blame-events.log \
+    --output-path ./sched-blame-events.log \
     --highlight-container CONTAINER_ID \
     --ratio-debug-file ./ratios.csv --log-debug
 ```

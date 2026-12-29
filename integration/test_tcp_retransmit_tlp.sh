@@ -60,11 +60,11 @@ wait_until 5 .1 namespace_tcp_listening "${NETNS_SERVER}" "${TEST_PORT}" \
 # 2. Start tcpshark with TLP collection explicitly enabled.
 "${TCPSHARK_BIN}" --mode retransmit --enable-tlp --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and src host ${NETNS_SERVER_ADDR} and src port ${TEST_PORT}" \
-	--duration 14 --output json > "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
+	--duration 14 --output-format json > "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
 TCPSHARK_PID=$!
 "${TCPSHARK_BIN}" --mode retransmit --enable-tlp --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and src host ${NETNS_SERVER_ADDR} and src port ${TLP_REJECT_PORT}" \
-	--duration 14 --output json > "${OUTPUT_DIR}/rejected-events.json" \
+	--duration 14 --output-format json > "${OUTPUT_DIR}/rejected-events.json" \
 	2> "${OUTPUT_DIR}/rejected-stderr.log" &
 reject_tcpshark_pid=$!
 sleep 0.5

@@ -29,7 +29,7 @@ SYNACK_REJECT_PORT=$((TEST_PORT + 1))
 S_ADDR="10.99.3.1"
 C_ADDR="10.99.3.2"
 
-require_commands python3
+require_commands python3 jq
 
 cleanup() {
 	[[ -n "${TCPSHARK_PID:-}" ]] && kill "${TCPSHARK_PID}" 2> /dev/null || true
@@ -64,11 +64,12 @@ log_info "iptables: DROP pure ACK (dport=${TEST_PORT})"
 # 3. Start tcpshark in retransmit mode.
 "${TCPSHARK_BIN}" --mode retransmit --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and src host ${NETNS_SERVER_ADDR} and src port ${TEST_PORT}" \
-	--duration 8 --output json > "${OUTPUT_DIR}/events.json" 2> "${OUTPUT_DIR}/stderr.log" &
+	--duration 8 --output-format json --output-path "${OUTPUT_DIR}/events.json" \
+	> "${OUTPUT_DIR}/stdout.log" 2> "${OUTPUT_DIR}/stderr.log" &
 TCPSHARK_PID=$!
 "${TCPSHARK_BIN}" --mode retransmit --bpf-path "${BPF_OBJ}" \
 	--filter "tcp and src host ${NETNS_SERVER_ADDR} and src port ${SYNACK_REJECT_PORT}" \
-	--duration 8 --output json > "${OUTPUT_DIR}/rejected-events.json" \
+	--duration 8 --output-format json > "${OUTPUT_DIR}/rejected-events.json" \
 	2> "${OUTPUT_DIR}/rejected-stderr.log" &
 reject_tcpshark_pid=$!
 sleep 1
@@ -94,6 +95,10 @@ if ((reject_tcpshark_status != 0)); then
 	cat "${OUTPUT_DIR}/rejected-stderr.log" 2> /dev/null || true
 	fatal "rejecting tcpshark exited with status ${reject_tcpshark_status}"
 fi
+
+[[ ! -s ${OUTPUT_DIR}/stdout.log ]] || fatal "tcpshark wrote to stdout with an explicit output file"
+jq -se 'length > 0 and all(.[]; has("event_type"))' "${OUTPUT_DIR}/events.json" > /dev/null \
+	|| fatal "tcpshark output file must contain only JSON observations"
 
 # Filter events for our test port (server-side tcp_sport).
 grep "\"tcp_sport\":${TEST_PORT}" "${OUTPUT_DIR}/events.json" > "${OUTPUT_DIR}/filtered.json" 2> /dev/null || true

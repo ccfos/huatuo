@@ -21,13 +21,12 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-
 	"github.com/urfave/cli/v2"
 	"golang.org/x/sys/unix"
 
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -62,7 +61,11 @@ func main() {
 		if err := validateFlags(c); err != nil {
 			return err
 		}
-		options := resolveRunOptions(c, versionInfo.Version)
+		output, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+		if err != nil {
+			return err
+		}
+		options := resolveRunOptions(c, versionInfo.Version, output)
 		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, options.retransmit.TracerType)
 		if err != nil {
 			return err

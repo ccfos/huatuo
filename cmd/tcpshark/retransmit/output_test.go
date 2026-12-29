@@ -353,7 +353,7 @@ func TestNewWriterUsesInjectedOutput(t *testing.T) {
 			t.Parallel()
 
 			var output bytes.Buffer
-			got, cleanup, err := newWriter(t.Context(), &output, &writerOptions{outputFormat: tt.outputFormat})
+			got, cleanup, err := newWriter(t.Context(), &output, &writerOptions{outputPath: "stdout", outputFormat: tt.outputFormat})
 			if err != nil {
 				t.Fatalf("newWriter() error = %v", err)
 			}
@@ -386,13 +386,13 @@ func TestNewWriterRejectsInvalidOutput(t *testing.T) {
 	}{
 		{
 			name:    "nil output",
-			options: writerOptions{outputFormat: OutputText},
+			options: writerOptions{outputPath: "stdout", outputFormat: OutputText},
 			wantErr: "output is nil",
 		},
 		{
 			name:    "unsupported format",
 			output:  io.Discard,
-			options: writerOptions{outputFormat: "yaml"},
+			options: writerOptions{outputPath: "stdout", outputFormat: "yaml"},
 			wantErr: `unsupported output "yaml"`,
 		},
 	}
@@ -517,9 +517,10 @@ func TestSocketOutputCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -570,9 +571,10 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -672,10 +674,11 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		}
 	})
 	sink, closeSink, err := newWriter(t.Context(), nil, &writerOptions{
-		socketPath: socketPath,
-		syncMode:   toolstream.SyncModeSync,
-		toolName:   "tcpshark",
-		version:    "test",
+		outputFormat: "stream",
+		outputPath:   socketPath,
+		syncMode:     toolstream.SyncModeSync,
+		toolName:     "tcpshark",
+		version:      "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -760,10 +763,11 @@ func TestSynchronousCleanupPreservesConfirmationTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, io.Discard, &writerOptions{
-		socketPath: path,
-		toolName:   "test",
-		version:    "1",
-		syncMode:   toolstream.SyncModeSync,
+		outputFormat: "stream",
+		outputPath:   path,
+		toolName:     "test",
+		version:      "1",
+		syncMode:     toolstream.SyncModeSync,
 	})
 	if err != nil {
 		t.Fatal(err)

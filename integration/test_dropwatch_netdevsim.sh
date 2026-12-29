@@ -95,7 +95,7 @@ IFS=$'\t' read -r dropwatch_trap_name dropwatch_trap_group <<< "${dropwatch_trap
 "${TOOL_BIN}" \
 	--bpf-path "${TOOL_BPF}" \
 	--duration "${DROPWATCH_DURATION}" \
-	--output json \
+	--output-format json \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 dropwatch_pid=$!
 

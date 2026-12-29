@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/linkstatus"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolcli"
@@ -114,7 +115,7 @@ type writerOptions struct {
 	tracerType            string
 	tracerStartedUnixNano int64
 	outputFormat          string
-	socketPath            string
+	outputPath            string
 	toolName              string
 	version               string
 	taskID                string
@@ -122,7 +123,7 @@ type writerOptions struct {
 }
 
 func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
-	if options.socketPath != "" {
+	if options.outputFormat == toolcli.Stream {
 		id, err := toolcli.RemoteTaskID(options.tracerType, options.taskID)
 		if err != nil {
 			return nil, nil, err
@@ -136,7 +137,7 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 			return nil, nil, fmt.Errorf("encode tracing stream metadata: %w", err)
 		}
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
-			SockPath:    options.socketPath,
+			SockPath:    options.outputPath,
 			ServiceName: tracingdomain.StoreServiceName,
 			SyncMode:    options.syncMode,
 			ToolName:    options.toolName,
@@ -163,14 +164,19 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		}, cleanup, nil
 	}
 
-	switch options.outputFormat {
-	case "json":
-		return &jsonWriter{w: output}, func(error) error { return nil }, nil
-	case "text":
-		return &textWriter{w: output}, func(error) error { return nil }, nil
-	default:
-		return nil, nil, fmt.Errorf("unsupported output format %q", options.outputFormat)
+	if options.outputFormat != "text" && options.outputFormat != "json" {
+		return nil, nil, fmt.Errorf("unsupported output %q", options.outputFormat)
 	}
+	dest := toolcli.OutputOptions{Format: options.outputFormat, Path: options.outputPath}
+	w, closeOutput, err := dest.OpenLocal(output, "dropwatch", localfile.Append)
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func(error) error { return closeOutput() }
+	if options.outputFormat == "json" {
+		return &jsonWriter{w: w}, cleanup, nil
+	}
+	return &textWriter{w: w}, cleanup, nil
 }
 
 func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames) (*types.DropWatchTracing, error) {

@@ -52,7 +52,7 @@ bpf_tool_setup dropwatch net_dropwatch
 	--bpf-path "${TOOL_BPF}" \
 	--filter "udp and port ${TARGET_PORT}" \
 	--duration 3 \
-	--output json \
+	--output-format json \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 DROPWATCH_PID=$!
 

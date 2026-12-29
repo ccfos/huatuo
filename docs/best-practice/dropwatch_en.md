@@ -142,9 +142,10 @@ dropwatch [flags]
 | `--device <names>` | None | Device allowlist: collect drops only on these comma-separated devices, such as `eth0,eth1` |
 | `--device-excluded <names>` | None | Device denylist; mutually exclusive with `--device` |
 | `--duration <n>` | 0 | Exit after N seconds; 0 runs until Ctrl-C |
-| `--output <json\|text>` | `text` | Output format; ignored when `--output-storage` is set |
-| `--output-storage <path>` | None | Send events to huatuo-bamai through a Unix socket |
-| `--tracer-task-id <id>` | None | Requires `--output-storage`. Groups the drops from one on-demand run. Resident `event` mode assigns each drop its own ID and rejects this flag. |
+| `--output-format` | `text` | Observation format: `text`, `json` or `stream`. |
+| `--output-path` | `stdout` | File, directory or stdout. Stream requires an explicit Unix socket. |
+| `--output-sync-mode` | `sync` | Stream accepts sync or async. |
+| `--tracer-task-id <id>` | None | Requires `--output-format stream`. Groups the drops from one on-demand run. Resident `event` mode assigns each drop its own ID and rejects this flag. |
 | `--max-events-per-second <n>` | 0 | Global reporting rate limit; 0 is unlimited. Applied after `--device` / `--filter` |
 | `--enable-pprof` | `false` | Expose the tool process's Go runtime profiles on `127.0.0.1:6000`. |
 
@@ -171,7 +172,7 @@ sudo devlink trap show <bus/device>
 sudo devlink trap set <bus/device> trap <trap-name> action trap
 
 # 4. Start dropwatch and show hardware drops only
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --output json 2>/dev/null | \
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --output-format json 2>/dev/null | \
   jq -c 'select(.drop_source == "hardware")'
 ```
 
@@ -190,25 +191,25 @@ This capability collects only packets reported by drivers as `DEVLINK_TRAP_TYPE_
 sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp"
 
 # Observe drops on eth0 only
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --output-format json
 
 # Exclude loopback
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device-excluded lo --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device-excluded lo --output-format json
 
 # Combine device and protocol filters
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --filter "tcp and port 443" --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --filter "tcp and port 443" --output-format json
 
 # Collect for 60 seconds, then exit
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --duration 60 --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --duration 60 --output-format json
 
-# Forward events to a running huatuo-bamai instance
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --output-storage /var/run/huatuo-toolstream.sock
+# Forward events for 60 seconds and wait for storage confirmation
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --duration 60 --output-format stream --output-path /var/run/huatuo-toolstream.sock
 
 # Collect JSON for 10 seconds, excluding stacks containing ip_finish_output
-sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
 
 # Collect JSON for 10 seconds and print all fields except stack
-sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
 ```
 
 `jq -c` writes each matching event as one JSON line for NDJSON storage or further piping. `test("ip_finish_output")` matches that regular expression against `stack`, and `not` negates the result. The command therefore excludes stacks containing `ip_finish_output`. Remove `| not` to retain only those events.
@@ -265,12 +266,13 @@ JSON omits zero-valued `id` and `seq` independently. Text omits them only when b
 
 ## huatuo-bamai Integration
 
-huatuo-bamai starts `dropwatch` as a child process. `--output-storage` sends events to its built-in processing pipeline for eventual Elasticsearch storage. Typical arguments:
+huatuo-bamai starts `dropwatch` as a child process. `--output-format stream` sends events to its built-in processing pipeline for eventual Elasticsearch storage. Typical arguments:
 
 ```bash
 dropwatch \
   --bpf-path <CoreBpfDir>/net_dropwatch.o \
-  --output-storage /var/run/huatuo-toolstream.sock \
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock \
+  --output-sync-mode async --tracer-type event \
   --filter "tcp"
 ```
 

@@ -141,9 +141,10 @@ dropwatch [flags]
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |
 | `--duration <n>`              | 0      | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）                 |
-| `--output <json\|text>`       | `text` | 输出格式；设置 `--output-storage` 时会被忽略                 |
-| `--output-storage <path>`     | （无） | 通过 Unix socket 将事件发送给 huatuo-bamai                   |
-| `--tracer-task-id <id>` | （无） | 需同时指定 `--output-storage`，用于关联一次按需采集中的所有丢包。常驻 `event` 模式为每次丢包独立分配 ID，禁止指定此参数。 |
+| `--output-format` | `text` | 观测格式为 `text`、`json` 或 `stream`。 |
+| `--output-path` | `stdout` | 普通文件、目录或标准输出。stream 需指定 Unix socket。 |
+| `--output-sync-mode` | `sync` | stream 支持 sync 或 async。 |
+| `--tracer-task-id <id>` | （无） | 需同时指定 `--output-format stream`，用于关联一次按需采集中的所有丢包。常驻 `event` 模式为每次丢包独立分配 ID，禁止指定此参数。 |
 | `--max-events-per-second <n>` | 0      | 全局上报限速，0 表示不限速；在 `--device` / `--filter` 后生效 |
 | `--enable-pprof` | `false` | 在 `127.0.0.1:6000` 暴露工具自身的 Go runtime profile。 |
 
@@ -170,7 +171,7 @@ sudo devlink trap show <bus/device>
 sudo devlink trap set <bus/device> trap <trap-name> action trap
 
 # 4. 启动 dropwatch，并只查看硬件丢包
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --output json 2>/dev/null | \
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --output-format json 2>/dev/null | \
   jq -c 'select(.drop_source == "hardware")'
 ```
 
@@ -189,25 +190,25 @@ sudo dropwatch --bpf-path bpf/net_dropwatch.o --output json 2>/dev/null | \
 sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp"
 
 # 只监控 eth0 上的丢包
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --output-format json
 
 # 排除 loopback
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device-excluded lo --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device-excluded lo --output-format json
 
 # 设备过滤与协议过滤组合
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --filter "tcp and port 443" --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --device eth0 --filter "tcp and port 443" --output-format json
 
 # 抓取 60 秒后退出
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --duration 60 --output json
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --duration 60 --output-format json
 
-# 将事件转发给正在运行的 huatuo-bamai 实例
-sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --output-storage /var/run/huatuo-toolstream.sock
+# 转发 60 秒的事件，结束时等待存储确认
+sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --duration 60 --output-format stream --output-path /var/run/huatuo-toolstream.sock
 
 # 采集 10 秒 JSON 输出，并排除调用栈包含 ip_finish_output 的事件
-sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
 
 # 采集 10 秒 JSON 输出，只打印除 stack 之外的字段
-sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
 ```
 
 `jq -c` 会把每条匹配事件压缩成单行 JSON，便于保存为 NDJSON 或继续用管道处理。`test("ip_finish_output")` 判断 `stack` 是否匹配该正则，`not` 会把结果取反，因此上面的命令会排除包含 `ip_finish_output` 的调用栈；去掉 `| not` 后，就是只保留包含 `ip_finish_output` 的事件。
@@ -268,12 +269,13 @@ JSON 分别省略值为零的 `id`、`seq`；文本仅在两者都为零时省�
 
 ## 与 huatuo-bamai 集成
 
-huatuo-bamai 以子进程形式启动 `dropwatch`，并通过 `--output-storage` 将事件发送到内置处理流程，并最终存储到 Elasticsearch。典型参数如下：
+huatuo-bamai 以子进程形式启动 `dropwatch`，并通过 `--output-format stream` 将事件发送到内置处理流程，并最终存储到 Elasticsearch。典型参数如下：
 
 ```bash
 dropwatch \
   --bpf-path <CoreBpfDir>/net_dropwatch.o \
-  --output-storage /var/run/huatuo-toolstream.sock \
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock \
+  --output-sync-mode async --tracer-type event \
   --filter "tcp"
 ```
 

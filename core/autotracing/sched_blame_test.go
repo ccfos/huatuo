@@ -30,6 +30,8 @@ import (
 	ibpf "github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -1390,7 +1392,7 @@ func TestSchedBlamePublicationFailureInvalidatesAttribution(t *testing.T) {
 
 func TestSchedBlameExternalRatioDebugWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "debug", "ratios.csv")
-	writer, err := newSchedBlameExternalRatioDebugWriter(path)
+	writer, err := newSchedBlameExternalRatioDebugWriter(path, nil)
 	require.NoError(t, err)
 	require.NotNil(t, writer)
 	timestamp := time.Date(2026, 7, 21, 1, 2, 3, 4, time.UTC)
@@ -1479,9 +1481,29 @@ func TestSchedBlameExternalRatioDebugWriter(t *testing.T) {
 	assert.Empty(t, records[2][12])
 }
 
+func TestSchedBlameRatioFileRejectsOpenedResult(t *testing.T) {
+	dir := t.TempDir()
+	var files toolcli.OutputFiles
+	result := &toolcli.OutputFile{Path: filepath.Join(dir, "result")}
+	csv := &toolcli.OutputFile{Path: filepath.Join(dir, "ratios.csv")}
+	require.NoError(t, toolcli.CheckOutputPaths(result.Path, csv.Path))
+	opts := toolcli.OutputOptions{Path: result.Path, Format: "json", CheckFile: files.Check(result, csv)}
+	_, closeResult, err := opts.OpenLocal(nil, "sched-blame", localfile.Append)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, closeResult()) })
+	// The name now points elsewhere, but the event writer still owns the old inode.
+	require.NoError(t, os.Rename(result.Path, csv.Path))
+	require.NoError(t, os.WriteFile(result.Path, []byte("other"), 0o600))
+	_, err = newSchedBlameExternalRatioDebugWriter(csv.Path, files.Check(csv, result))
+	require.ErrorContains(t, err, "same destination")
+	data, err := os.ReadFile(csv.Path)
+	require.NoError(t, err)
+	require.Empty(t, data)
+}
+
 func TestSchedBlameRatioDebugWriteFailureStopsEvaluation(t *testing.T) {
 	writer, err := newSchedBlameExternalRatioDebugWriter(
-		filepath.Join(t.TempDir(), "ratios.csv"),
+		filepath.Join(t.TempDir(), "ratios.csv"), nil,
 	)
 	require.NoError(t, err)
 	require.NoError(t, writer.file.Close())
@@ -2149,7 +2171,7 @@ func TestSchedBlamePipeline(t *testing.T) {
 	state.setTargets(&targets)
 
 	ratioPath := filepath.Join(t.TempDir(), "ratios.csv")
-	ratioWriter, err := newSchedBlameExternalRatioDebugWriter(ratioPath)
+	ratioWriter, err := newSchedBlameExternalRatioDebugWriter(ratioPath, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		require.NoError(t, ratioWriter.close())

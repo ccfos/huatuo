@@ -16,39 +16,43 @@ package main
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
+	"io"
 	"time"
 
 	"github.com/ccfos/huatuo/core/autotracing"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 )
 
-type schedBlameEventFile struct {
-	file *os.File
+func localEventWriter(w io.Writer, format string) func(context.Context, *tracing.WriteRequest) error {
+	encode := func(event *tracing.WriteRequest) error { return writeEventText(w, event) }
+	if format == "json" {
+		enc := json.NewEncoder(w)
+		encode = func(event *tracing.WriteRequest) error {
+			return enc.Encode(struct {
+				ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+				TracerName        string             `json:"tracer_name"`
+				ContainerID       string             `json:"container_id"`
+				TracerData        any                `json:"tracer_data"`
+			}{
+				ObservedTimestamp: event.ObservedTimestamp,
+				TracerName:        event.TracerName,
+				ContainerID:       event.ContainerID,
+				TracerData:        event.TracerData,
+			})
+		}
+	}
+	return func(ctx context.Context, event *tracing.WriteRequest) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return encode(event)
+	}
 }
 
-func newSchedBlameEventFile(path string) (*schedBlameEventFile, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, errors.New("--output-file must not be empty")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create output directory: %w", err)
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
-	if err != nil {
-		return nil, fmt.Errorf("open output file %q: %w", path, err)
-	}
-	return &schedBlameEventFile{file: file}, nil
-}
-
-func (output *schedBlameEventFile) Write(ctx context.Context, request *tracing.WriteRequest) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+func writeEventText(w io.Writer, request *tracing.WriteRequest) error {
 	data, ok := request.TracerData.(*autotracing.SchedBlameExternalData)
 	if !ok {
 		return fmt.Errorf("unexpected sched-blame event data type %T", request.TracerData)
@@ -73,10 +77,6 @@ func (output *schedBlameEventFile) Write(ctx context.Context, request *tracing.W
 			competitor.ContainerName, competitor.ContainerID, competitor.ChargeNs)
 	}
 	event = append(event, '\n')
-	_, err := output.file.Write(event)
+	_, err := w.Write(event)
 	return err
-}
-
-func (output *schedBlameEventFile) Close() error {
-	return output.file.Close()
 }

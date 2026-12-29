@@ -66,7 +66,7 @@ run_case() {
 		|| fatal "failed to install IPv6 ICMP ${rule_type} drop rule in ${NETNS}"
 
 	# Select the isolated test flow in the output to exercise the decoder/writer path.
-	"${TOOL_BIN}" --bpf-path "${TOOL_BPF}" --duration "${ICMPV6_TIMEOUT_SECONDS}" --output "${output}" \
+	"${TOOL_BIN}" --bpf-path "${TOOL_BPF}" --duration "${ICMPV6_TIMEOUT_SECONDS}" --output-format "${output}" \
 		> "${out}" 2> "${err}" &
 	icmpv6_dropwatch_pid=$!
 	# Keep traffic active until the complete expected packet is published.

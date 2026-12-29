@@ -42,7 +42,7 @@ weight: 6
 
 `scope` 默认 `host`，当前内置 tracing 工具仅支持该作用域。`container` 请求需要 `container_id`，不支持的工具由节点明确拒绝。host 请求禁止指定 container_id。
 
-请求只接受业务长选项。节点注入 `--tracer-type tracing`、`--output-sync-mode sync`、`--output-storage` 和 `--tracer-task-id`。API 调用者不能覆盖这些选项，也不能指定可执行文件、BPF 和配置路径、作用域、交互或诊断服务选项。自定义 CLI 必须将原有 JSON 输出发送到 tracing_store_service，并在最终存储 ACK 失败时非零退出，不回退 stdout。旧 tracing `type`、`duration_seconds` 和 capabilities 接口已移除。
+请求只接受业务长选项。节点注入 `--tracer-type tracing`、`--output-sync-mode sync`、`--output-format stream`、`--output-path` 和 `--tracer-task-id`。API 调用者不能覆盖这些选项，也不能指定可执行文件、BPF 和配置路径、作用域、交互或诊断服务选项。自定义 CLI 必须将原有 JSON 输出发送到 tracing_store_service，并在最终存储 ACK 失败时非零退出，不回退 stdout。旧 tracing `type`、`duration_seconds` 和 capabilities 接口已移除。
 
 将工具安装在 `bin/` 下，在同级的 `bpf/` 放置对象文件或链接到实际对象目录。每个工具按自身可执行文件的位置查找对象。sched-blame 读取 `conf/huatuo-bamai.conf` 中的 `Pod.KubeletSync` 配置，在本机发现容器。使用远端输出时，sched-blame 和接收端 huatuo-bamai 都需要配置 kubelet 访问权限。接收端会从自己的容器缓存中补全事件信息。启动采集前，可通过接收端的 `GET /v1/containers/{container_id}` 确认它已发现目标容器。请在对象目录中放置 `sched_blame.o`、`cgroup_css_events.o` 和 `cgroup_css_sync.o`。手动执行时可用 `--bpf-path-dir` 指定目录，或用 `--bpf-path` 指定单个对象。
 
@@ -74,7 +74,7 @@ CLI 调用动作不另写 ES，任务元数据继续使用 SQLite。apiserver �
 
 请求的 raw 页超过 64 MiB 时返回 `413 result_too_large`，可减小 `limit` 后重试。计数仅包含本页，跳过的事件和用于判断下一页的事件均不占用额度。旧 Job payload 不再读取；部署时使用新的 Jobs.StoreDSN，业务 ES 数据沿用原有保留策略。
 
-dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output-sync-mode async|sync`，CLI 默认使用 `async`。手动调用可直接使用 `sync`。API 任务由节点指定 `--output-storage` 和 `--output-sync-mode sync`。两种模式共用 Unix socket 上的 `tracing_store_service`。toolstream v6 需要配套部署节点和工具二进制。
+dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output-sync-mode async|sync`，CLI 默认使用 `sync`。手动调用可直接使用 `sync`。API 任务由节点指定 `--output-format stream`、`--output-path` 和 `--output-sync-mode sync`。两种模式共用 Unix socket 上的 `tracing_store_service`。toolstream v6 需要配套部署节点和工具二进制。
 
 使用 `sync` 时，节点将每条有效事件写入配置的后端，CLI 在最后等待一次 ACK。回执只携带状态和失败数据帧数。中途写入失败后，后续有效事件继续保存。`incomplete` 和 `failed` 均使 CLI 非零退出。空输出成功提交需要已配置写后端。未收到有效回执时，远端提交状态待确认。使用 `async` 时，CLI 可能在后端完成存储前退出。
 
@@ -104,18 +104,18 @@ dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output
 
 ## 手动调用工具
 
-在已构建的仓库根目录执行，节点须运行 huatuo-bamai 并启用相应的接收器和存储。以下为同步输出示例。要使用异步输出，换成 `--output-sync-mode async` 或省略该选项。通过 API 创建任务时只传业务参数，节点会指定同步模式。
+在已构建的仓库根目录执行，节点须运行 huatuo-bamai 并启用相应的接收器和存储。以下为同步输出示例。要使用异步输出，换成 `--output-sync-mode async`。通过 API 创建任务时只传业务参数，节点会指定同步模式。
 
 ```bash
 PATH="$PWD/_output/bin:$PATH"
 socket=/var/run/huatuo-toolstream.sock
 
 dropwatch --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 tcpshark --mode retransmit --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 iotracing --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 sched-blame --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 ```

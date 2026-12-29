@@ -87,7 +87,7 @@ cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
     PerfEventQueueRecords = 8192
 EOF
 "${SCHED_BLAME_BIN}" --config "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" \
-	--bpf-path-dir "${BPF_DIR}" --output-file "${HUATUO_BAMAI_TEST_TMPDIR}/events.txt" \
+	--bpf-path-dir "${BPF_DIR}" --output-path "${HUATUO_BAMAI_TEST_TMPDIR}/events.txt" \
 	--highlight-container "${TARGET_POD}" --ratio-debug-file "${RATIO_FILE}" --log-debug \
 	> "${TRACER_LOG}" 2>&1 &
 tracer_pid=$!

@@ -307,9 +307,11 @@ func TestCollectReportWritesPartialOutput(t *testing.T) {
 					t.Fatalf("partial rate = %+v, want [%d, %d] B/s", rate, minimum, maximum)
 				}
 			}
-			err = writeReport(&jsonWriter{w: failingReportOutput{outputErr}}, report, traceErr)
-			if !errors.Is(err, outputErr) || (traceErr != nil && !errors.Is(err, readerErr)) {
-				t.Fatalf("combined output/reader error = %v", err)
+			for _, sink := range []writer{&textWriter{w: failingReportOutput{outputErr}}, &jsonWriter{w: failingReportOutput{outputErr}}} {
+				err = writeReport(sink, report, traceErr)
+				if !errors.Is(err, outputErr) || (traceErr != nil && !errors.Is(err, readerErr)) {
+					t.Fatalf("combined output/reader error = %v", err)
+				}
 			}
 		})
 	}

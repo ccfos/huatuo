@@ -95,7 +95,7 @@ python3 "${ROOT_DIR}/integration/testdata/test_dropwatch_closed_sink.py" \
 cancel_peer_pid=$!
 wait_until 5 0.1 test -e "${TOOL_WORK_DIR}/ready" || fatal "output peer did not listen"
 "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" --filter 'udp and dst host 192.0.2.254' \
-	--output-storage "${TOOL_WORK_DIR}/sink" > "${TOOL_OUT}" 2> "${TOOL_ERR}" &
+	--output-format stream --output-sync-mode async --output-path "${TOOL_WORK_DIR}/sink" > "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 cancel_pid=$!
 wait_until 15 0.1 test -e "${TOOL_WORK_DIR}/closed" || fatal "output peer did not close"
 wait "${cancel_peer_pid}"

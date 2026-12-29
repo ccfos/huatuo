@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli"
 )
 
 // Run owns tracing, event workers and output finalization until the session
@@ -38,9 +39,13 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 	group, groupCtx := errgroup.WithContext(ctx)
 
 	// Establish output before attaching probes; deferred cleanup ends it last.
+	outputPath := cfg.OutputPath
+	if outputPath == "" && cfg.OutputFormat != toolcli.Stream {
+		outputPath = "stdout"
+	}
 	sink, sinkCleanup, err := newWriter(groupCtx, cfg.Output, &writerOptions{
 		outputFormat:          cfg.OutputFormat,
-		socketPath:            cfg.OutputStorage,
+		outputPath:            outputPath,
 		toolName:              cfg.ToolName,
 		version:               cfg.Version,
 		taskID:                cfg.TracerTaskID,

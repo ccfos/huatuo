@@ -73,7 +73,7 @@ func (c *tcpRetransmitTracing) Start(ctx context.Context) error {
 func tcpRetransmitArgs(config TCPRetransmitConfig) []string {
 	args := []string{
 		"--mode", "retransmit",
-		"--output-storage", toolstream.DefaultSockPath,
+		"--output-format", "stream", "--output-path", toolstream.DefaultSockPath, "--output-sync-mode", "async",
 		"--max-events-per-second", strconv.FormatUint(config.MaxEventsPerSecond, 10),
 		"--tracer-type", types.TracerRunTypeEvent,
 	}

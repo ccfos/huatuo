@@ -524,7 +524,9 @@ func (i *ioTracing) Start(ctx context.Context) error {
 
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
-		"--output-storage", toolstream.DefaultSockPath,
+		"--output-format", "stream",
+		"--output-sync-mode", "sync",
+		"--output-path", toolstream.DefaultSockPath,
 		"--tracer-task-id", taskID,
 		"--tracer-type", types.TracerRunTypeAutotracing,
 		"--tracer-started-timestamp", timeutil.Now().FormatUTC(),

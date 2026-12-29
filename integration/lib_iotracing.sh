@@ -181,9 +181,9 @@ iotracing_filesystem_test() {
 	}
 
 	assert_iotracing_cli_output_conflict() {
-		assert_invalid_args output-conflict --output json \
-			--output-storage "${TOOL_WORK_DIR}/unused.sock" --tracer-task-id d0000000000000000010
-		grep -Fq -- '--output and --output-storage are mutually exclusive' \
+		assert_invalid_args output-conflict --output-format json \
+			--output-sync-mode sync
+		grep -Fq -- '--output-sync-mode requires --output-format stream' \
 			"${TOOL_WORK_DIR}/invalid-output-conflict.err" \
 			|| fatal "output-conflict: missing the mutually exclusive parameter error"
 	}
@@ -253,7 +253,7 @@ iotracing_filesystem_test() {
 			all(.process_file_io_stats[];
 				(.total_disk_read_bps + .total_disk_write_bps > 0) and
 				(.total_files | length > 0))
-		' "${TOOL_WORK_DIR}/top-process.out" > /dev/null \
+		' "${TOOL_WORK_DIR}/top-process.json" > /dev/null \
 			|| fatal "iotracing process limit did not retain one nonempty IO process"
 	}
 
@@ -263,7 +263,7 @@ iotracing_filesystem_test() {
 		grep -Eq "(^|[^0-9])(${worker_pids[0]}|${worker_pids[1]})([^0-9]|$)" \
 			"${TOOL_WORK_DIR}/text.out" || fatal "text output does not identify a known workload PID"
 		if jq -e . "${TOOL_WORK_DIR}/text.out" > /dev/null 2>&1; then
-			fatal "--output text returned JSON"
+			fatal "--output-format text returned JSON"
 		fi
 	}
 
@@ -339,7 +339,7 @@ iotracing_filesystem_test() {
 		setsid timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + DURATION))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
 			--duration "${DURATION}" \
 			--device "${device}" \
-			--output json \
+			--output-format json \
 			> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 		IO_PID=$!
 		record_resources
@@ -403,7 +403,7 @@ iotracing_filesystem_test() {
 		[[ ${block_reader_pid} =~ ^[1-9][0-9]*$ ]] || fatal "buffered block reader published an invalid PID"
 		defer_interrupts
 		setsid timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + 1))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
-			--duration 1 --device "${device}" --output json \
+			--duration 1 --device "${device}" --output-format json \
 			> "${TOOL_WORK_DIR}/block-read.out" 2> "${TOOL_WORK_DIR}/block-read.err" &
 		IO_PID=$!
 		record_resources
@@ -426,7 +426,7 @@ iotracing_filesystem_test() {
 		[[ ! -e /sys/dev/block/${absent_device} ]] \
 			|| fatal "empty-result fixture device unexpectedly exists: ${absent_device}"
 		timeout --kill-after=5s "$((io_test_iotracing_ready_timeout + 1))s" "${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
-			--duration 1 --device "${absent_device}" --output json \
+			--duration 1 --device "${absent_device}" --output-format json \
 			> "${TOOL_WORK_DIR}/empty.json" 2> "${TOOL_WORK_DIR}/empty.err" \
 			|| fatal "iotracing rejected a valid nonexistent device"
 		assert_iotracing_cli_empty
@@ -445,7 +445,7 @@ iotracing_filesystem_test() {
 		assert_invalid_args duration-negative --duration -1
 		assert_invalid_args threshold-zero --schedule-threshold 0
 		assert_invalid_args threshold-negative --schedule-threshold -1
-		assert_invalid_args output --output xml
+		assert_invalid_args output --output-format xml
 		assert_invalid_args device-format --device 8:0:1
 		assert_invalid_args device-major --device 4096:0
 		assert_invalid_args device-minor --device 8:1048576
@@ -503,7 +503,7 @@ iotracing_filesystem_test() {
 			done
 		}
 
-		capture_cli top-full --output json --max-process 100 --max-files-per-process 100
+		capture_cli top-full --output-format json --max-process 100 --max-files-per-process 100
 		assert_iotracing_cli_writers
 
 		assert_iotracing_cli_order
@@ -511,13 +511,14 @@ iotracing_filesystem_test() {
 		# Kernel workers can also issue IO on the private device. Keep both known
 		# writers visible when checking file trimming; their rank may change between
 		# capture windows, so the process limit has its own check below.
-		capture_cli top-files --output json --max-process 100 --max-files-per-process 1
+		capture_cli top-files --output-format json --max-process 100 --max-files-per-process 1
 		assert_iotracing_cli_file_limit
 
-		capture_cli top-process --output json --max-process 1 --max-files-per-process 100
+		capture_cli top-process --output-format json --output-path "${TOOL_WORK_DIR}/top-process.json" --max-process 1 --max-files-per-process 100
+		[[ ! -s ${TOOL_WORK_DIR}/top-process.out ]] || fatal "iotracing wrote to stdout with an explicit output file"
 		assert_iotracing_cli_process_limit
 
-		capture_cli text --output text --max-process 100 --max-files-per-process 3
+		capture_cli text --output-format text --max-process 100 --max-files-per-process 3
 		assert_iotracing_cli_text
 
 		for pid in "${worker_pids[@]}"; do

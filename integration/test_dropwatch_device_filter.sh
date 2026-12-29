@@ -204,7 +204,7 @@ device_filter_run_case() {
 		nsenter --net="/run/netns/${NETNS_SERVER}" \
 		"${TOOL_BIN}" --bpf-path "${TOOL_BPF}" \
 		--filter "${filter}" \
-		--max-events-per-second 0 --duration "${DEVICE_FILTER_DURATION}" --output json "$@" \
+		--max-events-per-second 0 --duration "${DEVICE_FILTER_DURATION}" --output-format json "$@" \
 		> "${case_dir}/events.json" 2> "${case_dir}/stderr.log" &
 	device_filter_capture_pid=$!
 

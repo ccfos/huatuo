@@ -42,7 +42,7 @@ The execution budget includes output commit and differs from the tool's collecti
 
 `scope` defaults to `host`, the only scope currently supported by built-in tracing tools. Container requests require `container_id`; nodes reject tools that do not support that scope. Host requests cannot specify container_id.
 
-Only business long options are accepted. The node supplies `--tracer-type tracing`, `--output-sync-mode sync`, `--output-storage`, and `--tracer-task-id`. API callers cannot override these options or set executable, BPF, configuration, scope, interactive, or diagnostic-server options. Custom tools must send JSON to tracing_store_service and exit nonzero on a failed commit; unsupported output fails without stdout fallback. The old tracing `type`, `duration_seconds`, and capabilities endpoint are removed.
+Only business long options are accepted. The node supplies `--tracer-type tracing`, `--output-sync-mode sync`, `--output-format stream`, `--output-path`, and `--tracer-task-id`. API callers cannot override these options or set executable, BPF, configuration, scope, interactive, or diagnostic-server options. Custom tools must send JSON to tracing_store_service and exit nonzero on a failed commit; unsupported output fails without stdout fallback. The old tracing `type`, `duration_seconds`, and capabilities endpoint are removed.
 
 Install tools in `bin/` with a sibling `bpf/` directory (or a link to the installed objects). Each tool resolves its own objects relative to its executable. sched-blame reads `Pod.KubeletSync` from `conf/huatuo-bamai.conf` and discovers containers locally. For remote output, configure kubelet access for both sched-blame and the receiving huatuo-bamai. The receiver uses its own container cache to enrich each event. Before starting collection, verify that its `GET /v1/containers/{container_id}` returns the target container. Install `cgroup_css_events.o` and `cgroup_css_sync.o` alongside `sched_blame.o` in the object directory. Manual CLI invocations may override the object directory with `--bpf-path-dir` or a single object with `--bpf-path`.
 
@@ -76,7 +76,7 @@ After business conversion, a synchronous result document is limited to 32 MiB an
 
 If the requested raw page exceeds 64 MiB, the API returns `413 result_too_large`. Reduce `limit` and retry. Skipped events and the lookahead event are excluded. Old Job payloads are not read; deploy with a new Jobs.StoreDSN. Existing business ES data follows its existing retention policy.
 
-Dropwatch, tcpshark, iotracing, and sched-blame support `--output-sync-mode async|sync` for remote output. The CLI default is `async`. A standalone CLI can use `sync` without an API Job. The node sets `--output-storage` and `--output-sync-mode sync` for API jobs. Both modes use `tracing_store_service` on the existing Unix socket. Deploy the daemon and tool binaries together for toolstream protocol v6.
+Dropwatch, tcpshark, iotracing, and sched-blame support `--output-sync-mode async|sync` for remote output. The CLI default is `sync`. A standalone CLI can use `sync` without an API Job. The node sets `--output-format stream`, `--output-path` and `--output-sync-mode sync` for API jobs. Both modes use `tracing_store_service` on the existing Unix socket. Deploy the daemon and tool binaries together for toolstream protocol v6.
 
 With `sync`, the node writes each accepted event to the configured backends. The CLI waits once, at the end. The ACK carries a status and a count of failed data frames. Earlier failures allow later valid events to be saved. An `incomplete` or `failed` ACK causes a nonzero exit. An empty stream succeeds if a write backend is configured. Losing the ACK leaves the remote outcome unconfirmed. With `async`, the CLI may exit before persistence completes.
 
@@ -106,18 +106,18 @@ The receiver stores the native sample in `tracer_data` and the connection's clas
 
 ## Running tools directly
 
-Run these commands from a built checkout on a node with huatuo-bamai, the corresponding receiver, and storage enabled. Each example waits for storage confirmation. For asynchronous output, use `--output-sync-mode async` or omit the option. API requests take business arguments only. The node selects synchronous output.
+Run these commands from a built checkout on a node with huatuo-bamai, the corresponding receiver, and storage enabled. Each example waits for storage confirmation. For asynchronous output, use `--output-sync-mode async`. API requests take business arguments only. The node selects synchronous output.
 
 ```bash
 PATH="$PWD/_output/bin:$PATH"
 socket=/var/run/huatuo-toolstream.sock
 
 dropwatch --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 tcpshark --mode retransmit --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 iotracing --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 sched-blame --duration 5 \
-  --output-storage "$socket" --output-sync-mode sync
+  --output-format stream --output-path "$socket" --output-sync-mode sync
 ```

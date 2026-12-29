@@ -15,11 +15,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,7 +30,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ccfos/huatuo/core/autotracing"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/tracing"
 )
 
@@ -58,10 +63,10 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 		TracerData:        &eventData,
 	}
 	for range 2 {
-		output, err := newSchedBlameEventFile(path)
+		w, closeOutput, err := (toolcli.OutputOptions{Format: "text", Path: path}).OpenLocal(io.Discard, "sched-blame", localfile.Append)
 		require.NoError(t, err)
-		require.NoError(t, output.Write(context.Background(), request))
-		require.NoError(t, output.Close())
+		require.NoError(t, localEventWriter(w, "text")(context.Background(), request))
+		require.NoError(t, closeOutput())
 	}
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -76,15 +81,15 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 
 func TestStandaloneEventFileInternalRatioAvailability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.txt")
-	output, err := newSchedBlameEventFile(path)
+	w, closeOutput, err := (toolcli.OutputOptions{Format: "text", Path: path}).OpenLocal(io.Discard, "sched-blame", localfile.Append)
 	require.NoError(t, err)
 	eventData := &autotracing.SchedBlameExternalData{}
 	request := &tracing.WriteRequest{TracerData: eventData}
-	require.NoError(t, output.Write(context.Background(), request))
+	require.NoError(t, localEventWriter(w, "text")(context.Background(), request))
 	zero := 0.0
 	eventData.CurrentInternalContentionPercent = &zero
-	require.NoError(t, output.Write(context.Background(), request))
-	require.NoError(t, output.Close())
+	require.NoError(t, localEventWriter(w, "text")(context.Background(), request))
+	require.NoError(t, closeOutput())
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "current_internal_contention_percent=N/A")
@@ -93,21 +98,107 @@ func TestStandaloneEventFileInternalRatioAvailability(t *testing.T) {
 
 func TestStandaloneEventFileRejectsCancelledAndInvalidWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.txt")
-	output, err := newSchedBlameEventFile(path)
+	w, closeOutput, err := (toolcli.OutputOptions{Format: "text", Path: path}).OpenLocal(io.Discard, "sched-blame", localfile.Append)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	request := &tracing.WriteRequest{TracerData: &autotracing.SchedBlameExternalData{}}
-	require.ErrorIs(t, output.Write(ctx, request), context.Canceled)
+	require.ErrorIs(t, localEventWriter(w, "text")(ctx, request), context.Canceled)
 	request.TracerData = "invalid data"
-	require.ErrorContains(t, output.Write(context.Background(), request), "unexpected sched-blame event data type")
-	require.NoError(t, output.Close())
+	require.ErrorContains(t, localEventWriter(w, "text")(context.Background(), request), "unexpected sched-blame event data type")
+	require.NoError(t, closeOutput())
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Empty(t, raw)
 }
 
-func TestStandaloneEventFileRequiresPath(t *testing.T) {
-	_, err := newSchedBlameEventFile("")
-	require.ErrorContains(t, err, "--output-file")
+func TestStandaloneJSONMatchesFile(t *testing.T) {
+	var stdout bytes.Buffer
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	event := &tracing.WriteRequest{
+		ObservedTimestamp: timeutil.Now(), TracerName: "sched-blame-external", ContainerID: strings.Repeat("a", 64),
+		TracerData: &autotracing.SchedBlameExternalData{IntervalSecs: 1}, TracerRunType: "event",
+	}
+	for _, target := range []string{"stdout", path} {
+		w, closeOutput, err := (toolcli.OutputOptions{Format: "json", Path: target}).OpenLocal(&stdout, "sched-blame", localfile.Append)
+		require.NoError(t, err)
+		require.NoError(t, localEventWriter(w, "json")(t.Context(), event))
+		require.NoError(t, closeOutput())
+	}
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, stdout.Bytes(), raw)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	require.Len(t, fields, 4)
+	require.Equal(t, event.ObservedTimestamp.FormatUTC(), fields["observed_timestamp"])
+	require.Equal(t, event.TracerName, fields["tracer_name"])
+	require.Equal(t, event.ContainerID, fields["container_id"])
+	require.IsType(t, map[string]any{}, fields["tracer_data"])
+	require.Equal(t, float64(1), fields["tracer_data"].(map[string]any)["interval_secs"])
+}
+
+func TestStandaloneJSONAppendRecords(t *testing.T) {
+	for _, existing := range []string{"", `{"id":1}`, "{\"id\":1}\n"} {
+		t.Run(existing, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events")
+			require.NoError(t, os.WriteFile(path, []byte(existing), 0o600))
+			out := toolcli.OutputOptions{Format: "json", Path: path}
+			var writers []io.Writer
+			for range 2 {
+				w, closeFile, err := out.OpenLocal(io.Discard, "sched-blame", localfile.Append)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, closeFile()) })
+				writers = append(writers, w)
+			}
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, existing, string(data))
+			var wg sync.WaitGroup
+			for i, w := range writers {
+				wg.Go(func() {
+					assert.NoError(t, json.NewEncoder(w).Encode(map[string]int{"id": i + 2}))
+				})
+			}
+			wg.Wait()
+			data, err = os.ReadFile(path)
+			require.NoError(t, err)
+			require.True(t, bytes.HasSuffix(data, []byte{'\n'}))
+			var ids []int
+			for line := range bytes.SplitSeq(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
+				var record struct {
+					ID int `json:"id"`
+				}
+				require.NoError(t, json.Unmarshal(line, &record))
+				ids = append(ids, record.ID)
+			}
+			want := []int{2, 3}
+			if existing != "" {
+				want = append(want, 1)
+			}
+			require.ElementsMatch(t, want, ids)
+		})
+	}
+}
+
+func TestStandaloneOutputDirectoryNamedStdout(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var stdout bytes.Buffer
+	for range 2 { // Exercise both a new directory and an existing one.
+		out := toolcli.OutputOptions{Format: "json", Path: "stdout/"}
+		w, closeFile, err := out.OpenLocal(&stdout, "sched-blame", localfile.Append)
+		require.NoError(t, err)
+		_, err = io.WriteString(w, "{}\n")
+		require.NoError(t, err)
+		require.NoError(t, closeFile())
+	}
+	require.Empty(t, stdout.String())
+	files, err := filepath.Glob("stdout/sched-blame_*.jsonl")
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		require.NoError(t, err)
+		require.Equal(t, "{}\n", string(data))
+	}
 }

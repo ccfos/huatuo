@@ -19,19 +19,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/version"
+	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -72,9 +71,7 @@ func main() {
 			return err
 		}
 
-		// Silence cli library logs so they don't interleave with the
-		// tool's own json/text output.
-		log.SetOutput(io.Discard)
+		log.SetOutput(c.App.ErrWriter)
 
 		return nil
 	}
@@ -93,6 +90,13 @@ func main() {
 }
 
 func mainAction(c *cli.Context) (returnErr error) {
+	out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+	if err != nil {
+		return err
+	}
+	if c.String(toolcli.TracerTaskIDFlagName) != "" && out.Format != toolcli.Stream {
+		return errors.New("--tracer-task-id requires --output-format stream")
+	}
 	tracerType := c.String(toolcli.TracerTypeFlagName)
 	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, tracerType)
 	if err != nil {
@@ -121,7 +125,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 	filters[bpfRequestPartBlockDevice] = blockDevice
 
-	client, err := openToolstream(c, tracingdomain.StreamMetadata{
+	client, err := openToolstream(c, out, tracingdomain.StreamMetadata{
 		TracerType:            tracerType,
 		TracerStartedUnixNano: tracerStartedUnixNano,
 	})
@@ -130,8 +134,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 	}
 
 	if client != nil {
-		// Also cover setup failures before report finalization owns the connection.
-		defer client.Close()
+		defer func() { returnErr = errors.Join(returnErr, client.Close()) }()
 	}
 
 	if err := bpf.Init(&bpf.Option{
@@ -143,10 +146,21 @@ func mainAction(c *cli.Context) (returnErr error) {
 
 	result, err := runTrace(c.Context, toolcli.BPFObjectPath(c, "iotracing.o"), cfg, filters)
 	if client != nil {
-		return writeToolstreamReport(c.Context, client, result, err, toolcli.SyncMode(c))
+		return writeToolstreamReport(c.Context, client, result, err, out.SyncMode)
 	}
 
-	return writeReport(newWriter(c.String(cliFlagOutput)), result, err)
+	if result == nil {
+		return err
+	}
+	w, closeOutput, openErr := out.OpenLocal(c.App.Writer, iotracingToolName, localfile.Replace)
+	if openErr != nil {
+		return errors.Join(err, openErr)
+	}
+	var sink writer = &textWriter{w: w}
+	if out.Format == outputJSON {
+		sink = &jsonWriter{w: w}
+	}
+	return errors.Join(writeReport(sink, result, err), closeOutput())
 }
 
 func writeToolstreamReport(
@@ -170,7 +184,7 @@ func writeToolstreamReport(
 		endErr = fmt.Errorf("finish output: %w", endErr)
 	}
 
-	return errors.Join(writeErr, endErr, client.Close())
+	return errors.Join(writeErr, endErr)
 }
 
 // Preserve a captured report alongside any independent collection failure.
@@ -187,11 +201,10 @@ func writeReport(sink writer, result *types.IOTracingSnapshot, traceErr error) e
 	return errors.Join(traceErr, writeErr)
 }
 
-// openToolstream returns a connected client when --output-storage is set.
+// openToolstream returns a connected client when stream output is set.
 // The caller owns the connection and sends End during report finalization.
-func openToolstream(c *cli.Context, streamMetadata tracingdomain.StreamMetadata) (*toolstream.Client, error) {
-	path := c.String(cliFlagOutputStorage)
-	if path == "" {
+func openToolstream(c *cli.Context, out toolcli.OutputOptions, streamMetadata tracingdomain.StreamMetadata) (*toolstream.Client, error) {
+	if out.Format != toolcli.Stream {
 		return nil, nil
 	}
 
@@ -205,16 +218,16 @@ func openToolstream(c *cli.Context, streamMetadata tracingdomain.StreamMetadata)
 		return nil, fmt.Errorf("encode tracing stream metadata: %w", err)
 	}
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
-		SockPath:    path,
+		SockPath:    out.Path,
 		ServiceName: tracingdomain.StoreServiceName,
-		SyncMode:    toolcli.SyncMode(c),
+		SyncMode:    out.SyncMode,
 		ToolName:    iotracingToolName,
 		Version:     versionInfo.Version,
 		ID:          id,
 		Metadata:    metadata,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("--output-storage: %w", err)
+		return nil, fmt.Errorf("stream output: %w", err)
 	}
 
 	return client, nil

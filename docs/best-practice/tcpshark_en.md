@@ -52,11 +52,11 @@ tcpshark --mode retransmit [flags]
 | `--duration <n>` | 0 | Exit after N seconds; 0 runs until Ctrl-C. |
 | `--max-events-per-second <n>` | 0 | BPF event rate limit; 0 is unlimited. |
 | `--enable-pprof` | `false` | Expose the tool process's Go runtime profiles on `127.0.0.1:6000`. |
-| `--output <json\|text>` | `text` | Output format; ignored when `--output-storage` is set. |
-| `--output-storage <path>` | None | Send events to huatuo-bamai through a Unix socket. |
-| `--tracer-task-id <id>` | None | Task ID for the toolstream session; must be used with `--output-storage`. |
+| `--output-format` | `text` | Observation format: `text`, `json` or `stream`. |
+| `--output-path` | `stdout` | File, directory or stdout. Stream requires an explicit Unix socket. |
+| `--output-sync-mode` | `sync` | Stream accepts sync or async. |
+| `--tracer-task-id <id>` | None | Task ID for the toolstream session; must be used with `--output-format stream`. |
 
-If both `--output` and `--output-storage` are explicitly set, `--output` is ignored and a warning is printed.
 
 pprof is disabled by default. Passing `--enable-pprof` enables it on `127.0.0.1:6000`; an occupied port fails startup. It profiles this tool process, not huatuo-bamai or the traced target.
 
@@ -67,7 +67,7 @@ pprof is disabled by default. Passing `--enable-pprof` enables it on `127.0.0.1:
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o
 
 # Emit NDJSON
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output json
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output-format json
 
 # Filter ordinary retransmission SKBs by destination host and port in BPF
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --filter "dst host 10.0.0.1 and dst port 443"
@@ -84,23 +84,23 @@ sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o \
   --max-events-per-second 100
 
 # Filter all formatted event types in user space, retaining destination port 443
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output json \
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --output-format json \
   | jq -c 'select(.tcp_dport == 443)'
 
 # Run for 60 seconds and retain only events classified as RTO
-sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --duration 60 --output json \
+sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o --duration 60 --output-format json \
   | jq -c 'select(.tcp_reason == "RTO")'
 
 # Forward events to a running huatuo-bamai instance
 sudo tcpshark --mode retransmit --bpf-path bpf/tcp_retransmit.o \
-  --output-storage /var/run/huatuo-toolstream.sock
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock
 ```
 
 `jq -c` emits each result as one JSON line for NDJSON storage or further piping.
 
 ### huatuo-bamai Integration
 
-tcpshark and dropwatch share the same `--output-storage` and toolstream flow. See the [dropwatch guide](/docs/best-practice/dropwatch_en.md) for general storage setup. TCP retransmission tracing adds these settings:
+tcpshark and dropwatch share the same `--output-format stream` and toolstream flow. See the [dropwatch guide](/docs/best-practice/dropwatch_en.md) for general storage setup. TCP retransmission tracing adds these settings:
 
 ```toml
 [EventTracing.TCPRetransmit]
@@ -302,7 +302,7 @@ Matches retain `drop_source`, `drop_reason`, and the hardware `drop_reason_group
 ```bash
 # Use dropwatch-compatible device and traffic flags to inspect matched hardware drops
 sudo tcpshark --mode retransmit --with-dropwatch --bpf-path-dir bpf \
-  --device eth0 --filter "tcp and port 443" --output json \
+  --device eth0 --filter "tcp and port 443" --output-format json \
   | jq -c 'select(.drop_source == "hardware")'
 ```
 

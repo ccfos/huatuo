@@ -95,7 +95,7 @@ jq -e '.error.code=="result_unavailable"' "${TRACING_RESPONSE}" > /dev/null || f
 
 # A taskless event stream self-correlates each record. An on-demand stream allocates one task.
 for run_type in event tracing; do
-	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 		--tracer-type "$run_type" --output-sync-mode sync --events 2 --payload-bytes 5 || fatal "standalone $run_type failed"
 	query=$(jq -nc --arg kind "$run_type" '{query:{bool:{filter:[{term:{"tracer_type.keyword":$kind}},{term:{"tracer_name.keyword":"tracing-fixture"}},{term:{"tracer_data.padding.keyword":"xxxxx"}}]}}}')
 	storage_request "${TRACING_RESPONSE}" -H 'Content-Type: application/json' --data-binary "$query" \
@@ -108,7 +108,7 @@ for run_type in event tracing; do
 done
 
 # A standalone synchronous invocation has no Job, but must confirm its business writes.
-"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+"${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 	--tracer-task-id standalonesnc0000000 --output-sync-mode sync --events 3 \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync.err" \
 	|| fatal "standalone synchronous output failed"
@@ -119,7 +119,7 @@ storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.json" \
 jq -e '(.hits.hits|length)==3 and all(.hits.hits[]; ._source.tracer_type=="tracing") and ([.hits.hits[]._source.started_timestamp]|unique|length)==1 and (.hits.hits[0]._source.started_timestamp|type)=="string"' \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.json" > /dev/null \
 	|| fatal "standalone Commit did not confirm all three event writes"
-if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 	--tracer-task-id standalonerejected00 --output-sync-mode sync --mode invalid-storage \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-rejected.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-rejected.err"; then
 	fatal "standalone synchronous output ignored the ES rejection"
@@ -134,7 +134,7 @@ for tracing_events in 0 1; do
 	for tracing_metadata in 'null' '{"tracer_type":"tracing"}' '{"tracer_type":"event","started_unix_nano":1}'; do
 		tracing_metadata_id=$((tracing_metadata_id + 1))
 		tracing_invalid_id="d00000000000000053${tracing_metadata_id}0"
-		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 			--tracer-task-id "${tracing_invalid_id}" --output-sync-mode sync --events "${tracing_events}" \
 			--stream-metadata "${tracing_metadata}" \
 			> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.err"; then
@@ -180,7 +180,7 @@ jq -e --slurpfile manual "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.jso
 
 # The completed Job and later CLI runs can share a correlation ID.
 for tracing_mode in sync async; do
-	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock \
 		--tracer-task-id "${tracing_completed_id}" --output-sync-mode "${tracing_mode}" --events 1 --payload-bytes 17 \
 		|| fatal "manual ${tracing_mode} output failed for the shared task ID"
 done
@@ -194,7 +194,7 @@ tracing_shared_results_visible() {
 }
 wait_until 30 0.2 tracing_shared_results_visible || fatal "missing correlated observations: $(< "${TRACING_RESPONSE}")"
 
-for tracing_args in '["--tracer-type","event"]' '["--tracer-type=autotracing"]' '["--output-sync-mode=async"]' '["--output-storage=/tmp/forbidden"]'; do
+for tracing_args in '["--tracer-type","event"]' '["--tracer-type=autotracing"]' '["--output-sync-mode=async"]' '["--output-path=/tmp/forbidden"]' '["--output-format=text"]'; do
 	tracing_create tracing-fixture "${tracing_args}"
 	tracing_wait "${tracing_job_id}" failed
 	tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 409
@@ -230,7 +230,7 @@ for tracing_lang in en zh; do
 	tracing_metadata=$(rg '^\{"tracer_type":"tracing","started_unix_nano":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
 	tracing_frame=$(rg '^\{"sequence":1,"observed_timestamp":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
 	"${TRACING_TOOLS_DIR}/tracing-fixture" --mode stdin --output-sync-mode sync --tracer-task-id "${tracing_job_id}" \
-		--output-storage /var/run/huatuo-toolstream.sock --stream-metadata "${tracing_metadata}" <<< "${tracing_frame}" || fatal "cannot commit ${tracing_lang} reference frame"
+		--output-format stream --output-path /var/run/huatuo-toolstream.sock --stream-metadata "${tracing_metadata}" <<< "${tracing_frame}" || fatal "cannot commit ${tracing_lang} reference frame"
 done
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e '(.data.items|length)==2 and all(.data.items[];
@@ -255,7 +255,7 @@ tracing_io_count_is() {
 tracing_io_count_is 1 || fatal "API iotracing did not persist its native snapshot"
 for tracing_mode in sync async; do
 	"${TRACING_TOOLS_DIR}/iotracing" --duration 1 \
-		--output-storage /var/run/huatuo-toolstream.sock --tracer-task-id "${tracing_io_id}" --output-sync-mode "${tracing_mode}" \
+		--output-format stream --output-path /var/run/huatuo-toolstream.sock --tracer-task-id "${tracing_io_id}" --output-sync-mode "${tracing_mode}" \
 		|| fatal "manual iotracing ${tracing_mode} failed"
 	if [[ ${tracing_mode} == sync ]]; then
 		tracing_io_count_is 2 || fatal "manual synchronous snapshot was not visible after ACK"

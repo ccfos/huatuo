@@ -39,7 +39,7 @@ type RunConfig struct {
 	TracerStartedUnixNano int64
 	Output                io.Writer
 	OutputFormat          string
-	OutputStorage         string
+	OutputPath            string
 	SyncMode              toolstream.SyncMode
 	ToolName              string
 	Version               string

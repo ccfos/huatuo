@@ -39,6 +39,7 @@ import (
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -74,6 +75,7 @@ type schedBlameEventWriter func(
 
 // SchedBlameOptions supplies the standalone tracer's scheduler object and event output.
 type SchedBlameOptions struct {
+	CheckRatioFile       localfile.FileCheck
 	BPFPath              string
 	RequireDrainedOutput bool
 	Write                func(context.Context, *tracing.WriteRequest) error
@@ -87,6 +89,7 @@ func RunSchedBlame(ctx context.Context, opts SchedBlameOptions) error {
 		return errors.New("sched-blame: scheduler BPF object path is required")
 	}
 	tracer := schedBlameTracing{
+		checkRatioFile:       opts.CheckRatioFile,
 		eventWriter:          opts.Write,
 		requireDrainedOutput: opts.RequireDrainedOutput,
 		bpfPath:              opts.BPFPath,
@@ -1919,6 +1922,7 @@ func (runner *schedBlameRunner) run(ctx context.Context) error {
 }
 
 type schedBlameTracing struct {
+	checkRatioFile       localfile.FileCheck
 	bpfPath              string
 	requireDrainedOutput bool
 	*schedBlameMetricCollector
@@ -2032,7 +2036,7 @@ func (tracer *schedBlameTracing) Start(ctx context.Context) (returnErr error) {
 		}
 	}()
 	ratioDebugWriter, err := newSchedBlameExternalRatioDebugWriter(
-		runtimeConfig.externalRatioDebugFile,
+		runtimeConfig.externalRatioDebugFile, tracer.checkRatioFile,
 	)
 	if err != nil {
 		return fmt.Errorf("sched-blame: external ratio debug file: %w", err)

@@ -70,7 +70,7 @@ jq -e '.data.items==[] and (.data.has_more|not)' "${TRACING_RESPONSE}" > /dev/nu
 for tracing_class in tracing event autotracing tracing; do
 	tracing_task_args=()
 	if [[ $tracing_class != event ]]; then tracing_task_args=(--tracer-task-id "${tracing_job_id}"); fi
-	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock "${tracing_task_args[@]}" \
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-format stream --output-path /var/run/huatuo-toolstream.sock "${tracing_task_args[@]}" \
 		--tracer-type "${tracing_class}" --output-sync-mode sync --events 1 || fatal "cannot store ${tracing_class} fixture"
 done
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=1" 200

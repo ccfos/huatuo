@@ -22,7 +22,6 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
@@ -30,23 +29,18 @@ const (
 	cliFlagDevice             = "device"
 	cliFlagDeviceExcluded     = "device-excluded"
 	cliFlagDuration           = "duration"
-	cliFlagOutput             = "output"
-	cliFlagOutputStorage      = "output-storage"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
 	cliFlagEnablePProf = "enable-pprof"
 )
 
 const (
-	outputText = "text"
-	outputJSON = "json"
-
 	maxDurationSeconds = int64(1<<63-1) / int64(time.Second)
 )
 
 func appFlags() []cli.Flag {
-	return []cli.Flag{
-		toolcli.SyncModeFlag(),
+	return append(
+		toolcli.OutputFlags(toolcli.EventOutput),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
@@ -68,15 +62,6 @@ func appFlags() []cli.Flag {
 			Value: 0,
 			Usage: "stop after N seconds (0 = run forever)",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagOutput,
-			Value: outputText,
-			Usage: "output format: text|json",
-		},
-		&cli.StringFlag{
-			Name:  cliFlagOutputStorage,
-			Usage: "unix socket path for event sink; overrides --output",
-		},
 		toolcli.TracerTaskIDFlag(),
 		&cli.Uint64Flag{
 			Name:  cliFlagMaxEventsPerSecond,
@@ -87,7 +72,7 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
 		},
-	}
+	)
 }
 
 func validateFlags(c *cli.Context) error {
@@ -97,26 +82,15 @@ func validateFlags(c *cli.Context) error {
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
 	}
-	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
-		return errors.New("--output-sync-mode sync requires --output-storage")
-	}
 
-	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
-		return fmt.Errorf("invalid --output %q; want json or text", v)
-	}
 	if c.String(cliFlagDevice) != "" && c.String(cliFlagDeviceExcluded) != "" {
 		return errors.New("--device and --device-excluded are mutually exclusive")
 	}
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
 	}
-	if c.String(toolcli.TracerTaskIDFlagName) != "" && c.String(cliFlagOutputStorage) == "" {
-		return errors.New("--tracer-task-id requires --output-storage")
-	}
-	if c.IsSet(cliFlagOutput) && c.String(cliFlagOutputStorage) != "" {
-		if _, err := fmt.Fprintln(c.App.ErrWriter, "warning: --output is ignored because --output-storage is set"); err != nil {
-			return fmt.Errorf("write warning: %w", err)
-		}
+	if c.String(toolcli.TracerTaskIDFlagName) != "" && c.String(toolcli.FormatFlag) != toolcli.Stream {
+		return errors.New("--tracer-task-id requires --output-format stream")
 	}
 	return nil
 }
