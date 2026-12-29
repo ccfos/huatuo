@@ -200,6 +200,17 @@ printf q >&"${profiler_pty_input_fd}"
 finish_flamegraph_tui
 assert_flamegraph_tui_samples || fatal "profiler TUI lost fixture frames or sample weight"
 
+# Ten small tails must cost one column in total. The adjacent peer marks the
+# end of the hot leaf, which owns 1140 of 1200 samples in the 120-column PTY.
+PPROF_FIXTURE_DEEP=1 profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui-deep" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 1
+wait_until 10 0.1 grep -q 'hot_leaf' "${profiler_pty_prefix}.raw" \
+	|| fatal "profiler TUI did not display the deep hot leaf: $(cat "${profiler_pty_prefix}.raw")"
+printf q >&"${profiler_pty_input_fd}"
+finish_flamegraph_tui
+printf -v expected_leaf '%-114speer' hot_leaf
+grep -Fq "${expected_leaf}" "${profiler_pty_prefix}.log" \
+	|| fatal "expected a 114-column hot leaf: $(grep -F hot_leaf "${profiler_pty_prefix}.log")"
+
 # A sampling stop must preserve final samples and later permit external TUI exit.
 for exit_signal in INT TERM HUP QUIT; do
 	profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui-exit-${exit_signal}" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 60
