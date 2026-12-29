@@ -27,7 +27,6 @@ type retransmitDropSession struct {
 	dropwatchEvents     <-chan *dropEvent
 	readDropwatchStatus func() (types.DropwatchStatus, error)
 	sink                writer
-	sourceType          string
 }
 
 func runRetransmitDropCorrelation(

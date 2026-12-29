@@ -87,7 +87,7 @@ assert_profile_storage_request "create index" "${HUATUO_BAMAI_TEST_TMPDIR}/creat
   "container_type":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
   "container_qos":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
   "uploaded_timestamp":{"type":"date"},
-  "started_timestamp":{"type":"date"},
+  "started_timestamp":{"type":"date"},"observed_timestamp":{"type":"date"},
   "profile_data":{"properties":{"profile_type":{"type":"text","fields":{"keyword":{"type":"keyword"}}}}}
  }}}'
 assert_eq "$(jq -r '.shards_acknowledged' "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json")" \
@@ -171,7 +171,7 @@ jq -cn '
   {id:"live-outside",observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,value:4096}
  ][] | {index:{_id:.id}}, {
   tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",
-  started_timestamp:.observed,uploaded_timestamp:.uploaded,
+  started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:.observed,uploaded_timestamp:.uploaded,
   profile_data:{profile_type:"memory:physical_usage:bytes:space:bytes",profile:{
    time_nanos:.time,string_table:["","physical_usage","bytes","work"],
    sample_type:[{type:1,unit:2}],function:[{id:1,name:3}],

@@ -46,7 +46,7 @@ func NewElasticsearchBackend(ctx context.Context, config *ElasticsearchConfig) (
 	if err != nil {
 		return nil, fmt.Errorf("create tracing query store: %w", err)
 	}
-	profiles, err := profilingstore.NewFromConfig(ctx, profilingstore.Config{
+	profiles, err := profilingstore.NewFromConfig(ctx, &profilingstore.Config{
 		Addresses: []string{config.Address},
 		Index:     config.Index,
 		Username:  config.Username,

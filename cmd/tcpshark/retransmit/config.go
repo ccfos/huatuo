@@ -18,6 +18,7 @@ import (
 	"io"
 
 	"github.com/ccfos/huatuo/internal/dropwatch"
+	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 // Config configures one TCP retransmit tracing instance.
@@ -32,13 +33,15 @@ type Config struct {
 // RunConfig configures a retransmit session. Dropwatch == nil disables
 // correlation. Output is borrowed; the session only closes its socket client.
 type RunConfig struct {
-	Tracing       Config
-	Dropwatch     *dropwatch.Config
-	SourceType    string
-	Output        io.Writer
-	OutputFormat  string
-	OutputStorage string
-	ToolName      string
-	Version       string
-	TaskID        string
+	Tracing               Config
+	Dropwatch             *dropwatch.Config
+	TracerType            string
+	TracerStartedUnixNano int64
+	Output                io.Writer
+	OutputFormat          string
+	OutputStorage         string
+	SyncMode              toolstream.SyncMode
+	ToolName              string
+	Version               string
+	TaskID                string
 }

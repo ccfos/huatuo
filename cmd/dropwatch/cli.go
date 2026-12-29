@@ -21,11 +21,11 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
-	cliFlagBpfPath            = "bpf-path"
 	cliFlagFilter             = "filter"
 	cliFlagDevice             = "device"
 	cliFlagDeviceExcluded     = "device-excluded"
@@ -34,8 +34,8 @@ const (
 	cliFlagOutputStorage      = "output-storage"
 	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
-	cliFlagSourceTypes        = "source-types"
-	cliFlagEnablePProf        = "enable-pprof"
+
+	cliFlagEnablePProf = "enable-pprof"
 )
 
 const (
@@ -47,11 +47,11 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{
-			Name:     cliFlagBpfPath,
-			Usage:    "path to compiled BPF object",
-			Required: true,
-		},
+		toolcli.SyncModeFlag(),
+		toolcli.TracerTypeFlag(),
+		toolcli.TracerStartedTimestampFlag(),
+		toolcli.BPFPathFlag(),
+		toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagFilter,
 			Usage: `pcap filter expression (e.g. "tcp and port 80")`,
@@ -87,11 +87,6 @@ func appFlags() []cli.Flag {
 			Usage: "rate limit to N events/sec (0 = unlimited)",
 			Value: 0,
 		},
-		&cli.StringFlag{
-			Name:   cliFlagSourceTypes,
-			Value:  toolstream.SourceTypeTool,
-			Hidden: true,
-		},
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -100,9 +95,16 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
-	if c.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
+	if err := toolcli.ValidateRootArgs(c); err != nil {
+		return err
 	}
+	if err := toolcli.ValidateBPFPaths(c); err != nil {
+		return err
+	}
+	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--output-sync-mode sync requires --output-storage")
+	}
+
 	if v := c.String(cliFlagOutput); v != outputJSON && v != outputText {
 		return fmt.Errorf("invalid --output %q; want json or text", v)
 	}
@@ -111,16 +113,6 @@ func validateFlags(c *cli.Context) error {
 	}
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
-	}
-	switch sourceType := c.String(cliFlagSourceTypes); sourceType {
-	case toolstream.SourceTypeEvent, toolstream.SourceTypeTool:
-	default:
-		return fmt.Errorf(
-			"invalid --source-types %q; want %q or %q",
-			sourceType,
-			toolstream.SourceTypeTool,
-			toolstream.SourceTypeEvent,
-		)
 	}
 	if c.String(cliFlagTaskID) != "" && c.String(cliFlagOutputStorage) == "" {
 		return errors.New("--task-id requires --output-storage")

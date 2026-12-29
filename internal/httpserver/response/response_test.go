@@ -216,8 +216,8 @@ func TestInjectedHTTPStatusMapper(t *testing.T) {
 		{
 			name:       "node",
 			mapper:     nodeapi.HTTPStatusForErrorCode,
-			code:       nodeapi.ErrorCodeServiceNotImplemented,
-			wantStatus: http.StatusNotImplemented,
+			code:       nodeapi.ErrorCodeExecutionEnvironmentUnsupported,
+			wantStatus: http.StatusUnprocessableEntity,
 			wantOK:     true,
 		},
 		{

@@ -23,13 +23,13 @@ import (
 	"testing"
 	"time"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
+
 	"github.com/ccfos/huatuo/internal/storage"
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 )
 
 func TestStoreSaveSyncUsesVisibilityBarrier(t *testing.T) {
@@ -60,12 +60,91 @@ func TestStoreSaveSyncRejectsIncompleteDocument(t *testing.T) {
 	}
 }
 
+func TestProfilingWindowValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		tracerType   string
+		omitStarted  bool
+		omitObserved bool
+		wantError    string
+	}{
+		{name: "autotracing without observation", tracerType: types.TracerRunTypeAutotracing, omitObserved: true, wantError: "tracer_type"},
+		{name: "event without start", tracerType: types.TracerRunTypeEvent, omitStarted: true, wantError: "tracer_type"},
+		{name: "tracing with both timestamps", tracerType: types.TracerRunTypeTracing, wantError: "tracer_type"},
+		{name: "profiling without start", tracerType: types.TracerRunTypeProfiling, omitStarted: true, wantError: "started timestamp"},
+		{name: "profiling without observation", tracerType: types.TracerRunTypeProfiling, omitObserved: true, wantError: "observed timestamp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, backend := newTestStore(t)
+			doc := validDocument()
+			doc.TracerRunType = tc.tracerType
+			if tc.omitStarted {
+				doc.StartedTimestamp = nil
+			}
+			if tc.omitObserved {
+				doc.ObservedTimestamp = nil
+			}
+			if err := s.SaveSync(t.Context(), doc); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("SaveSync() error = %v, want %q", err, tc.wantError)
+			}
+			if backend.syncSaves != 0 || backend.asyncSaves != 0 {
+				t.Fatal("invalid profiling window reached the storage backend")
+			}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := (mapper{}).Decode(driver.Record{Data: data}); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("Decode() error = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestMapperIDIsUniquePerWindow(t *testing.T) {
 	document := validDocument()
+	s, _ := newTestStore(t)
+	if err := s.SaveSync(t.Context(), document); err != nil {
+		t.Fatal(err)
+	}
 	first := (mapper{}).ID(document)
-	second := (mapper{}).ID(document)
+	other := validDocument()
+	if err := s.SaveSync(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	second := (mapper{}).ID(other)
 	if first == "" || second == "" || first == second {
 		t.Fatalf("mapper IDs = (%q, %q), want distinct non-empty IDs", first, second)
+	}
+
+	if err := s.SaveSync(t.Context(), document); err != nil {
+		t.Fatal(err)
+	}
+	if document.ID != first {
+		t.Fatalf("saved document ID = %q, want %q", document.ID, first)
+	}
+
+	other.ID = "existing-window"
+	if err := s.SaveSync(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if other.ID != "existing-window" {
+		t.Fatalf("supplied document ID changed to %q", other.ID)
+	}
+
+	encoded, err := (mapper{}).Encode(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := (mapper{}).Decode(driver.Record{
+		ID:   first,
+		Data: encoded,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ID != first {
+		t.Fatalf("decoded document ID = %q, want %q", decoded.ID, first)
 	}
 	if document.TracerID != "profile-task-1" {
 		t.Fatalf("document tracer ID = %q", document.TracerID)
@@ -77,6 +156,7 @@ func TestMapperDecodeRejectsIncompleteDocument(t *testing.T) {
 	encoded, err := json.Marshal(&Document{Document: types.Document{
 		UploadedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)},
 		StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
+		ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
 		TracerID:          "profile-task-1",
 		TracerRunType:     types.TracerRunTypeProfiling,
 	}})
@@ -196,6 +276,7 @@ func TestBuildProfileAggregationQueryFiltersByRegion(t *testing.T) {
 }
 
 type recordingBackend struct {
+	query      driver.Query
 	valueField string
 	asyncSaves int
 	syncSaves  int
@@ -226,7 +307,8 @@ func (*recordingBackend) DeleteByQuery(context.Context, driver.DeleteQuery) (int
 	return 0, nil
 }
 
-func (*recordingBackend) Query(context.Context, driver.Query, func([]driver.Record) error) error {
+func (b *recordingBackend) Query(_ context.Context, q driver.Query, _ func([]driver.Record) error) error {
+	b.query = q
 	return nil
 }
 
@@ -259,9 +341,10 @@ func validDocument() *Document {
 	startedTimestamp := time.Date(2026, 8, 28, 2, 0, 0, 0, time.UTC)
 	return &Document{
 		Document: types.Document{
-			StartedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
-			TracerID:         "profile-task-1",
-			TracerRunType:    types.TracerRunTypeProfiling,
+			StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
+			ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
+			TracerID:          "profile-task-1",
+			TracerRunType:     types.TracerRunTypeProfiling,
 		},
 		ProfileData: &ProfileData{
 			ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
@@ -311,13 +394,13 @@ func TestPhysicalUsageQueryUsesObservationTime(t *testing.T) {
 		StartTime:   start,
 		EndTime:     start.Add(time.Second),
 	})
-	if len(query.Sorts) != 1 || query.Sorts[0].Field != types.DocumentFieldStartedTimestamp || !query.Sorts[0].Desc {
+	if len(query.Sorts) != 1 || query.Sorts[0].Field != types.DocumentFieldObservedTimestamp || !query.Sorts[0].Desc {
 		t.Fatalf("sorts=%+v", query.Sorts)
 	}
 
 	for _, filter := range query.Filters {
 		if filter.Op == driver.OpGte || filter.Op == driver.OpLte {
-			if filter.Field != types.DocumentFieldStartedTimestamp {
+			if filter.Field != types.DocumentFieldObservedTimestamp {
 				t.Fatalf("time filter=%+v", filter)
 			}
 		}
@@ -397,6 +480,7 @@ func TestProfileValuesUseKeywordFields(t *testing.T) {
 
 func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	document := validDocument()
+	document.ID = "window-1"
 	document.UploadedTimestamp = timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)}
 	document.Metadata = observation.Metadata{
 		Region:             "region-a",
@@ -424,7 +508,7 @@ func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	for _, index := range (mapper{}).Indexes() {
 		indexes[index.Field] = true
 	}
-	for _, key := range []string{"region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
+	for _, key := range []string{"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
 		var value string
 		if err := json.Unmarshal(jsonFields[key], &value); err != nil {
 			t.Fatalf("JSON field %q: %v", key, err)
@@ -499,21 +583,22 @@ func TestProfileObservationWindow(t *testing.T) {
 		},
 		Limit: 1,
 	}
-	if err := validateObservationWindow(filter); err != nil {
+	store, backend := newTestStore(t)
+	if _, err := store.SearchPage(t.Context(), filter, func([]*Document) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	query := buildSearchQuery(filter)
-	if query.Sorts[0].Field != types.DocumentFieldStartedTimestamp {
+	query := backend.query
+	if query.Sorts[0].Field != types.DocumentFieldObservedTimestamp {
 		t.Fatalf("sort=%v", query.Sorts)
 	}
 	for _, want := range []driver.Filter{
 		{
-			Field: types.DocumentFieldStartedTimestamp,
+			Field: types.DocumentFieldObservedTimestamp,
 			Op:    driver.OpGte,
 			Value: timeutil.FormatUTC(start),
 		},
 		{
-			Field: types.DocumentFieldStartedTimestamp,
+			Field: types.DocumentFieldObservedTimestamp,
 			Op:    driver.OpLt,
 			Value: timeutil.FormatUTC(start.Add(time.Second)),
 		},
@@ -542,9 +627,38 @@ func TestProfileObservationWindow(t *testing.T) {
 			candidate := *filter
 			candidate.Window = &window
 			tc.mutate(&candidate)
-			if err := validateObservationWindow(&candidate); !errors.Is(err, driver.ErrInvalidQuery) {
+			store, backend := newTestStore(t)
+			if _, err := store.SearchPage(t.Context(), &candidate, func([]*Document) error { return nil }); !errors.Is(err, driver.ErrInvalidQuery) {
 				t.Fatalf("invalid window error=%v", err)
 			}
+			if !reflect.DeepEqual(backend.query, driver.Query{}) {
+				t.Fatalf("invalid window reached backend: %+v", backend.query)
+			}
 		})
+	}
+}
+
+func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
+	store, backend := newTestStore(t)
+	more, err := store.SearchPage(t.Context(), &Filter{
+		TaskID:    "shared",
+		Limit:     2,
+		Offset:    1,
+		BatchSize: 2,
+	}, func([]*Document) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.Filter{
+		{Field: "tracer_type.keyword", Op: driver.OpEq, Value: "profiling"},
+		{Field: "task_id.keyword", Op: driver.OpEq, Value: "shared"},
+	}
+	sorts := []driver.Sort{
+		{Field: types.DocumentFieldUploadedTimestamp, Desc: true, UnmappedType: "date"},
+		{Field: "id.keyword", UnmappedType: "keyword"},
+	}
+	if more || !reflect.DeepEqual(backend.query.Filters, want) || !reflect.DeepEqual(backend.query.Sorts, sorts) ||
+		backend.query.Offset != 1 || backend.query.Limit != 3 || backend.query.BatchSize != 2 {
+		t.Fatalf("unexpected result query: %+v", backend.query)
 	}
 }

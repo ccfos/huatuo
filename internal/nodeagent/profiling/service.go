@@ -17,11 +17,14 @@ package profiling
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/internal/nodeagent"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
@@ -48,11 +51,12 @@ type Config struct {
 
 // StartRequest contains one validated profiling operation request.
 type StartRequest struct {
-	RequestID   string
-	Duration    time.Duration
-	Scope       observation.Scope
-	ContainerID string
-	Spec        profilingdomain.Spec
+	RequestID        string               `json:"request_id"`
+	Duration         time.Duration        `json:"duration"`
+	ExecutionTimeout time.Duration        `json:"execution_timeout"`
+	Scope            observation.Scope    `json:"scope"`
+	ContainerID      string               `json:"container_id"`
+	Spec             profilingdomain.Spec `json:"spec"`
 }
 
 // Service validates profiling requests and delegates lifecycle ownership.
@@ -74,17 +78,19 @@ func NewService(manager *operation.Manager, config *Config) (*Service, error) {
 
 // Start validates the node environment before registering an operation.
 func (s *Service) Start(
-	_ context.Context,
+	ctx context.Context,
 	request *StartRequest,
 ) (operationSnapshot *operation.Operation, created bool, err error) {
 	if err := validateRequest(request); err != nil {
 		return nil, false, err
 	}
-	if existing, err := s.manager.GetByID(request.RequestID); err == nil {
-		if existing.Kind == operation.KindProfiling {
-			return existing, false, nil
-		}
-		return nil, false, operation.ErrRequestIDConflict
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return nil, false, err
+	}
+	fingerprint := sha256.Sum256(encoded)
+	if existing, err := s.manager.Resolve(request.RequestID, operation.KindProfiling, fingerprint); err == nil {
+		return existing, false, nil
 	} else if !errors.Is(err, operation.ErrNotFound) {
 		return nil, false, err
 	}
@@ -101,9 +107,14 @@ func (s *Service) Start(
 		return nil, false, fmt.Errorf("%w: build profiling tool process: %w", ErrInvalidRequest, err)
 	}
 
-	return s.manager.Start(operation.StartRequest{
-		RequestID: request.RequestID,
-		Kind:      operation.KindProfiling,
-		Executor:  newExecutor(process),
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return s.manager.Start(&operation.StartRequest{
+		RequestID:          request.RequestID,
+		Kind:               operation.KindProfiling,
+		Executor:           &nodeagent.Process{Command: process},
+		ExecutionTimeout:   request.ExecutionTimeout,
+		RequestFingerprint: fingerprint,
 	})
 }

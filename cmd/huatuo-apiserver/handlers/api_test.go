@@ -19,21 +19,27 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
+
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/jobquery"
 	profilinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
+	tracinghandler "github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/tracing"
+	"github.com/ccfos/huatuo/internal/httpserver"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
-
-	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
+	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestGetReadiness(t *testing.T) {
@@ -50,23 +56,57 @@ func TestGetReadiness(t *testing.T) {
 }
 
 func TestStartRejectsMissingAuthUsers(t *testing.T) {
-	_, err := Start(&ServerOptions{JobManager: &job.Manager{}})
+	_, err := Start(&ServerOptions{
+		ProfilingService: &profilinghandler.Service{},
+		TracingService:   &tracinghandler.Service{},
+	})
 	if err == nil || !strings.Contains(err.Error(), "at least one auth user is required") {
 		t.Fatalf("Start() error = %v, want missing auth user error", err)
+	}
+}
+
+func TestStartRequiresJobServices(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		profiling *profilinghandler.Service
+		tracing   *tracinghandler.Service
+		wantErr   string
+	}{
+		{
+			name:    "missing profiling",
+			tracing: &tracinghandler.Service{},
+			wantErr: "Profiling service is required",
+		},
+		{
+			name:      "missing tracing",
+			profiling: &profilinghandler.Service{},
+			wantErr:   "Tracing service is required",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Start(&ServerOptions{
+				AuthUsers:        []httpserver.UserConfig{{ID: "operator"}},
+				ProfilingService: tc.profiling,
+				TracingService:   tc.tracing,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Start() error = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
 func TestMapCommonJobMapsTerminalFailure(t *testing.T) {
 	base := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
 	input := &job.Job{
-		ID:        "job-1",
-		Hostname:  "node-1",
-		Duration:  time.Minute,
-		Scope:     observation.ScopeTypeHost,
-		Status:    job.StatusTerminal,
-		CreatedAt: base,
-		UpdatedAt: base.Add(time.Second),
-		EndedAt:   base.Add(time.Minute),
+		ID:               "job-1",
+		Hostname:         "node-1",
+		ExecutionTimeout: time.Minute,
+		Scope:            observation.ScopeTypeHost,
+		Status:           job.StatusTerminal,
+		CreatedAt:        base,
+		UpdatedAt:        base.Add(time.Second),
+		EndedAt:          base.Add(time.Minute),
 		Terminal: &job.TerminalResult{
 			Outcome: job.OutcomeFailed,
 			Reason:  job.FailureReasonOperationLost,
@@ -89,18 +129,22 @@ func TestMapCommonJobMapsTerminalFailure(t *testing.T) {
 
 func TestMapTracingJobUsesIndependentDomainState(t *testing.T) {
 	input := &job.Job{
-		ID:       "job-1",
-		Kind:     job.KindTracing,
-		Hostname: "node-1",
-		Duration: time.Minute,
-		Scope:    observation.ScopeTypeHost,
-		Status:   job.StatusTerminal,
-		Terminal: &job.TerminalResult{Outcome: job.OutcomeUnknown},
-		Spec: job.Spec{Tracing: &tracingdomain.Spec{
-			Type: tracingdomain.TypeNetworkingDrop,
-		}},
+		ID:               "job-1",
+		Kind:             job.KindTracing,
+		Hostname:         "node-1",
+		ExecutionTimeout: time.Minute,
+		Scope:            observation.ScopeTypeHost,
+		Status:           job.StatusTerminal,
+		Terminal:         &job.TerminalResult{Outcome: job.OutcomeUnknown},
+		Spec:             json.RawMessage(`{"cli":"dropwatch","args":["help"]}`),
 	}
-	got := mapTracingJob(input)
+	got, err := mapTracingJob(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Args) != 1 || got.Args[0] != "help" {
+		t.Fatalf("saved job args = %q, want [help]", got.Args)
+	}
 	if got.Status != serverapi.JobStatusTerminal || got.Terminal == nil ||
 		got.Terminal.Outcome != serverapi.JobOutcomeUnknown {
 		t.Fatalf("mapTracingJob() = %+v", got)
@@ -112,11 +156,18 @@ func TestServerAPIErrorMapsStableResultErrors(t *testing.T) {
 		err      error
 		wantCode apiv1.ErrorCode
 	}{
-		{err: profilinghandler.ErrResultWindowExceeded, wantCode: apiv1.ErrorCodeInvalidRequest},
-		{err: profilinghandler.ErrResultNotReady, wantCode: serverapi.ErrorCodeResultNotReady},
+		{err: jobquery.ErrWindowExceeded, wantCode: apiv1.ErrorCodeInvalidRequest},
+		{err: jobquery.ErrNotReady, wantCode: serverapi.ErrorCodeResultNotReady},
 		{err: profilinghandler.ErrResultNotFound, wantCode: serverapi.ErrorCodeResultNotFound},
-		{err: profilinghandler.ErrResultUnavailable, wantCode: serverapi.ErrorCodeResultUnavailable},
-		{err: errRawProfileResponseTooLarge, wantCode: serverapi.ErrorCodeResultTooLarge},
+		{err: jobquery.ErrUnavailable, wantCode: serverapi.ErrorCodeResultUnavailable},
+		{
+			err:      errRawResponseTooLarge,
+			wantCode: serverapi.ErrorCodeResultTooLarge,
+		},
+		{
+			err:      tracinghandler.ErrResultStoreUnavailable,
+			wantCode: apiv1.ErrorCodeServiceUnavailable,
+		},
 		{err: job.ErrQuotaExceeded, wantCode: serverapi.ErrorCodeQuotaExceeded},
 		{err: job.ErrNotFound, wantCode: serverapi.ErrorCodeJobNotFound},
 		{err: job.ErrJobNotSupervised, wantCode: apiv1.ErrorCodeServiceUnavailable},
@@ -130,15 +181,6 @@ func TestServerAPIErrorMapsStableResultErrors(t *testing.T) {
 	}
 }
 
-func TestRawProfilesRejectsOversizedEncodedPage(t *testing.T) {
-	_, err := rawProfiles([]*profilinghandler.RawProfile{{
-		Profile: &profilev1.Profile{StringTable: []string{"profile payload"}},
-	}}, 1)
-	if !errors.Is(err, errRawProfileResponseTooLarge) {
-		t.Fatalf("rawProfiles() error = %v, want ErrResponseTooLarge", err)
-	}
-}
-
 func TestIRQJobAndCapabilitiesOmitLanguage(t *testing.T) {
 	spec := profiling.Spec{
 		Type:        profiling.TypeIRQ,
@@ -147,9 +189,12 @@ func TestIRQJobAndCapabilitiesOmitLanguage(t *testing.T) {
 	}
 	source := &job.Job{
 		Kind: job.KindProfiling,
-		Spec: job.Spec{Profiling: &spec},
+		Spec: testProfileSpec(&spec),
 	}
-	mapped := mapProfilingJob(source)
+	mapped, err := mapProfilingJob(source)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if mapped.HostCPUList == nil || *mapped.HostCPUList != "1" {
 		t.Fatalf("CPU list missing from response: %+v", mapped)
 	}
@@ -181,7 +226,7 @@ func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
 				Profile:        &profilev1.Profile{},
 				DroppedSamples: map[string]uint64{"collection": 42},
 			}
-			result, _, err := rawProfile(source)
+			result, err := rawProfile(source)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +234,7 @@ func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
 				t.Fatalf("raw diagnostics = %+v", result.DroppedSamples)
 			}
 			source.DroppedSamples = nil
-			result, _, err = rawProfile(source)
+			result, err = rawProfile(source)
 			if err != nil || result.DroppedSamples != nil {
 				t.Fatalf("absent diagnostics = %v, error %v", result.DroppedSamples, err)
 			}
@@ -246,5 +291,128 @@ func TestProfileQueryErrorMapsServiceContract(t *testing.T) {
 				t.Fatalf("profileQueryError() = %v, want %s", err, tc.code)
 			}
 		})
+	}
+}
+
+func testProfileSpec(input *profiling.Spec) job.Spec {
+	spec := *input
+	if spec.Type != profiling.TypeIRQ && spec.Language == "" {
+		spec.Language = profiling.LanguageGo
+	}
+	if spec.Mode == "" {
+		if spec.Type == profiling.TypeIRQ {
+			spec.Mode = profiling.ModeSoftIRQ
+		} else {
+			spec.Mode = profiling.ModeOnCPU
+		}
+	}
+	data, err := json.Marshal(profiling.ExecutionSpec{
+		Spec:            spec,
+		DurationSeconds: 60,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func TestRawResponseSize(t *testing.T) {
+	timestamp := timeutil.Now()
+	event, err := rawTracingEvent(&tracingstore.Document{
+		Document:   types.Document{StartedTimestamp: &timestamp, ObservedTimestamp: &timestamp},
+		TracerData: json.RawMessage(`{"value":9007199254740993,"escaped":"<"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := rawProfile(&profilinghandler.RawProfile{
+		Profile: &profilev1.Profile{StringTable: []string{"<host>", "stack"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hasMore := range []bool{true, false} {
+		for _, count := range []int{0, 1, 2} {
+			profiles := serverapi.GetRawProfiles200JSONResponse{Data: serverapi.RawProfilePage{
+				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawProfile{},
+			}}
+			tracing := serverapi.GetRawTracing200JSONResponse{Data: serverapi.RawTracingPage{
+				HasMore: hasMore, Limit: 20, Offset: 123, Items: []serverapi.RawTracingEvent{},
+			}}
+			emptyProfiles, emptyTracing := profiles, tracing
+			for range count {
+				profiles.Data.Items = append(profiles.Data.Items, profile)
+				tracing.Data.Items = append(tracing.Data.Items, event)
+			}
+			recorder := httptest.NewRecorder()
+			if err := profiles.VisitGetRawProfilesResponse(recorder); err != nil {
+				t.Fatal(err)
+			}
+			assertRawPageBoundary(t, &emptyProfiles, profiles.Data.Items, recorder.Body.Len())
+			recorder = httptest.NewRecorder()
+			if err := tracing.VisitGetRawTracingResponse(recorder); err != nil {
+				t.Fatal(err)
+			}
+			if count > 0 && !strings.Contains(recorder.Body.String(), `"value":9007199254740993`) {
+				t.Fatal("lost event precision")
+			}
+			assertRawPageBoundary(t, &emptyTracing, tracing.Data.Items, recorder.Body.Len())
+		}
+	}
+}
+
+func assertRawPageBoundary[T any](t *testing.T, emptyPage any, items []T, bodyBytes int) {
+	t.Helper()
+	for _, limit := range []int{1, bodyBytes - 1, bodyBytes, bodyBytes + 1} {
+		size := rawPageSize{maxBytes: limit}
+		var err error
+		for i := range items {
+			if err = size.addItem(&items[i]); err != nil {
+				break
+			}
+		}
+		if limit == 1 && len(items) > 0 && !errors.Is(err, errRawResponseTooLarge) {
+			t.Fatal("oversized item did not stop page consumption")
+		}
+		if err == nil {
+			err = size.checkEnvelope(emptyPage)
+		}
+		if limit < bodyBytes && !errors.Is(err, errRawResponseTooLarge) || limit >= bodyBytes && err != nil {
+			t.Fatalf("%T: body=%d limit=%d error=%v", emptyPage, bodyBytes, limit, err)
+		}
+	}
+}
+
+func TestPageBounds(t *testing.T) {
+	for _, defaultLimit := range []int{20, 100} {
+		if n, off := pageBounds(nil, nil, defaultLimit); n != defaultLimit || off != 0 {
+			t.Fatalf("default page = %d, %d", n, off)
+		}
+		zero, offset := 0, 3
+		if n, off := pageBounds(&zero, &offset, defaultLimit); n != 0 || off != 3 {
+			t.Fatalf("explicit page = %d, %d", n, off)
+		}
+	}
+}
+
+func TestJobRawState(t *testing.T) {
+	for _, tc := range []struct {
+		status   job.Status
+		terminal *job.TerminalResult
+		want     error
+	}{
+		{job.StatusPending, nil, jobquery.ErrNotReady},
+		{job.StatusRunning, nil, jobquery.ErrNotReady},
+		{job.StatusStopping, nil, jobquery.ErrNotReady},
+		{job.StatusTerminal, nil, jobquery.ErrUnavailable},
+		{job.StatusTerminal, &job.TerminalResult{Outcome: job.OutcomeCompleted}, nil},
+		{job.StatusTerminal, &job.TerminalResult{Outcome: job.OutcomeUnknown}, nil},
+		{job.StatusTerminal, &job.TerminalResult{Outcome: job.OutcomeFailed}, jobquery.ErrUnavailable},
+		{job.StatusTerminal, &job.TerminalResult{Outcome: job.OutcomeStopped}, jobquery.ErrUnavailable},
+	} {
+		err := jobquery.CheckRawState(&job.Job{Status: tc.status, Terminal: tc.terminal})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("state %s/%v: got %v, want %v", tc.status, tc.terminal, err, tc.want)
+		}
 	}
 }

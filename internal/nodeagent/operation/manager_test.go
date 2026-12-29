@@ -30,7 +30,7 @@ type fakeExecutor struct {
 	startFn    func(context.Context) error
 	waitFn     func() error
 	stopFn     func(context.Context) error
-	finalizeFn func(context.Context, FinalizeMode) error
+	finalizeFn func(context.Context) error
 
 	mu            sync.Mutex
 	calls         []string
@@ -38,7 +38,6 @@ type fakeExecutor struct {
 	waitCalls     int
 	stopCalls     int
 	finalizeCalls int
-	finalizeModes []FinalizeMode
 }
 
 func (e *fakeExecutor) Start(ctx context.Context) error {
@@ -77,17 +76,16 @@ func (e *fakeExecutor) Stop(ctx context.Context) error {
 	return fn(ctx)
 }
 
-func (e *fakeExecutor) Finalize(ctx context.Context, mode FinalizeMode) error {
+func (e *fakeExecutor) Finalize(ctx context.Context) error {
 	e.mu.Lock()
 	e.finalizeCalls++
-	e.finalizeModes = append(e.finalizeModes, mode)
-	e.calls = append(e.calls, fmt.Sprintf("finalize:%d", mode))
+	e.calls = append(e.calls, "finalize")
 	fn := e.finalizeFn
 	e.mu.Unlock()
 	if fn == nil {
 		return nil
 	}
-	return fn(ctx, mode)
+	return fn(ctx)
 }
 
 func (e *fakeExecutor) counts() (start, wait, stop, finalize int) {
@@ -100,12 +98,6 @@ func (e *fakeExecutor) callSequence() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]string(nil), e.calls...)
-}
-
-func (e *fakeExecutor) modes() []FinalizeMode {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]FinalizeMode(nil), e.finalizeModes...)
 }
 
 func TestNewManagerValidatesConfig(t *testing.T) {
@@ -164,6 +156,60 @@ func TestNewManagerValidatesConfig(t *testing.T) {
 	}
 }
 
+func TestManagerRejectsChangedRequestIdentity(t *testing.T) {
+	manager := newTestManager(t, testConfig())
+	release := make(chan struct{})
+	var once sync.Once
+	executor := &fakeExecutor{
+		waitFn: func() error { <-release; return nil },
+		stopFn: func(context.Context) error { once.Do(func() { close(release) }); return nil },
+	}
+	request := StartRequest{
+		RequestID:          "identity",
+		Kind:               KindTracing,
+		ExecutionTimeout:   time.Minute,
+		RequestFingerprint: [32]byte{1},
+		Executor:           executor,
+	}
+	if _, created, err := manager.Start(&request); err != nil || !created {
+		t.Fatalf("initial Start: %t, %v", created, err)
+	}
+	if _, created, err := manager.Start(&request); err != nil || created {
+		t.Fatalf("repeated Start: %t, %v", created, err)
+	}
+	request.RequestFingerprint[0] = 2
+	if _, _, err := manager.Start(&request); !errors.Is(err, ErrRequestIDConflict) {
+		t.Fatalf("changed Start: %v", err)
+	}
+}
+
+func TestManagerEnforcesNodeExecutionTimeout(t *testing.T) {
+	manager := newTestManager(t, testConfig())
+	stopped := make(chan struct{})
+	var once sync.Once
+	executor := &fakeExecutor{
+		waitFn: func() error { <-stopped; return ErrStopped },
+		stopFn: func(context.Context) error { once.Do(func() { close(stopped) }); return nil },
+	}
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "timeout",
+		Kind:             KindTracing,
+		ExecutionTimeout: 10 * time.Millisecond,
+		Executor:         executor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := waitForStatus(t, manager, KindTracing, "timeout", StatusTerminal)
+	if finished.Terminal.Outcome != OutcomeFailed || finished.Terminal.Reason != FailureReasonExecutionTimedOut {
+		t.Fatalf("terminal = %+v", finished.Terminal)
+	}
+	_, _, stops, finalizes := executor.counts()
+	if stops != 1 || finalizes != 1 {
+		t.Fatalf("cleanup: stop %d finalize %d", stops, finalizes)
+	}
+}
+
 func TestManagerValidatesRequests(t *testing.T) {
 	manager := newTestManager(t, testConfig())
 	executor := &fakeExecutor{}
@@ -174,8 +220,12 @@ func TestManagerValidatesRequests(t *testing.T) {
 		wantError error
 	}{
 		{
-			name:      "missing request ID",
-			request:   StartRequest{Kind: KindProfiling, Executor: executor},
+			name: "missing request ID",
+			request: StartRequest{
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
+			},
 			wantError: ErrInvalidRequest,
 		},
 		{
@@ -192,7 +242,7 @@ func TestManagerValidatesRequests(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, created, err := manager.Start(test.request)
+			_, created, err := manager.Start(&test.request)
 			if !errors.Is(err, test.wantError) {
 				t.Fatalf("Start() error = %v, want %v", err, test.wantError)
 			}
@@ -216,10 +266,11 @@ func TestManagerGetAndStopByID(t *testing.T) {
 			return nil
 		},
 	}
-	if _, created, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindTracing,
-		Executor:  executor,
+	if _, created, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindTracing,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	}); err != nil || !created {
 		t.Fatalf("Start() = (created=%t, err=%v), want created operation", created, err)
 	}
@@ -250,10 +301,11 @@ func TestManagerAdmissionAndIdempotency(t *testing.T) {
 		},
 	}
 
-	createdOperation, created, err := manager.Start(StartRequest{
-		RequestID: "request-1",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	createdOperation, created, err := manager.Start(&StartRequest{
+		RequestID:        "request-1",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -264,10 +316,11 @@ func TestManagerAdmissionAndIdempotency(t *testing.T) {
 	waitClosed(t, startEntered, "executor Start")
 
 	duplicateExecutor := &fakeExecutor{}
-	duplicate, duplicateCreated, err := manager.Start(StartRequest{
-		RequestID: "request-1",
-		Kind:      KindProfiling,
-		Executor:  duplicateExecutor,
+	duplicate, duplicateCreated, err := manager.Start(&StartRequest{
+		RequestID:        "request-1",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         duplicateExecutor,
 	})
 	if err != nil {
 		t.Fatalf("duplicate Start() error = %v", err)
@@ -280,35 +333,39 @@ func TestManagerAdmissionAndIdempotency(t *testing.T) {
 		t.Fatalf("duplicate executor Start calls = %d, want 0", startCalls)
 	}
 
-	_, _, err = manager.Start(StartRequest{
-		RequestID: "request-1",
-		Kind:      KindTracing,
-		Executor:  &fakeExecutor{},
+	_, _, err = manager.Start(&StartRequest{
+		RequestID:        "request-1",
+		Kind:             KindTracing,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if !errors.Is(err, ErrRequestIDConflict) {
 		t.Fatalf("conflicting Start() error = %v, want ErrRequestIDConflict", err)
 	}
-	_, _, err = manager.Start(StartRequest{
-		RequestID: "request-2",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	_, _, err = manager.Start(&StartRequest{
+		RequestID:        "request-2",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("capacity Start() error = %v, want ErrLimitExceeded", err)
 	}
 
 	manager.BeginShutdown()
-	if _, duplicateCreated, err = manager.Start(StartRequest{
-		RequestID: "request-1",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	if _, duplicateCreated, err = manager.Start(&StartRequest{
+		RequestID:        "request-1",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	}); err != nil || duplicateCreated {
 		t.Fatalf("shutdown duplicate Start() = (_, %t, %v), want existing operation", duplicateCreated, err)
 	}
-	_, _, err = manager.Start(StartRequest{
-		RequestID: "request-3",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	_, _, err = manager.Start(&StartRequest{
+		RequestID:        "request-3",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("shutdown Start() error = %v, want ErrShuttingDown", err)
@@ -320,10 +377,11 @@ func TestManagerReturnsDetachedSnapshots(t *testing.T) {
 	executor := &fakeExecutor{startFn: func(context.Context) error {
 		return errors.New("start failed with private detail")
 	}}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -348,10 +406,11 @@ func TestManagerReusesExpiredRequestID(t *testing.T) {
 	config := testConfig()
 	config.Lifecycle.TerminalRetentionPeriod = 20 * time.Millisecond
 	manager := newTestManager(t, config)
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -368,10 +427,11 @@ func TestManagerReusesExpiredRequestID(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
-	operation, created, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindTracing,
-		Executor:  replacement,
+	operation, created, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindTracing,
+		ExecutionTimeout: time.Minute,
+		Executor:         replacement,
 	})
 	if err != nil {
 		t.Fatalf("replacement Start() error = %v", err)
@@ -385,10 +445,11 @@ func TestManagerReusesExpiredRequestID(t *testing.T) {
 
 func TestManagerTerminalRetention(t *testing.T) {
 	manager := newTestManager(t, testConfig())
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "terminal",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "terminal",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -435,10 +496,11 @@ func TestManagerCleanupKeepsActiveOperation(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "active",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "active",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -468,10 +530,11 @@ func TestManagerStartAndBeginShutdownAreSerialized(t *testing.T) {
 				<-ctx.Done()
 				return ctx.Err()
 			}}
-			_, _, err := manager.Start(StartRequest{
-				RequestID: requestID,
-				Kind:      KindProfiling,
-				Executor:  executor,
+			_, _, err := manager.Start(&StartRequest{
+				RequestID:        requestID,
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
 			})
 			if err != nil && !errors.Is(err, ErrShuttingDown) {
 				t.Errorf("Start(%q) error = %v", requestID, err)

@@ -149,19 +149,24 @@ continuous_profile_windows_are_stored() {
 		CONTINUOUS_PROFILE_DIAGNOSTIC="raw profile request failed before receiving an HTTP response"
 		return 1
 	}
-	count=$(jq -er '
+	count=$(jq -er --arg id "${profile_id}" '
 		.data.items
-		| map(
-			has("uploaded_timestamp")
-			and has("started_timestamp")
+        | if (map(.started_timestamp) | unique | length) > 1
+          then error("windows have different execution starts") else . end
+        | map(
+            has("uploaded_timestamp")
+			and (.started_timestamp | type == "string")
+			and (.observed_timestamp | type == "string")
 			and has("profile_type")
 			and has("profile")
-			and (has("tracer_id") | not)
+			and .task_id == $id
+ and .tracer_id == $id
+ and .tracer_name == "profiler"
 			and (has("profile_data") | not)
 		)
 		| if all then length else error("invalid raw profile contract") end
 	' "${response_file}" 2> /dev/null) || {
-		CONTINUOUS_PROFILE_DIAGNOSTIC="raw profile response status=${status}, invalid body: $(< "${response_file}")"
+		CONTINUOUS_PROFILE_DIAGNOSTIC="raw profile response status=${status}; invalid profile metadata; inspect ${response_file}"
 		return 1
 	}
 	CONTINUOUS_PROFILE_DIAGNOSTIC="raw profile response status=${status}, windows=${count}"

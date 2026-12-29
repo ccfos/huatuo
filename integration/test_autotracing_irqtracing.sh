@@ -90,7 +90,7 @@ irq_profile_is_published() {
 		($documents | map(select(.tracer_type == "autotracing" and .tracer_data.mode == $mode))) as $events |
 		($documents | map(select(.tracer_type == "profiling" and .tracer_id == $events[0].tracer_id))) as $profiles |
 		select(($events | length) == 1 and ($profiles | length) == 1 and
-		    ($events[0] | .tracer_id != "" and .started_timestamp <= $profiles[0].started_timestamp and
+		    ($events[0] | .tracer_id != "" and .started_timestamp == $profiles[0].started_timestamp and ($profiles[0].observed_timestamp | type) == "string" and
 		        .uploaded_timestamp >= $profiles[0].uploaded_timestamp and
 		        (.tracer_data | .profile_status == "ready" and .profile_cpu == 0 and
 		            .irq_sample_interval_secs == 1 and .irq_percent == 100 and

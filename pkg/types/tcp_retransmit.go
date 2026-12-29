@@ -92,7 +92,6 @@ type TCPRetransmitTracing struct {
 	ObservedTimestamp       timeutil.Timestamp  `json:"observed_timestamp,omitzero"`
 	// Internal correlation uses the raw clock; documents expose UTC instead.
 	KernelObservedNS    uint64 `json:"-"`
-	Source              string `json:"source,omitempty"`
 	Comm                string `json:"comm"`
 	PID                 uint64 `json:"pid"`
 	ContainerID         string `json:"container_id,omitempty"`

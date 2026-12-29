@@ -15,17 +15,19 @@
 package job
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/ccfos/huatuo/pkg/observation"
-	"github.com/ccfos/huatuo/pkg/profiling"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 )
 
-const maxJobPageSize = 1000
+const (
+	maxJobPageSize = 1000
+	maxSpecBytes   = 1 << 20
+)
 
 func validateManagerConfig(config *ManagerConfig) error {
 	if config == nil {
@@ -102,13 +104,13 @@ func (r *CreateRequest) validate() error {
 	if r.Hostname == "" {
 		return errors.New("job hostname is required")
 	}
-	if r.Duration <= 0 || r.Duration%time.Second != 0 {
+	if r.ExecutionTimeout <= 0 || r.ExecutionTimeout%time.Second != 0 {
 		return errors.New("job duration must be a whole positive number of seconds")
 	}
 	if err := observation.ValidateScope(r.Scope, r.ContainerID); err != nil {
 		return fmt.Errorf("validate job scope: %w", err)
 	}
-	if err := r.Spec.validate(r.Spec.kind(), r.Scope); err != nil {
+	if err := validateSpec(r.Spec, r.Kind, r.Subtype); err != nil {
 		return err
 	}
 	return nil
@@ -130,13 +132,13 @@ func (j *Job) validateStored() error {
 	if j.Hostname == "" {
 		return errors.New("job hostname is required")
 	}
-	if j.Duration <= 0 || j.Duration%time.Second != 0 {
+	if j.ExecutionTimeout <= 0 || j.ExecutionTimeout%time.Second != 0 {
 		return errors.New("job duration must be a whole positive number of seconds")
 	}
 	if err := observation.ValidateScope(j.Scope, j.ContainerID); err != nil {
 		return fmt.Errorf("validate job scope: %w", err)
 	}
-	if err := j.Spec.validate(j.Kind, j.Scope); err != nil {
+	if err := validateSpec(j.Spec, j.Kind, j.Subtype); err != nil {
 		return err
 	}
 	if j.CreatedAt.IsZero() || j.UpdatedAt.IsZero() {
@@ -176,30 +178,20 @@ func (j *Job) validateState() error {
 	return nil
 }
 
-func (s Spec) validate(kind Kind, scope observation.Scope) error {
-	switch kind {
-	case KindProfiling:
-		if s.Profiling == nil || s.Tracing != nil {
-			return errors.New("profiling job must contain only a profiling spec")
-		}
-		if err := s.Profiling.Validate(); err != nil {
-			return fmt.Errorf("validate profiling job spec: %w", err)
-		}
-		if !profiling.SupportsScope(s.Profiling.Language, s.Profiling.Type, scope) {
-			return fmt.Errorf("profiling job does not support scope %q", scope)
-		}
-	case KindTracing:
-		if s.Tracing == nil || s.Profiling != nil {
-			return errors.New("tracing job must contain only a tracing spec")
-		}
-		if err := s.Tracing.Validate(); err != nil {
-			return fmt.Errorf("validate tracing job spec: %w", err)
-		}
-		if !tracingdomain.SupportsScope(s.Tracing.Type, scope) {
-			return fmt.Errorf("tracing job does not support scope %q", scope)
-		}
-	default:
+func validateSpec(spec Spec, kind Kind, subtype string) error {
+	if kind != KindProfiling && kind != KindTracing {
 		return fmt.Errorf("unsupported job kind %q", kind)
+	}
+	if subtype == "" {
+		return errors.New("job subtype is required")
+	}
+	switch {
+	case len(spec) == 0:
+		return errors.New("job specification is required")
+	case len(spec) > maxSpecBytes:
+		return fmt.Errorf("encoded job specification is %d bytes (maximum %d bytes)", len(spec), maxSpecBytes)
+	case !json.Valid(spec):
+		return errors.New("job specification must be valid JSON")
 	}
 	return nil
 }
@@ -241,7 +233,7 @@ func isValidFailureReason(reason FailureReason) bool {
 
 func isValidStopReason(reason StopReason) bool {
 	switch reason {
-	case "", StopReasonUser, StopReasonStartTimeout, StopReasonExecutionTimeout:
+	case "", StopReasonUser, StopReasonNode, StopReasonStartTimeout, StopReasonExecutionTimeout:
 		return true
 	default:
 		return false

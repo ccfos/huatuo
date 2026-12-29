@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +34,11 @@ import (
 )
 
 type testBackend struct {
+	query       driver.Query
 	saved       []driver.Record
 	saveContext context.Context
+	saveOptions driver.SaveOptions
+	saveErr     error
 }
 
 func (*testBackend) Init(context.Context, string, []driver.Index) error { return nil }
@@ -41,11 +46,87 @@ func (*testBackend) Init(context.Context, string, []driver.Index) error { return
 func (b *testBackend) Save(
 	ctx context.Context,
 	record driver.Record,
-	_ driver.SaveOptions,
+	options driver.SaveOptions,
 ) error {
 	b.saved = append(b.saved, record)
 	b.saveContext = ctx
-	return nil
+	b.saveOptions = options
+	return b.saveErr
+}
+
+func TestStoreSaveSyncConfirmsEveryBackendBeforePublishing(t *testing.T) {
+	store := &Store{hub: watch.NewHub[*Document]()}
+	first, second := &testBackend{saveErr: driver.ErrAccessDenied}, &testBackend{}
+	for _, backend := range []*testBackend{first, second} {
+		persistence, err := storage.NewStore(t.Context(), "memory", backend, Collection, mapper{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.backends = append(store.backends, persistence)
+	}
+	events, cancel := store.Subscribe()
+	defer cancel()
+	observed := timeutil.Now()
+	doc := &Document{Document: types.Document{TracerID: "one", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &observed}, TracerData: 1}
+	if err := store.SaveSync(t.Context(), doc); !errors.Is(err, driver.ErrAccessDenied) {
+		t.Fatalf("SaveSync() error = %v, want access denied", err)
+	}
+	for _, backend := range []*testBackend{first, second} {
+		if len(backend.saved) != 1 || !backend.saveOptions.WaitForVisibility || backend.saveContext != t.Context() {
+			t.Fatalf("unexpected backend call: count=%d options=%+v", len(backend.saved), backend.saveOptions)
+		}
+	}
+	select {
+	case <-events:
+		t.Fatal("partially confirmed document was published")
+	default:
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := store.SaveSync(ctx, doc); !errors.Is(err, context.Canceled) || len(first.saved) != 1 || len(second.saved) != 1 {
+		t.Fatalf("canceled SaveSync reached persistence: error=%v", err)
+	}
+	first.saveErr = nil
+	if err := store.SaveSync(t.Context(), doc); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-events:
+		if got != doc || got.UploadedTimestamp.IsZero() {
+			t.Fatalf("invalid confirmed document: %+v", got)
+		}
+	default:
+		t.Fatal("confirmed document was not published")
+	}
+}
+
+func TestStoreSaveSyncDocumentSize(t *testing.T) {
+	backend := &testBackend{}
+	persistence, err := storage.NewStore(t.Context(), "memory", backend, Collection, mapper{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{backends: []*storage.Store[*Document]{persistence}, hub: watch.NewHub[*Document]()}
+	now := timeutil.Now()
+	doc := &Document{Document: types.Document{
+		TracerID: "sized", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now, UploadedTimestamp: now,
+	}, TracerData: ""}
+	base, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	padding := strings.Repeat("x", types.MaxDocumentBytes-len(base)+1)
+	doc.TracerData = padding
+	if err := store.SaveSync(t.Context(), doc); err == nil || !strings.Contains(err.Error(), "tracing document exceeds") || len(backend.saved) != 0 {
+		t.Fatalf("oversized document: writes=%d error=%v", len(backend.saved), err)
+	}
+	doc.TracerData = padding[:len(padding)-1]
+	if err := store.SaveSync(t.Context(), doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.saved) != 1 || len(backend.saved[0].Data) != types.MaxDocumentBytes {
+		t.Fatal("document at the byte limit was not persisted at its validated size")
+	}
 }
 
 func TestStoreSaveContextPropagatesContext(t *testing.T) {
@@ -96,7 +177,8 @@ func (*testBackend) DeleteByQuery(context.Context, driver.DeleteQuery) (int64, e
 	return 0, nil
 }
 
-func (*testBackend) Query(context.Context, driver.Query, func([]driver.Record) error) error {
+func (b *testBackend) Query(_ context.Context, q driver.Query, _ func([]driver.Record) error) error {
+	b.query = q
 	return nil
 }
 
@@ -385,6 +467,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 	for _, tc := range []struct{ name, runType, timestamp string }{
 		{"event", types.TracerRunTypeEvent, types.DocumentFieldObservedTimestamp},
 		{"automatic tracing", types.TracerRunTypeAutotracing, types.DocumentFieldStartedTimestamp},
+		{"CLI tracing", types.TracerRunTypeTracing, types.DocumentFieldObservedTimestamp},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			query, err := buildSearchQuery(&Filter{
@@ -396,6 +479,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 				},
 				TracerRunType: tc.runType,
 				TracerIDs:     []string{"trace-a"},
+				TaskIDs:       []string{"task-a"},
 				Limit:         2,
 				Offset:        3,
 			})
@@ -412,7 +496,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 				}
 				predicates[filter.Field] = filter.Op
 			}
-			if predicates[tc.timestamp] != driver.OpLt || predicates[types.DocumentFieldTracerType+".keyword"] != driver.OpEq || predicates[observation.FieldRegion+".keyword"] != driver.OpIn {
+			if predicates[tc.timestamp] != driver.OpLt || predicates[types.DocumentFieldTracerType+".keyword"] != driver.OpEq || predicates[observation.FieldRegion+".keyword"] != driver.OpIn || predicates[types.DocumentFieldTaskID+".keyword"] != driver.OpIn {
 				t.Fatalf("predicates=%v", predicates)
 			}
 		})
@@ -575,6 +659,130 @@ func TestStoredObservationDefinitions(t *testing.T) {
 			}
 			if document.TracerName != definition.Name || document.TracerRunType != definition.RunType {
 				t.Fatalf("observation identity changed: %+v", document)
+			}
+		})
+	}
+}
+
+func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
+	backend := &testBackend{}
+	persistence, err := storage.NewStore[*Document](t.Context(), "memory", backend, Collection, mapper{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Store{queryStore: persistence}
+	more, err := store.SearchTask(t.Context(), "shared", 2, 1, 2, func([]*Document) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []driver.Filter{
+		{Field: "tracer_type.keyword", Op: driver.OpEq, Value: "tracing"},
+		{Field: "task_id.keyword", Op: driver.OpEq, Value: "shared"},
+	}
+	sorts := []driver.Sort{
+		{Field: types.DocumentFieldUploadedTimestamp, Desc: true, UnmappedType: "date"},
+		{Field: types.DocumentFieldTracerID + ".keyword", UnmappedType: "keyword"},
+	}
+	if more || !reflect.DeepEqual(backend.query.Filters, want) || !reflect.DeepEqual(backend.query.Sorts, sorts) ||
+		backend.query.Offset != 1 || backend.query.Limit != 3 || backend.query.BatchSize != 2 {
+		t.Fatalf("unexpected result query: %+v", backend.query)
+	}
+}
+
+type nullPayload struct{}
+
+func (nullPayload) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+
+type singleUsePayload struct{ encoded bool }
+
+func (p *singleUsePayload) MarshalJSON() ([]byte, error) {
+	if p.encoded {
+		return nil, errors.New("payload encoded twice")
+	}
+	p.encoded = true
+	return []byte("17"), nil
+}
+
+func TestTracerDataWriteAndRead(t *testing.T) {
+	backend := &testBackend{}
+	persistence, err := storage.NewStore(t.Context(), "memory", backend, Collection, mapper{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{backends: []*storage.Store[*Document]{persistence}, hub: watch.NewHub[*Document]()}
+	events, cancel := store.Subscribe()
+	defer cancel()
+	now := timeutil.Now()
+	for _, save := range []func(context.Context, *Document) error{store.SaveSync, store.SaveContext} {
+		for _, tc := range []struct {
+			value any
+			want  string
+		}{
+			{nil, ""},
+			{(*int)(nil), ""},
+			{nullPayload{}, ""},
+			{&singleUsePayload{}, "17"},
+			{json.RawMessage(" null "), ""},
+			{json.RawMessage("bad"), ""},
+			{map[string]int{}, "{}"},
+			{[]string{}, "[]"},
+			{false, "false"},
+			{0, "0"},
+		} {
+			doc := &Document{Document: types.Document{TracerID: "test", TracerName: "test", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now}, TracerData: tc.value}
+			before := len(backend.saved)
+			err := save(t.Context(), doc)
+			if tc.want == "" {
+				if err == nil || len(backend.saved) != before {
+					t.Fatalf("accepted payload %T: %v", tc.value, err)
+				}
+				select {
+				case <-events:
+					t.Fatal("published invalid payload")
+				default:
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := (mapper{}).Decode(backend.saved[before])
+			if err != nil || string(saved.TracerData.(json.RawMessage)) != tc.want {
+				t.Fatalf("payload %T: decoded=%v err=%v", tc.value, saved, err)
+			}
+			select {
+			case got := <-events:
+				if got != doc {
+					t.Fatal("subscriber lost original document")
+				}
+			default:
+				t.Fatal("missing notification")
+			}
+		}
+	}
+}
+
+func BenchmarkSaveTracingPayload(b *testing.B) {
+	for _, size := range []int{128, 64 << 10} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			backend := &testBackend{}
+			persistence, err := storage.NewStore(b.Context(), "memory", backend, Collection, mapper{})
+			if err != nil {
+				b.Fatal(err)
+			}
+			s := &Store{backends: []*storage.Store[*Document]{persistence}, hub: watch.NewHub[*Document]()}
+			now := timeutil.Now()
+			doc := &Document{Document: types.Document{
+				TracerID: "bench", TracerName: "fixture",
+				TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now,
+			}, TracerData: strings.Repeat("x", size)}
+			b.ReportAllocs()
+			b.SetBytes(int64(size))
+			for b.Loop() {
+				if err := s.SaveSync(b.Context(), doc); err != nil {
+					b.Fatal(err)
+				}
+				backend.saved = backend.saved[:0]
 			}
 		})
 	}

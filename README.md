@@ -46,6 +46,28 @@ HUATUO is now listed in the [CNCF Landscape](https://landscape.cncf.io/?item=obs
 - **Heterogeneous Computing Hardware**: Encompassing core system components such as CPUs, memory, PCIe interconnects, network adapters, and storage, alongside specialized AI accelerators including GPUs and NPUs.
 - **Ecosystem Integration**: Integrates with mainstream open-source observability stacks such as Prometheus, Grafana, Pyroscope, and Elasticsearch, and automatically associates Kubernetes container labels/annotations. This is achieved through zero-instrumentation, kernel-level eBPF programming, ensuring broad compatibility across hardware platforms and Linux distributions.
 
+## MCP Support
+
+HUATUO exposes kernel telemetry through [Model Context Protocol (MCP)](./docs/reference/mcp_en.md).
+
+- **Kernel Insights**: Analyze kernel metrics, detect changes, and compare against baselines to understand system behavior and investigate performance anomalies.
+- **Incident Investigation**: Examine kernel context captured by AutoTracing during CPU utilization spikes, elevated system CPU usage, and D-state load spikes.
+- **Profile Analysis**: Analyze function hotspots and sample weights, and compare profiles to investigate performance bottlenecks and regressions.
+- **Telemetry Review**: Inspect linked Grafana dashboards and supported AutoTracing flame graphs to cross-check findings against the underlying telemetry.
+
+```json
+{
+  "mcpServers": {
+    "huatuo": {
+      "url": "http://127.0.0.1:12740/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
 ## Big Picture
 
 ![](/docs/img/huatuo-arch-vendor.svg)

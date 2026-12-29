@@ -29,7 +29,7 @@ var (
 	ErrInvalidRequest = errors.New("operation: invalid request")
 	// ErrNotFound indicates that an operation is absent or no longer retained.
 	ErrNotFound = errors.New("operation: not found")
-	// ErrRequestIDConflict indicates that a request ID belongs to another kind.
+	// ErrRequestIDConflict indicates reuse of a request ID with a different kind or request fingerprint.
 	ErrRequestIDConflict = errors.New("operation: request id conflict")
 	// ErrLimitExceeded indicates that all operation capacity is occupied.
 	ErrLimitExceeded = errors.New("operation: limit exceeded")
@@ -70,6 +70,7 @@ type FailureReason string
 const (
 	FailureReasonExecutionStartFailed FailureReason = "execution_start_failed"
 	FailureReasonLaunchTimeout        FailureReason = "launch_timeout"
+	FailureReasonExecutionTimedOut    FailureReason = "execution_timed_out"
 	FailureReasonExecutionFailed      FailureReason = "execution_failed"
 	FailureReasonExecutionStopFailed  FailureReason = "execution_stop_failed"
 	FailureReasonFinalizationFailed   FailureReason = "finalization_failed"
@@ -94,20 +95,12 @@ type Operation struct {
 	FinishedAt *time.Time
 }
 
-// FinalizeMode controls whether an executor publishes or discards its result.
-type FinalizeMode uint8
-
-const (
-	FinalizePublish FinalizeMode = iota + 1
-	FinalizeDiscard
-)
-
 // Executor owns the resources for one operation execution.
 type Executor interface {
 	Start(ctx context.Context) error
 	Wait() error
 	Stop(ctx context.Context) error
-	Finalize(ctx context.Context, mode FinalizeMode) error
+	Finalize(ctx context.Context) error
 }
 
 // LifecyclePolicy defines independent limits for Node-local lifecycle phases.
@@ -126,9 +119,11 @@ type Config struct {
 
 // StartRequest contains the common input needed to create an operation.
 type StartRequest struct {
-	RequestID string
-	Kind      Kind
-	Executor  Executor
+	RequestID          string
+	Kind               Kind
+	Executor           Executor
+	ExecutionTimeout   time.Duration
+	RequestFingerprint [32]byte
 }
 
 func isTerminal(status Status) bool {

@@ -103,9 +103,13 @@ HTTP 成功不代表所有记录均写入成功。
 
 ## Profiling 窗口提交
 
-IRQ 采集 CLI 接入公共 profiler runner 和单窗口 Pipeline，通过 Toolstream 发送 `types.ProfilingWindow`。`internal/profiling.Register` 注册的处理器调用 `pkg/profiling/store.SaveSync` 保存窗口；同一处理器在提交请求无错误时调用 `Store.Commit`，写入持久化完成标记。
+IRQ 采集 CLI 接入公共 profiler runner 和单窗口 Pipeline，通过 Toolstream 发送 `types.AggregationWindow`。节点接收器将其转换为 `types.ProfilingWindow`，构造 profiling 文档后调用 `Store.SaveSync` 写入；同一处理器在提交请求无错误时调用 `Store.Commit`，写入持久化完成标记。
 
 远端输出成功后，工具发送 `end + commit`，并等待守护进程返回存储和发布结果 ACK。只有 profile 已可查询且发布成功，采集任务才成功。普通 End、采集失败和断连均不发布任务完成标记。ACK 丢失时结果可能已发布，调用方应按任务 ID 查询确认。部署依赖及升级要求见 [IRQ 追踪](/docs/best-practice/irqtracing_zh.md#由-huatuo-bamai-调用)。
+
+新写入的 profiling 窗口用 `id` 保存其 ES 文档 ID。任务 raw 页先按 `uploaded_timestamp` 降序，再按 `id.keyword` 升序排列。历史窗口要在相同时间戳下稳定排序，需要从原 ES 文档 ID 回填该字段。
+
+节点按连接统计失败数据帧。后续有效窗口继续写入。此前有数据帧失败且末帧处理成功时，回执为 `incomplete`，附失败帧总数。末帧处理或发布失败时返回 `failed`。零窗口成功提交也写入任务发布标记。
 
 ## 过滤条件语义
 
@@ -206,6 +210,8 @@ API 分页仅在未传 `limit` 时填默认值：
 
 HTTP 错误包含响应状态码和可用的 Elasticsearch 错误详情。无法识别或过大的错误响应体
 以原文报告，限制为 4 KiB，并在截断时追加标记。
+
+执行开始时生成 `started_timestamp`，同一次 tracing 或 profiling 执行的所有输出共用该值。事件省略开始时间。每条工具样本的 `observed_timestamp` 来自事件、快照或 profile 窗口本身。自动诊断的父文档有独立的触发观测时保存其时间，只有执行信息时省略观察时间。
 
 ## 内核观测时间
 

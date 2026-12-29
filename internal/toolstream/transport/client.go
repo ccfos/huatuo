@@ -31,6 +31,7 @@ type ClientOptions struct {
 	ToolName    string
 	Version     string
 	TaskID      string
+	SyncMode    SyncMode
 
 	// SetupTimeout is the shared budget for dialing and writing the Connect frame.
 	// A nonpositive budget is already expired.
@@ -49,7 +50,7 @@ type Client struct {
 // handshake writes the one-shot ConnectRequest frame. UDS has no handshake;
 // the server reads this frame, parses metadata, and starts dispatching chunks.
 // There is no server ack.
-func (c *Client) handshake(serviceName, toolName, version, taskID string) error {
+func (c *Client) handshake(opts *ClientOptions) error {
 	m, seg, err := capnp.NewMessage(capnp.SingleSegment(nil))
 	if err != nil {
 		return err
@@ -66,23 +67,24 @@ func (c *Client) handshake(serviceName, toolName, version, taskID string) error 
 		return err
 	}
 
-	if err := connect.SetServiceName(serviceName); err != nil {
+	if err := connect.SetServiceName(opts.ServiceName); err != nil {
 		return err
 	}
 
-	if err := connect.SetToolName(toolName); err != nil {
+	if err := connect.SetToolName(opts.ToolName); err != nil {
 		return err
 	}
 
-	if err := connect.SetVersion(version); err != nil {
+	if err := connect.SetVersion(opts.Version); err != nil {
 		return err
 	}
 
-	if err := connect.SetTaskID(taskID); err != nil {
+	if err := connect.SetTaskID(opts.TaskID); err != nil {
 		return err
 	}
 
-	connect.SetProtoVersion(3)
+	connect.SetProtoVersion(protocolVersion)
+	connect.SetSyncMode(opts.SyncMode)
 
 	return c.encoder.Encode(m)
 }
@@ -111,22 +113,17 @@ func (c *Client) writeFrame(setup func(Chunk) error) error {
 	return c.encoder.Encode(m)
 }
 
-// SendOptions controls stream termination and acknowledgement.
-type SendOptions struct {
-	End    bool
-	Commit bool
+// SendOptions controls ordinary end-of-stream signaling.
+type SendOptions struct{ End bool }
+
+func (c *Client) Send(data []byte, opts SendOptions) error {
+	return c.writeChunk(data, opts.End, false)
 }
 
-// Send writes one frame. Commit requires End and waits for its acknowledgement.
-// Callers serialize sends; Close may interrupt a blocked write or acknowledgement.
-func (c *Client) Send(data []byte, opts SendOptions) error {
-	if opts.Commit && !opts.End {
-		return errors.New("toolstream: commit requires end")
-	}
-
+func (c *Client) writeChunk(data []byte, end, commit bool) error {
 	if err := c.writeFrame(func(chunk Chunk) error {
-		chunk.SetEnd(opts.End)
-		chunk.SetCommit(opts.Commit)
+		chunk.SetEnd(end)
+		chunk.SetCommit(commit)
 		if len(data) != 0 {
 			return chunk.SetData(data)
 		}
@@ -134,10 +131,7 @@ func (c *Client) Send(data []byte, opts SendOptions) error {
 	}); err != nil {
 		return fmt.Errorf("send frame: %w", err)
 	}
-	if !opts.Commit {
-		return nil
-	}
-	return c.receiveCommitResult()
+	return nil
 }
 
 // SetDeadline applies to both pending and subsequent protocol reads and writes.
@@ -154,31 +148,44 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 
-func (c *Client) receiveCommitResult() error {
-	msg, err := capnp.NewDecoder(c.conn).Decode()
+// Commit sends End with its optional payload and reads the server's acknowledgement.
+func (c *Client) Commit(data []byte) (*CommitAck, error) {
+	if err := c.writeChunk(data, true, true); err != nil {
+		return nil, err
+	}
+	decoder := capnp.NewDecoder(c.conn)
+	decoder.MaxMessageSize = 4096
+	msg, err := decoder.Decode()
 	if err != nil {
-		return fmt.Errorf("receive commit result (outcome unconfirmed): %w", err)
+		return nil, fmt.Errorf("receive commit ack (outcome unconfirmed): %w", err)
 	}
 	defer msg.Release()
-	result, err := ReadRootMessage(msg)
+	root, err := ReadRootMessage(msg)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if result.Which() != Message_Which_result {
-		return errors.New("receive commit result: unexpected frame")
+	if root.Which() != Message_Which_ack {
+		return nil, errors.New("receive commit ack: unexpected frame")
 	}
-	ack, err := result.Result()
+	wire, err := root.Ack()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	failure, err := ack.Error()
-	if err != nil {
-		return err
+	ack := &CommitAck{Status: wire.Status(), FailedDataFrames: wire.FailedDataFrames()}
+	switch ack.Status {
+	case CommitStatus_committed:
+		if ack.FailedDataFrames != 0 {
+			return nil, errors.New("committed ack contains failed data frames")
+		}
+	case CommitStatus_incomplete:
+		if ack.FailedDataFrames == 0 {
+			return nil, errors.New("incomplete ack requires failed data frames")
+		}
+	case CommitStatus_failed:
+	default:
+		return nil, fmt.Errorf("invalid commit status %d", ack.Status)
 	}
-	if failure != "" {
-		return fmt.Errorf("remote commit failed: %s", failure)
-	}
-	return nil
+	return ack, nil
 }
 
 // NewClient dials the socket and writes the Connect frame within SetupTimeout.
@@ -204,12 +211,7 @@ func NewClient(opts *ClientOptions) (_ *Client, returnedErr error) {
 		encoder: capnp.NewEncoder(conn),
 		conn:    conn,
 	}
-	if err := c.handshake(
-		opts.ServiceName,
-		opts.ToolName,
-		opts.Version,
-		opts.TaskID,
-	); err != nil {
+	if err := c.handshake(opts); err != nil {
 		return nil, fmt.Errorf("transport: send connect: %w", err)
 	}
 	if err := conn.SetWriteDeadline(time.Time{}); err != nil {

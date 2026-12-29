@@ -36,7 +36,7 @@ func TestStandaloneCLIRejectsPositionalArguments(t *testing.T) {
 	app := newApp()
 	app.Writer, app.ErrWriter = io.Discard, io.Discard
 	err := app.Run([]string{schedBlameToolName, "--output-file", "events.txt", "bpf/"})
-	require.ErrorContains(t, err, "unexpected arguments")
+	require.ErrorContains(t, err, `unexpected positional argument "bpf/"`)
 }
 
 func TestStandaloneCLIVersion(t *testing.T) {
@@ -53,7 +53,7 @@ func TestStandalonePprofListenFailure(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
 	configPath := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(configPath, nil, 0o600))
+	require.NoError(t, os.WriteFile(configPath, []byte("[Pod.KubeletSync]\nMode = 'ReadOnly'"), 0o600))
 	app := newApp()
 	app.Writer, app.ErrWriter = io.Discard, io.Discard
 	err = app.Run([]string{
@@ -62,4 +62,20 @@ func TestStandalonePprofListenFailure(t *testing.T) {
 		"--pprof-addr", listener.Addr().String(),
 	})
 	require.ErrorContains(t, err, "listen for pprof")
+}
+
+func TestStandaloneSyncRequiresRemoteOutput(t *testing.T) {
+	app := newApp()
+	app.Writer, app.ErrWriter = io.Discard, io.Discard
+	require.ErrorContains(t, app.Run([]string{schedBlameToolName, "--output-sync-mode", "sync", "--output-file", "events.txt"}), "--output-sync-mode sync requires --output-storage")
+}
+
+func TestStandaloneRequiresLocalContainerDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.toml")
+	require.NoError(t, os.WriteFile(configPath, []byte("[Pod.KubeletSync]\nMode = 'Disabled'"), 0o600))
+	output := filepath.Join(dir, "events.txt")
+	err := newApp().Run([]string{schedBlameToolName, "--config", configPath, "--output-file", output})
+	require.ErrorContains(t, err, "enable Pod.KubeletSync.Mode")
+	require.NoFileExists(t, output)
 }

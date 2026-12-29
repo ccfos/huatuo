@@ -61,7 +61,7 @@ func TestWriteRetransmitEventsRetriesLostSamples(t *testing.T) {
 		consumed = append(consumed, record.KernelObservedNS)
 		cancel()
 		return nil
-	}), "tools")
+	}))
 	if err != nil {
 		t.Fatalf("writeRetransmitEvents() error = %v", err)
 	}
@@ -84,7 +84,7 @@ func TestWriteRetransmitEventsStopsOnContextCancellation(t *testing.T) {
 	err := writeRetransmitEvents(ctx, reader.readInto, testEventWriter(func(*types.TCPRetransmitTracing) error {
 		t.Fatal("consume called after context cancellation")
 		return nil
-	}), "tools")
+	}))
 	if err != nil {
 		t.Fatalf("writeRetransmitEvents() error = %v, want nil", err)
 	}
@@ -102,7 +102,7 @@ func TestWriteRetransmitEventsReturnsNamedReadError(t *testing.T) {
 	err := writeRetransmitEvents(t.Context(), reader.readInto, testEventWriter(func(*types.TCPRetransmitTracing) error {
 		t.Fatal("consume called after read failure")
 		return nil
-	}), "tools")
+	}))
 	if !errors.Is(err, readErr) {
 		t.Fatalf("writeRetransmitEvents() error = %v, want %v", err, readErr)
 	}
@@ -116,7 +116,7 @@ func TestWriteRetransmitEventsReturnsOutputError(t *testing.T) {
 	reader := &retransmitReaderStub{read: func(any) error { return nil }}
 	err := writeRetransmitEvents(t.Context(), reader.readInto, testEventWriter(func(*types.TCPRetransmitTracing) error {
 		return consumeErr
-	}), "tools")
+	}))
 	if !errors.Is(err, consumeErr) || reader.readCalls != 1 {
 		t.Fatalf("read = %v after %d calls; want consumer error after one read", err, reader.readCalls)
 	}
@@ -137,7 +137,7 @@ func BenchmarkWriteRetransmitEvents(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		reader.readCalls = 0
-		if err := writeRetransmitEvents(b.Context(), reader.readInto, consume, "tools"); !errors.Is(err, stop) {
+		if err := writeRetransmitEvents(b.Context(), reader.readInto, consume); !errors.Is(err, stop) {
 			b.Fatal(err)
 		}
 	}
@@ -202,7 +202,7 @@ func TestWriteRetransmitEventsPreservesSuccessfulReadAfterCancellation(t *testin
 	}, testEventWriter(func(event *types.TCPRetransmitTracing) error {
 		consumed = event.KernelObservedNS == 42
 		return nil
-	}), "tools")
+	}))
 	if err != nil || !consumed {
 		t.Fatalf("read = %v, consumed = %v; want successful event", err, consumed)
 	}

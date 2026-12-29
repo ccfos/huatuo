@@ -564,14 +564,17 @@ func TestContainerControllerUnmatchedCreationHintExpires(t *testing.T) {
 		if len(store.records) != 0 {
 			t.Fatal("unmatched hint retained a container absent from a complete list")
 		}
-		if retry != (attempt < 2) || (err != nil) != (attempt < 2) {
+		if err != nil || retry != (attempt < 2) {
 			t.Fatalf("attempt=%d, retry=%t, err=%v", attempt, retry, err)
 		}
+		update, err := sub.DrainEvents()
+		if err != nil || update.Mode != ContainerUpdateIncremental {
+			t.Fatalf("attempt=%d, update=%+v, err=%v", attempt, update, err)
+		}
+		if attempt == 0 && (len(update.Events) != 1 || update.Events[0].Kind != ContainerDeleted || update.Events[0].Container.Key.ID != id) {
+			t.Fatalf("unmatched hint delayed deletion: %+v", update)
+		}
 		hints = nil
-	}
-	update, err := sub.DrainEvents()
-	if err != nil || update.Mode != ContainerUpdateFull || len(update.Events) != 0 {
-		t.Fatalf("expired hint blocked recovery: update=%+v, err=%v", update, err)
 	}
 }
 

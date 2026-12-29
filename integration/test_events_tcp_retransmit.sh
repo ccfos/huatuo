@@ -68,7 +68,7 @@ tcp_retransmit_event_is_stored() {
 			.tracer_name == "tcp_retransmit"
 			and .tracer_type == "event"
 			and (.tracer_id | type == "string" and length > 0)
-			and .tracer_data.source == "events"
+			and (.tracer_data | has("source") | not)
 			and .tracer_data.event_type == "tcp_retransmit_skb"
 			and .tracer_data.tcp_saddr == $source
 			and .tracer_data.tcp_daddr == $target

@@ -92,7 +92,7 @@ paths:
               $ref: '#/components/schemas/StartOperationRequest'
       responses:
         '200':
-          description: Existing idempotent Operation.
+          description: The node returned the existing Operation for the same request_id, kind, and request parameters.
           content:
             application/json:
               schema:
@@ -117,8 +117,6 @@ paths:
           $ref: '#/components/responses/ExecutionEnvironmentUnsupported'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -228,6 +226,9 @@ x-error-codes:
   execution_environment_unsupported:
     httpStatus: 422
     description: The node environment cannot execute the valid request.
+  execution_timed_out:
+    httpStatus: 500
+    description: The execution exceeded its deadline and was stopped.
   execution_failed:
     httpStatus: 500
     description: The execution failed.
@@ -254,10 +255,7 @@ x-error-codes:
     description: The requested Operation does not exist.
   request_id_conflict:
     httpStatus: 409
-    description: The request ID belongs to another Operation kind.
-  service_not_implemented:
-    httpStatus: 501
-    description: The service protocol exists but has no executor.
+    description: An existing Operation uses this request_id with a different kind or different request parameters.
 components:
   securitySchemes:
     BearerAuth:
@@ -309,7 +307,7 @@ components:
           schema:
             $ref: '../components.yaml#/components/schemas/ErrorResponse'
     Conflict:
-      description: Request ID conflicts with another Operation kind.
+      description: An existing Operation uses this request_id with a different kind or different request parameters. Use a new request_id for the changed request.
       content:
         application/json:
           schema:
@@ -437,13 +435,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     OperationKind:
       type: string
       enum: [profiling, tracing]
@@ -494,18 +485,24 @@ components:
           type: string
           format: date-time
         started_at:
+          description: Required and nonzero when the operation is running.
           type: string
           format: date-time
           nullable: true
         finished_at:
+          description: For a terminal operation, omit or use null if unknown. A supplied timestamp must be nonzero.
           type: string
           format: date-time
           nullable: true
     ProfilingOperationSpec:
       type: object
       additionalProperties: false
-      required: [type, mode]
+      required: [type, mode, duration_seconds]
       properties:
+        duration_seconds:
+          type: integer
+          format: int64
+          minimum: 1
         type:
           $ref: '#/components/schemas/ProfilingType'
         language:
@@ -523,19 +520,29 @@ components:
     TracingOperationSpec:
       type: object
       additionalProperties: false
-      required: [type]
+      required: [cli, args]
       properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
+        cli:
+          type: string
+          minLength: 1
+          maxLength: 255
+          x-go-name: Cli
+        args:
+          description: Capture arguments. A leading help subcommand or a help or version flag returns HTTP 400.
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            maxLength: 4096
     StartOperationRequest:
       type: object
       additionalProperties: false
-      required: [request_id, duration_seconds, scope, kind, spec]
+      required: [request_id, execution_timeout_seconds, scope, kind, spec]
       properties:
         request_id:
           type: string
           minLength: 1
-        duration_seconds:
+        execution_timeout_seconds:
           type: integer
           format: int64
           minimum: 1

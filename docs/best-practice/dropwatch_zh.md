@@ -135,7 +135,8 @@ dropwatch [flags]
 
 | 参数                          | 默认值 | 说明                                                         |
 | ----------------------------- | ------ | ------------------------------------------------------------ |
-| `--bpf-path <path>`           | 必填   | `dropwatch` eBPF 对象文件路径                                |
+| `--bpf-path <path>` | 可选 | 指定 `net_dropwatch.o` 文件 |
+| `--bpf-path-dir <dir>` | 可执行文件目录下的 `../bpf` | 对象目录，与 `--bpf-path` 互斥 |
 | `--filter <expr>`             | （无） | tcpdump 风格过滤表达式                                       |
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |
@@ -226,7 +227,6 @@ sudo dropwatch --output json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -
 | `drop_reason`            | string   | 软件丢包为 `SKB_DROP_REASON_*`；无法从内核 BTF 解析时记录 warning 并回退为数字。硬件丢包为 devlink trap 名称 |
 | `drop_reason_group`      | string   | devlink trap 分组名称，用于归类硬件丢包；软件丢包不输出该字段 |
 | `drop_location`          | string   | 软件丢包的 `kfree_skb` 调用地址（十六进制）；硬件丢包不输出该字段 |
-| `source`                 | string   | 事件来源；独立运行 dropwatch 时为 `tools`，由 huatuo-bamai 启动时为 `events` |
 | `comm`                   | string   | 丢包时的进程名                                |
 | `pid`                    | uint64   | 进程 TGID                                     |
 | `container_id`           | string   | 容器 ID（由 huatuo-bamai 解析填充，omitempty）|

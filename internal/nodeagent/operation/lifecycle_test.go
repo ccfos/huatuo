@@ -31,10 +31,11 @@ func TestManagerCompletesNaturalLifecycle(t *testing.T) {
 		<-waitRelease
 		return nil
 	}}
-	created, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	created, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -52,7 +53,7 @@ func TestManagerCompletesNaturalLifecycle(t *testing.T) {
 		t.Fatalf("completed operation = %+v, want finish without failure", completed)
 	}
 
-	wantCalls := []string{"start", "wait", fmt.Sprintf("finalize:%d", FinalizePublish)}
+	wantCalls := []string{"start", "wait", "finalize"}
 	if got := executor.callSequence(); !equalStrings(got, wantCalls) {
 		t.Errorf("executor calls = %v, want %v", got, wantCalls)
 	}
@@ -94,10 +95,11 @@ func TestManagerClassifiesStartFailures(t *testing.T) {
 			config.Lifecycle.LaunchTimeout = 10 * time.Millisecond
 			manager := newTestManager(t, config)
 			executor := &fakeExecutor{startFn: test.start}
-			_, _, err := manager.Start(StartRequest{
-				RequestID: "request",
-				Kind:      KindProfiling,
-				Executor:  executor,
+			_, _, err := manager.Start(&StartRequest{
+				RequestID:        "request",
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
 			})
 			if err != nil {
 				t.Fatalf("Start() error = %v", err)
@@ -107,8 +109,8 @@ func TestManagerClassifiesStartFailures(t *testing.T) {
 				t.Fatalf("terminal = %+v, want reason %s", operation.Terminal, test.wantReason)
 			}
 			_, waitCalls, stopCalls, finalizeCalls := executor.counts()
-			if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 0 {
-				t.Errorf("post-start calls = (wait %d, stop %d, finalize %d), want zero", waitCalls, stopCalls, finalizeCalls)
+			if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 1 {
+				t.Errorf("post-start calls = (wait %d, stop %d, finalize %d), want only finalization", waitCalls, stopCalls, finalizeCalls)
 			}
 		})
 	}
@@ -122,10 +124,11 @@ func TestManagerStopsPendingLaunch(t *testing.T) {
 		<-ctx.Done()
 		return fmt.Errorf("start canceled: %w", ctx.Err())
 	}}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -140,8 +143,8 @@ func TestManagerStopsPendingLaunch(t *testing.T) {
 	waitClosed(t, startEntered, "pending Start")
 	waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 	_, waitCalls, stopCalls, finalizeCalls := executor.counts()
-	if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 0 {
-		t.Errorf("pending stop calls = (wait %d, stop %d, finalize %d), want zero", waitCalls, stopCalls, finalizeCalls)
+	if waitCalls != 0 || stopCalls != 0 || finalizeCalls != 1 {
+		t.Errorf("pending stop calls = (wait %d, stop %d, finalize %d), want only finalization", waitCalls, stopCalls, finalizeCalls)
 	}
 }
 
@@ -153,10 +156,11 @@ func TestManagerKeepsStartErrorAfterStopIntent(t *testing.T) {
 		<-ctx.Done()
 		return errors.New("independent start failure")
 	}}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -190,10 +194,11 @@ func TestManagerStopsLaunchThatWinsCancellationRace(t *testing.T) {
 			return nil
 		},
 	}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -206,9 +211,6 @@ func TestManagerStopsLaunchThatWinsCancellationRace(t *testing.T) {
 	_, waitCalls, stopCalls, finalizeCalls := executor.counts()
 	if waitCalls != 1 || stopCalls != 1 || finalizeCalls != 1 {
 		t.Errorf("calls = (wait %d, stop %d, finalize %d), want one each", waitCalls, stopCalls, finalizeCalls)
-	}
-	if modes := executor.modes(); len(modes) != 1 || modes[0] != FinalizeDiscard {
-		t.Errorf("finalize modes = %v, want discard", modes)
 	}
 }
 
@@ -225,10 +227,11 @@ func TestManagerSuccessfulStopOverridesWaitExitError(t *testing.T) {
 			return nil
 		},
 	}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -240,9 +243,6 @@ func TestManagerSuccessfulStopOverridesWaitExitError(t *testing.T) {
 	operation := waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 	if operation.Terminal == nil || operation.Terminal.Outcome != OutcomeStopped {
 		t.Fatalf("stopped operation terminal = %+v, want stopped", operation.Terminal)
-	}
-	if modes := executor.modes(); len(modes) != 1 || modes[0] != FinalizeDiscard {
-		t.Fatalf("finalize modes = %v, want discard", modes)
 	}
 }
 
@@ -260,10 +260,11 @@ func TestManagerMergesConcurrentStops(t *testing.T) {
 			return nil
 		},
 	}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -303,15 +304,16 @@ func TestManagerRejectsStopDuringFinalization(t *testing.T) {
 	manager := newTestManager(t, testConfig())
 	finalizeEntered := make(chan struct{})
 	finalizeRelease := make(chan struct{})
-	executor := &fakeExecutor{finalizeFn: func(context.Context, FinalizeMode) error {
+	executor := &fakeExecutor{finalizeFn: func(context.Context) error {
 		close(finalizeEntered)
 		<-finalizeRelease
 		return nil
 	}}
-	_, _, err := manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err := manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)
@@ -339,18 +341,16 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 		configure  func(*fakeExecutor)
 		stop       bool
 		wantReason FailureReason
-		wantMode   FinalizeMode
 	}{
 		{
 			name: "wait failure has priority over finalization",
 			configure: func(executor *fakeExecutor) {
 				executor.waitFn = func() error { return errors.New("wait failed") }
-				executor.finalizeFn = func(context.Context, FinalizeMode) error {
+				executor.finalizeFn = func(context.Context) error {
 					return errors.New("finalize failed")
 				}
 			},
 			wantReason: FailureReasonExecutionFailed,
-			wantMode:   FinalizeDiscard,
 		},
 		{
 			name: "unexpected stopped wait",
@@ -358,28 +358,25 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 				executor.waitFn = func() error { return ErrStopped }
 			},
 			wantReason: FailureReasonExecutionFailed,
-			wantMode:   FinalizeDiscard,
 		},
 		{
 			name: "finalization failure",
 			configure: func(executor *fakeExecutor) {
-				executor.finalizeFn = func(context.Context, FinalizeMode) error {
+				executor.finalizeFn = func(context.Context) error {
 					return errors.New("finalize failed")
 				}
 			},
 			wantReason: FailureReasonFinalizationFailed,
-			wantMode:   FinalizePublish,
 		},
 		{
 			name: "finalization timeout",
 			configure: func(executor *fakeExecutor) {
-				executor.finalizeFn = func(ctx context.Context, _ FinalizeMode) error {
+				executor.finalizeFn = func(ctx context.Context) error {
 					<-ctx.Done()
 					return ctx.Err()
 				}
 			},
 			wantReason: FailureReasonFinalizationTimeout,
-			wantMode:   FinalizePublish,
 		},
 		{
 			name: "stop failure",
@@ -396,7 +393,6 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			},
 			stop:       true,
 			wantReason: FailureReasonExecutionStopFailed,
-			wantMode:   FinalizeDiscard,
 		},
 	}
 
@@ -407,10 +403,11 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			manager := newTestManager(t, config)
 			executor := &fakeExecutor{}
 			test.configure(executor)
-			_, _, err := manager.Start(StartRequest{
-				RequestID: "request",
-				Kind:      KindProfiling,
-				Executor:  executor,
+			_, _, err := manager.Start(&StartRequest{
+				RequestID:        "request",
+				Kind:             KindProfiling,
+				ExecutionTimeout: time.Minute,
+				Executor:         executor,
 			})
 			if err != nil {
 				t.Fatalf("Start() error = %v", err)
@@ -424,10 +421,6 @@ func TestManagerClassifiesExecutionAndFinalizationFailures(t *testing.T) {
 			operation := waitForStatus(t, manager, KindProfiling, "request", StatusTerminal)
 			if operation.Terminal == nil || operation.Terminal.Reason != test.wantReason {
 				t.Fatalf("terminal = %+v, want reason %s", operation.Terminal, test.wantReason)
-			}
-			modes := executor.modes()
-			if len(modes) != 1 || modes[0] != test.wantMode {
-				t.Errorf("finalize modes = %v, want [%d]", modes, test.wantMode)
 			}
 		})
 	}
@@ -454,10 +447,11 @@ func TestManagerShutdownStopsOperationsOnce(t *testing.T) {
 			},
 		}
 		requestID := fmt.Sprintf("request-%d", index)
-		_, _, startErr := manager.Start(StartRequest{
-			RequestID: requestID,
-			Kind:      KindProfiling,
-			Executor:  executors[index],
+		_, _, startErr := manager.Start(&StartRequest{
+			RequestID:        requestID,
+			Kind:             KindProfiling,
+			ExecutionTimeout: time.Minute,
+			Executor:         executors[index],
 		})
 		if startErr != nil {
 			t.Fatalf("Start(%q) error = %v", requestID, startErr)
@@ -466,10 +460,11 @@ func TestManagerShutdownStopsOperationsOnce(t *testing.T) {
 	}
 
 	manager.BeginShutdown()
-	_, _, err = manager.Start(StartRequest{
-		RequestID: "rejected",
-		Kind:      KindProfiling,
-		Executor:  &fakeExecutor{},
+	_, _, err = manager.Start(&StartRequest{
+		RequestID:        "rejected",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         &fakeExecutor{},
 	})
 	if !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("Start() during shutdown error = %v, want ErrShuttingDown", err)
@@ -515,10 +510,11 @@ func TestManagerShutdownCallerTimeoutDoesNotCancelShutdown(t *testing.T) {
 			return nil
 		},
 	}
-	_, _, err = manager.Start(StartRequest{
-		RequestID: "request",
-		Kind:      KindProfiling,
-		Executor:  executor,
+	_, _, err = manager.Start(&StartRequest{
+		RequestID:        "request",
+		Kind:             KindProfiling,
+		ExecutionTimeout: time.Minute,
+		Executor:         executor,
 	})
 	if err != nil {
 		t.Fatalf("Start() error = %v", err)

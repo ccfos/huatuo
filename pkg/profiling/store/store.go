@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rs/xid"
+
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage"
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -54,6 +56,7 @@ type Filter struct {
 	ContainerType      string
 	ContainerQoS       string
 	TracerID           string
+	TaskID             string
 	StartTime          time.Time
 	Window             *observation.TimeRange
 	EndTime            time.Time
@@ -70,7 +73,10 @@ type Store struct {
 }
 
 // NewFromConfig creates profiling storage backed by Elasticsearch.
-func NewFromConfig(ctx context.Context, config Config) (*Store, error) {
+func NewFromConfig(ctx context.Context, config *Config) (*Store, error) {
+	if config == nil {
+		return nil, errors.New("create profiling store: config is required")
+	}
 	profileStore, err := storage.NewFromConfig[*Document](ctx, &driver.Config{
 		Driver:      "elasticsearch",
 		ESAddresses: config.Addresses,
@@ -102,8 +108,15 @@ func NewFromConfig(ctx context.Context, config Config) (*Store, error) {
 
 // SaveSync persists a profiling window and waits until subsequent queries can see it.
 func (s *Store) SaveSync(ctx context.Context, document *Document) error {
-	if err := s.prepareDocument(document); err != nil {
-		return err
+	if s == nil || s.store == nil {
+		return errors.New("profile storage is not initialized")
+	}
+	if document == nil {
+		return errors.New("profiling document is required")
+	}
+	document.UploadedTimestamp = timeutil.Now()
+	if document.ID == "" {
+		document.ID = xid.New().String()
 	}
 	return s.store.Save(ctx, document, driver.SaveOptions{WaitForVisibility: true})
 }
@@ -136,7 +149,7 @@ func (s *Store) GetCommitted(ctx context.Context, id string) (*Document, error) 
 	if err != nil {
 		return nil, err
 	}
-	published, err := s.IsCommitted(ctx, document.TracerID)
+	published, err := s.IsCommitted(ctx, document.TaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -157,26 +170,22 @@ func (s *Store) Search(ctx context.Context, filter *Filter, consume func([]*Docu
 	return s.store.Query(ctx, buildSearchQuery(filter), consume)
 }
 
-// ListByTracerID returns one page of profiling windows for a task.
-func (s *Store) ListByTracerID(
+// SearchPage delivers matching windows in stable order and reports whether another window exists.
+func (s *Store) SearchPage(
 	ctx context.Context,
-	tracerID string,
-	limit int,
-	offset int,
-) ([]*Document, error) {
-	var documents []*Document
-	err := s.Search(ctx, &Filter{
-		TracerID: tracerID,
-		Limit:    limit,
-		Offset:   offset,
-	}, func(batch []*Document) error {
-		documents = append(documents, batch...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	filter *Filter,
+	consume func([]*Document) error,
+) (hasMore bool, err error) {
+	if s == nil || s.store == nil {
+		return false, errors.New("profile storage is not initialized")
 	}
-	return documents, nil
+	if err := validateObservationWindow(filter); err != nil {
+		return false, err
+	}
+
+	q := buildSearchQuery(filter)
+	q.Sorts = append(q.Sorts, driver.Sort{Field: fieldID + ".keyword", UnmappedType: "keyword"})
+	return s.store.QueryPage(ctx, q, consume)
 }
 
 // Values returns distinct indexed values matching filter.
@@ -212,7 +221,7 @@ func buildSearchQuery(filter *Filter) driver.Query {
 	}
 	timestampField := types.DocumentFieldUploadedTimestamp
 	if filter != nil && (filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage) {
-		timestampField = types.DocumentFieldStartedTimestamp
+		timestampField = types.DocumentFieldObservedTimestamp
 	}
 	query.Sorts = []driver.Sort{{
 		Field:        timestampField,
@@ -234,7 +243,7 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 	// Live snapshots are selected by observation time, independent of delivery lag.
 	timestampField := types.DocumentFieldUploadedTimestamp
 	if filter.Window != nil || filter.ProfileType == profiling.ProfileTypePhysicalUsage {
-		timestampField = types.DocumentFieldStartedTimestamp
+		timestampField = types.DocumentFieldObservedTimestamp
 	}
 	if filter.Window != nil {
 		query.Filters = append(
@@ -286,6 +295,7 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 			Value: value,
 		})
 	}
+	appendTextFilter(types.DocumentFieldTaskID, filter.TaskID)
 	appendTextFilter(observation.FieldRegion, filter.Region)
 	appendTextFilter(observation.FieldContainerID, filter.ContainerID)
 	appendTextFilter(observation.FieldContainerName, filter.ContainerName)
@@ -325,6 +335,7 @@ func normalizeAggregationField(field string) (string, error) {
 		observation.FieldContainerType,
 		observation.FieldContainerQoS,
 		types.DocumentFieldTracerName,
+		types.DocumentFieldTaskID,
 		types.DocumentFieldTracerID,
 		types.DocumentFieldTracerType:
 		return field, nil
@@ -338,16 +349,6 @@ func normalizeValuesSize(filter *Filter) int {
 		return 100
 	}
 	return min(filter.Limit, maxValuesSize)
-}
-
-func (s *Store) prepareDocument(document *Document) error {
-	if s == nil || s.store == nil {
-		return errors.New("profile storage is not initialized")
-	}
-	if document != nil {
-		document.UploadedTimestamp = timeutil.Now()
-	}
-	return nil
 }
 
 // Commit publishes a task after its caller has persisted all windows successfully.
@@ -392,9 +393,10 @@ func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error)
 	result := []observation.LabelDefinition{
 		{
 			Name:      "tracer_id",
-			Help:      "Profiling task ID",
+			Help:      "Profiling observation ID",
 			ValueKind: "string",
 		},
+		{Name: types.DocumentFieldTaskID, Help: "Profiling task ID", ValueKind: "string"},
 		{
 			Name:      "scope",
 			Help:      "Host or container scope",

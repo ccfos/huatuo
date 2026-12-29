@@ -36,6 +36,7 @@ type Filter struct {
 	TracerRunType string
 	TracerNames   []string
 	TracerIDs     []string
+	TaskIDs       []string
 	Extra         []driver.Filter
 	Limit         int
 	Offset        int
@@ -86,7 +87,7 @@ func (s *Store) Values(ctx context.Context, filter *Filter, field string) ([]str
 // TimestampField selects the field used to filter and order records.
 func TimestampField(runType string) (string, error) {
 	switch runType {
-	case types.TracerRunTypeEvent:
+	case types.TracerRunTypeEvent, types.TracerRunTypeTracing:
 		return types.DocumentFieldObservedTimestamp, nil
 	case types.TracerRunTypeAutotracing:
 		return types.DocumentFieldStartedTimestamp, nil
@@ -119,7 +120,8 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 		conditions = append(conditions, driver.Filter{Field: observation.FieldRegion + ".keyword", Op: driver.OpIn, Value: filter.Regions})
 	}
 	query := driver.Query{
-		Filters: append(conditions,
+		Filters: append(
+			conditions,
 			driver.Filter{
 				Field: types.DocumentFieldTracerType + ".keyword",
 				Op:    driver.OpEq,
@@ -182,6 +184,13 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 			Value: filter.TracerIDs,
 		})
 	}
+	if len(filter.TaskIDs) > 0 {
+		query.Filters = append(query.Filters, driver.Filter{
+			Field: types.DocumentFieldTaskID + ".keyword",
+			Op:    driver.OpIn,
+			Value: filter.TaskIDs,
+		})
+	}
 	// Extra is an internal, business-validated filter list, never raw caller DSL.
 	for _, condition := range filter.Extra {
 		condition.Field += ".keyword"
@@ -196,12 +205,18 @@ func QueryLabels() []observation.LabelDefinition {
 	for i := range fields {
 		fields[i].Operators = []string{"eq", "ne", "in", "exists", "not_exists"}
 	}
+	fields = append(fields, observation.LabelDefinition{
+		Name:      types.DocumentFieldTaskID,
+		Help:      "Correlation ID shared by related observations, omitted when unspecified",
+		ValueKind: "string",
+		Operators: []string{"eq", "ne", "in", "exists", "not_exists"},
+	})
 	return fields
 }
 
 // BuildFieldFilter validates a business condition before physical field mapping.
 func BuildFieldFilter(field string, operator driver.Op, values []string) (driver.Filter, error) {
-	if !observation.IsMetadataField(field) {
+	if field != types.DocumentFieldTaskID && !observation.IsMetadataField(field) {
 		return driver.Filter{}, fmt.Errorf("%w: tracing field %q is not queryable", driver.ErrUnsupported, field)
 	}
 	result := driver.Filter{
@@ -227,4 +242,42 @@ func BuildFieldFilter(field string, operator driver.Op, values []string) (driver
 		return driver.Filter{}, fmt.Errorf("%w: operator %q is not supported for tracing field %q", driver.ErrInvalidQuery, operator, field)
 	}
 	return result, nil
+}
+
+// SearchTask reads on-demand tracing observations sharing a task ID.
+func (s *Store) SearchTask(ctx context.Context, taskID string, limit, offset, batchSize int, consume func([]*Document) error) (bool, error) {
+	if s == nil || s.queryStore == nil {
+		return false, fmt.Errorf("%w: tracing query storage is not configured", driver.ErrUnsupported)
+	}
+	if taskID == "" || limit <= 0 || offset < 0 {
+		return false, fmt.Errorf("%w: task and valid pagination are required", driver.ErrInvalidQuery)
+	}
+	return s.queryStore.QueryPage(ctx, driver.Query{
+		Filters: []driver.Filter{
+			{
+				Field: types.DocumentFieldTracerType + ".keyword",
+				Op:    driver.OpEq,
+				Value: types.TracerRunTypeTracing,
+			},
+			{
+				Field: types.DocumentFieldTaskID + ".keyword",
+				Op:    driver.OpEq,
+				Value: taskID,
+			},
+		},
+		Sorts: []driver.Sort{
+			{
+				Field:        types.DocumentFieldUploadedTimestamp,
+				Desc:         true,
+				UnmappedType: "date",
+			},
+			{
+				Field:        types.DocumentFieldTracerID + ".keyword",
+				UnmappedType: "keyword",
+			},
+		},
+		Limit:     limit,
+		BatchSize: batchSize,
+		Offset:    offset,
+	}, consume)
 }

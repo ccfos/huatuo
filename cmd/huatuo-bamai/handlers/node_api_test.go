@@ -77,7 +77,11 @@ func newTestNodeServices(
 	if err != nil {
 		t.Fatalf("profiling.NewService() error = %v", err)
 	}
-	tracingService, err := nodetracing.NewService(manager)
+	tracingService, err := nodetracing.NewService(manager, &nodetracing.Config{
+		ToolBinDir:           directory,
+		ToolstreamSocketPath: socketPath,
+		LoadPolicy:           func() nodetracing.Policy { return nodetracing.Policy{} },
+	})
 	if err != nil {
 		t.Fatalf("tracing.NewService() error = %v", err)
 	}
@@ -168,16 +172,17 @@ func TestNewNodeAPIHandlerRequiresDependencies(t *testing.T) {
 func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	body := &nodeapi.StartOperationJSONRequestBody{
-		RequestID:       "job-1",
-		DurationSeconds: 60,
-		Scope:           apiv1.ObservationScopeHost,
-		Kind:            nodeapi.OperationKindProfiling,
+		RequestID:               "job-1",
+		ExecutionTimeoutSeconds: 60,
+		Scope:                   apiv1.ObservationScopeHost,
+		Kind:                    nodeapi.OperationKindProfiling,
 	}
 	language := nodeapi.ProfilingLanguageGo
 	spec := nodeapi.ProfilingOperationSpec{
-		Type:     nodeapi.ProfilingTypeCPU,
-		Language: &language,
-		Mode:     nodeapi.ProfilingModeOnCPU,
+		DurationSeconds: 30,
+		Type:            nodeapi.ProfilingTypeCPU,
+		Language:        &language,
+		Mode:            nodeapi.ProfilingModeOnCPU,
 	}
 	if err := body.Spec.FromProfilingOperationSpec(spec); err != nil {
 		t.Fatalf("set profiling spec: %v", err)
@@ -205,22 +210,23 @@ func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 	}
 }
 
-func TestStartOperationTracingReportsNotImplemented(t *testing.T) {
+func TestStartOperationTracingRejectsDisabledCLI(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	body := &nodeapi.StartOperationJSONRequestBody{
-		RequestID:       "job-1",
-		DurationSeconds: 60,
-		Scope:           apiv1.ObservationScopeHost,
-		Kind:            nodeapi.OperationKindTracing,
+		RequestID:               "job-1",
+		ExecutionTimeoutSeconds: 60,
+		Scope:                   apiv1.ObservationScopeHost,
+		Kind:                    nodeapi.OperationKindTracing,
 	}
 	if err := body.Spec.FromTracingOperationSpec(nodeapi.TracingOperationSpec{
-		Type: nodeapi.TracingTypeNetworkingDrop,
+		Cli:  "dropwatch",
+		Args: []string{},
 	}); err != nil {
 		t.Fatalf("set tracing spec: %v", err)
 	}
 	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{Body: body})
 	var apiErr *response.APIError
-	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeServiceNotImplemented {
+	if !errors.As(err, &apiErr) || apiErr.Code != nodeapi.ErrorCodeExecutionEnvironmentUnsupported {
 		t.Fatalf("StartOperation() error = %v", err)
 	}
 }
@@ -229,8 +235,8 @@ func TestStartOperationRejectsDurationOverflow(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{
 		Body: &nodeapi.StartOperationJSONRequestBody{
-			Kind:            nodeapi.OperationKindProfiling,
-			DurationSeconds: int64(^uint64(0) >> 1),
+			Kind:                    nodeapi.OperationKindProfiling,
+			ExecutionTimeoutSeconds: int64(^uint64(0) >> 1),
 		},
 	})
 	var apiErr *response.APIError

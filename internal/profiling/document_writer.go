@@ -23,10 +23,11 @@ import (
 	"fmt"
 	"time"
 
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/profiling"
 
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/log"
+	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
@@ -75,20 +76,17 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var writeErr error
 	if request.Data != nil {
-		writeErr = w.writeWindow(ctx, request)
-	}
-
-	if writeErr != nil {
-		return writeErr
+		if err := w.writeWindow(ctx, request); err != nil {
+			return err
+		}
 	}
 
 	if request.End && !request.Commit {
 		return errors.New("profiling result stream ended without commit")
 	}
 
-	if !request.Commit || request.PriorErr != nil || request.Err != nil {
+	if !request.Commit || request.PriorFailed || request.Err != nil {
 		return nil
 	}
 
@@ -99,7 +97,10 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 	started := time.Now()
 	err := w.store.Commit(ctx, request.TaskID)
 	log.Debugf("profiling publication commit: request_id=%s elapsed=%s error=%v", request.TaskID, time.Since(started), err)
-	return err
+	if err != nil {
+		return &toolstream.FinalizeError{Err: err}
+	}
+	return nil
 }
 
 func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Request[types.ProfilingWindow]) error {
@@ -113,16 +114,21 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 		return errors.New("profiling window profile is required")
 	}
 
-	if window.Profile.TimeNanos == 0 {
-		return errors.New("profiling window profile start timestamp is required")
+	if window.TracerStartedUnixNano <= 0 {
+		return errors.New("profiling execution start timestamp is required")
+	}
+	if window.Profile.TimeNanos <= 0 {
+		return errors.New("profiling window observation timestamp is required")
 	}
 
 	metadata, err := w.documents.Build(&document.Input{
-		TracerName:       request.ToolName,
-		TracerID:         request.TaskID,
-		ContainerID:      window.ContainerID,
-		StartedTimestamp: timeutil.Timestamp{Time: time.Unix(0, window.Profile.TimeNanos)},
-		TracerRunType:    types.TracerRunTypeProfiling,
+		TracerName:        request.ToolName,
+		TracerID:          request.TaskID,
+		TaskID:            request.TaskID,
+		ContainerID:       window.ContainerID,
+		StartedTimestamp:  timeutil.Timestamp{Time: time.Unix(0, window.TracerStartedUnixNano).UTC()},
+		ObservedTimestamp: timeutil.Timestamp{Time: time.Unix(0, window.Profile.TimeNanos).UTC()},
+		TracerRunType:     types.TracerRunTypeProfiling,
 	})
 	if err != nil {
 		return err
@@ -146,13 +152,13 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 }
 
 // HandleStream dispatches business schemas independently of Toolstream framing.
-// Version 2 aggregate payloads are rejected, rather than partially decoded.
+// Complete pprof and aggregate windows both carry an explicit execution start.
 func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.Request[json.RawMessage]) error {
 	if request == nil {
 		return errors.New("profiling result request is required")
 	}
 
-	if request.Version != "1" && request.Version != "2" && request.Version != "3" {
+	if request.Version != "1" && request.Version != "2" && request.Version != profiling.AggregationWindowVersion {
 		return fmt.Errorf("unsupported profiling business version %q", request.Version)
 	}
 
@@ -163,7 +169,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 		TaskID:      request.TaskID,
 		End:         request.End,
 		Commit:      request.Commit,
-		PriorErr:    request.PriorErr,
+		PriorFailed: request.PriorFailed,
 		Err:         request.Err,
 	}
 	if request.Data != nil {
@@ -171,7 +177,7 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 		log.Debugf("profiling window received: request_id=%s bytes=%d", request.TaskID, len(*request.Data))
 		decoder := json.NewDecoder(bytes.NewReader(*request.Data))
 		decoder.DisallowUnknownFields()
-		if request.Version == "3" {
+		if request.Version == profiling.AggregationWindowVersion {
 			var window types.AggregationWindow
 			if err := decoder.Decode(&window); err != nil {
 				return fmt.Errorf("decode profiling aggregation window: %w", err)
@@ -187,10 +193,11 @@ func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.R
 			}
 
 			legacy.Data = &types.ProfilingWindow{
-				ContainerID:    window.ContainerID,
-				ProfileType:    window.ProfileType,
-				Profile:        profile,
-				DroppedSamples: window.DroppedSamples,
+				TracerStartedUnixNano: window.TracerStartedUnixNano,
+				ContainerID:           window.ContainerID,
+				ProfileType:           window.ProfileType,
+				Profile:               profile,
+				DroppedSamples:        window.DroppedSamples,
 			}
 		} else {
 			legacy.Data = &types.ProfilingWindow{}

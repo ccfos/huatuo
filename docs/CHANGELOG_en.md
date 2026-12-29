@@ -9,6 +9,7 @@ weight: 50
 
 Browse feature changes, fixes, and compatibility notes by release:
 
+- [v2.4.0](https://github.com/ccfos/huatuo/blob/main/docs/CHANGELOG/CHANGELOG-v2.4.0-en.md)
 - [v2.3.0](https://github.com/ccfos/huatuo/blob/main/docs/CHANGELOG/CHANGELOG-v2.3.0-en.md)
 - [v2.2.0](https://github.com/ccfos/huatuo/blob/main/docs/CHANGELOG/CHANGELOG-v2.2.0-en.md)
 - [v2.1.0](https://github.com/ccfos/huatuo/blob/main/docs/CHANGELOG/CHANGELOG-v2.1.0.md)

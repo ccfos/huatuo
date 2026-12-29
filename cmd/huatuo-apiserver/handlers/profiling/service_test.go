@@ -17,6 +17,7 @@ package profiling
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/jobquery"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
 	"github.com/ccfos/huatuo/internal/storage/driver"
@@ -110,7 +113,7 @@ func TestValidateCreateInput(t *testing.T) {
 }
 
 func TestCreateRejectsInvalidDurationAtServiceBoundary(t *testing.T) {
-	service, err := NewService(&job.Manager{}, nil, Config{})
+	service, err := NewService(&job.Manager{}, nil, config.ProfilingConfig{})
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
 	}
@@ -130,11 +133,11 @@ func TestCreateRejectsInvalidDurationAtServiceBoundary(t *testing.T) {
 	}
 }
 
-func TestResultURLRequiresPublishedCompleteResult(t *testing.T) {
+func TestFlamegraphViewURLOmittedForMissingStoreOrFailedJob(t *testing.T) {
 	service, err := NewService(
 		&job.Manager{},
 		nil,
-		Config{DashboardBaseURL: "https://grafana.example/d"},
+		config.ProfilingConfig{DashboardBaseURL: "https://grafana.example/d"},
 	)
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
@@ -149,17 +152,17 @@ func TestResultURLRequiresPublishedCompleteResult(t *testing.T) {
 		Terminal:  &job.TerminalResult{Outcome: job.OutcomeCompleted},
 		CreatedAt: base,
 		EndedAt:   base.Add(time.Minute),
-		Spec: job.Spec{Profiling: &profilingdomain.Spec{
+		Spec: testProfileSpec(&profilingdomain.Spec{
 			Type: profilingdomain.TypeCPU,
-		}},
+		}),
 	}
 
-	resultURL, err := service.ResultURL(t.Context(), completed)
+	resultURL, err := service.FlamegraphViewURL(t.Context(), completed)
 	if err != nil {
-		t.Fatalf("ResultURL() error = %v", err)
+		t.Fatalf("FlamegraphViewURL() error = %v", err)
 	}
 	if resultURL != nil {
-		t.Fatalf("ResultURL() = %q without publication store, want nil", *resultURL)
+		t.Fatalf("FlamegraphViewURL() = %q without publication store, want nil", *resultURL)
 	}
 
 	failed := *completed
@@ -168,8 +171,8 @@ func TestResultURLRequiresPublishedCompleteResult(t *testing.T) {
 		Outcome: job.OutcomeFailed,
 		Reason:  job.FailureReasonExecutionFailed, Message: "failed",
 	}
-	if resultURL, err := service.ResultURL(t.Context(), &failed); err != nil || resultURL != nil {
-		t.Fatalf("failed ResultURL() = (%v, %v)", resultURL, err)
+	if resultURL, err := service.FlamegraphViewURL(t.Context(), &failed); err != nil || resultURL != nil {
+		t.Fatalf("failed FlamegraphViewURL() = (%v, %v)", resultURL, err)
 	}
 }
 
@@ -178,14 +181,12 @@ func TestBuildDashboardURL(t *testing.T) {
 	newJob := func(scope observation.Scope, profileType profilingdomain.Type) *job.Job {
 		return &job.Job{
 			ID:          "job-1",
-			Hostname:    "node+1&debug",
+			Hostname:    "routing-address",
 			Scope:       scope,
 			ContainerID: "container+1&debug",
 			CreatedAt:   base,
 			EndedAt:     base.Add(time.Minute),
-			Spec: job.Spec{Profiling: &profilingdomain.Spec{
-				Type: profileType,
-			}},
+			Subtype:     string(profileType),
 		}
 	}
 	tests := []struct {
@@ -230,7 +231,7 @@ func TestBuildDashboardURL(t *testing.T) {
 			baseURL: "https://grafana.example/d",
 		},
 		{
-			name:    "missing profiling spec",
+			name:    "missing profiling subtype",
 			baseURL: "https://grafana.example/d",
 			input:   &job.Job{},
 		},
@@ -247,7 +248,7 @@ func TestBuildDashboardURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildDashboardURL(tt.baseURL, tt.input, "example", "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
+			got := buildDashboardURL(tt.baseURL, tt.input, "example", "node+1&debug", "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
 			if tt.wantPath == "" {
 				if got != nil {
 					t.Fatalf("buildDashboardURL() = %q, want nil", *got)
@@ -291,30 +292,10 @@ func TestBuildDashboardURL(t *testing.T) {
 	}
 }
 
-func TestNormalizePage(t *testing.T) {
-	limit, offset := NormalizePage(nil, nil)
-	if limit != 100 || offset != 0 {
-		t.Fatalf("NormalizePage(nil, nil) = (%d, %d)", limit, offset)
-	}
-	customLimit, customOffset := 25, 50
-	limit, offset = NormalizePage(&customLimit, &customOffset)
-	if limit != customLimit || offset != customOffset {
-		t.Fatalf("NormalizePage(custom) = (%d, %d)", limit, offset)
-	}
-}
-
 func TestNewServiceRequiresJobManager(t *testing.T) {
-	_, err := NewService(nil, nil, Config{})
+	_, err := NewService(nil, nil, config.ProfilingConfig{})
 	if err == nil || !strings.Contains(err.Error(), "job manager is required") {
 		t.Fatalf("NewService() error = %v", err)
-	}
-}
-
-func TestNormalizePagePreservesExplicitZero(t *testing.T) {
-	zero := 0
-	limit, offset := NormalizePage(&zero, &zero)
-	if limit != 0 || offset != 0 {
-		t.Fatalf("explicit zero normalized to limit=%d offset=%d", limit, offset)
 	}
 }
 
@@ -326,7 +307,7 @@ func TestNormalizeResultStoreErrorHidesBackend(t *testing.T) {
 		{
 			name:  "window",
 			cause: driver.ErrResultWindowExceeded,
-			want:  ErrResultWindowExceeded,
+			want:  jobquery.ErrWindowExceeded,
 		},
 		{
 			name:  "other storage failure",
@@ -350,7 +331,7 @@ func TestNormalizeResultStoreErrorHidesBackend(t *testing.T) {
 	}
 }
 
-func TestResultURLHidesStorageFailures(t *testing.T) {
+func TestFlamegraphViewURLHidesStorageFailures(t *testing.T) {
 	for _, field := range []string{"region", "profile_type"} {
 		backendField := field
 		if field == "profile_type" {
@@ -367,7 +348,7 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 				name:   "window",
 				status: http.StatusBadRequest,
 				body:   `{"error":{"type":"illegal_argument_exception","reason":"Result window is too large; index.max_result_window private-backend-diagnostics"},"status":400}`,
-				want:   ErrResultWindowExceeded,
+				want:   jobquery.ErrWindowExceeded,
 			},
 			{
 				name:   "unavailable",
@@ -410,7 +391,7 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 					}
 				}))
 				t.Cleanup(backend.Close)
-				store, err := profilingstore.NewFromConfig(t.Context(), profilingstore.Config{
+				store, err := profilingstore.NewFromConfig(t.Context(), &profilingstore.Config{
 					Addresses: []string{backend.URL},
 					Index:     "private-index",
 				})
@@ -422,12 +403,12 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 						t.Error(err)
 					}
 				})
-				service, err := NewService(&job.Manager{}, store, Config{DashboardBaseURL: "https://profiles.example/d"})
+				service, err := NewService(&job.Manager{}, store, config.ProfilingConfig{DashboardBaseURL: "https://profiles.example/d"})
 				if err != nil {
 					t.Fatal(err)
 				}
 				now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-				result, err := service.ResultURL(t.Context(), &job.Job{
+				result, err := service.FlamegraphViewURL(t.Context(), &job.Job{
 					ID:        "job-a",
 					Status:    job.StatusTerminal,
 					Terminal:  &job.TerminalResult{Outcome: job.OutcomeCompleted},
@@ -435,12 +416,76 @@ func TestResultURLHidesStorageFailures(t *testing.T) {
 					EndedAt:   now.Add(time.Minute),
 				})
 				if !failedRead.Load() || result != nil || !errors.Is(err, tc.want) {
-					t.Fatalf("ResultURL()=(%v,%v), fault reached=%v; want %v", result, err, failedRead.Load(), tc.want)
+					t.Fatalf("FlamegraphViewURL()=(%v,%v), fault reached=%v; want %v", result, err, failedRead.Load(), tc.want)
 				}
 				if errors.Is(err, driver.ErrResultWindowExceeded) || strings.Contains(err.Error(), "private-") {
-					t.Fatalf("ResultURL exposed backend error: %v", err)
+					t.Fatalf("FlamegraphViewURL exposed backend error: %v", err)
 				}
 			})
 		}
+	}
+}
+
+func testProfileSpec(input *profilingdomain.Spec) job.Spec {
+	spec := *input
+	if spec.Type != profilingdomain.TypeIRQ && spec.Language == "" {
+		spec.Language = profilingdomain.LanguageGo
+	}
+	if spec.Mode == "" {
+		if spec.Type == profilingdomain.TypeIRQ {
+			spec.Mode = profilingdomain.ModeSoftIRQ
+		} else {
+			spec.Mode = profilingdomain.ModeOnCPU
+		}
+	}
+	data, err := json.Marshal(profilingdomain.ExecutionSpec{
+		Spec:            spec,
+		DurationSeconds: 60,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func TestCreateRejectsInvalidProfilingCombinationBeforeJobAdmission(t *testing.T) {
+	service, err := NewService(&job.Manager{}, nil, config.ProfilingConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		language profilingdomain.Language
+		scope    observation.Scope
+		want     string
+	}{
+		{
+			name:     "IRQ language",
+			language: profilingdomain.LanguageC,
+			scope:    observation.ScopeTypeHost,
+			want:     "language",
+		},
+		{
+			name:  "IRQ container scope",
+			scope: observation.ScopeTypeContainer,
+			want:  "scope",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := service.Create(t.Context(), auth.Principal{ID: "user"}, &CreateInput{
+				Hostname:        "node",
+				DurationSeconds: 10,
+				Scope:           tc.scope,
+				ContainerID:     "container",
+				Spec: profilingdomain.Spec{
+					Type:     profilingdomain.TypeIRQ,
+					Mode:     profilingdomain.ModeSoftIRQ,
+					Language: tc.language,
+				},
+			})
+			if !errors.Is(err, job.ErrInvalidQuery) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("invalid business request reached Job admission: %v", err)
+			}
+		})
 	}
 }

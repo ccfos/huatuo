@@ -178,7 +178,7 @@ curl -i -X PUT 'http://127.0.0.1:19704/v1/config' \
 
 #### 5.2 按需任务管理（Operations）
 
-`Operations` 为节点上的 Profiling 和 Tracing 提供统一的任务管理，包括并发限制、启动、停止、收尾和终态保留。当前按需 Tracing 尚无执行器，通过参数校验的新启动请求返回 `501`，不创建任务。
+`Operations` 为节点上的 Profiling 和 Tracing 提供统一的任务管理，包括并发限制、启动、停止、收尾和终态保留。按需 Tracing 通过 CLI 白名单准入，拒绝的请求不创建 Operation。
 
 ```toml
 # Shared lifecycle policy for on-demand operations.
@@ -231,6 +231,19 @@ Profiling 通过 `POST /v1/operations` 启动。请求需提供 `request_id`、`
 Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python 使用 `py-spy`；原生采集不需要这些外部工具。只检查请求语言所需的工具，缺少工具时拒绝请求且不创建任务。
 
 `Operations` 和 `Profiling` 配置在服务启动时读取，通过 API 更新后需重启 `huatuo-bamai` 才能生效。
+
+#### 5.4 按需 CLI Tracing
+
+```toml
+[Tracing]
+    Tools = ["dropwatch", "tcpshark", "iotracing", "sched-blame"]
+```
+
+`Tools` 默认 `[]`，禁止新调用；名称精确匹配，`["*"]` 允许工具目录中的所有名称。星号不能与名称混用。apiserver 也需要配置 `Tracing.Tools`。`profiler`、`irqtracing` 必须通过 `/v1/profiling` 调用，不能由节点白名单放开。白名单不影响常驻采集和自动追踪。工具必须支持同步 toolstream 输出并传播存储确认错误，不能覆盖节点生成的路径、输出、任务及 scope 参数。
+
+通过配置 API 更新 `Tracing.Tools` 后，新调用按新名单准入。已有任务仍可查询。
+
+接口、参数和结果见 [CLI Tracing API](../reference/tracing-api_zh.md)。
 
 ### 6. 数据存储
 

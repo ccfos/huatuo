@@ -16,14 +16,14 @@ package tracing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
-
-	"github.com/ccfos/huatuo/internal/timeutil"
 
 	"github.com/rs/xid"
 
 	"github.com/ccfos/huatuo/internal/document"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -31,34 +31,54 @@ import (
 
 // WriteRequest carries one heterogeneous tracing event.
 type WriteRequest struct {
-	TracerName              string
-	TracerID                string
-	ContainerID             string
-	ContainerMetadata       *observation.Metadata // Use the captured metadata without looking up ContainerID.
-	StartedTimestamp        timeutil.Timestamp
-	ObservedTimestamp       timeutil.Timestamp
-	KernelObservedTimestamp timeutil.Timestamp
-	TracerData              any
-	TracerRunType           string
+	TaskID                  string                `json:"task_id,omitempty"`
+	TracerName              string                `json:"tracer_name,omitempty"`
+	TracerID                string                `json:"tracer_id,omitempty"`
+	ContainerID             string                `json:"container_id,omitempty"`
+	ContainerMetadata       *observation.Metadata `json:"container_metadata,omitempty"` // Use the captured metadata without looking up ContainerID.
+	StartedTimestamp        timeutil.Timestamp    `json:"started_timestamp,omitempty"`
+	ObservedTimestamp       timeutil.Timestamp    `json:"observed_timestamp,omitempty"`
+	KernelObservedTimestamp timeutil.Timestamp    `json:"kernel_observed_timestamp,omitempty"`
+	TracerData              any                   `json:"tracer_data,omitempty"`
+	TracerRunType           string                `json:"tracer_type,omitempty"`
 }
 
-type documentWriter struct {
+// UnmarshalJSON preserves arbitrary event payloads without converting integer values to floats.
+func (r *WriteRequest) UnmarshalJSON(data []byte) error {
+	type event WriteRequest
+	decoded := struct {
+		*event
+		TracerData json.RawMessage `json:"tracer_data"`
+	}{event: (*event)(r)}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	r.TracerData = decoded.TracerData
+	return nil
+}
+
+// DocumentWriter enriches observations for the configured tracing store.
+type DocumentWriter struct {
 	store     *tracingstore.Store
 	documents *document.Builder
 }
 
-var configuredWriter atomic.Pointer[documentWriter]
+var configuredWriter atomic.Pointer[DocumentWriter]
 
 // EnableDocumentWriter installs the process-wide writer used by registered tracers.
-func EnableDocumentWriter(store *tracingstore.Store, documents *document.Builder) error {
+func EnableDocumentWriter(store *tracingstore.Store, documents *document.Builder) (*DocumentWriter, error) {
 	if store == nil {
-		return errors.New("enable tracing document writer: store is required")
+		return nil, errors.New("enable tracing document writer: store is required")
 	}
 	if documents == nil {
-		return errors.New("enable tracing document writer: document builder is required")
+		return nil, errors.New("enable tracing document writer: document builder is required")
 	}
-	configuredWriter.Store(&documentWriter{store: store, documents: documents})
-	return nil
+	writer := &DocumentWriter{
+		store:     store,
+		documents: documents,
+	}
+	configuredWriter.Store(writer)
+	return writer, nil
 }
 
 // DisableDocumentWriter disables tracing document persistence.
@@ -77,8 +97,16 @@ func SaveContext(ctx context.Context, request *WriteRequest) error {
 	if current == nil {
 		return nil
 	}
+	doc, err := current.buildDocument(request)
+	if err != nil {
+		return err
+	}
+	return current.store.SaveContext(ctx, doc)
+}
+
+func (current *DocumentWriter) buildDocument(request *WriteRequest) (*tracingstore.Document, error) {
 	if request == nil {
-		return errors.New("save tracing event: write request is required")
+		return nil, errors.New("save tracing event: write request is required")
 	}
 	tracerID := request.TracerID
 	if tracerID == "" {
@@ -90,6 +118,7 @@ func SaveContext(ctx context.Context, request *WriteRequest) error {
 	}
 	metadata, err := current.documents.Build(&document.Input{
 		TracerName:              request.TracerName,
+		TaskID:                  request.TaskID,
 		TracerID:                tracerID,
 		ContainerID:             request.ContainerID,
 		ContainerMetadata:       request.ContainerMetadata,
@@ -99,10 +128,10 @@ func SaveContext(ctx context.Context, request *WriteRequest) error {
 		TracerRunType:           runType,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return current.store.SaveContext(ctx, &tracingstore.Document{
+	return &tracingstore.Document{
 		Document:   metadata,
 		TracerData: request.TracerData,
-	})
+	}, nil
 }

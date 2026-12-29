@@ -20,6 +20,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/memsnapshot"
@@ -73,35 +74,42 @@ func TestSnapshotProviderResult(t *testing.T) {
 		{name: "timeout", status: memsnapshot.SnapshotStatusFailed, reason: context.DeadlineExceeded.Error()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := t.Context()
-			if test.name == "timeout" || test.name == "panic with timeout" {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, time.Unix(1, 0))
-				defer cancel()
-			}
-			var p provider = providerFunc(func(context.Context, memsnapshot.Request) (*memsnapshot.Snapshot, error) {
-				switch test.name {
-				case "read error":
-					return nil, os.ErrPermission
-				case "panic", "panic with timeout":
-					panic("broken reader")
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if test.name == "timeout" || test.name == "panic with timeout" {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadline(ctx, time.Unix(1, 0))
+					defer cancel()
 				}
-				status := memsnapshot.SnapshotStatusComplete
-				if test.name == "partial" {
-					status = memsnapshot.SnapshotStatusPartial
+				var p provider = providerFunc(func(context.Context, memsnapshot.Request) (*memsnapshot.Snapshot, error) {
+					time.Sleep(1500 * time.Microsecond)
+					switch test.name {
+					case "read error":
+						return nil, os.ErrPermission
+					case "panic", "panic with timeout":
+						panic("broken reader")
+					}
+					status := memsnapshot.SnapshotStatusComplete
+					if test.name == "partial" {
+						status = memsnapshot.SnapshotStatusPartial
+					}
+					return &memsnapshot.Snapshot{Status: status}, nil
+				})
+				if test.name == "unsupported" {
+					p = nil
 				}
-				return &memsnapshot.Snapshot{Status: status}, nil
+				result := snapshotProvider(ctx, p, memsnapshot.ProcessInstanceID{}, 0)
+				if result == nil || result.Status != test.status || !strings.Contains(result.StatusReason, test.reason) {
+					t.Fatalf("snapshot = %+v; want status %s and reason containing %q", result, test.status, test.reason)
+				}
+				wantDurationMS := uint64(2)
+				if test.name == "unsupported" {
+					wantDurationMS = 0
+				}
+				if result.DurationMS != wantDurationMS {
+					t.Fatalf("provider duration = %d ms, want %d ms", result.DurationMS, wantDurationMS)
+				}
 			})
-			if test.name == "unsupported" {
-				p = nil
-			}
-			result := snapshotProvider(ctx, p, memsnapshot.ProcessInstanceID{}, 0)
-			if result == nil || result.Status != test.status || !strings.Contains(result.StatusReason, test.reason) {
-				t.Fatalf("snapshot = %+v; want status %s and reason containing %q", result, test.status, test.reason)
-			}
-			if result.DurationMS == 0 {
-				t.Fatal("snapshot is missing provider duration")
-			}
 		})
 	}
 }
@@ -118,5 +126,51 @@ func TestSnapshotProviderRequest(t *testing.T) {
 	result := snapshotProvider(t.Context(), p, process, 7)
 	if result != want {
 		t.Fatalf("snapshot = %+v; want provider result", result)
+	}
+}
+
+func TestSnapshotProviderDuration(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		elapsed time.Duration
+		want    uint64
+	}{
+		{
+			name:    "zero",
+			elapsed: 0,
+			want:    0,
+		},
+		{
+			name:    "sub millisecond",
+			elapsed: time.Nanosecond,
+			want:    1,
+		},
+		{
+			name:    "one millisecond",
+			elapsed: time.Millisecond,
+			want:    1,
+		},
+		{
+			name:    "round up",
+			elapsed: time.Millisecond + time.Nanosecond,
+			want:    2,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := providerFunc(func(context.Context, memsnapshot.Request) (*memsnapshot.Snapshot, error) {
+					time.Sleep(test.elapsed)
+					// The collector owns timing even when a provider supplies a duration.
+					return &memsnapshot.Snapshot{
+						Status:     memsnapshot.SnapshotStatusComplete,
+						DurationMS: 99,
+					}, nil
+				})
+				snapshot := snapshotProvider(t.Context(), p, memsnapshot.ProcessInstanceID{}, 0)
+				if snapshot.DurationMS != test.want {
+					t.Fatalf("provider duration = %d ms, want %d ms", snapshot.DurationMS, test.want)
+				}
+			})
+		})
 	}
 }

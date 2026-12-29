@@ -19,6 +19,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+
 	"github.com/urfave/cli/v2"
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
@@ -54,6 +56,7 @@ type irqTracingConfig struct {
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagBPFPath,
 			Usage: "path to the irqtracing BPF object file (required for collection)",

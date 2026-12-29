@@ -40,9 +40,10 @@ func testProfilingConfig(t *testing.T) *Config {
 
 func testProfilingRequest() *StartRequest {
 	return &StartRequest{
-		RequestID: "job-1",
-		Duration:  time.Minute,
-		Scope:     observation.ScopeTypeHost,
+		RequestID:        "job-1",
+		Duration:         time.Minute,
+		ExecutionTimeout: 2 * time.Minute,
+		Scope:            observation.ScopeTypeHost,
 		Spec: profilingdomain.Spec{
 			Type:     profilingdomain.TypeCPU,
 			Language: profilingdomain.LanguageGo,

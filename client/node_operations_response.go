@@ -82,13 +82,22 @@ func validateNodeOperation(statusCode int, operation *nodeapi.Operation, request
 			),
 		)
 	}
+	if !operation.Kind.Valid() {
+		return newNodeProtocolError(statusCode, fmt.Sprintf("unsupported operation kind %q", operation.Kind))
+	}
 	if !operation.Status.Valid() {
 		return newNodeProtocolError(
 			statusCode,
 			fmt.Sprintf("unsupported operation status %q", operation.Status),
 		)
 	}
+	if operation.Status == nodeapi.OperationStatusRunning && (operation.StartedAt == nil || operation.StartedAt.IsZero()) {
+		return newNodeProtocolError(statusCode, "running operation requires started_at")
+	}
 	if operation.Status == nodeapi.OperationStatusTerminal {
+		if operation.FinishedAt != nil && operation.FinishedAt.IsZero() {
+			return newNodeProtocolError(statusCode, "terminal operation contains a zero finished_at")
+		}
 		if operation.Terminal == nil || !operation.Terminal.Outcome.Valid() {
 			return newNodeProtocolError(statusCode, "terminal operation has an invalid outcome")
 		}

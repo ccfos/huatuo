@@ -17,6 +17,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/ccfos/huatuo/pkg/types"
 
@@ -26,6 +27,8 @@ import (
 // Document is one persisted profiling aggregation window.
 type Document struct {
 	types.Document
+
+	ID string `json:"id,omitempty"`
 
 	ProfileData *ProfileData `json:"profile_data,omitempty"`
 }
@@ -45,6 +48,9 @@ type ProfileData struct {
 func (d *Document) validate() error {
 	if d == nil {
 		return errors.New("profiling document is required")
+	}
+	if d.TracerRunType != types.TracerRunTypeProfiling {
+		return fmt.Errorf("profiling document requires tracer_type %q, got %q", types.TracerRunTypeProfiling, d.TracerRunType)
 	}
 	if err := d.Document.Validate(); err != nil {
 		return err

@@ -43,7 +43,7 @@ var retransmitEventTypeNames = map[abi.TCPRetransmitEventType]string{
 	abi.TCPRetransmitEventTlp:    "tcp_send_loss_probe",
 }
 
-func (e *retransmitEvent) tracing(sourceType string) (*types.TCPRetransmitTracing, error) {
+func (e *retransmitEvent) tracing() (*types.TCPRetransmitTracing, error) {
 	record := &e.record
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(record.KernelObservedNS)
 	if err != nil {
@@ -73,7 +73,6 @@ func (e *retransmitEvent) tracing(sourceType string) (*types.TCPRetransmitTracin
 		KernelObservedTimestamp: &kernelObservedTimestamp,
 		KernelObservedNS:        record.KernelObservedNS,
 		TCPReason:               classification.reason.String(),
-		Source:                  sourceType,
 		Comm:                    bytesutil.ToStr(record.Comm[:]),
 		PID:                     record.TGIDPID >> 32,
 		MemoryCgroupCSSAddr:     kernaddr.Format(record.MemcgCSSAddr),

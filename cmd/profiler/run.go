@@ -19,6 +19,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/pkg/types"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
@@ -29,6 +32,10 @@ import (
 )
 
 func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer) error {
+	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(cliCtx, types.TracerRunTypeProfiling)
+	if err != nil {
+		return err
+	}
 	cfg, err := loadConfig(cliCtx)
 	if err != nil {
 		return err
@@ -70,12 +77,13 @@ func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer) error {
 
 	log.Infof("using profiler: %s-%s (%s)", meta.Implementation, meta.Type, meta.Description)
 
-	return profile.Run(ctx, profile.RunConfig{
-		ID:                  cfg.TaskID,
-		Duration:            cfg.Provider.Duration,
-		AggregationInterval: cfg.Provider.AggregationInterval,
-		OutputFormat:        cfg.Output.Format,
-		OutputDestination:   cfg.Output.Destination,
-		Signals:             signals,
+	return profile.Run(ctx, &profile.RunConfig{
+		TracerStartedUnixNano: tracerStartedUnixNano,
+		ID:                    cfg.TaskID,
+		Duration:              cfg.Provider.Duration,
+		AggregationInterval:   cfg.Provider.AggregationInterval,
+		OutputFormat:          cfg.Output.Format,
+		OutputDestination:     cfg.Output.Destination,
+		Signals:               signals,
 	}, meta)
 }

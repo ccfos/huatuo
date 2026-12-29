@@ -16,6 +16,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/watch"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // Store fans tracing events out to configured persistence backends and watchers.
@@ -144,6 +146,27 @@ func (s *Store) Save(document *Document) error {
 
 // SaveContext publishes and asynchronously persists one tracing document.
 func (s *Store) SaveContext(ctx context.Context, document *Document) error {
+	return s.save(ctx, document, driver.SaveOptions{})
+}
+
+// RequireBackend checks that synchronous output has a persistence destination,
+// including when the producer commits a stream with no observations.
+func (s *Store) RequireBackend() error {
+	if s == nil || len(s.backends) == 0 {
+		return errors.New("tracing result storage is not configured")
+	}
+	return nil
+}
+
+// SaveSync confirms one document on every configured backend before publishing it.
+func (s *Store) SaveSync(ctx context.Context, document *Document) error {
+	if err := s.RequireBackend(); err != nil {
+		return err
+	}
+	return s.save(ctx, document, driver.SaveOptions{WaitForVisibility: true})
+}
+
+func (s *Store) save(ctx context.Context, document *Document, options driver.SaveOptions) error {
 	if s == nil {
 		return errors.New("tracing store is required")
 	}
@@ -153,14 +176,34 @@ func (s *Store) SaveContext(ctx context.Context, document *Document) error {
 	// Validate the timestamped copy so a rejected document is left untouched.
 	candidate := *document
 	candidate.UploadedTimestamp = timeutil.Now()
-	if err := candidate.validate(); err != nil {
+	payload, err := json.Marshal(candidate.TracerData)
+	if err != nil {
+		return fmt.Errorf("encode tracer_data for %q: %w", candidate.TracerName, err)
+	}
+	candidate.TracerData = json.RawMessage(payload)
+	if err := candidate.validate(payload); err != nil {
 		return err
 	}
+	if options.WaitForVisibility {
+		encoded, err := (mapper{}).Encode(&candidate)
+		if err != nil {
+			return fmt.Errorf("encode tracing document: %w", err)
+		}
+		if len(encoded) > types.MaxDocumentBytes {
+			return fmt.Errorf("tracing document exceeds %d bytes", types.MaxDocumentBytes)
+		}
+	}
 	document.UploadedTimestamp = candidate.UploadedTimestamp
-	s.hub.Notify(document)
+	if !options.WaitForVisibility {
+		s.hub.Notify(document)
+	}
 	var errs []error
 	for _, backend := range s.backends {
-		err := backend.Save(ctx, document, driver.SaveOptions{})
+		if options.WaitForVisibility && ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		err := backend.Save(ctx, &candidate, options)
 		log.Debugf("save tracing document backend=%s tracer_id=%s tracer_name=%s hostname=%s "+
 			"uploaded_timestamp=%v tracer_data=%+v error=%v",
 			backend.Name, document.TracerID, document.TracerName, document.Hostname,
@@ -169,7 +212,13 @@ func (s *Store) SaveContext(ctx context.Context, document *Document) error {
 			errs = append(errs, fmt.Errorf("save tracing document to %q: %w", backend.Name, err))
 		}
 	}
-	return errors.Join(errs...)
+	if len(errs) != 0 {
+		return errors.Join(errs...)
+	}
+	if options.WaitForVisibility {
+		s.hub.Notify(document)
+	}
+	return nil
 }
 
 // Subscribe registers a watcher for tracing documents.

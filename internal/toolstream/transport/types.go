@@ -14,7 +14,12 @@
 
 package transport
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
+
+const protocolVersion = 5
 
 //go:generate sh -c "capnp compile -I$(GOFLAGS=-mod=mod go list -m -f '{{.Dir}}' capnproto.org/go/capnp/v3)/std -ogo:. event.capnp"
 
@@ -38,8 +43,29 @@ type Session struct {
 	ToolName    string
 	Version     string
 	TaskID      string
-	// Err accumulates synchronous handler failures for this connection.
-	Err error
-	// Context is canceled when the transport server shuts down.
+	SyncMode    SyncMode
+	// PriorFailed describes the connection before the current callback.
+	PriorFailed bool
+	// Context is canceled when the connection ends or the transport shuts down.
 	Context context.Context
 }
+
+// CommitAck acknowledges one stream. Each failed payload counts once.
+type CommitAck struct {
+	Status           CommitStatus
+	FailedDataFrames uint64
+}
+
+// Err reports a remote failure after a valid acknowledgement has arrived.
+func (a CommitAck) Err() error {
+	if a.Status == CommitStatus_committed {
+		return nil
+	}
+	return fmt.Errorf("remote commit %s: failed data frames: %d", a.Status, a.FailedDataFrames)
+}
+
+// FinalizeError distinguishes publication failure from failure to store a final payload.
+type FinalizeError struct{ Err error }
+
+func (e *FinalizeError) Error() string { return e.Err.Error() }
+func (e *FinalizeError) Unwrap() error { return e.Err }

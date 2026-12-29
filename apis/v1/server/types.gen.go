@@ -18,6 +18,7 @@
 package server
 
 import (
+	"encoding/json"
 	"time"
 
 	externalRef0 "github.com/ccfos/huatuo/apis/v1"
@@ -161,27 +162,6 @@ func (e ProfilingType) Valid() bool {
 	}
 }
 
-// Defines values for TracingType.
-const (
-	TracingTypeIO             TracingType = "io_tracing"
-	TracingTypeNetworkingDrop TracingType = "networking_drop"
-	TracingTypeTCPRetransmit  TracingType = "tcp_retransmit"
-)
-
-// Valid indicates whether the value is a known member of the TracingType enum.
-func (e TracingType) Valid() bool {
-	switch e {
-	case TracingTypeIO:
-		return true
-	case TracingTypeNetworkingDrop:
-		return true
-	case TracingTypeTCPRetransmit:
-		return true
-	default:
-		return false
-	}
-}
-
 // CreateProfilingJobRequest defines model for CreateProfilingJobRequest.
 type CreateProfilingJobRequest struct {
 	BinaryMatchPath *string `json:"binary_match_path,omitempty"`
@@ -199,15 +179,17 @@ type CreateProfilingJobRequest struct {
 	Type  ProfilingType                 `json:"type"`
 }
 
-// CreateTracingJobRequest defines model for CreateTracingJobRequest.
+// CreateTracingJobRequest The JSON object the server encodes from cli and args is limited to 1 MiB (1048576 bytes), including field names, quotes, delimiters, and JSON escapes. Exceeding this limit returns HTTP 400 (invalid_request) before job creation.
 type CreateTracingJobRequest struct {
-	ContainerID     *string `json:"container_id,omitempty"`
-	DurationSeconds int64   `json:"duration_seconds"`
-	Hostname        string  `json:"hostname"`
+	// Args Capture arguments. A leading help subcommand or a help or version flag returns HTTP 400.
+	Args []string `json:"args"`
 
-	// Scope Boundary observed by an on-demand operation.
-	Scope externalRef0.ObservationScope `json:"scope"`
-	Type  TracingType                   `json:"type"`
+	// Cli Tool name permitted by Tracing.Tools on the apiserver and node. The apiserver rejects unlisted tools before creating a job. Use /v1/profiling for profiler and irqtracing, even with a wildcard.
+	Cli                     string                         `json:"cli"`
+	ContainerID             *string                        `json:"container_id,omitempty"`
+	ExecutionTimeoutSeconds int64                          `json:"execution_timeout_seconds"`
+	Hostname                string                         `json:"hostname"`
+	Scope                   *externalRef0.ObservationScope `json:"scope,omitempty"`
 }
 
 // FlameGraphMetadata defines model for FlameGraphMetadata.
@@ -218,13 +200,11 @@ type FlameGraphMetadata struct {
 
 // Job defines model for Job.
 type Job struct {
-	ContainerID     *string    `json:"container_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DurationSeconds int64      `json:"duration_seconds"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
-	Hostname        string     `json:"hostname"`
-	RequestID       string     `json:"request_id"`
-	ResultURL       *string    `json:"result_url,omitempty"`
+	ContainerID *string    `json:"container_id,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	Hostname    string     `json:"hostname"`
+	RequestID   string     `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -268,11 +248,12 @@ type ProfilingCapability struct {
 
 // ProfilingJob defines model for ProfilingJob.
 type ProfilingJob struct {
-	BinaryMatchPath *string    `json:"binary_match_path,omitempty"`
-	ContainerID     *string    `json:"container_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DurationSeconds int64      `json:"duration_seconds"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	BinaryMatchPath   *string    `json:"binary_match_path,omitempty"`
+	ContainerID       *string    `json:"container_id,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	DurationSeconds   int64      `json:"duration_seconds"`
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	FlamegraphViewURL *string    `json:"flamegraph_view_url,omitempty"`
 
 	// HostCPUList Host logical CPU list for both host and container scopes, for example "1,3-10"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.
 	HostCPUList *string            `json:"host_cpu_list,omitempty"`
@@ -280,7 +261,6 @@ type ProfilingJob struct {
 	Language    *ProfilingLanguage `json:"language,omitempty"`
 	Mode        ProfilingMode      `json:"mode"`
 	RequestID   string             `json:"request_id"`
-	ResultURL   *string            `json:"result_url,omitempty"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -326,14 +306,21 @@ type RawProfile struct {
 	ContainerType     *string `json:"container_type,omitempty"`
 
 	// DroppedSamples Dropped sample counts by reason; nonzero values indicate incomplete collection.
-	DroppedSamples *map[string]uint64 `json:"dropped_samples,omitempty"`
-	Hostname       string             `json:"hostname"`
-	Profile        interface{}        `json:"profile"`
-	ProfileType    string             `json:"profile_type"`
-	Region         string             `json:"region"`
+	DroppedSamples    *map[string]uint64 `json:"dropped_samples,omitempty"`
+	FlamegraphViewURL *string            `json:"flamegraph_view_url,omitempty"`
+	Hostname          string             `json:"hostname"`
 
-	// StartedTimestamp UTC timestamp emitted with nine fractional digits.
+	// ObservedTimestamp Observation time of this profile window (pprof time_nanos).
+	ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+	Profile           interface{}        `json:"profile"`
+	ProfileType       string             `json:"profile_type"`
+	Region            string             `json:"region"`
+
+	// StartedTimestamp Start of the profiling execution, shared by all its windows.
 	StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
+	TaskID           *string            `json:"task_id,omitempty"`
+	TracerID         *string            `json:"tracer_id,omitempty"`
+	TracerName       *string            `json:"tracer_name,omitempty"`
 
 	// UploadedTimestamp UTC timestamp emitted with nine fractional digits.
 	UploadedTimestamp timeutil.Timestamp `json:"uploaded_timestamp"`
@@ -352,38 +339,53 @@ type RawProfilePageResponse struct {
 	Data RawProfilePage `json:"data"`
 }
 
-// TracingCapabilities defines model for TracingCapabilities.
-type TracingCapabilities struct {
-	Items []TracingCapability `json:"items"`
+// RawTracingEvent defines model for RawTracingEvent.
+type RawTracingEvent struct {
+	ContainerHostname       *string             `json:"container_hostname,omitempty"`
+	ContainerID             *string             `json:"container_id,omitempty"`
+	ContainerQoS            *string             `json:"container_qos,omitempty"`
+	ContainerType           *string             `json:"container_type,omitempty"`
+	Hostname                string              `json:"hostname"`
+	KernelObservedTimestamp *timeutil.Timestamp `json:"kernel_observed_timestamp,omitempty"`
+	ObservedTimestamp       timeutil.Timestamp  `json:"observed_timestamp"`
+	Region                  string              `json:"region"`
+	StartedTimestamp        timeutil.Timestamp  `json:"started_timestamp"`
+	TaskID                  string              `json:"task_id"`
+	TracerData              json.RawMessage     `json:"tracer_data"`
+	TracerID                string              `json:"tracer_id"`
+	TracerName              string              `json:"tracer_name"`
+	UploadedTimestamp       timeutil.Timestamp  `json:"uploaded_timestamp"`
 }
 
-// TracingCapabilitiesResponse defines model for TracingCapabilitiesResponse.
-type TracingCapabilitiesResponse struct {
-	Data TracingCapabilities `json:"data"`
+// RawTracingPage defines model for RawTracingPage.
+type RawTracingPage struct {
+	HasMore bool              `json:"has_more"`
+	Items   []RawTracingEvent `json:"items"`
+	Limit   int               `json:"limit"`
+	Offset  int               `json:"offset"`
 }
 
-// TracingCapability defines model for TracingCapability.
-type TracingCapability struct {
-	SupportedScopes []externalRef0.ObservationScope `json:"supported_scopes"`
-	Type            TracingType                     `json:"type"`
+// RawTracingPageResponse defines model for RawTracingPageResponse.
+type RawTracingPageResponse struct {
+	Data RawTracingPage `json:"data"`
 }
 
 // TracingJob defines model for TracingJob.
 type TracingJob struct {
-	ContainerID     *string    `json:"container_id,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DurationSeconds int64      `json:"duration_seconds"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
-	Hostname        string     `json:"hostname"`
-	RequestID       string     `json:"request_id"`
-	ResultURL       *string    `json:"result_url,omitempty"`
+	Args                    []string   `json:"args"`
+	Cli                     string     `json:"cli"`
+	ContainerID             *string    `json:"container_id,omitempty"`
+	CreatedAt               time.Time  `json:"created_at"`
+	EndedAt                 *time.Time `json:"ended_at,omitempty"`
+	ExecutionTimeoutSeconds int64      `json:"execution_timeout_seconds"`
+	Hostname                string     `json:"hostname"`
+	RequestID               string     `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
 	StartedAt *time.Time                    `json:"started_at,omitempty"`
 	Status    JobStatus                     `json:"status"`
 	Terminal  *JobTerminal                  `json:"terminal,omitempty"`
-	Type      TracingType                   `json:"type"`
 	UpdatedAt time.Time                     `json:"updated_at"`
 }
 
@@ -401,9 +403,6 @@ type TracingJobListResponse struct {
 type TracingJobResponse struct {
 	Data TracingJob `json:"data"`
 }
-
-// TracingType defines model for TracingType.
-type TracingType string
 
 // Limit defines model for Limit.
 type Limit = int
@@ -475,6 +474,13 @@ type ListTracingJobsParams struct {
 	// Limit Maximum items in this page. Must be positive; omission uses the default.
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *Offset `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// GetRawTracingParams defines parameters for GetRawTracing.
+type GetRawTracingParams struct {
+	// Limit Maximum raw profiles in this page. Must be positive; omission uses the default.
+	Limit  *RawProfileLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *Offset          `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // CreateProfilingJobJSONRequestBody defines body for CreateProfilingJob for application/json ContentType.

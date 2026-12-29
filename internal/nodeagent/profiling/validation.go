@@ -50,7 +50,7 @@ func validateConfig(config *Config) error {
 }
 
 func validateRequest(request *StartRequest) error {
-	if request == nil {
+	if request == nil || request.ExecutionTimeout <= 0 || request.Duration <= 0 || request.Duration > request.ExecutionTimeout {
 		return fmt.Errorf("%w: request is required", ErrInvalidRequest)
 	}
 	if err := observation.ValidateScope(request.Scope, request.ContainerID); err != nil {

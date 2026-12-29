@@ -129,7 +129,7 @@ echo "Job ID: $JOB_ID"
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
-  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, result_url}'
+  "${API_BASE}/v1/profiling/${JOB_ID}" | jq '.data | {status, terminal, flamegraph_view_url}'
 ```
 
 正常结束后应看到 `status=terminal`、`terminal.outcome=completed`。若仍为 `pending` 或 `running`，稍后重查；失败时根据 `terminal.reason` 和 `terminal.message` 排查节点及采集工具。
@@ -424,7 +424,17 @@ main;handleRequest;writeResponse 172
 
 API 主动停止会中止任务，不发布结果完成标记，结果规则见 [API 停止任务](/docs/reference/profiling-api_zh.md#停止任务)。输出不提供事务回滚，失败前已经写出的窗口或本地数据可能保留。
 
-远端结果经 `remote-store` 提交后才具有完成标记。任务原始结果查询依赖该标记；通用火焰图查询不保证排除所有未完成窗口，不能据图表出现数据就认定任务成功。升级远端采集链路时，应先升级接收端再升级发送端；当前统一窗口使用业务协议版本 3，旧版本 1/2 仅兼容旧的完整 pprof 数据。
+远端结果经 `remote-store` 提交后才具有完成标记。任务原始结果查询依赖该标记；通用火焰图查询不保证排除所有未完成窗口，不能据图表出现数据就认定任务成功。
+
+### 升级远端采集
+
+节点的 toolstream 接收端只接受传输协议 v5，其他版本在握手时会被拒绝。升级时在每个节点上依次执行以下步骤。
+
+1. 暂停向该节点发起新的远端采集，等待正在运行的采集完成提交。
+2. 将 `huatuo-bamai` 与连接其 toolstream socket 的 CLI（包括 `profiler` 和 `irqtracing`）升级到同一发行版本，再启动新版 `huatuo-bamai`。
+3. 使用新的 `--task-id` 运行一次 `remote-store` 采集，确认命令成功退出后恢复常规采集。
+
+`profiler` 和 `irqtracing` 在此连接上传输 v4 聚合窗口载荷。窗口分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。使用 v1 或 v2 完整 pprof 载荷的发送端也须使用 v5 连接，并提供 `started_unix_nano`。
 
 ### 丢样
 

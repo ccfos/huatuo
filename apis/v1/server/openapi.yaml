@@ -171,7 +171,12 @@ paths:
         - $ref: '#/components/parameters/Offset'
       responses:
         '200':
-          description: Raw profile page.
+          description: >-
+            Windows for a completed or unknown Job, filtered by task_id equal to the request ID
+            and tracer_type equal to profiling, newest uploads first. Each new API Job gets its
+            own ID. The publication marker applies to the task ID. If a manual CLI run reuses
+            an already published task ID, its windows can appear here before that run commits.
+            A missing publication marker returns 404.
           content:
             application/json:
               schema:
@@ -394,25 +399,6 @@ paths:
           $ref: '#/components/responses/PermissionDenied'
         '500':
           $ref: '#/components/responses/InternalError'
-  /v1/tracing/capabilities:
-    get:
-      operationId: getTracingCapabilities
-      tags: [tracing]
-      security:
-        - BearerAuth: []
-      responses:
-        '200':
-          description: Static tracing capabilities.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TracingCapabilitiesResponse'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/PermissionDenied'
-        '500':
-          $ref: '#/components/responses/InternalError'
   /v1/tracing/{request_id}:
     parameters:
       - $ref: '#/components/parameters/RequestID'
@@ -461,6 +447,40 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /v1/tracing/{request_id}/raw:
+    parameters:
+      - $ref: '#/components/parameters/RequestID'
+    get:
+      operationId: getRawTracing
+      tags: [tracing]
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RawProfileLimit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Visible observations for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RawTracingPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 x-error-codes:
   execution_capacity_exceeded:
     httpStatus: 429
@@ -473,7 +493,7 @@ x-error-codes:
     description: The execution could not be started.
   execution_timed_out:
     httpStatus: 500
-    description: The Job exceeded its execution deadline and was stopped.
+    description: The execution exceeded its deadline and was stopped.
   job_conflict:
     httpStatus: 409
     description: The requested Job transition conflicts with its current state.
@@ -500,7 +520,7 @@ x-error-codes:
     description: The requested Profiling result does not exist or has expired.
   result_too_large:
     httpStatus: 413
-    description: The requested raw Profiling result page exceeds the response limit.
+    description: The encoded raw profiling or tracing response exceeds the 64 MiB page limit.
   result_unavailable:
     httpStatus: 409
     description: The Job terminal state does not guarantee a complete result.
@@ -510,6 +530,7 @@ x-error-codes:
   stop_timeout:
     httpStatus: 500
     description: The Job did not stop before its stop deadline.
+
 components:
   securitySchemes:
     BearerAuth:
@@ -585,7 +606,7 @@ components:
           schema:
             $ref: '../components.yaml#/components/schemas/ErrorResponse'
     RequestTooLarge:
-      description: Request body is too large.
+      description: Request body or result payload exceeds its size budget.
       content:
         application/json:
           schema:
@@ -657,13 +678,6 @@ components:
         - ProfilingModeVirtualAlloc
         - ProfilingModePhysicalAlloc
         - ProfilingModePhysicalUsage
-    TracingType:
-      type: string
-      enum: [networking_drop, io_tracing, tcp_retransmit]
-      x-enum-varnames:
-        - TracingTypeNetworkingDrop
-        - TracingTypeIO
-        - TracingTypeTCPRetransmit
     JobStatus:
       type: string
       enum: [pending, running, stopping, terminal]
@@ -726,9 +740,16 @@ components:
       allOf:
         - $ref: '#/components/schemas/Job'
         - type: object
-          additionalProperties: false
-          required: [type, mode]
+          required: [type, mode, duration_seconds]
           properties:
+            flamegraph_view_url:
+              type: string
+              format: uri
+              nullable: true
+            duration_seconds:
+              type: integer
+              format: int64
+              minimum: 1
             type:
               $ref: '#/components/schemas/ProfilingType'
             language:
@@ -744,39 +765,62 @@ components:
               type: string
     CreateTracingJobRequest:
       type: object
+      description: >-
+        The JSON object the server encodes from cli and args is limited to 1 MiB
+        (1048576 bytes), including field names, quotes, delimiters, and JSON escapes.
+        Exceeding this limit returns HTTP 400 (invalid_request) before job creation.
       additionalProperties: false
-      required: [hostname, duration_seconds, scope, type]
+      required: [hostname, cli, args, execution_timeout_seconds]
       properties:
         hostname:
           type: string
           minLength: 1
-        duration_seconds:
+        cli:
+          type: string
+          description: Tool name permitted by Tracing.Tools on the apiserver and node. The apiserver rejects unlisted tools before creating a job. Use /v1/profiling for profiler and irqtracing, even with a wildcard.
+          minLength: 1
+          maxLength: 255
+          pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*$'
+          x-go-name: Cli
+        args:
+          description: Capture arguments. A leading help subcommand or a help or version flag returns HTTP 400.
+          type: array
+          maxItems: 256
+          items:
+            type: string
+            maxLength: 4096
+        execution_timeout_seconds:
           type: integer
           format: int64
           minimum: 1
         scope:
-          $ref: '../components.yaml#/components/schemas/ObservationScope'
+          allOf:
+            - $ref: '../components.yaml#/components/schemas/ObservationScope'
+          default: host
         container_id:
           type: string
           minLength: 1
-        type:
-          $ref: '#/components/schemas/TracingType'
     TracingJob:
       allOf:
         - $ref: '#/components/schemas/Job'
         - type: object
-          additionalProperties: false
-          required: [type]
+          required: [cli, args, execution_timeout_seconds]
           properties:
-            type:
-              $ref: '#/components/schemas/TracingType'
+            cli:
+              type: string
+              x-go-name: Cli
+            args:
+              type: array
+              items:
+                type: string
+            execution_timeout_seconds:
+              type: integer
+              format: int64
     Job:
       type: object
-      additionalProperties: false
       required:
         - request_id
         - hostname
-        - duration_seconds
         - scope
         - status
         - created_at
@@ -788,10 +832,6 @@ components:
         hostname:
           type: string
           minLength: 1
-        duration_seconds:
-          type: integer
-          format: int64
-          minimum: 1
         scope:
           $ref: '../components.yaml#/components/schemas/ObservationScope'
         container_id:
@@ -815,10 +855,6 @@ components:
         ended_at:
           type: string
           format: date-time
-          nullable: true
-        result_url:
-          type: string
-          format: uri
           nullable: true
     ProfilingCapability:
       type: object
@@ -859,31 +895,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProfilingCapability'
-    TracingCapability:
-      type: object
-      additionalProperties: false
-      required: [type, supported_scopes]
-      properties:
-        type:
-          $ref: '#/components/schemas/TracingType'
-        supported_scopes:
-          type: array
-          items:
-            $ref: '../components.yaml#/components/schemas/ObservationScope'
-    TracingCapabilities:
-      type: object
-      additionalProperties: false
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/TracingCapability'
     RawProfile:
       type: object
       additionalProperties: false
-      required: [hostname, region, uploaded_timestamp, started_timestamp, profile_type, profile]
+      required: [hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, profile_type, profile]
       properties:
+        task_id:
+          type: string
+        tracer_id:
+          type: string
+        tracer_name:
+          type: string
+        flamegraph_view_url:
+          type: string
+          format: uri
         hostname:
           type: string
         region:
@@ -898,7 +923,14 @@ components:
         started_timestamp:
           type: string
           format: date-time
-          description: UTC timestamp emitted with nine fractional digits.
+          description: Start of the profiling execution, shared by all its windows.
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        observed_timestamp:
+          type: string
+          format: date-time
+          description: Observation time of this profile window (pprof time_nanos).
           x-go-type: timeutil.Timestamp
           x-go-type-import:
             path: github.com/ccfos/huatuo/internal/timeutil
@@ -996,13 +1028,6 @@ components:
               type: integer
             has_more:
               type: boolean
-    TracingCapabilitiesResponse:
-      type: object
-      additionalProperties: false
-      required: [data]
-      properties:
-        data:
-          $ref: '#/components/schemas/TracingCapabilities'
     RawProfilePageResponse:
       type: object
       additionalProperties: false
@@ -1010,3 +1035,72 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/RawProfilePage'
+    RawTracingEvent:
+      type: object
+      required: [task_id, tracer_id, tracer_name, hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, tracer_data]
+      properties:
+        task_id:
+          type: string
+        tracer_id:
+          type: string
+        tracer_name:
+          type: string
+        hostname:
+          type: string
+        region:
+          type: string
+        uploaded_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        started_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        observed_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        kernel_observed_timestamp:
+          type: string
+          format: date-time
+          x-go-type: timeutil.Timestamp
+          x-go-type-import:
+            path: github.com/ccfos/huatuo/internal/timeutil
+        container_id:
+          type: string
+        container_hostname:
+          type: string
+        container_type:
+          type: string
+        container_qos:
+          type: string
+          x-go-name: ContainerQoS
+        tracer_data:
+          x-go-type: json.RawMessage
+    RawTracingPage:
+      type: object
+      required: [items, limit, offset, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RawTracingEvent'
+        limit:
+          type: integer
+        offset:
+          type: integer
+        has_more:
+          type: boolean
+    RawTracingPageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/RawTracingPage'

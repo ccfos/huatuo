@@ -175,7 +175,7 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 	}
 
 	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
-	if latestOnly && filter.ID == "" {
+	if latestOnly && filter.ID == "" && filter.TaskID == "" {
 		return fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
 

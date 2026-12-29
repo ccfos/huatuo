@@ -45,10 +45,11 @@ func (f *formatter) Complete(ctx context.Context) error {
 		return err
 	}
 
-	return f.client.Send(ctx, nil, toolstream.SendOptions{
-		End:    true,
-		Commit: true,
-	})
+	ack, err := f.client.Commit(ctx, nil)
+	if err != nil {
+		return err
+	}
+	return ack.Err()
 }
 
 // NewFormatter connects remote output.
@@ -72,7 +73,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		ServiceName: profiling.StoreServiceName,
 		ToolName:    cfg.ToolName,
 		TaskID:      cfg.TaskID,
-		Version:     "3",
+		Version:     profiling.AggregationWindowVersion,
 		SendTimeout: 30 * time.Second,
 	})
 	if err != nil {

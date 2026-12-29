@@ -28,13 +28,12 @@ import (
 
 	"capnproto.org/go/capnp/v3"
 
-	"github.com/ccfos/huatuo/internal/toolstream"
-	"github.com/ccfos/huatuo/internal/toolstream/transport"
-
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/packet"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -62,12 +61,12 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		DropSource:        dropwatch.SourceSoftware,
 		DropReason:        "SKB_DROP_REASON_TCP_CSUM",
 		DropLocation:      "0xffffffff81000000",
-		Source:            "tools",
-		Comm:              "worker thread",
-		PID:               1420,
-		NetdevName:        "eth0",
-		PacketSkbAddr:     "0xffff888012345678",
-		PacketLenBytes:    1500,
+
+		Comm:           "worker thread",
+		PID:            1420,
+		NetdevName:     "eth0",
+		PacketSkbAddr:  "0xffff888012345678",
+		PacketLenBytes: 1500,
 		Layers: &packet.Packet{
 			Label: "IPv4/TCP",
 			IPv4: &packet.IPv4{
@@ -94,7 +93,7 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		"IPv4/TCP 10.0.0.1:12345 > 10.0.0.2:443 [ACK|PSH] seq=123 ack=456 win=4096 sk=ESTABLISHED " +
 		"reason=SKB_DROP_REASON_TCP_CSUM drop_source=software drop_location=0xffffffff81000000 " +
 		"len=1500 dev=eth0 pid=1420[worker thread] " +
-		"addr=0xffff888012345678 source=tools\n"
+		"addr=0xffff888012345678\n"
 	if got := output.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
@@ -107,7 +106,7 @@ func TestFormatHardwareEvent(t *testing.T) {
 	copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(ev.Meta.TrapGroupName[:], "l2_drops")
 
-	got, err := formatEvent(&ev, nil, "tools")
+	got, err := formatEvent(&ev, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +143,7 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			record.Meta.KernelObservedNS = kernelObservedNS
 			record.Meta.DropSource = uint32(source)
 			var output bytes.Buffer
-			event, err := formatEvent(&record, nil, "tools")
+			event, err := formatEvent(&record, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +246,7 @@ func BenchmarkJSONWriter(b *testing.B) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
 	copy(record.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(record.Meta.TrapGroupName[:], "l2_drops")
-	event, err := formatEvent(&record, nil, "tools")
+	event, err := formatEvent(&record, nil)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -271,7 +270,7 @@ func TestKernelObservationUsesEventTime(t *testing.T) {
 	}
 	record := abi.DropwatchPacketEvent{}
 	record.Meta.KernelObservedNS = monotonicNS - uint64(time.Second)
-	event, err := formatEvent(&record, nil, "tools")
+	event, err := formatEvent(&record, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +290,7 @@ func TestFormatSoftwareReason(t *testing.T) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceSoftware)
 	record.Meta.DropReason = 5
 	names := dropwatch.ReasonNames{5: "SKB_DROP_REASON_TCP_CSUM"}
-	got, err := formatEvent(&record, names, "tools")
+	got, err := formatEvent(&record, names)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +348,7 @@ func TestSocketOutputCancellation(t *testing.T) {
 		<-done
 		t.Fatal("blocked output exceeded send timeout")
 	}
-	if err := cleanup(); !errors.Is(err, toolstream.ErrOutputTimeout) {
+	if err := cleanup(nil); !errors.Is(err, toolstream.ErrOutputTimeout) {
 		t.Fatalf("cleanup after cancellation = %v, want send timeout", err)
 	}
 }
@@ -380,7 +379,7 @@ func TestSocketOutputCancellationPreservesCleanupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	if err := cleanup(); err == nil || errors.Is(err, context.Canceled) {
+	if err := cleanup(nil); err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("cleanup after peer closure = %v, want independent output failure", err)
 	}
 }
@@ -438,7 +437,7 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	if err := sink.Write(&types.DropWatchTracing{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cleanup(); err != nil {
+	if err := cleanup(nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, wantEnd := range []bool{false, true} {

@@ -15,8 +15,11 @@
 package config
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +71,12 @@ func TestLoadFileDefaults(t *testing.T) {
 	if config.Grafana.DashboardBaseURL != "" {
 		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
+	if got := config.ProfilingConfig(); got != (ProfilingConfig{ExecutionGrace: 60 * time.Second}) {
+		t.Fatalf("default profiling configuration = %+v", got)
+	}
+	if len(config.Tracing.Tools) != 0 {
+		t.Fatalf("Tracing.Tools = %v", config.Tracing.Tools)
+	}
 }
 
 func TestLoadFileCanonicalOverrides(t *testing.T) {
@@ -103,6 +112,9 @@ BearerToken = "node-override"
 [Grafana]
 DashboardBaseURL = "https://grafana.example/d"
 
+[Tracing]
+Tools = ["custom-cli"]
+
 [[Auth.Users]]
 ID = "operator"
 BearerToken = "operator-secret"
@@ -126,10 +138,75 @@ Permissions = ["GET /v1/profiling/**"]
 	if config.Grafana.DashboardBaseURL != "https://grafana.example/d" {
 		t.Fatalf("Grafana = %+v", config.Grafana)
 	}
+	wantProfiling := ProfilingConfig{
+		DashboardBaseURL: "https://grafana.example/d",
+		ExecutionGrace:   80 * time.Second,
+	}
+	if got := config.ProfilingConfig(); got != wantProfiling {
+		t.Fatalf("ProfilingConfig() = %+v, want %+v", got, wantProfiling)
+	}
+	if !slices.Equal(config.Tracing.Tools, []string{"custom-cli"}) {
+		t.Fatalf("Tracing.Tools = %v, want the configured tool", config.Tracing.Tools)
+	}
+}
+
+func TestLoadFileEmptyTracingPolicy(t *testing.T) {
+	config := loadTestConfig(t, requiredConfig+"\n[Tracing]\nTools = []\n")
+	if len(config.Tracing.Tools) != 0 {
+		t.Fatalf("explicit empty tool list: %v", config.Tracing.Tools)
+	}
+}
+
+func TestLoadFileCompletionGracePeriodBounds(t *testing.T) {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	if int64(math.MaxInt) <= maxSeconds {
+		t.Skip("all positive int values fit in a duration expressed in seconds")
+	}
+
+	const settings = requiredConfig + "\n[Jobs.Controller]\nCompletionGracePeriodSeconds = %d\n"
+	cfg := loadTestConfig(t, fmt.Sprintf(settings, maxSeconds))
+	if got := cfg.Jobs.Controller.CompletionGracePeriod(); got != time.Duration(maxSeconds)*time.Second {
+		t.Fatalf("CompletionGracePeriod() = %v at the maximum supported value", got)
+	}
+
+	_, err := LoadFile(writeTestConfig(t, fmt.Sprintf(settings, maxSeconds+1)))
+	if err == nil || !strings.Contains(err.Error(), "CompletionGracePeriodSeconds") {
+		t.Fatalf("LoadFile() error = %v, want CompletionGracePeriodSeconds overflow", err)
+	}
+}
+
+func TestTracingToolAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		tools   string
+		cli     string
+		allowed bool
+	}{
+		{`[]`, "dropwatch", false},
+		{`["dropwatch"]`, "dropwatch", true},
+		{`["dropwatch"]`, "Dropwatch", false},
+		{`["dropwatch"]`, "iotracing", false},
+		{`["*"]`, "custom-cli", true},
+		{`["*"]`, "profiler", false},
+		{`["*"]`, "irqtracing", false},
+	} {
+		cfg := loadTestConfig(t, requiredConfig+"\n[Tracing]\nTools = "+tc.tools)
+		if err := cfg.Tracing.CheckTool(tc.cli); (err == nil) != tc.allowed {
+			t.Errorf("CheckTool(%q) with %s = %v", tc.cli, tc.tools, err)
+		}
+	}
+	for _, tools := range []string{`["profiler"]`, `["irqtracing"]`, `["dropwatch", "profiler", "irqtracing"]`} {
+		_, err := LoadFile(writeTestConfig(t, requiredConfig+"\n[Tracing]\nTools = "+tools))
+		if err == nil || !strings.Contains(err.Error(), "Tracing.Tools") || !strings.Contains(err.Error(), "/v1/profiling") {
+			t.Errorf("LoadFile with %s = %v, want reserved tool error", tools, err)
+		}
+	}
 }
 
 func TestLoadFileRejectsRemovedConfiguration(t *testing.T) {
 	removed := []string{
+		"[Tracing]\nAllowedCLIs = []",
+		"[Tracing]\nAllowedTools = []",
+		"[Tracing]\nDisabledCLIs = []",
 		`[APIServer.RateLimit]
 RequestsPerSecond = 80
 Burst = 120
@@ -155,6 +232,16 @@ func TestConfigValidation(t *testing.T) {
 		mutate  func(*Config)
 		wantErr string
 	}{
+		{
+			name:    "tool path",
+			mutate:  func(config *Config) { config.Tracing.Tools = []string{"../profiler"} },
+			wantErr: "Tracing.Tools",
+		},
+		{
+			name:    "mixed wildcard",
+			mutate:  func(config *Config) { config.Tracing.Tools = []string{"*", "dropwatch"} },
+			wantErr: "Tracing.Tools",
+		},
 		{
 			name: "profiling quota",
 			mutate: func(config *Config) {

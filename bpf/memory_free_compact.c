@@ -12,10 +12,9 @@
 /* Key zero is reserved by userspace before attachment for host-wide totals. */
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_HASH);
-	__uint(map_flags, COMPAT_BPF_F_NO_PREALLOC);
 	__type(key, u64);
 	__type(value, struct mm_free_compact_entry);
-	__uint(max_entries, 10241);
+	__uint(max_entries, 513); /* 512 memory cgroups plus the host. */
 } mm_free_compact_map SEC(".maps");
 
 char __license[] SEC("license") = "Dual MIT/GPL";

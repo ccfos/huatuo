@@ -17,6 +17,7 @@ package operation
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
 )
@@ -55,7 +56,10 @@ func (m *Manager) runOperation(managed *managedOperation) {
 	launchContextErr := launchCtx.Err()
 	cancelLaunch()
 	if startErr != nil {
-		m.finishStartFailure(managed, runtime, startErr, launchContextErr)
+		cleanupCtx, cancelCleanup := context.WithTimeout(lifecycleCtx, m.lifecycle.FinalizationTimeout)
+		cleanupErr := runtime.executor.Finalize(cleanupCtx)
+		cancelCleanup()
+		m.finishStartFailure(managed, runtime, startErr, launchContextErr, cleanupErr)
 		return
 	}
 
@@ -73,7 +77,20 @@ func (m *Manager) runOperation(managed *managedOperation) {
 	m.mu.Unlock()
 	m.startStop(action)
 
+	timer := time.AfterFunc(managed.executionTimeout, func() {
+		m.mu.Lock()
+		initiated, cancelLaunch, action := m.requestStopLocked(managed)
+		if initiated {
+			managed.executionTimedOut = true
+		}
+		m.mu.Unlock()
+		if cancelLaunch != nil {
+			cancelLaunch()
+		}
+		m.startStop(action)
+	})
 	waitErr := runtime.executor.Wait()
+	timer.Stop()
 	m.mu.Lock()
 	managed.isFinalizing = true
 	stopRequested = managed.state.Status == StatusStopping
@@ -85,19 +102,27 @@ func (m *Manager) runOperation(managed *managedOperation) {
 		stopErr = <-runtime.stopResultCh
 	}
 
-	mode := FinalizeDiscard
-	if !stopRequested && waitErr == nil {
-		mode = FinalizePublish
-	}
 	finalizeCtx, cancelFinalize := context.WithTimeout(
 		lifecycleCtx,
 		m.lifecycle.FinalizationTimeout,
 	)
-	finalizeErr := runtime.executor.Finalize(finalizeCtx, mode)
+	finalizeErr := runtime.executor.Finalize(finalizeCtx)
 	finalizeContextErr := finalizeCtx.Err()
 	cancelFinalize()
 
 	failure, terminalOutcome := classifyExecution(stopRequested, waitErr, stopErr)
+	m.mu.RLock()
+	timedOut := managed.executionTimedOut
+	m.mu.RUnlock()
+	if timedOut {
+		failure = &lifecycleFailure{
+			reason:  FailureReasonExecutionTimedOut,
+			message: "execution exceeded its timeout",
+			phase:   "execution",
+			err:     errors.Join(context.DeadlineExceeded, waitErr, stopErr),
+		}
+		terminalOutcome = OutcomeFailed
+	}
 	finalizeFailure := classifyFinalization(finalizeErr, finalizeContextErr)
 	if failure == nil {
 		failure = finalizeFailure
@@ -115,12 +140,13 @@ func (m *Manager) finishStartFailure(
 	runtime *executionRuntime,
 	startErr error,
 	launchContextErr error,
+	cleanupErr error,
 ) {
 	m.mu.Lock()
 	runtime.launchCancel = nil
 	stopRequested := managed.state.Status == StatusStopping
 
-	if stopRequested && errors.Is(startErr, context.Canceled) &&
+	if cleanupErr == nil && stopRequested && errors.Is(startErr, context.Canceled) &&
 		!errors.Is(launchContextErr, context.DeadlineExceeded) {
 		m.commitTerminalLocked(managed, runtime, OutcomeStopped, nil)
 		m.mu.Unlock()
@@ -131,7 +157,7 @@ func (m *Manager) finishStartFailure(
 		reason:  FailureReasonExecutionStartFailed,
 		message: messageExecutionStartFailed,
 		phase:   "start",
-		err:     startErr,
+		err:     errors.Join(startErr, cleanupErr),
 	}
 	if errors.Is(startErr, context.DeadlineExceeded) ||
 		errors.Is(launchContextErr, context.DeadlineExceeded) {

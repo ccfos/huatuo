@@ -32,10 +32,13 @@ type executionRuntime struct {
 }
 
 type managedOperation struct {
-	state        Operation
-	execution    *executionRuntime
-	isFinalizing bool
-	expiresAt    time.Time
+	state             Operation
+	fingerprint       [32]byte
+	executionTimeout  time.Duration
+	executionTimedOut bool
+	execution         *executionRuntime
+	isFinalizing      bool
+	expiresAt         time.Time
 }
 
 type stopAction struct {
@@ -83,7 +86,7 @@ func NewManager(config Config) (*Manager, error) {
 
 // Start synchronously registers an operation and starts its lifecycle in the
 // background.
-func (m *Manager) Start(request StartRequest) (operation *Operation, created bool, err error) {
+func (m *Manager) Start(request *StartRequest) (operation *Operation, created bool, err error) {
 	if err := validateStartRequest(request); err != nil {
 		return nil, false, err
 	}
@@ -93,7 +96,7 @@ func (m *Manager) Start(request StartRequest) (operation *Operation, created boo
 	if existing, ok := m.operations[request.RequestID]; ok {
 		if m.isExpiredLocked(existing, now) {
 			delete(m.operations, request.RequestID)
-		} else if existing.state.Kind != request.Kind {
+		} else if existing.state.Kind != request.Kind || existing.fingerprint != request.RequestFingerprint {
 			m.mu.Unlock()
 			return nil, false, ErrRequestIDConflict
 		} else {
@@ -122,7 +125,9 @@ func (m *Manager) Start(request StartRequest) (operation *Operation, created boo
 			Status:    StatusPending,
 			CreatedAt: now,
 		},
-		execution: runtime,
+		execution:        runtime,
+		fingerprint:      request.RequestFingerprint,
+		executionTimeout: request.ExecutionTimeout,
 	}
 	m.operations[request.RequestID] = managed
 	m.activeCount++
@@ -146,6 +151,20 @@ func (m *Manager) GetByID(requestID string) (*Operation, error) {
 	snapshot := cloneOperation(&managed.state)
 	m.mu.RUnlock()
 	return snapshot, nil
+}
+
+// Resolve verifies immutable request identity before applying current admission policy.
+func (m *Manager) Resolve(requestID string, kind Kind, fingerprint [32]byte) (*Operation, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	existing := m.operations[requestID]
+	if existing == nil || m.isExpiredLocked(existing, m.now()) {
+		return nil, ErrNotFound
+	}
+	if existing.state.Kind != kind || existing.fingerprint != fingerprint {
+		return nil, ErrRequestIDConflict
+	}
+	return cloneOperation(&existing.state), nil
 }
 
 // StopByID records one asynchronous stop intent. Repeated requests are
@@ -223,12 +242,15 @@ func validateConfig(config Config) error {
 	return nil
 }
 
-func validateStartRequest(request StartRequest) error {
-	if request.RequestID == "" {
+func validateStartRequest(request *StartRequest) error {
+	if request == nil || request.RequestID == "" {
 		return fmt.Errorf("%w: request ID is required", ErrInvalidRequest)
 	}
 	if !isValidKind(request.Kind) {
 		return fmt.Errorf("%w: unsupported kind %q", ErrInvalidRequest, request.Kind)
+	}
+	if request.ExecutionTimeout <= 0 {
+		return fmt.Errorf("%w: positive execution timeout is required", ErrInvalidRequest)
 	}
 	if request.Executor == nil {
 		return fmt.Errorf("%w: executor is required", ErrInvalidRequest)

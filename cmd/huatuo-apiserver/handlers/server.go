@@ -21,20 +21,18 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/agent/mcp"
+	httpGin "github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 
 	serverapi "github.com/ccfos/huatuo/apis/v1/server"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
-	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/trace"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/tracing"
+	"github.com/ccfos/huatuo/internal/agent/mcp"
 	"github.com/ccfos/huatuo/internal/httpserver"
-	"github.com/ccfos/huatuo/internal/job"
 	profilequery "github.com/ccfos/huatuo/internal/profiling/query"
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
-
-	httpGin "github.com/gin-gonic/gin"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // ServerOptions groups the dependencies required to start the API server.
@@ -43,11 +41,11 @@ type ServerOptions struct {
 	QueryTimeout        time.Duration
 	Addr                string
 	PromReg             *prometheus.Registry
-	JobManager          *job.Manager
 	ProfileStorage      *profilingstore.Store
 	TracingStorage      *tracingstore.Store
 	ProfileQueryService *profilequery.ProfileQueryService
-	ProfilingConfig     profiling.Config
+	ProfilingService    *profiling.Service
+	TracingService      *tracing.Service
 	AuthUsers           []httpserver.UserConfig
 	EnablePProf         bool
 	VersionInfo         *version.Info
@@ -59,29 +57,13 @@ func Start(opts *ServerOptions) (*httpserver.Server, error) {
 	if opts == nil {
 		return nil, errors.New("start API server: options are required")
 	}
-	if opts.JobManager == nil {
-		return nil, errors.New("start API server: Job Manager is required")
-	}
 	if len(opts.AuthUsers) == 0 {
 		return nil, errors.New("start API server: at least one auth user is required")
 	}
 
-	profilingService, err := profiling.NewService(
-		opts.JobManager,
-		opts.ProfileStorage,
-
-		opts.ProfilingConfig,
-	)
-	if err != nil {
-		return nil, err
-	}
-	tracingService, err := trace.NewService(opts.JobManager)
-	if err != nil {
-		return nil, err
-	}
 	apiHandler, err := NewAPIHandler(
-		profilingService,
-		tracingService,
+		opts.ProfilingService,
+		opts.TracingService,
 		opts.ProfileQueryService,
 	)
 	if err != nil {

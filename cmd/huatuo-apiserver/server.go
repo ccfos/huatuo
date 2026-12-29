@@ -22,28 +22,38 @@ import (
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/profiling"
+	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/tracing"
 	"github.com/ccfos/huatuo/internal/httpserver"
 )
 
 func startHandlers(_ context.Context, d *Daemon) (func(context.Context) error, error) {
+	cfg := d.opts.Config
+	profilingService, err := profiling.NewService(d.jobManager, d.profileStorage, cfg.ProfilingConfig())
+	if err != nil {
+		return nil, err
+	}
+
+	tracingService, err := tracing.NewService(d.jobManager, d.tracingStorage, cfg.Tracing)
+	if err != nil {
+		return nil, err
+	}
+
 	runningServer, err := handlers.Start(&handlers.ServerOptions{
-		Addr:                d.opts.Config.APIServer.ListenAddress,
+		Addr:                cfg.APIServer.ListenAddress,
 		Queries:             d.queries,
-		QueryTimeout:        time.Duration(d.opts.Config.MCP.ToolTimeout),
+		QueryTimeout:        time.Duration(cfg.MCP.ToolTimeout),
 		PromReg:             d.metrics,
-		JobManager:          d.jobManager,
+		ProfilingService:    profilingService,
+		TracingService:      tracingService,
 		ProfileStorage:      d.profileStorage,
 		TracingStorage:      d.tracingStorage,
 		ProfileQueryService: d.profileQueryService,
-		ProfilingConfig: profiling.Config{
-			DashboardBaseURL: d.opts.Config.Grafana.DashboardBaseURL,
-		},
-		AuthUsers:   authUsers(d.opts.Config.Auth.Users),
-		EnablePProf: d.opts.EnablePProf,
-		VersionInfo: &d.opts.VersionInfo,
+		AuthUsers:           authUsers(cfg.Auth.Users),
+		EnablePProf:         d.opts.EnablePProf,
+		VersionInfo:         &d.opts.VersionInfo,
 		RequestRateLimit: &httpserver.RequestRateLimitConfig{
-			RequestsPerSecond: d.opts.Config.APIServer.RequestRateLimit.RequestsPerSecond,
-			Burst:             d.opts.Config.APIServer.RequestRateLimit.Burst,
+			RequestsPerSecond: cfg.APIServer.RequestRateLimit.RequestsPerSecond,
+			Burst:             cfg.APIServer.RequestRateLimit.Burst,
 		},
 	})
 	if err != nil {

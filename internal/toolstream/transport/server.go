@@ -35,13 +35,13 @@ type Server struct {
 	connections map[net.Conn]struct{}
 	tasks       map[[2]string]*Session
 	listener    net.Listener
-	handler     func(*Session, ChunkMsg)
+	handler     func(*Session, ChunkMsg) error
 	cancel      context.CancelFunc
 	closing     bool
 }
 
 // Serve starts accepting connections from l in the background.
-func Serve(l net.Listener, handler func(*Session, ChunkMsg)) (*Server, error) {
+func Serve(l net.Listener, handler func(*Session, ChunkMsg) error) (*Server, error) {
 	srv := &Server{
 		listener:    l,
 		connections: make(map[net.Conn]struct{}),
@@ -135,7 +135,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 
-	sess.Context = ctx
+	connCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sess.Context = connCtx
 
 	// Ownership lasts through handler completion and ACK, including a peer disconnect.
 	var ownershipErr error
@@ -147,7 +149,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		if s.tasks[key] != nil {
 			ownershipErr = fmt.Errorf("toolstream: session %s/%s already belongs to another connection", sess.ServiceName, sess.TaskID)
-			sess.Err = ownershipErr
+			log.Warn(ownershipErr)
 		} else {
 			s.tasks[key] = sess
 		}
@@ -165,6 +167,8 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		sess.ServiceName, sess.Version, sess.TaskID)
 	defer log.Debugf("disconnected service=%s task_id=%s",
 		sess.ServiceName, sess.TaskID)
+
+	ack := CommitAck{Status: CommitStatus_committed}
 
 	for {
 		if ctx.Err() != nil {
@@ -186,23 +190,39 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			return
 		}
 
-		if chunk.Commit && (!chunk.End || chunk.Err != "") {
-			chunk.Err = "commit requires end and no tool error"
-			chunk.End = true
-		}
-		if ownershipErr == nil {
-			s.handler(sess, chunk)
+		switch {
+		case ownershipErr != nil:
+			ack.Status = CommitStatus_failed
+		case chunk.Commit && (!chunk.End || chunk.Err != ""):
+			log.Warnf("service=%s task_id=%s: commit requires end and no tool error", sess.ServiceName, sess.TaskID)
+			ack.Status = CommitStatus_failed
+		default:
+			sess.PriorFailed = ack.Status != CommitStatus_committed
+			if err := s.handler(sess, chunk); err != nil {
+				log.Warnf("service=%s task_id=%s: %v", sess.ServiceName, sess.TaskID, err)
+				var finalize *FinalizeError
+				if len(chunk.Data) == 0 || errors.As(err, &finalize) {
+					ack.Status = CommitStatus_failed
+				} else {
+					ack.FailedDataFrames++
+					if chunk.Commit {
+						ack.Status = CommitStatus_failed
+					} else if ack.Status == CommitStatus_committed {
+						ack.Status = CommitStatus_incomplete
+					}
+				}
+			}
 		}
 		if chunk.Commit {
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				return
 			}
-			if err := sendCommitResult(conn, sess.Err); err != nil {
+			if err := sendCommitAck(conn, ack); err != nil {
 				log.Warnf("%s: commit acknowledgement: %v", sess.ServiceName, err)
 			}
 		}
 
-		if chunk.End {
+		if chunk.End || chunk.Commit {
 			return
 		}
 	}
@@ -224,8 +244,8 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 		return nil, fmt.Errorf("transport: decode connect: %w", err)
 	}
 
-	if connect.ProtoVersion() != 3 {
-		return nil, fmt.Errorf("unsupported toolstream protocol %d; require 3", connect.ProtoVersion())
+	if connect.ProtoVersion() != protocolVersion {
+		return nil, fmt.Errorf("unsupported toolstream protocol %d; require %d", connect.ProtoVersion(), protocolVersion)
 	}
 	serviceName, _ := connect.ServiceName()
 	toolName, _ := connect.ToolName()
@@ -237,6 +257,7 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 		ToolName:    toolName,
 		Version:     version,
 		TaskID:      taskID,
+		SyncMode:    connect.SyncMode(),
 	}, nil
 }
 
@@ -313,7 +334,7 @@ func (s *Server) Close() error {
 	return errors.Join(errs...)
 }
 
-func sendCommitResult(conn net.Conn, failure error) error {
+func sendCommitAck(conn net.Conn, ack CommitAck) error {
 	msg, seg, err := capnp.NewMessage(capnp.SingleSegment(nil))
 	if err != nil {
 		return err
@@ -323,14 +344,11 @@ func sendCommitResult(conn net.Conn, failure error) error {
 	if err != nil {
 		return err
 	}
-	result, err := root.NewResult()
+	wire, err := root.NewAck()
 	if err != nil {
 		return err
 	}
-	if failure != nil {
-		if err := result.SetError(failure.Error()); err != nil {
-			return err
-		}
-	}
+	wire.SetStatus(ack.Status)
+	wire.SetFailedDataFrames(ack.FailedDataFrames)
 	return capnp.NewEncoder(conn).Encode(msg)
 }

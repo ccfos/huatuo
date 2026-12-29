@@ -27,14 +27,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/timeutil"
-
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
 	"github.com/ccfos/huatuo/internal/randomid"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -53,49 +52,40 @@ var pendingIOConditions sync.Map
 
 type pendingIOTracingCondition struct {
 	conditionSnapshot *types.IOConditionSnapshot
-	startedTimestamp  timeutil.Timestamp
 	received          chan struct{}
 	result            chan error
 }
 
 func init() {
 	tracing.RegisterEventTracing(types.TracerNameIOTracing, newIOTracing)
-	toolstream.RegisterDefault[types.IOTracingSnapshot](types.TracerNameIOTracing, handleIotracingEvent)
+	tracing.Register(types.TracerNameIOTracing, prepareIOSnapshot)
 }
 
-func handleIotracingEvent(_ context.Context, request *toolstream.Request[types.IOTracingSnapshot]) error {
-	if request.Data == nil {
-		return nil
+func prepareIOSnapshot(meta tracing.OutputMeta, sample *types.IOTracingSnapshot) (tracing.PreparedOutput, error) {
+	payload := &types.IOPayload{
+		FailureReason: sample.FailureReason,
+		Processes:     sample.Processes,
+		StallStacks:   sample.StallStacks,
 	}
-	ev := request.Data
-	var pending *pendingIOTracingCondition
-	if v, ok := pendingIOConditions.LoadAndDelete(request.TaskID); ok {
-		pending = v.(*pendingIOTracingCondition)
-		close(pending.received)
+	event := &tracing.WriteRequest{
+		TracerName:        types.TracerNameIOTracing,
+		ObservedTimestamp: sample.ObservedTimestamp,
+		TracerData:        payload,
+	}
+	out := tracing.PreparedOutput{Event: event}
+	if meta.TracerType != types.TracerRunTypeAutotracing {
+		return out, nil
 	}
 
-	if pending == nil {
-		return errors.New("iotracing snapshot has no pending request")
+	value, ok := pendingIOConditions.LoadAndDelete(meta.TaskID)
+	if !ok {
+		return tracing.PreparedOutput{}, errors.New("iotracing snapshot has no pending request")
 	}
-	conditionSnapshot := pending.conditionSnapshot
-
-	err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameIOTracing,
-		StartedTimestamp: pending.startedTimestamp,
-		TracerData: &types.IOPayload{
-			Condition:     conditionSnapshot,
-			FailureReason: ev.FailureReason,
-			Processes:     ev.Processes,
-			StallStacks:   ev.StallStacks,
-		},
-		TracerRunType: types.TracerRunTypeAutotracing,
-	})
-	if err != nil {
-		err = fmt.Errorf("save iotracing snapshot: %w", err)
-	}
-	pending.result <- err
-
-	return err
+	pending := value.(*pendingIOTracingCondition)
+	close(pending.received)
+	payload.Condition = pending.conditionSnapshot
+	out.AfterSave = func(err error) { pending.result <- err }
+	return out, nil
 }
 
 func newIOTracing() (*tracing.EventTracingAttr, error) {
@@ -508,7 +498,7 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 
 // Start waits for a disk-burst trigger then runs the iotracing tool as a
 // subprocess; results stream back via toolstream. The condition snapshot is
-// stashed under a generated task ID so handleIotracingEvent can attach it.
+// stashed under a generated task ID so the receiver can attach it.
 func (i *ioTracing) Start(ctx context.Context) error {
 	conditionSnapshot, err := waitForDiskEvent(
 		ctx,
@@ -529,7 +519,6 @@ func (i *ioTracing) Start(ctx context.Context) error {
 
 	pending := &pendingIOTracingCondition{
 		conditionSnapshot: conditionSnapshot,
-		startedTimestamp:  timeutil.Now(),
 		received:          make(chan struct{}),
 		result:            make(chan error, 1),
 	}
@@ -539,6 +528,8 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
 		"--output-storage", toolstream.DefaultSockPath,
 		"--task-id", taskID,
+		"--tracer-type", types.TracerRunTypeAutotracing,
+		"--tracer-started-timestamp", timeutil.Now().FormatUTC(),
 		"--duration", strconv.FormatUint(i.runDurationSeconds, 10),
 		"--max-process", strconv.Itoa(i.maxProcesses),
 		"--max-files-per-process", strconv.Itoa(i.maxFilesPerProcess),

@@ -93,7 +93,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 	t.Helper()
 	var cleared atomic.Bool
 	position, size := 0, 0
-	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
+	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
 	if len(documents) == 0 {
 		documents = []json.RawMessage{document}
 	}
@@ -143,7 +143,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 		}
 	}))
 	t.Cleanup(server.Close)
-	store, err := profilingstore.NewFromConfig(context.Background(), profilingstore.Config{
+	store, err := profilingstore.NewFromConfig(context.Background(), &profilingstore.Config{
 		Addresses: []string{server.URL},
 		Index:     "profiles",
 	})
@@ -360,7 +360,8 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 					"region":             "test",
 					"tracer_id":          "job-1",
 					"uploaded_timestamp": "2026-10-08T00:00:00Z",
-					"started_timestamp":  "2026-10-08T00:00:00Z",
+					"started_timestamp":  "2026-10-07T23:59:00Z",
+					"observed_timestamp": "2026-10-08T00:00:00Z",
 					"tracer_type":        "profiling",
 					"profile_data": profilingstore.ProfileData{
 						ProfileType: declaredType,
@@ -534,7 +535,7 @@ func TestSelectMergeStacktracesPhysicalUsageSelectsLatestIncludingZero(t *testin
 	for _, latestValue := range []int64{0, 4096} {
 		t.Run(fmt.Sprint(latestValue), func(t *testing.T) {
 			document := func(observed, uploaded, value int64) json.RawMessage {
-				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
+				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
 			}
 			// Delivery order differs from observation order. The latest zero must win.
 			store := newProfileQueryStore(t, 3, false,
@@ -953,6 +954,16 @@ func TestLabelValuesRejectsConflictingMatchers(t *testing.T) {
 	}
 }
 
+func TestTaskAndObservationSelectors(t *testing.T) {
+	selector, err := ParseSelector(`{task_id="P",tracer_id="W1"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selector.DocumentFilter.TaskID != "P" || selector.DocumentFilter.TracerID != "W1" {
+		t.Fatalf("selector=%+v", selector.DocumentFilter)
+	}
+}
+
 func TestLabelNamesIncludesPublicMetadata(t *testing.T) {
 	service := newQueryServiceWithoutStorage(t)
 	response, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{})
@@ -1279,7 +1290,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			}
 			document, err := json.Marshal(map[string]any{
 				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
-				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-08T00:00:00Z",
+				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-07T23:59:00Z", "observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":  "profiling",
 				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
 			})
@@ -1702,7 +1713,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 				"tracer_id":          "job-1",
 				"container_id":       "container-1",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z",
-				"started_timestamp":  "2026-10-08T00:00:00Z",
+				"started_timestamp":  "2026-10-07T23:59:00Z",
+				"observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":        "profiling",
 				"profile_data": profilingstore.ProfileData{
 					ProfileType: profileType,
@@ -1906,7 +1918,8 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 		"region":             "test",
 		"tracer_id":          "job-1",
 		"uploaded_timestamp": "2026-10-08T00:00:00Z",
-		"started_timestamp":  "2026-10-08T00:00:00Z",
+		"started_timestamp":  "2026-10-07T23:59:00Z",
+		"observed_timestamp": "2026-10-08T00:00:00Z",
 		"tracer_type":        "profiling",
 		"profile_data": profilingstore.ProfileData{
 			ProfileType: profileType,
@@ -2396,7 +2409,7 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 		_, _ = w.Write([]byte(`{"timed_out":false,"_shards":{"failed":0},"hits":{"hits":[]},"aggregations":{"sterms#terms":{"buckets":[{"key":"indexed-value","doc_count":1}]}}}`))
 	}))
 	t.Cleanup(server.Close)
-	store, err := profilingstore.NewFromConfig(t.Context(), profilingstore.Config{
+	store, err := profilingstore.NewFromConfig(t.Context(), &profilingstore.Config{
 		Addresses: []string{server.URL},
 		Index:     "profiles",
 	})
@@ -2582,7 +2595,7 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
+	wantNames := []string{"id", "task_id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
 	if !slices.Equal(names.Names, wantNames) {
 		t.Fatalf("legacy empty LabelNames order = %v, want %v", names.Names, wantNames)
 	}
@@ -2826,7 +2839,7 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 				if params.Get("var-id") != "task" {
 					t.Fatalf("missing perf document ID: %s", view)
 				}
-			} else if params.Get("var-task_id") != "task" || params.Get("var-type") != tc.profileType {
+			} else if params.Get("var-tracer_id") != "task" || params.Get("var-type") != tc.profileType {
 				t.Fatalf("missing profile selection: %s", view)
 			}
 		})
@@ -2886,7 +2899,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parameters := parsed.Query()
-	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-task_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
+	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-tracer_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
 	selection.SampleMatchers = nil
@@ -2895,7 +2908,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed, err = url.Parse(raw)
-	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-task_id") != "task-a" {
+	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-tracer_id") != "task-a" || parsed.Query().Get("var-task_id") != "$__all" {
 		t.Fatalf("view URL retained stale selection parameters: %q, %v", raw, err)
 	}
 	selection.DocumentFilter.Window = &observation.TimeRange{
@@ -2927,7 +2940,7 @@ func TestBuildViewURLDashboardBases(t *testing.T) {
 		idParam string
 	}{
 		{ViewPanelPerf, "/autotracing-flame-redirect", "var-id"},
-		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-task_id"},
+		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-tracer_id"},
 	} {
 		t.Run(string(panel.kind), func(t *testing.T) {
 			for _, base := range []struct {
@@ -3012,5 +3025,39 @@ func TestProfileQueryErrorContract(t *testing.T) {
 	err = normalizeQueryError(t.Context(), fmt.Errorf("private diagnostics: %w", context.DeadlineExceeded))
 	if !errors.Is(err, ErrQueryTimeout) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("backend deadline misclassified as caller deadline: %v", err)
+	}
+}
+
+func TestSelectStacksSeparatesUnresolvedLocationsAcrossWindows(t *testing.T) {
+	const profileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+	const raw = `{
+  "region":"test", "hostname":"node-1", "tracer_type":"profiling", "tracer_id":"task",
+  "started_timestamp":"2026-10-07T23:59:00Z", "uploaded_timestamp":"2026-10-08T01:00:00Z",
+  "observed_timestamp":%q,
+  "profile_data":{"profile_type":%q, "profile":{
+    "time_nanos":%d, "string_table":["","cpu","nanoseconds","work"],
+    "sample_type":[{"type":1,"unit":2}], "function":[{"id":1,"name":3}],
+    "location":[{"id":1,"line":[{"function_id":1}]}],
+    "sample":[{"location_id":[1],"value":[1]}]
+  }}
+}`
+	first := time.Date(2026, 10, 8, 0, 0, 0, 0, time.UTC)
+	second := first.Add(time.Minute)
+	var windows []json.RawMessage
+	for _, at := range []time.Time{first, second} {
+		windows = append(windows, json.RawMessage(fmt.Sprintf(raw, at.Format(time.RFC3339Nano), profileType, at.UnixNano())))
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, len(windows), false, windows...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := service.SelectStacks(t.Context(), &Selector{DocumentFilter: profilingstore.Filter{
+		Window: &observation.TimeRange{Start: first, End: second.Add(time.Minute)}, ProfileType: profileType, Region: "test", Hostname: "node-1",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.HasUnresolvedFrames || len(result.Stacks) != 2 {
+		t.Fatalf("unresolved windows merged: %+v", result.Stacks)
 	}
 }

@@ -81,7 +81,7 @@ curl -sS --max-time 40 http://localhost:12740/v1/mcp \
   }}'
 ```
 
-Reuse `objects[].object.ref` from discovery for event, trace, catalog, and Profile queries. Windows use absolute timestamps and `[start,end)`. Event records filter by `observed_timestamp` and AutoTracing records by `started_timestamp`. The `query_profiles` tool applies `selector.window` to each Profile's `started_timestamp`.
+Reuse `objects[].object.ref` from discovery for event, trace, catalog, and Profile queries. Windows use absolute timestamps and `[start,end)`. Event and on-demand tracing samples filter by `observed_timestamp` and AutoTracing records by `started_timestamp`. The `query_profiles` tool applies `selector.window` to each profile window's `observed_timestamp`.
 
 ### Interpreting Results
 

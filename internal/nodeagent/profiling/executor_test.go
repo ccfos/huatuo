@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/internal/nodeagent"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
@@ -37,7 +38,7 @@ func TestExecutorClosesProcessWhenStartFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor := newExecutor(process)
+	executor := &nodeagent.Process{Command: process}
 	if err := executor.Start(t.Context()); err == nil {
 		t.Fatal("Start() succeeded")
 	}
@@ -49,14 +50,11 @@ func TestExecutorClosesProcessWhenStartFails(t *testing.T) {
 func TestExecutorFinalizeAlwaysClosesProcess(t *testing.T) {
 	tests := []struct {
 		name    string
-		mode    operation.FinalizeMode
 		cancel  bool
 		wantErr bool
 	}{
-		{"discard", operation.FinalizeDiscard, false, false},
-		{"canceled finalization", operation.FinalizePublish, true, true},
-		{"published", operation.FinalizePublish, false, false},
-		{"invalid mode", operation.FinalizeMode(255), false, true},
+		{"finalized", false, false},
+		{"canceled finalization", true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -70,13 +68,13 @@ func TestExecutorFinalizeAlwaysClosesProcess(t *testing.T) {
 			if err := process.Wait(); err != nil {
 				t.Fatal(err)
 			}
-			executor := newExecutor(process)
+			executor := &nodeagent.Process{Command: process}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tt.cancel {
 				cancel()
 			}
-			err = executor.Finalize(ctx, tt.mode)
+			err = executor.Finalize(ctx)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Finalize(): %v", err)
 			}
@@ -113,7 +111,7 @@ func TestExecutorStopAndFinalizeKeepExecutionSeparate(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			executor := newExecutor(process)
+			executor := &nodeagent.Process{Command: process}
 			if err := executor.Start(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +134,7 @@ func TestExecutorStopAndFinalizeKeepExecutionSeparate(t *testing.T) {
 					t.Fatalf("Wait() = %v, want exit 7", waitErr)
 				}
 			}
-			if err := executor.Finalize(t.Context(), operation.FinalizeDiscard); err != nil {
+			if err := executor.Finalize(t.Context()); err != nil {
 				t.Fatalf("Finalize repeated execution failure: %v", err)
 			}
 		})
@@ -148,10 +146,20 @@ func TestExecutorCommitClient(t *testing.T) {
 	if socket == "" {
 		return
 	}
-	client, err := toolstream.NewClient(&toolstream.ClientOptions{ServiceName: profilingapi.StoreServiceName, SockPath: socket, ToolName: "profiler", Version: "test", TaskID: "job"})
+	client, err := toolstream.NewClient(&toolstream.ClientOptions{
+		ServiceName: profilingapi.StoreServiceName,
+		SockPath:    socket,
+		ToolName:    "profiler",
+		Version:     "test",
+		TaskID:      "job",
+	})
 	if err == nil {
 		defer client.Close()
-		err = client.Send(t.Context(), nil, toolstream.SendOptions{End: true, Commit: true})
+		var ack *toolstream.CommitAck
+		ack, err = client.Commit(t.Context(), nil)
+		if err == nil {
+			err = ack.Err()
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -159,7 +167,7 @@ func TestExecutorCommitClient(t *testing.T) {
 	}
 }
 
-func TestExecutorWaitIncludesCommitResult(t *testing.T) {
+func TestExecutorWaitIncludesCommitAck(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
 			socket := filepath.Join(t.TempDir(), "commit.sock")
@@ -197,7 +205,7 @@ func TestExecutorWaitIncludesCommitResult(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = process.Close() })
-			executor := newExecutor(process)
+			executor := &nodeagent.Process{Command: process}
 			if err := executor.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -218,10 +226,10 @@ func TestExecutorWaitIncludesCommitResult(t *testing.T) {
 			if (err != nil) != fail {
 				t.Fatalf("Wait(): %v", err)
 			}
-			if fail && !strings.Contains(err.Error(), "publication unavailable") {
+			if fail && !strings.Contains(err.Error(), "remote commit failed") {
 				t.Fatalf("Wait() lost commit error: %v", err)
 			}
-			if err := executor.Finalize(ctx, operation.FinalizePublish); err != nil {
+			if err := executor.Finalize(ctx); err != nil {
 				t.Fatal(err)
 			}
 		})

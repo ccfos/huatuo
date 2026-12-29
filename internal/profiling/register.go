@@ -30,7 +30,7 @@ import (
 func Register(
 	ctx context.Context,
 	server *toolstream.Server,
-	cfg profilingstore.Config,
+	cfg *profilingstore.Config,
 	metadata *observation.Metadata,
 ) (func(context.Context) error, error) {
 	if server == nil {

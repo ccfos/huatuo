@@ -37,6 +37,8 @@ func HTTPStatusForErrorCode(code apiv1.ErrorCode) (int, bool) {
 		return 500, true
 	case ErrorCodeExecutionStopFailed:
 		return 500, true
+	case ErrorCodeExecutionTimedOut:
+		return 500, true
 	case ErrorCodeFinalizationFailed:
 		return 500, true
 	case ErrorCodeFinalizationTimeout:
@@ -49,8 +51,6 @@ func HTTPStatusForErrorCode(code apiv1.ErrorCode) (int, bool) {
 		return 404, true
 	case ErrorCodeRequestIDConflict:
 		return 409, true
-	case ErrorCodeServiceNotImplemented:
-		return 501, true
 	default:
 		return 0, false
 	}

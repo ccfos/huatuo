@@ -16,29 +16,36 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	"github.com/rs/xid"
 )
 
 const (
 	// Collection is the storage collection for profiling aggregation windows.
 	Collection = "profiling_metadata"
 
+	fieldID          = "id"
 	fieldProfileType = "profile_data.profile_type"
 )
 
 type mapper struct{}
 
-func (mapper) ID(*Document) string {
-	return xid.New().String()
+func (mapper) ID(document *Document) string {
+	return document.ID
 }
 
 func (mapper) Encode(document *Document) ([]byte, error) {
-	return json.Marshal(document)
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > types.MaxDocumentBytes {
+		return nil, fmt.Errorf("profiling document exceeds the %d-byte limit", types.MaxDocumentBytes)
+	}
+	return encoded, nil
 }
 
 func (mapper) Decode(record driver.Record) (*Document, error) {
@@ -57,12 +64,17 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		return nil, err
 	}
 	fields := map[string]any{
+		fieldID:                              document.ID,
 		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
 		types.DocumentFieldStartedTimestamp:  *document.StartedTimestamp,
+		types.DocumentFieldObservedTimestamp: *document.ObservedTimestamp,
 		types.DocumentFieldTracerName:        document.TracerName,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
 		fieldProfileType:                     document.ProfileData.ProfileType,
+	}
+	if document.TaskID != "" {
+		fields[types.DocumentFieldTaskID] = document.TaskID
 	}
 	document.Metadata.AddFields(fields)
 
@@ -71,11 +83,14 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
+		{Field: fieldID},
+		{Field: types.DocumentFieldTaskID},
 		{Field: types.DocumentFieldTracerID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},
 		{Field: types.DocumentFieldUploadedTimestamp},
 		{Field: types.DocumentFieldStartedTimestamp},
+		{Field: types.DocumentFieldObservedTimestamp},
 		{Field: observation.FieldContainerID},
 		{Field: observation.FieldContainerName},
 		{Field: observation.FieldContainerHostname},

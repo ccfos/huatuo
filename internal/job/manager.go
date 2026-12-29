@@ -15,6 +15,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,10 +23,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/log"
-	"github.com/ccfos/huatuo/internal/utils/cpuutil"
-
 	"github.com/google/uuid"
+
+	"github.com/ccfos/huatuo/internal/log"
 )
 
 const (
@@ -162,31 +162,21 @@ func (m *Manager) Create(ctx context.Context, request *CreateRequest) (*Job, err
 	if err := request.validate(); err != nil {
 		return nil, fmt.Errorf("%w: create job: %w", ErrInvalidQuery, err)
 	}
-	if request.Spec.Profiling != nil {
-		spec := *request.Spec.Profiling
-		normalized, err := cpuutil.NormalizeList(spec.HostCPUList)
-		if err != nil {
-			return nil, fmt.Errorf("%w: host_cpu_list: %w", ErrInvalidQuery, err)
-		}
-		spec.HostCPUList = normalized
-		copied := *request
-		copied.Spec.Profiling = &spec
-		request = &copied
-	}
 	now := m.runtimeDeps.now()
 	newJob := &Job{
-		ID:          uuid.NewString(),
-		Kind:        request.Spec.kind(),
-		UserID:      request.UserID,
-		Hostname:    request.Hostname,
-		Duration:    request.Duration,
-		Scope:       request.Scope,
-		ContainerID: request.ContainerID,
-		Spec:        request.Spec,
-		Status:      StatusPending,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		revision:    1,
+		ID:               uuid.NewString(),
+		Kind:             request.Kind,
+		UserID:           request.UserID,
+		Hostname:         request.Hostname,
+		ExecutionTimeout: request.ExecutionTimeout,
+		Scope:            request.Scope,
+		ContainerID:      request.ContainerID,
+		Spec:             bytes.Clone(request.Spec),
+		Subtype:          request.Subtype,
+		Status:           StatusPending,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		revision:         1,
 	}
 	runtime := newRuntime(newJob, false, &m.runtimeDeps)
 

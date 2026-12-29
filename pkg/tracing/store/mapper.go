@@ -15,7 +15,6 @@
 package store
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -54,13 +53,8 @@ func (mapper) Decode(encoded driver.Record) (*Document, error) {
 		Document:   stored.Document,
 		TracerData: stored.TracerData,
 	}
-	if err := document.validate(); err != nil {
+	if err := document.validate(stored.TracerData); err != nil {
 		return nil, err
-	}
-
-	payload := bytes.TrimSpace(stored.TracerData)
-	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
-		return nil, fmt.Errorf("stored %s tracing data is missing", stored.TracerName)
 	}
 
 	return document, nil
@@ -73,6 +67,9 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		types.DocumentFieldTracerName:        document.TracerName,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
+	}
+	if document.TaskID != "" {
+		fields[types.DocumentFieldTaskID] = document.TaskID
 	}
 	document.Metadata.AddFields(fields)
 	if document.StartedTimestamp != nil {
@@ -89,6 +86,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
+		{Field: types.DocumentFieldTaskID},
 		{Field: fieldRecordID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},

@@ -15,8 +15,6 @@ source "${ROOT_DIR}/integration/lib_profiler.sh"
 
 readonly IRQ_PROFILE_TYPE='irqtracing:irq:count:irq:count'
 readonly IRQ_PROFILE_DURATION=8
-readonly IRQ_PROFILE_TOOL_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/irq-tools"
-readonly IRQ_PROFILE_BPF_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/irq-bpf"
 # Existing configuration writers and status helpers consume these shared inputs.
 API_TOKEN=integration-admin
 OTHER_API_TOKEN=integration-other
@@ -108,16 +106,13 @@ write_config_bamai_irq_profiling() {
 	write_config_storage_local ""
 }
 
-mkdir -p "${IRQ_PROFILE_TOOL_DIR}"
-cp "${ROOT_DIR}/_output/bin/irqtracing" "${IRQ_PROFILE_TOOL_DIR}/irqtracing"
-cp -a "${ROOT_DIR}/_output/bpf" "${IRQ_PROFILE_BPF_DIR}"
 mapfile -t irq_profile_cpu_ids < <(profiler_allowed_cpu_ids)
 [[ ${#irq_profile_cpu_ids[@]} -gt 0 ]] || fatal "no allowed CPU for IRQ workload"
 readonly IRQ_PROFILE_CPU=${irq_profile_cpu_ids[0]}
 storage_start
 integration_huatuo_bamai_start write_config_bamai_irq_profiling \
 	--region integration --disable-kubelet \
-	--tools-bin-dir "${IRQ_PROFILE_TOOL_DIR}" --bpf-dir "${IRQ_PROFILE_BPF_DIR}"
+	--tools-bin-dir "${ROOT_DIR}/_output/bin" --bpf-dir "${ROOT_DIR}/_output/bpf"
 integration_huatuo_apiserver_start write_config_apiserver_continuous_profiling
 
 irq_profile_request GET "/v1/profiling/flamegraph/metadata?profile_type=${IRQ_PROFILE_TYPE}" 200
@@ -159,17 +154,22 @@ record_test_timing irq-profiling collection-and-publication "${irq_profile_start
 
 irq_profile_request GET "/v1/profiling/${irq_profile_id}" 200
 jq -e --arg cpu "${IRQ_PROFILE_CPU}" '.data.host_cpu_list == $cpu' "${irq_profile_response}" > /dev/null || fatal "IRQ task lost its CPU condition"
-jq -e '.data.result_url | contains("irqtracing%3Airq%3Acount%3Airq%3Acount")' \
+jq -e '.data.flamegraph_view_url | contains("irqtracing%3Airq%3Acount%3Airq%3Acount")' \
 	"${irq_profile_response}" > /dev/null || fatal "IRQ result URL is missing its profile type"
 irq_profile_window=$(jq -ce '
-	.data.result_url | split("?")[1] | split("&")
+	.data.flamegraph_view_url | split("?")[1] | split("&")
 	| map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries
-	| {from,to} | select((.from|tonumber) < (.to|tonumber))
+	| {from,to,hostname:."var-hostname"} | select((.from|tonumber) < (.to|tonumber))
 ' "${irq_profile_response}") || fatal "IRQ result URL has no valid window"
 irq_profile_request GET "/v1/profiling/${irq_profile_id}/raw" 200
 cp "${irq_profile_response}" "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json"
 assert_irq_profile_window "${irq_profile_response}" \
 	|| fatal "IRQ window or loss diagnostics are invalid"
+jq -e --argjson window "${irq_profile_window}" '
+    .data.items | all(.[];
+        (.hostname | length) > 0 and (.hostname | @uri) == $window.hostname and
+        (.flamegraph_view_url | contains("var-hostname=" + $window.hostname)))
+' "${irq_profile_response}" > /dev/null || fatal "flamegraph URL does not select the stored hostname"
 # Raw samples are the independent reference; collection may have no victim samples.
 irq_profile_reference=$(jq -ce '
     .data.items[0].profile as $profile |

@@ -42,6 +42,7 @@ type ClientOptions struct {
 	ToolName    string // Optional business source; never used for routing.
 	Version     string
 	TaskID      string
+	SyncMode    SyncMode
 
 	// SendTimeout bounds connection setup (dial and handshake) and each Send,
 	// including Commit acknowledgement. Each operation gets its own budget.
@@ -87,6 +88,7 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 		ToolName:     opts.ToolName,
 		Version:      opts.Version,
 		TaskID:       opts.TaskID,
+		SyncMode:     opts.SyncMode,
 		SetupTimeout: sendTimeout,
 	})
 	if err != nil {
@@ -106,46 +108,67 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 // SendOptions controls the protocol flags on a payload frame.
 type SendOptions = transport.SendOptions
 
-// Send encodes an optional event and sends it with the requested protocol flags.
-// Commit waits for acknowledgement within the same deadline as the frame write.
-// I/O failure prevents further sends; the caller must still Close the connection.
-// Use errors.Is with ErrOutputTimeout or ErrOutputCanceled to distinguish causes.
+// Send writes one ordinary frame. End closes the sending side of the session.
 func (c *Client) Send(ctx context.Context, event any, opts SendOptions) error {
+	_, err := c.send(ctx, event, opts.End, false)
+	return err
+}
+
+// Commit sends the last payload and waits for a single acknowledgement.
+func (c *Client) Commit(ctx context.Context, finalData any) (*CommitAck, error) {
+	return c.send(ctx, finalData, true, true)
+}
+
+func (c *Client) send(ctx context.Context, event any, end, commit bool) (*CommitAck, error) {
 	started := time.Now()
 	if c.terminalErr != nil {
-		return c.terminalErr
+		return nil, c.terminalErr
 	}
 	if err := outputContextError(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	// Reject this option before touching the connection so callers can correct it.
-	if opts.Commit && !opts.End {
-		return errors.New("toolstream: commit requires end")
-	}
-
 	var payload []byte
 	if event != nil {
 		var err error
 		payload, err = json.Marshal(event)
 		if err != nil {
-			return fmt.Errorf("marshal: %w", err)
+			return nil, fmt.Errorf("marshal: %w", err)
 		}
 	}
-
 	deadline, err := c.deadline(ctx, started)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := c.inner.SetDeadline(deadline); err != nil {
 		c.terminalErr = fmt.Errorf("set send deadline: %w", err)
-		return c.terminalErr
+		return nil, c.terminalErr
 	}
 
-	var cancelCause error
-	if ctx.Done() == nil {
-		err = c.inner.Send(payload, opts)
+	var cancelCause, interruptErr error
+	var stop func() bool
+	var done chan struct{}
+	if ctx.Done() != nil {
+		done = make(chan struct{})
+		stop = context.AfterFunc(ctx, func() {
+			defer close(done)
+			now := time.Now()
+			if now.Before(deadline) {
+				cancelCause = outputContextError(ctx)
+			}
+			interruptErr = c.inner.SetDeadline(now)
+		})
+	}
+	var ack *CommitAck
+	if commit {
+		ack, err = c.inner.Commit(payload)
 	} else {
-		err, cancelCause = c.sendWithCancellation(ctx, deadline, payload, opts)
+		err = c.inner.Send(payload, SendOptions{End: end})
+	}
+	if stop != nil && !stop() {
+		<-done
+	}
+	if interruptErr != nil {
+		err = errors.Join(err, fmt.Errorf("interrupt send: %w", interruptErr))
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -155,40 +178,12 @@ func (c *Client) Send(ctx context.Context, event any, opts SendOptions) error {
 			err = errors.Join(err, cancelCause)
 		}
 		c.terminalErr = err
-		return c.terminalErr
+		return nil, err
 	}
-
-	return nil
-}
-
-// Keep cancellation separate so it cannot mask successful I/O or unrelated failures.
-func (c *Client) sendWithCancellation(
-	ctx context.Context,
-	deadline time.Time,
-	payload []byte,
-	opts SendOptions,
-) (sendErr, cancelCause error) {
-	cancellationDone := make(chan struct{})
-	var interruptErr error
-	stopCancellation := context.AfterFunc(ctx, func() {
-		defer close(cancellationDone)
-		now := time.Now()
-		if now.Before(deadline) {
-			cancelCause = outputContextError(ctx)
-		}
-		interruptErr = c.inner.SetDeadline(now)
-	})
-
-	sendErr = c.inner.Send(payload, opts)
-	if !stopCancellation() {
-		// A late callback must not change the next send's deadline.
-		<-cancellationDone
+	if end {
+		c.terminalErr = errors.New("toolstream: stream already ended")
 	}
-	if interruptErr != nil {
-		return errors.Join(sendErr, fmt.Errorf("interrupt send: %w", interruptErr)), nil
-	}
-
-	return sendErr, cancelCause
+	return ack, nil
 }
 
 func (c *Client) deadline(ctx context.Context, started time.Time) (time.Time, error) {

@@ -17,10 +17,13 @@ package main
 import (
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 )
 
 var appFlags = []cli.Flag{
+	toolcli.TracerStartedTimestampFlag(),
 	&cli.StringFlag{
 		Name:    "type",
 		Aliases: []string{"t"},

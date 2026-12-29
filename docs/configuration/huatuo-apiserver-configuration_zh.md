@@ -170,9 +170,11 @@ Profiling 和 Tracing 分别计数、独立限额。以下配额均为正整数�
 | --- | --- |
 | `StatusPollIntervalSeconds` | 状态轮询间隔，默认 `5` 秒。 |
 | `PendingTimeoutSeconds` | 发起节点 Operation 前开始计时的启动等待期限，默认 `30` 秒。到期仍处于 Pending 时，进入停止流程。 |
-| `CompletionGracePeriodSeconds` | 完成宽限期，默认 `60` 秒。确认任务运行后，执行期限为任务时长加此值；进入停止流程后，也使用此值等待节点结束。 |
+| `CompletionGracePeriodSeconds` | 完成宽限期，默认 `60` 秒。Controller 从节点报告的开始时间起算，经过节点执行预算和一段宽限期后到达执行截止点。进入停止流程时，另计一段宽限期等待节点结束。 |
 | `NodeUnavailableGracePeriodSeconds` | 节点不可用的恢复宽限期，默认 `30` 秒。从首次发现不可用时计时，持续不可用并超期后任务失败。 |
 | `JobRetentionPeriodHours` | 已结束任务记录的保留期，默认 `720` 小时（30 天）。从任务结束时计时，过期后定期清理。 |
+
+profiling 的节点执行预算包含采集时长和一段用于输出、提交窗口的宽限期。例如采集 10 秒、宽限期 60 秒时，节点预算为 70 秒。Controller 的执行截止点是节点开始后的第 130 秒。若到期后的轮询仍发现任务在运行，Controller 发起停止。tracing 直接使用请求中的 `execution_timeout_seconds` 作为节点预算。
 
 服务退出不会停止节点上的活动 Operation。重启后从数据库恢复未结束任务并继续管理；已发起的 Operation 不会重复启动。
 
@@ -310,6 +312,17 @@ Elasticsearch/OpenSearch 用于查询节点写入的剖析数据，与 `Jobs.Sto
 | `DashboardBaseURL` | 字符串，默认空。用于任务结果链接、MCP `flamegraph_view_url` 和 `metrics_view_url`。从旧版本升级时，将该配置从 `[Profiling]` 移到 `[Grafana]`。配置为包含主机的 HTTP/HTTPS 地址。仅配置主机时自动补 `/d`，也可指定 `/grafana/d` 等面板前缀。未配置时省略链接。 |
 
 Profiling 任务结果链接仅在任务已结束、结果为已完成或未知，且查询后端确认数据已发布时生成。Profiler 的执行和聚合参数在节点配置中维护。
+
+### 9. 按需 Tracing
+
+`Tracing.Tools` 控制用户可通过 `POST /v1/tracing` 启动的工具，默认 `[]` 禁止新调用。具体名称区分大小写，或单独配置 `"*"`。星号与具体名称混用会导致启动失败。显式列出 `profiler` 或 `irqtracing` 也会导致启动失败。这两个工具归 `/v1/profiling` 使用，星号也不能放开。
+
+```toml
+[Tracing]
+    Tools = ["dropwatch", "tcpshark", "iotracing", "sched-blame"]
+```
+
+修改后重启 apiserver。已受理任务仍可查询和停止。节点对新执行请求独立检查本机的 `Tracing.Tools`。
 
 ### 10. MCP 查询
 

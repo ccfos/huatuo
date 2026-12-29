@@ -1197,3 +1197,27 @@ func TestStoreQueryValidatesBeforeBackend(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryPageDecodesOnlyVisibleRecords(t *testing.T) {
+	for _, batchSize := range []int{1, 2, 3} {
+		backend := &testBackend{queryRecords: []driver.Record{{Data: []byte(`{"id":"good"}`)}, {Data: []byte("bad")}}}
+		mapper := newTestMapper()
+		store, err := NewStore(t.Context(), "test", backend, "jobs", mapper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page []testEntity
+		more, err := store.QueryPage(t.Context(), driver.Query{Limit: 1, BatchSize: batchSize}, func(batch []testEntity) error {
+			page = append(page, batch...)
+			return nil
+		})
+		if err != nil || !more || len(page) != 1 || page[0].ID != "good" || len(mapper.decoded) != 1 {
+			t.Fatalf("batch size %d: page=%v more=%v decoded=%d err=%v", batchSize, page, more, len(mapper.decoded), err)
+		}
+		backend.queryRecords = backend.queryRecords[1:]
+		_, err = store.QueryPage(t.Context(), driver.Query{Limit: 1, BatchSize: batchSize}, func([]testEntity) error { return nil })
+		if !errors.Is(err, driver.ErrDecodeFailed) {
+			t.Fatalf("bad current page: %v", err)
+		}
+	}
+}

@@ -39,7 +39,7 @@ type recorder struct {
 	notify   chan struct{}
 }
 
-func (r *recorder) handler(sess *Session, chunk ChunkMsg) {
+func (r *recorder) handler(sess *Session, chunk ChunkMsg) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.captured = append(r.captured, recordedChunk{
@@ -55,6 +55,7 @@ func (r *recorder) handler(sess *Session, chunk ChunkMsg) {
 		default:
 		}
 	}
+	return nil
 }
 
 func (r *recorder) snapshot() []recordedChunk {
@@ -97,7 +98,7 @@ func handshake(t *testing.T, enc *capnp.Encoder, rawClient net.Conn, serviceName
 	return (&Client{
 		encoder: enc,
 		conn:    rawClient,
-	}).handshake(serviceName, "", version, taskID)
+	}).handshake(&ClientOptions{ServiceName: serviceName, Version: version, TaskID: taskID})
 }
 
 // sendChunk sends a Chunk frame via enc.
@@ -349,6 +350,7 @@ func TestClientRoundTrip(t *testing.T) {
 	opts := &ClientOptions{
 		SockPath:     sockPath,
 		ServiceName:  "client-tool",
+		SyncMode:     SyncMode_sync,
 		Version:      "9.9",
 		TaskID:       "task-rt",
 		SetupTimeout: time.Second,
@@ -388,6 +390,9 @@ func TestClientRoundTrip(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("want 2 handler calls, got %d", len(got))
 	}
+	if got[0].Session.SyncMode != SyncMode_sync {
+		t.Fatalf("unexpected sync mode %s", got[0].Session.SyncMode)
+	}
 	if got[0].Session.ServiceName != "client-tool" {
 		t.Errorf("ServiceName=%q want %q", got[0].Session.ServiceName, "client-tool")
 	}
@@ -422,7 +427,7 @@ func TestParseSessionRejectsPreviousProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []uint32{1, 2, 4} {
+	for _, version := range []uint32{1, 2, 3, 4, 6} {
 		connect.SetProtoVersion(version)
 		if _, err := parseSession(msg); err == nil {
 			t.Fatalf("accepted unsupported protocol %d", version)
@@ -459,13 +464,9 @@ func TestTaskOwnershipReleasedAfterConnectionEnds(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					result, err := root.Result()
-					if err != nil {
-						t.Fatal(err)
-					}
-					failure, err := result.Error()
-					if err != nil || failure != "" {
-						t.Fatalf("commit: %q, %v", failure, err)
+					ack, err := root.Ack()
+					if err != nil || ack.Status() != CommitStatus_committed || ack.FailedDataFrames() != 0 {
+						t.Fatalf("invalid commit ack %v: %v", ack, err)
 					}
 					message.Release()
 				}

@@ -29,7 +29,7 @@ readonly PROFILE_LABEL_INDEX=$(storage_test_index huatuo_profile_labels)
 readonly PROFILE_LABEL_TOKEN="profile-label-admin"
 readonly PROFILE_LABEL_READER="profile-label-reader"
 readonly PROFILE_LABEL_TYPE="process_cpu:cpu:nanoseconds:cpu:nanoseconds"
-readonly PROFILE_LABEL_DOCUMENT_NAMES='["id","scope","region","hostname","container_id","container_name","container_hostname","container_namespace","container_type","container_qos"]'
+readonly PROFILE_LABEL_DOCUMENT_NAMES='["id","task_id","scope","region","hostname","container_id","container_name","container_hostname","container_namespace","container_type","container_qos"]'
 
 require_commands docker jq curl ss timeout python3
 docker info > /dev/null 2>&1 || skip "docker daemon is unavailable"
@@ -66,23 +66,11 @@ assert_profile_label_error() {
 storage_start
 storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json" \
 	-X PUT "${STORAGE_ADDR}/${PROFILE_LABEL_INDEX}" \
-	-H 'Content-Type: application/json' -d '{"mappings":{"properties":{
-  "tracer_id":{"type":"keyword","fields":{"keyword":{"type":"keyword"}}},
-  "hostname":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_id":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "region":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_name":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_hostname":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_namespace":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_type":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "container_qos":{"type":"text","fields":{"keyword":{"type":"keyword"}}},
-  "uploaded_timestamp":{"type":"date"},"started_timestamp":{"type":"date"},
-  "profile_data":{"properties":{"profile_type":{"type":"text","fields":{"keyword":{"type":"keyword"}}}}}
- }}}'
+	-H 'Content-Type: application/json' --data-binary "@${ROOT_DIR}/integration/testdata/test_apiserver_profile_label_mapping.json"
 report_http_response "create label index" "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json" "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json.err"
 assert_storage_index_created "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json"
 
-jq -c '.[] | {index:{}}, .' \
+jq -c '.[] | {index:{}}, (.task_id=("job-"+.tracer_id))' \
 	"${ROOT_DIR}/integration/testdata/test_apiserver_profile_samples.json" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Distinct task, node, Region, scope, type and time values expose leaked windows.
@@ -97,7 +85,8 @@ jq -c --arg type "$PROFILE_LABEL_TYPE" '
   {tracer_id:"sample-task-a",pid:123,key:"duplicate"}
  ][] | . as $case | {index:{}},
  ($base + ($case | del(.pid,.key,.observed,.uploaded,.profile_type)) |
-  .started_timestamp = ($case.observed // $base.started_timestamp) |
+  .task_id = ("job-"+.tracer_id) |
+  .observed_timestamp = ($case.observed // $base.observed_timestamp) |
   .uploaded_timestamp = ($case.uploaded // $base.uploaded_timestamp) |
   .profile_data.profile_type = ($case.profile_type // $type) |
   .profile_data.profile.string_table[1] = (if $case.profile_type then "offcpu" else "cpu" end) |
@@ -124,7 +113,7 @@ jq -nc --arg type "$PROFILE_LABEL_TYPE" '
  {index:{}}, {tracer_id:"metadata-task",tracer_type:"profiling",hostname:"host-a",region:"east",
  container_id:"metadata-container",container_hostname:"pod-a",container_name:"worker",
  container_namespace:"production",container_type:"normal",container_qos:"burstable",tracer_name:"profiling",
- started_timestamp:"1970-01-01T00:00:00Z",uploaded_timestamp:"1970-01-01T00:00:00Z",
+ started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:"1970-01-01T00:00:00Z",uploaded_timestamp:"1970-01-01T00:00:00Z",
  profile_data:{profile_type:$type,profile:{string_table:["","cpu","nanoseconds"],sample_type:[{type:1,unit:2}],sample:[]}}}
 ' >> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Physical usage chooses the latest observation before applying sample filters.
@@ -134,7 +123,7 @@ jq -nc '
   {observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,pid:null},
   {observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,pid:888}
  ][] | {index:{}}, {tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",region:"east",
- started_timestamp:.observed,uploaded_timestamp:.uploaded,
+ started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:.observed,uploaded_timestamp:.uploaded,
  profile_data:{profile_type:"memory:physical_usage:bytes:space:bytes",profile:{time_nanos:.time,
  string_table:["","physical_usage","bytes","pid"],sample_type:[{type:1,unit:2}],
  sample:(if .pid == null then [] else [{value:[8192],label:[{key:3,num:.pid}]}] end)}}}
@@ -181,7 +170,7 @@ profile_label_dashboard_selector=$(jq -r --arg type "$PROFILE_LABEL_TYPE" '
    elif . == "${region:percentencode}" then "east"
    elif . == "${hostname:percentencode}" then "host-a"
    elif . == "${scope:text}" then "host"
-   elif . == "${task_id:percentencode}" then "sample-task-a"
+   elif . == "${task_id:percentencode}" then "job-sample-task-a"
    else "*" end)) | del(.filters) | .__profile_type__ = .profile_type | del(.profile_type)
  | "{" + (to_entries | map(.key + "=" + (.value | tojson)) | join(",")) + "}"
 ' "${ROOT_DIR}/build/docker/grafana/dashboards/continuous-profiling.json")

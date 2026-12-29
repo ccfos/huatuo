@@ -196,3 +196,31 @@ func TestStoreCommitUsesStableTaskMarker(t *testing.T) {
 		t.Fatalf("IsCommitted = %v, %v", ok, err)
 	}
 }
+
+func TestGetCommittedUsesWindowTask(t *testing.T) {
+	ctx := t.Context()
+	windows, err := storage.NewStore(ctx, "memory", &memoryBackend{}, Collection, mapper{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits, _ := newTestCommitStore(t, &memoryBackend{}, time.Now)
+	s := &Store{store: windows, commits: commits}
+	doc := validDocument()
+	doc.TaskID, doc.TracerID = "task", "observation"
+	if err := s.SaveSync(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(ctx, doc.TracerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetCommitted(ctx, doc.ID); !errors.Is(err, driver.ErrNotFound) {
+		t.Fatalf("unpublished task returned %v", err)
+	}
+	if err := s.Commit(ctx, doc.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	window, err := s.GetCommitted(ctx, doc.ID)
+	if err != nil || window.ID != doc.ID || window.TracerID != doc.TracerID {
+		t.Fatalf("published window = %+v, error = %v", window, err)
+	}
+}

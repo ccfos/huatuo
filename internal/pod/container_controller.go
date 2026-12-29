@@ -404,9 +404,8 @@ func (c *containerController) refresh(ctx context.Context, hints map[string]bool
 			delete(c.retries, id)
 			continue
 		}
-		pending.err = fmt.Errorf("container %q creation is not yet reflected by kubelet", id)
-		syncErr = pending.err
-		retry = retry || pending.attempts < 3
+		log.Debugf("container %q creation is not yet reflected by kubelet", id)
+		retry = true
 	}
 	if malformed {
 		c.malformedAttempts++

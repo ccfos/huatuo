@@ -4,6 +4,12 @@ using Go = import "/go.capnp";
 $Go.package("transport");
 $Go.import("github.com/ccfos/huatuo/internal/toolstream/transport");
 
+enum SyncMode {
+    unspecified @0;
+    async @1;
+    sync @2;
+}
+
 # First frame sent by a client; carries connection-level metadata.
 struct ConnectRequest {
     toolName     @0 :Text;
@@ -11,6 +17,7 @@ struct ConnectRequest {
     taskID       @2 :Text;
     protoVersion @3 :UInt32 = 1;
     serviceName  @4 :Text;   # required handler route; toolName is optional source metadata
+    syncMode     @5 :SyncMode;
 }
 
 # Chunk is every subsequent data / control frame.
@@ -29,11 +36,18 @@ struct Message {
     union {
         connect @0 :ConnectRequest;
         chunk   @1 :Chunk;
-        result  @2 :CommitResult;
+        ack     @2 :CommitAckFrame;
     }
 }
 
-# Acknowledges handling of the commit request, including preceding frame errors.
-struct CommitResult {
-    error @0 :Text;
+enum CommitStatus {
+    unknown    @0;
+    committed  @1;
+    incomplete @2;
+    failed     @3;
+}
+
+struct CommitAckFrame {
+    status           @0 :CommitStatus;
+    failedDataFrames @1 :UInt64;
 }

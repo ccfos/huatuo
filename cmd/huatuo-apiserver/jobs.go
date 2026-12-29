@@ -48,10 +48,8 @@ func setupJobManagers(ctx context.Context, d *Daemon) (func(context.Context) err
 			StatusPollInterval: time.Duration(
 				controller.StatusPollIntervalSeconds,
 			) * time.Second,
-			PendingTimeout: time.Duration(controller.PendingTimeoutSeconds) * time.Second,
-			CompletionGracePeriod: time.Duration(
-				controller.CompletionGracePeriodSeconds,
-			) * time.Second,
+			PendingTimeout:        time.Duration(controller.PendingTimeoutSeconds) * time.Second,
+			CompletionGracePeriod: controller.CompletionGracePeriod(),
 			NodeUnavailableGracePeriod: time.Duration(
 				controller.NodeUnavailableGracePeriodSeconds,
 			) * time.Second,

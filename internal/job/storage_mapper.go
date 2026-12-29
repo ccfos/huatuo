@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 	"github.com/ccfos/huatuo/pkg/observation"
 )
 
-const currentStorageSchemaVersion = 1
+const currentStorageSchemaVersion = 2
 
 type recordMapper struct{}
 
@@ -34,14 +35,15 @@ var _ driver.Mapper[*Job] = recordMapper{}
 type storagePayload struct {
 	SchemaVersion int `json:"schema_version"`
 
-	ID              string `json:"id"`
-	Kind            Kind   `json:"kind"`
-	UserID          string `json:"user_id"`
-	Hostname        string `json:"hostname"`
-	DurationSeconds int64  `json:"duration_seconds"`
-	Scope           string `json:"scope"`
-	ContainerID     string `json:"container_id,omitempty"`
-	Spec            Spec   `json:"spec"`
+	ID                      string `json:"id"`
+	Kind                    Kind   `json:"kind"`
+	Subtype                 string `json:"subtype"`
+	UserID                  string `json:"user_id"`
+	Hostname                string `json:"hostname"`
+	ExecutionTimeoutSeconds int64  `json:"execution_timeout_seconds"`
+	Scope                   string `json:"scope"`
+	ContainerID             string `json:"container_id,omitempty"`
+	Spec                    Spec   `json:"spec"`
 
 	Status    Status          `json:"status"`
 	Terminal  *TerminalResult `json:"terminal,omitempty"`
@@ -72,9 +74,10 @@ func (recordMapper) Encode(job *Job) ([]byte, error) {
 		SchemaVersion:           currentStorageSchemaVersion,
 		ID:                      job.ID,
 		Kind:                    job.Kind,
+		Subtype:                 job.Subtype,
 		UserID:                  job.UserID,
 		Hostname:                job.Hostname,
-		DurationSeconds:         int64(job.Duration / time.Second),
+		ExecutionTimeoutSeconds: int64(job.ExecutionTimeout / time.Second),
 		Scope:                   string(job.Scope),
 		ContainerID:             job.ContainerID,
 		Spec:                    job.Spec,
@@ -108,6 +111,9 @@ func (recordMapper) Decode(record driver.Record) (*Job, error) {
 	if payload.ID != record.ID {
 		return nil, fmt.Errorf("payload ID %q does not match row ID %q", payload.ID, record.ID)
 	}
+	if payload.ExecutionTimeoutSeconds <= 0 || payload.ExecutionTimeoutSeconds > math.MaxInt64/int64(time.Second) {
+		return nil, errors.New("stored execution timeout is out of range")
+	}
 	revision, err := decodeStorageRevision(record.Fields)
 	if err != nil {
 		return nil, fmt.Errorf("field revision: %w", err)
@@ -115,9 +121,10 @@ func (recordMapper) Decode(record driver.Record) (*Job, error) {
 	job := &Job{
 		ID:                      payload.ID,
 		Kind:                    payload.Kind,
+		Subtype:                 payload.Subtype,
 		UserID:                  payload.UserID,
 		Hostname:                payload.Hostname,
-		Duration:                time.Duration(payload.DurationSeconds) * time.Second,
+		ExecutionTimeout:        time.Duration(payload.ExecutionTimeoutSeconds) * time.Second,
 		Scope:                   observation.Scope(payload.Scope),
 		ContainerID:             payload.ContainerID,
 		Spec:                    payload.Spec,
@@ -148,7 +155,7 @@ func (recordMapper) Fields(job *Job) (map[string]any, error) {
 		"hostname":     job.Hostname,
 		"status":       string(job.Status),
 		"kind":         string(job.Kind),
-		"subtype":      job.Spec.subtype(job.Kind),
+		"subtype":      job.Subtype,
 		"created_at":   driver.NormalizeValue(job.CreatedAt),
 		"ended_at":     normalizedOptionalTime(job.EndedAt),
 		"revision":     job.revision,

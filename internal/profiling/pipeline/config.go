@@ -43,6 +43,7 @@ type AggregationConfig struct {
 }
 
 type PipelineConfig struct {
+	TracerStartedUnixNano int64
 	AggregationConfig
 	AggregationMode     AggregationMode
 	AggregationInterval time.Duration

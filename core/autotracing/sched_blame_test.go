@@ -113,7 +113,7 @@ func newSchedBlameStateForTest(
 }
 
 func TestRunSchedBlameRequiresEventWriter(t *testing.T) {
-	require.ErrorContains(t, RunSchedBlame(context.Background(), nil), "event writer is required")
+	require.ErrorContains(t, RunSchedBlame(context.Background(), SchedBlameOptions{}), "event writer is required")
 }
 
 func TestSchedBlameWireLayout(t *testing.T) {
@@ -1525,7 +1525,7 @@ func TestSchedBlameUploaderUsesEventWriter(t *testing.T) {
 	request := &tracing.WriteRequest{TracerName: "sched-blame-external"}
 
 	assert.True(t, uploader.enqueue(schedBlameUpload{request: request}))
-	uploader.close()
+	require.NoError(t, uploader.close())
 
 	select {
 	case got := <-written:
@@ -1533,6 +1533,15 @@ func TestSchedBlameUploaderUsesEventWriter(t *testing.T) {
 	default:
 		t.Fatal("event writer was not called")
 	}
+}
+
+func TestSchedBlameUploaderReturnsWriteError(t *testing.T) {
+	writeErr := errors.New("write refused")
+	uploader := newSchedBlameUploader(func(context.Context, *tracing.WriteRequest) error {
+		return writeErr
+	})
+	require.True(t, uploader.enqueue(schedBlameUpload{request: &tracing.WriteRequest{}}))
+	require.ErrorIs(t, uploader.close(), writeErr)
 }
 
 func TestSchedBlameUploaderCancelsBlockedWriteAfterDrainTimeout(t *testing.T) {
@@ -1551,7 +1560,7 @@ func TestSchedBlameUploaderCancelsBlockedWriteAfterDrainTimeout(t *testing.T) {
 	}))
 	<-started
 
-	uploader.close()
+	require.ErrorIs(t, uploader.close(), context.DeadlineExceeded)
 	select {
 	case <-uploader.done:
 	case <-time.After(time.Second):
@@ -1581,7 +1590,7 @@ func TestSchedBlameUploaderCloseIsBoundedWhenWriterIgnoresCancellation(t *testin
 
 	closed := make(chan struct{})
 	go func() {
-		uploader.close()
+		assert.ErrorIs(t, uploader.close(), context.DeadlineExceeded)
 		close(closed)
 	}()
 	select {
@@ -2154,7 +2163,7 @@ func TestSchedBlamePipeline(t *testing.T) {
 		written <- request
 		return nil
 	})
-	t.Cleanup(uploader.close)
+	t.Cleanup(func() { require.NoError(t, uploader.close()) })
 
 	runner := &schedBlameRunner{
 		config: schedBlameRuntimeConfig{

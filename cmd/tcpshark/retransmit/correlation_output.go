@@ -33,7 +33,7 @@ func (s *retransmitDropSession) emitResults(ctx context.Context, results []corre
 
 	for resultIndex := range results {
 		result := &results[resultIndex]
-		event, err := result.retransmit.tracing(s.sourceType)
+		event, err := result.retransmit.tracing()
 		if err != nil {
 			return errors.Join(statusErr, err)
 		}

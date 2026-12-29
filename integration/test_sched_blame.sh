@@ -22,18 +22,7 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/config.sh"
 
-kernel_version_le 6 5 || skip "SchedBlame requires Linux 4.18 through 6.5"
-kernel_version_le 4 17 && skip "SchedBlame requires Linux 4.18 through 6.5"
-# Check concrete prerequisites, not container identity or root filesystem type.
-require_commands kubectl crictl jq python3 gcc ip curl awk
-require_readable /sys/kernel/btf/vmlinux "${KUBELET_CERT}" "${KUBELET_KEY}"
-for event in sched_switch sched_wakeup sched_wakeup_new sched_migrate_task; do
-	tracepoint_available sched "${event}" || skip "sched/${event} is unavailable"
-done
-for event in cgroup_mkdir cgroup_rmdir; do
-	tracepoint_available cgroup "${event}" || skip "cgroup/${event} is unavailable"
-done
-kprobe_available unthrottle_cfs_rq || skip "unthrottle_cfs_rq is unavailable"
+source "${ROOT_DIR}/integration/lib_sched_blame_workload.sh"
 
 readonly SCHED_BLAME_BIN="${ROOT_DIR}/_output/bin/sched-blame"
 readonly BPF_DIR="${ROOT_DIR}/_output/bpf"
@@ -41,13 +30,7 @@ readonly CHECKER="${ROOT_DIR}/integration/testdata/test_sched_blame_csv.py"
 readonly TRACER_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.log"
 readonly RATIO_FILE="${HUATUO_BAMAI_TEST_TMPDIR}/ratios.csv"
 readonly PHASE_FILE="${HUATUO_BAMAI_TEST_TMPDIR}/phases.tsv"
-readonly WORK_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/workload"
-readonly CASE_ID=$(tr -d '-' < /proc/sys/kernel/random/uuid | cut -c1-12)
-readonly TEST_NAMESPACE="huatuo-sched-blame-${CASE_ID}"
-readonly TARGET_POD="sb-target-${CASE_ID}"
-readonly COMPETITOR_POD="sb-competitor-${CASE_ID}"
 tracer_pid=""
-namespace_created=false
 
 cleanup() {
 	local status=$?
@@ -81,70 +64,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-[[ -x ${SCHED_BLAME_BIN} && -r ${BPF_DIR}/sched_blame.o ]] \
-	|| fatal "SchedBlame build output is missing; run make build before this test"
-kubectl --request-timeout=10s get nodes -o json \
-	> "${HUATUO_BAMAI_TEST_TMPDIR}/nodes.json" || skip "Kubernetes API is unavailable"
-ip -j address > "${HUATUO_BAMAI_TEST_TMPDIR}/addresses.json"
-TEST_NODE=$(
-	python3 - "${HUATUO_BAMAI_TEST_TMPDIR}" << 'PYTHON'
-import json
-from pathlib import Path
-import sys
-root = Path(sys.argv[1])
-addresses = {a['local'] for i in json.loads((root / 'addresses.json').read_text()) for a in i['addr_info']}
-nodes = [n['metadata']['name'] for n in json.loads((root / 'nodes.json').read_text())['items']
-         if any(a['type'] == 'InternalIP' and a['address'] in addresses for a in n['status']['addresses'])]
-if len(nodes) != 1:
-    sys.exit('expected exactly one local Kubernetes node')
-print(nodes[0])
-PYTHON
-) || skip "a local Kubernetes node is required"
-readonly TEST_NODE
-SELECTED_CPU=$(python3 -c 'import os; print(max(cpu for cpu in os.sched_getaffinity(0) if cpu < 512))') \
-	|| skip "no allowed CPU fits the SchedBlame CPU limit"
-readonly SELECTED_CPU
-crictl inspecti "${BUSINESS_POD_IMAGE}" > /dev/null 2>&1 \
-	|| skip "test image is not available through CRI: ${BUSINESS_POD_IMAGE}"
-curl -fsSk "${CURL_TIMEOUT[@]}" --cert "${KUBELET_CERT}" --key "${KUBELET_KEY}" \
-	"${KUBELET_PODS_API}" -o /dev/null \
-	|| skip "authenticated local kubelet discovery is unavailable"
-
-mkdir -p "${WORK_DIR}"
-compile_user_fixture "${ROOT_DIR}/integration/testdata/test_sched_blame.user.c" \
-	"${WORK_DIR}/load" -static
-kubectl --request-timeout=30s create namespace "${TEST_NAMESPACE}"
-namespace_created=true
-# Do not race asynchronous creation of the namespace's default service account.
-kubectl --request-timeout=30s -n "${TEST_NAMESPACE}" create serviceaccount workload
-
-start_workload() {
-	local pod=$1 mode=$2 runtime_id
-	jq -n --arg pod "${pod}" --arg node "${TEST_NODE}" \
-		--arg image "${BUSINESS_POD_IMAGE}" --arg fixtures "${WORK_DIR}" \
-		--arg cpu "${SELECTED_CPU}" --arg mode "${mode}" '
-		{apiVersion:"v1",kind:"Pod",metadata:{name:$pod},spec:{
-		  nodeName:$node,restartPolicy:"Never",terminationGracePeriodSeconds:1,
-		  serviceAccountName:"workload",automountServiceAccountToken:false,
-		  containers:[{name:"workload",image:$image,imagePullPolicy:"Never",
-		    command:["/work/load",$cpu,$mode,"/work/compete"],
-		    volumeMounts:[{name:"work",mountPath:"/work",readOnly:true}]}],
-		  volumes:[{name:"work",hostPath:{path:$fixtures,type:"Directory"}}]}}' \
-		> "${HUATUO_BAMAI_TEST_TMPDIR}/${pod}.json"
-	kubectl --request-timeout=30s -n "${TEST_NAMESPACE}" create \
-		-f "${HUATUO_BAMAI_TEST_TMPDIR}/${pod}.json"
-	kubectl --request-timeout=70s -n "${TEST_NAMESPACE}" wait "pod/${pod}" \
-		--for=condition=Ready --timeout=60s
-	runtime_id=$(kubectl --request-timeout=10s -n "${TEST_NAMESPACE}" get pod "${pod}" \
-		-o jsonpath='{.status.containerStatuses[0].containerID}')
-	workload_container_id=${runtime_id#*://}
-	[[ ${workload_container_id} =~ ^[0-9a-f]{64}$ ]] \
-		|| fatal "invalid runtime container ID for ${pod}: ${runtime_id}"
-}
-
-start_workload "${TARGET_POD}" target
-target_container_id=${workload_container_id}
-start_workload "${COMPETITOR_POD}" competitor
+[[ -x ${SCHED_BLAME_BIN} ]] || fatal "Missing ${SCHED_BLAME_BIN}; run make build"
+for object in sched_blame.o cgroup_css_events.o cgroup_css_sync.o; do
+	[[ -r ${BPF_DIR}/${object} ]] || fatal "Missing ${BPF_DIR}/${object}; run make build"
+done
+prepare_sched_blame_workload
 
 cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
 [Log]
@@ -163,7 +87,7 @@ cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
     PerfEventQueueRecords = 8192
 EOF
 "${SCHED_BLAME_BIN}" --config "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" \
-	--bpf-dir "${BPF_DIR}" --output-file "${HUATUO_BAMAI_TEST_TMPDIR}/events.txt" \
+	--bpf-path-dir "${BPF_DIR}" --output-file "${HUATUO_BAMAI_TEST_TMPDIR}/events.txt" \
 	--highlight-container "${TARGET_POD}" --ratio-debug-file "${RATIO_FILE}" --log-debug \
 	> "${TRACER_LOG}" 2>&1 &
 tracer_pid=$!

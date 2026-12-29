@@ -186,7 +186,7 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 						result.HasUnresolvedFrames = true
 						// Keep unresolved observations distinct across windows; a display name
 						// alone cannot establish that two samples refer to the same code frame.
-						identity, err := json.Marshal([]string{document.Region, document.Hostname, document.TracerID, document.StartedTimestamp.FormatUTC(), strconv.FormatUint(location.Id, 10), frame.ID})
+						identity, err := json.Marshal([]string{document.Region, document.Hostname, document.TracerID, document.ObservedTimestamp.FormatUTC(), strconv.FormatUint(location.Id, 10), frame.ID})
 						if err != nil {
 							return err
 						}

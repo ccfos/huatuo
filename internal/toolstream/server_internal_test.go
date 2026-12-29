@@ -16,10 +16,13 @@ package toolstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
+	"github.com/ccfos/huatuo/pkg/tracing"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestRequestsContinueAfterFrameFailures(t *testing.T) {
@@ -37,27 +40,31 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 		return nil
 	})
 	session := &transport.Session{Context: t.Context(), ServiceName: "test", ToolName: "source", TaskID: "task", Version: "v1"}
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("1")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("bad json")})
-	server.dispatch(session, transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true})
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("1")}); !errors.Is(err, failure) {
+		t.Fatalf("first frame: %v", err)
+	}
+	session.PriorFailed = true
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("bad json")}); err == nil {
+		t.Fatal("missing decoding error")
+	}
+	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("2"), End: true, Commit: true}); err != nil {
+		t.Fatal(err)
+	}
 	if len(requests) != 3 {
 		t.Fatalf("handler received %d frames", len(requests))
 	}
-	if requests[0].PriorErr != nil || requests[0].Err != nil {
+	if requests[0].PriorFailed || requests[0].Err != nil {
 		t.Fatal("first frame inherited later errors")
 	}
-	if !errors.Is(requests[1].PriorErr, failure) || requests[1].Err == nil || requests[1].Data != nil {
+	if !requests[1].PriorFailed || requests[1].Err == nil || requests[1].Data != nil {
 		t.Fatalf("invalid decoding request: %+v", requests[1])
 	}
 	last := requests[2]
-	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !errors.Is(last.PriorErr, failure) {
+	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !last.PriorFailed {
 		t.Fatalf("final frame not delivered with prior error: %+v", last)
 	}
 	if last.ToolName != "source" || last.ServiceName != "test" || last.TaskID != "task" || last.Version != "v1" {
 		t.Fatalf("metadata=%+v", last)
-	}
-	if !errors.Is(session.Err, failure) {
-		t.Fatalf("session error lost: %v", session.Err)
 	}
 }
 
@@ -85,9 +92,57 @@ func TestRequestDecodeFailureDiscardsPartialData(t *testing.T) {
 			})
 
 			session := &transport.Session{Context: t.Context(), ServiceName: "test"}
-			server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
-			if !called || session.Err == nil {
-				t.Fatalf("called=%v, session error=%v", called, session.Err)
+			err = server.dispatch(session, transport.ChunkMsg{Data: []byte(payload), End: true, Commit: true})
+			if !called || err == nil {
+				t.Fatalf("called=%v, session error=%v", called, err)
+			}
+		})
+	}
+}
+
+// Measure dispatch and native sample decoding for each wire representation.
+func BenchmarkTracingToolDecode(b *testing.B) {
+	benchmarkToolDecode(b, "dropwatch", types.DropWatchTracing{ContainerID: "container", Stack: "net_rx_action;do_softirq"})
+	benchmarkToolDecode(b, "tcpshark", types.TCPRetransmitTracing{ContainerID: "container", DropStack: "kfree_skb", CorrelationReason: types.CorrelationWarmup})
+}
+
+func benchmarkToolDecode[T any](b *testing.B, name string, sample T) {
+	payload, err := json.Marshal(sample)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, route := range []string{"typed", "shared", "capture"} {
+		b.Run(name+"/"+route, func(b *testing.B) {
+			srv, err := NewServer(b.TempDir() + "/decode.sock")
+			if err != nil {
+				b.Fatal(err)
+			}
+			frame := transport.ChunkMsg{Data: payload}
+			switch route {
+			case "typed":
+				Register(srv, name, func(_ context.Context, req *Request[T]) error { return req.Err })
+			case "shared":
+				Register(srv, name, func(_ context.Context, req *Request[json.RawMessage]) error {
+					var decoded T
+					return json.Unmarshal(*req.Data, &decoded)
+				})
+			case "capture":
+				frame.Data, err = json.Marshal(tracing.Output[T]{TracerType: types.TracerRunTypeEvent, Sample: sample})
+				if err != nil {
+					b.Fatal(err)
+				}
+				Register(srv, name, func(_ context.Context, req *Request[json.RawMessage]) error {
+					var decoded tracing.Output[*T]
+					return json.Unmarshal(*req.Data, &decoded)
+				})
+			}
+			session := &transport.Session{ServiceName: name, ToolName: name, Context: b.Context()}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(frame.Data)))
+			for b.Loop() {
+				if err := srv.dispatch(session, frame); err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}

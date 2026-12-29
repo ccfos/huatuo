@@ -246,9 +246,9 @@ Example with some common fields omitted:
 ```json
 {
     "observed_timestamp": "2026-07-23T02:14:40.304775546Z",
+    "tracer_type": "event",
     "tracer_data": {
         "drop_reason": "SKB_DROP_REASON_NOT_SPECIFIED",
-        "source": "events",
         "comm": "kubelet",
         "pid": 1687046,
         "net_namespace_cookie": 123456789,
@@ -283,7 +283,6 @@ Example with some common fields omitted:
 | --- | --- |
 | `type` | Reserved drop type, currently unset and absent from JSON. Reserved codes: `1` general drop, `2` SYN flood, `3` SYN backlog overflow, `4` accept queue overflow |
 | `drop_reason` | Kernel packet-drop reason |
-| `source` | `tools` for standalone dropwatch, `events` when started by huatuo-bamai |
 | `comm` | Process name at the drop |
 | `pid` | Process ID |
 | `net_namespace_cookie` / `net_namespace_inum` | Network namespace values for container attribution |

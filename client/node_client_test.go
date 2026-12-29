@@ -221,10 +221,10 @@ func TestStartOperationSendsGeneratedRequestAndAcceptsHTTP202(t *testing.T) {
 	}
 
 	request := &nodeapi.StartOperationRequest{
-		RequestID:       "job-1",
-		DurationSeconds: 60,
-		Scope:           "host",
-		Kind:            nodeapi.OperationKindProfiling,
+		RequestID:               "job-1",
+		ExecutionTimeoutSeconds: 60,
+		Scope:                   "host",
+		Kind:                    nodeapi.OperationKindProfiling,
 	}
 	language := nodeapi.ProfilingLanguageGo
 	if err := request.Spec.FromProfilingOperationSpec(nodeapi.ProfilingOperationSpec{

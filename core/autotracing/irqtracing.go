@@ -135,7 +135,7 @@ func (c *irqTracing) Start(ctx context.Context) error {
 			}
 
 			c.lastTraceAt = sampledAt
-			if err := c.buildTracingAndSave(ctx, match); err != nil {
+			if err := c.buildTracingAndSave(ctx, match, sampledAt); err != nil {
 				log.WithError(err).WithField("profile_cpu", match.selected.CPU).Warn("record IRQ autotracing event")
 			}
 			if time.Since(sampledAt) >= c.sampleInterval {
@@ -147,7 +147,7 @@ func (c *irqTracing) Start(ctx context.Context) error {
 	}
 }
 
-func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMatch) error {
+func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMatch, sampledAt time.Time) error {
 	tracerID, err := randomid.New()
 	if err != nil {
 		return fmt.Errorf("allocate IRQ tracer ID: %w", err)
@@ -174,18 +174,19 @@ func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMa
 	}
 
 	started := timeutil.Now()
-	if err := runIRQTracing(ctx, tracerID, data.ProfileCPU, c.traceDuration, c.maxEventsPerSecond); err != nil {
+	if err := runIRQTracing(ctx, tracerID, started, data.ProfileCPU, c.traceDuration, c.maxEventsPerSecond); err != nil {
 		data.ProfileStatus = "failed"
 		log.WithError(err).WithField("tracer_id", tracerID).
 			WithField("profile_cpu", data.ProfileCPU).Warn("IRQ profile collection failed")
 	}
 
 	if err := tracing.Save(&tracing.WriteRequest{
-		TracerName:       types.TracerNameIRQTracing,
-		TracerID:         tracerID,
-		StartedTimestamp: started,
-		TracerRunType:    types.TracerRunTypeAutotracing,
-		TracerData:       &data,
+		TracerName:        types.TracerNameIRQTracing,
+		TracerID:          tracerID,
+		StartedTimestamp:  started,
+		ObservedTimestamp: timeutil.Timestamp{Time: sampledAt},
+		TracerRunType:     types.TracerRunTypeAutotracing,
+		TracerData:        &data,
 	}); err != nil {
 		return fmt.Errorf("save IRQ autotracing event %s: %w", tracerID, err)
 	}
@@ -195,7 +196,7 @@ func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMa
 // runIRQTracing waits for query-visible profiling windows and their publication marker.
 func runIRQTracing(
 	parent context.Context,
-	tracerID string,
+	tracerID string, started timeutil.Timestamp,
 	cpuID int,
 	duration time.Duration,
 	maxEventsPerSecond uint64,
@@ -211,6 +212,7 @@ func runIRQTracing(
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
 		"--task-id", tracerID,
+		"--tracer-started-timestamp", started.FormatUTC(),
 	}
 
 	result, err := executil.Run(ctx, executil.Spec{

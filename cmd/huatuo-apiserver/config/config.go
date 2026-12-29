@@ -116,6 +116,7 @@ type Config struct {
 	Agent         AgentConfig
 	Elasticsearch internalconfig.ElasticsearchConfig
 	Grafana       GrafanaConfig
+	Tracing       TracingConfig
 }
 
 func defaultConfig() Config {
@@ -175,6 +176,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Jobs.Validate(); err != nil {
 		return fmt.Errorf("validating jobs config: %w", err)
+	}
+	if err := c.Tracing.Validate(); err != nil {
+		return err
 	}
 	if err := c.Agent.Validate(); err != nil {
 		return fmt.Errorf("validating agent config: %w", err)
@@ -302,10 +306,19 @@ func (c JobControllerConfig) Validate() error {
 			return fmt.Errorf("%s must be greater than zero", item.name)
 		}
 	}
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	if int64(c.CompletionGracePeriodSeconds) > maxSeconds {
+		return fmt.Errorf("Jobs.Controller.CompletionGracePeriodSeconds must not exceed %d", maxSeconds)
+	}
 	if int64(c.JobRetentionPeriodHours) > math.MaxInt64/int64(time.Hour) {
 		return errors.New("Job retention period is outside the supported range")
 	}
 	return nil
+}
+
+// CompletionGracePeriod supplies the same execution allowance to profiling and the Job controller.
+func (c JobControllerConfig) CompletionGracePeriod() time.Duration {
+	return time.Duration(c.CompletionGracePeriodSeconds) * time.Second
 }
 
 func (c JobQuotaConfig) validate(category string) error {

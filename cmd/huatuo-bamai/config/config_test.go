@@ -421,6 +421,9 @@ func TestLoadRejectsLegacyKeys(t *testing.T) {
 		name     string
 		contents string
 	}{
+		{name: "tracing CLI list", contents: "[Tracing]\nAllowedCLIs = []"},
+		{name: "tracing allowed tools", contents: "[Tracing]\nAllowedTools = []"},
+		{name: "tracing disabled tools", contents: "[Tracing]\nDisabledCLIs = []"},
 		{name: "runtime cgroup", contents: "[RuntimeCgroup]\nLimitCPU = 2"},
 		{name: "api server", contents: "[APIServer]\nTCPAddr = \":19704\""},
 		{name: "task", contents: "[Task]\nMaxRunningTask = 10"},
@@ -510,6 +513,11 @@ func TestConfigValidate(t *testing.T) {
 				cfg.Operations.MaxConcurrent = 0
 			},
 			wantErr: "maximum concurrent operations",
+		},
+		{
+			name:    "ambiguous CLI whitelist",
+			mutate:  func(cfg *Config) { cfg.Tracing.Tools = []string{"*", "profiler"} },
+			wantErr: "Tools cannot mix",
 		},
 		{
 			name: "invalid local rotation size",
@@ -648,11 +656,12 @@ ExcludedOnContainer = "writeback"
 	}
 
 	if err := UpdateAndSync(map[string]any{
-		"BlackList":                                                  []string{"netdev_hw", "metax_gpu"},
-		"AutoTracing.IssuesList":                                     [][]string{{"cpuidle", "perf"}},
-		"AutoTracing.CPUIdle.ToolName":                               "profiler",
-		"AutoTracing.CPUSys.ToolName":                                "perf",
-		"EventTracing.IssuesList":                                    [][]string{{"dropwatch", "kfree_skb"}},
+		"Tracing.Tools":                []string{"dropwatch", "tcpshark"},
+		"BlackList":                    []string{"netdev_hw", "metax_gpu"},
+		"AutoTracing.IssuesList":       [][]string{{"cpuidle", "perf"}},
+		"AutoTracing.CPUIdle.ToolName": "profiler",
+		"AutoTracing.CPUSys.ToolName":  "perf",
+		"EventTracing.IssuesList":      [][]string{{"dropwatch", "kfree_skb"}},
 		"AutoTracing.MemoryThresholdSnapshot.ThresholdPercent":       85,
 		"AutoTracing.MemoryThresholdSnapshot.IntervalTracing":        60,
 		"AutoTracing.MemoryThresholdSnapshot.RunTracingToolTimeout":  3,
@@ -668,6 +677,9 @@ ExcludedOnContainer = "writeback"
 		t.Fatalf("Load after Sync returned error: %v", err)
 	}
 
+	if !slices.Equal(Get().Tracing.Tools, []string{"dropwatch", "tcpshark"}) {
+		t.Fatalf("CLI whitelist was not persisted: %v", Get().Tracing.Tools)
+	}
 	if len(Get().BlackList) != 2 {
 		t.Errorf("unexpected BlackList length after reload: %d", len(Get().BlackList))
 	}
@@ -725,6 +737,13 @@ ExcludedOnContainer = "writeback"
 	}
 	if strings.Contains(string(raw), "BeforeOOMMemsnap") {
 		t.Error("synced config contains the old memory threshold snapshot key")
+	}
+	if err := UpdateAndSync(map[string]any{"Tracing.Tools": []string{"*", "dropwatch"}}); !errors.Is(err, ErrInvalidUpdate) {
+		t.Fatalf("invalid Tracing.Tools update = %v", err)
+	}
+	unchanged, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(unchanged, raw) || !slices.Equal(Get().Tracing.Tools, []string{"dropwatch", "tcpshark"}) {
+		t.Fatalf("rejected update changed the published or persisted Tracing.Tools: %v", err)
 	}
 }
 

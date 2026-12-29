@@ -274,7 +274,7 @@ func (b *actionBatch) runAttempt() (time.Time, bool) {
 	}
 	if err != nil {
 		log.WithField("cgroup", c.observation.Cgroup.Path).
-			WithError(err).Warn("memory threshold snapshot skipped")
+			WithError(err).Info("memory threshold snapshot skipped")
 	}
 	return time.Now(), false
 }

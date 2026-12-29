@@ -45,15 +45,17 @@ func setupStorage(d *Daemon) (func(context.Context) error, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := tracing.EnableDocumentWriter(
+	writer, err := tracing.EnableDocumentWriter(
 		tracingStore,
 		document.New(&d.metadata),
-	); err != nil {
+	)
+	if err != nil {
 		return nil, errors.Join(
 			err,
 			tracingStore.Close(context.Background()),
 		)
 	}
+	d.tracingWriter = writer
 	d.tracingStore = tracingStore
 	return func(ctx context.Context) error {
 		tracing.DisableDocumentWriter()

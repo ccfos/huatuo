@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
-
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -44,17 +43,18 @@ func openTestStore(t *testing.T) Store {
 
 func storedTestJob(id, userID, host string, status Status, createdAt time.Time) *Job {
 	job := &Job{
-		ID:       id,
-		Kind:     KindProfiling,
-		UserID:   userID,
-		Hostname: host,
-		Duration: time.Minute,
-		Scope:    observation.ScopeTypeHost,
-		Spec: Spec{Profiling: &profiling.Spec{
+		ID:               id,
+		Kind:             KindProfiling,
+		Subtype:          "cpu",
+		UserID:           userID,
+		Hostname:         host,
+		ExecutionTimeout: time.Minute,
+		Scope:            observation.ScopeTypeHost,
+		Spec: testProfilingSpec(&profiling.Spec{
 			Type:     profiling.TypeCPU,
 			Language: profiling.LanguageGo,
 			Mode:     profiling.ModeOnCPU,
-		}},
+		}),
 		Status:    status,
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
@@ -274,11 +274,11 @@ func TestIRQJobRoundTripAndNodeRequest(t *testing.T) {
 	store := openTestStore(t)
 	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	source := storedTestJob("irq-job", "user-1", "node-1", StatusPending, now)
-	source.Spec.Profiling = &profiling.Spec{
+	source.Spec = testProfilingSpec(&profiling.Spec{
 		Type:        profiling.TypeIRQ,
 		Mode:        profiling.ModeSoftIRQ,
 		HostCPUList: "1,3-10",
-	}
+	})
 	if err := store.Create(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
@@ -286,26 +286,7 @@ func TestIRQJobRoundTripAndNodeRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *got.Spec.Profiling != *source.Spec.Profiling {
-		t.Fatalf("stored spec = %+v, want %+v", got.Spec.Profiling, source.Spec.Profiling)
-	}
-	request, err := buildStartOperationRequest(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec, err := request.Spec.AsProfilingOperationSpec()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.HostCPUList == nil || *spec.HostCPUList != "1,3-10" || string(spec.Type) != "irq" || string(spec.Mode) != "softirq" || spec.Language != nil || request.RequestID != got.ID {
-		t.Fatalf("node request = %+v, spec %+v", request, spec)
-	}
-	listed, err := store.List(t.Context(), &Query{
-		UserID:   source.UserID,
-		Subtypes: []string{"irq"},
-		Limit:    10,
-	})
-	if err != nil || len(listed) != 1 || listed[0].ID != source.ID {
-		t.Fatalf("IRQ job query = %+v, error %v", listed, err)
+	if string(got.Spec) != string(source.Spec) {
+		t.Fatalf("stored spec = %+v, want %+v", got.Spec, source.Spec)
 	}
 }

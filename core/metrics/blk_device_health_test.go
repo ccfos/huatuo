@@ -180,7 +180,7 @@ func TestSaveBlkDeviceHealthEventUsesObservedTimestamp(t *testing.T) {
 			t.Errorf("close event store: %v", err)
 		}
 	})
-	if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+	if _, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
 		Region:   "health-region",
 		Hostname: "test-node",
 	})); err != nil {

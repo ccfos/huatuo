@@ -16,6 +16,7 @@ package job
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -23,12 +24,10 @@ import (
 	"testing"
 	"time"
 
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
-	"github.com/ccfos/huatuo/client"
+	"github.com/google/uuid"
+
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
-
-	"github.com/google/uuid"
 )
 
 type memoryStore struct {
@@ -134,42 +133,41 @@ func (s *memoryStore) Close() error {
 }
 
 type stubNodeClient struct {
-	startOperation func(context.Context, string, *nodeapi.StartOperationRequest) (*nodeapi.Operation, error)
-	getOperation   func(context.Context, string, string) (*nodeapi.Operation, error)
-	stopOperation  func(context.Context, string, string) (*nodeapi.Operation, error)
+	startOperation func(context.Context, *ExecutionRequest) (*OperationSnapshot, error)
+	getOperation   func(context.Context, string, string) (*OperationSnapshot, error)
+	stopOperation  func(context.Context, string, string) (*OperationSnapshot, error)
 }
 
 func (s *stubNodeClient) StartOperation(
 	ctx context.Context,
-	host string,
-	request *nodeapi.StartOperationRequest,
-) (*nodeapi.Operation, error) {
+	request *ExecutionRequest,
+) (*OperationSnapshot, error) {
 	if s.startOperation != nil {
-		return s.startOperation(ctx, host, request)
+		return s.startOperation(ctx, request)
 	}
-	return operation(request.RequestID, nodeapi.OperationStatusPending), nil
+	return operation(request.RequestID, StatusPending), nil
 }
 
 func (s *stubNodeClient) GetOperation(
 	ctx context.Context,
 	host string,
 	requestID string,
-) (*nodeapi.Operation, error) {
+) (*OperationSnapshot, error) {
 	if s.getOperation != nil {
 		return s.getOperation(ctx, host, requestID)
 	}
-	return operation(requestID, nodeapi.OperationStatusPending), nil
+	return operation(requestID, StatusPending), nil
 }
 
 func (s *stubNodeClient) StopOperation(
 	ctx context.Context,
 	host string,
 	requestID string,
-) (*nodeapi.Operation, error) {
+) (*OperationSnapshot, error) {
 	if s.stopOperation != nil {
 		return s.stopOperation(ctx, host, requestID)
 	}
-	return terminalOperation(requestID, nodeapi.OperationOutcomeStopped), nil
+	return terminalOperation(requestID, OutcomeStopped), nil
 }
 
 func testManager(store Store, client NodeClient) *Manager {
@@ -194,17 +192,18 @@ func setManagerNow(manager *Manager, now func() time.Time) {
 
 func testJob(id string, status Status, now time.Time) *Job {
 	job := &Job{
-		ID:       id,
-		Kind:     KindProfiling,
-		UserID:   "user-1",
-		Hostname: "node-1",
-		Duration: time.Minute,
-		Scope:    observation.ScopeTypeHost,
-		Spec: Spec{Profiling: &profiling.Spec{
+		ID:               id,
+		Kind:             KindProfiling,
+		Subtype:          "cpu",
+		UserID:           "user-1",
+		Hostname:         "node-1",
+		ExecutionTimeout: time.Minute,
+		Scope:            observation.ScopeTypeHost,
+		Spec: testProfilingSpec(&profiling.Spec{
 			Type:     profiling.TypeCPU,
 			Language: profiling.LanguageGo,
 			Mode:     profiling.ModeOnCPU,
-		}},
+		}),
 		Status:    status,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -233,31 +232,36 @@ func testJob(id string, status Status, now time.Time) *Job {
 
 func testCreateRequest() *CreateRequest {
 	return &CreateRequest{
-		UserID:   "user-1",
-		Hostname: "node-1",
-		Duration: time.Minute,
-		Scope:    observation.ScopeTypeHost,
-		Spec: Spec{Profiling: &profiling.Spec{
+		Kind:             KindProfiling,
+		Subtype:          "cpu",
+		UserID:           "user-1",
+		Hostname:         "node-1",
+		ExecutionTimeout: time.Minute,
+		Scope:            observation.ScopeTypeHost,
+		Spec: testProfilingSpec(&profiling.Spec{
 			Type:     profiling.TypeCPU,
 			Language: profiling.LanguageGo,
 			Mode:     profiling.ModeOnCPU,
-		}},
+		}),
 	}
 }
 
-func operation(requestID string, status nodeapi.OperationStatus) *nodeapi.Operation {
-	return &nodeapi.Operation{
+func operation(requestID string, status Status) *OperationSnapshot {
+	return &OperationSnapshot{
 		RequestID: requestID,
 		Status:    status,
+		Kind:      KindProfiling,
+		StartedAt: ptr(time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)),
 		CreatedAt: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC),
 	}
 }
 
-func terminalOperation(requestID string, outcome nodeapi.OperationOutcome) *nodeapi.Operation {
-	return &nodeapi.Operation{
+func terminalOperation(requestID string, outcome Outcome) *OperationSnapshot {
+	return &OperationSnapshot{
 		RequestID: requestID,
-		Status:    nodeapi.OperationStatusTerminal,
-		Terminal:  &nodeapi.OperationTerminal{Outcome: outcome},
+		Kind:      KindProfiling,
+		Status:    StatusTerminal,
+		Terminal:  &TerminalResult{Outcome: outcome},
 		CreatedAt: time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC),
 	}
 }
@@ -274,25 +278,30 @@ func TestManagerCreateTreatsEachRequestAsIndependent(t *testing.T) {
 	release := make(chan struct{})
 	nodeClient := &stubNodeClient{startOperation: func(
 		context.Context,
-		string,
-		*nodeapi.StartOperationRequest,
-	) (*nodeapi.Operation, error) {
+
+		*ExecutionRequest,
+	) (*OperationSnapshot, error) {
 		<-release
-		return nil, &client.NodeError{
-			Code:    client.NodeErrorCodeTransport,
+		return nil, &ExecutionError{
+			Reason:  FailureReasonNodeUnavailable,
 			Message: "Node unavailable",
 		}
 	}}
 	manager := testManager(newMemoryStore(), nodeClient)
 
 	request := testCreateRequest()
-	request.Spec.Profiling.HostCPUList = "3,1-3"
+	request.Spec = testProfilingSpec(&profiling.Spec{
+		Type:        profiling.TypeCPU,
+		Language:    profiling.LanguageGo,
+		Mode:        profiling.ModeOnCPU,
+		HostCPUList: "3,1-3",
+	})
 	first, err := manager.Create(t.Context(), request)
 	if err != nil {
 		t.Fatalf("first Create() error = %v", err)
 	}
-	if first.Spec.Profiling.HostCPUList != "1-3" || request.Spec.Profiling.HostCPUList != "3,1-3" {
-		t.Fatalf("CPU list normalization changed request or was not persisted: %+v", first.Spec.Profiling)
+	if string(first.Spec) != string(request.Spec) {
+		t.Fatal("Job changed its business specification")
 	}
 	parsedID, err := uuid.Parse(first.ID)
 	if err != nil {
@@ -346,9 +355,8 @@ func TestManagerShutdownCancelsBlockedSupervisor(t *testing.T) {
 	started := make(chan struct{})
 	client := &stubNodeClient{startOperation: func(
 		ctx context.Context,
-		_ string,
-		_ *nodeapi.StartOperationRequest,
-	) (*nodeapi.Operation, error) {
+		_ *ExecutionRequest,
+	) (*OperationSnapshot, error) {
 		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -469,7 +477,7 @@ func TestManagerRecoversAllBatchesWhileStatusesChange(t *testing.T) {
 	}
 	store := &recoveringStore{memoryStore: newMemoryStore(jobs...)}
 	started := make(chan context.Context, 1)
-	client := &stubNodeClient{getOperation: func(ctx context.Context, _, _ string) (*nodeapi.Operation, error) {
+	client := &stubNodeClient{getOperation: func(ctx context.Context, _, _ string) (*OperationSnapshot, error) {
 		select {
 		case started <- ctx:
 		default:
@@ -526,7 +534,7 @@ func TestManagerRecoveryFailureDrainsSupervisorsBeforeClosingStore(t *testing.T)
 	}
 	started := make(chan struct{})
 	var startOnce sync.Once
-	client := &stubNodeClient{getOperation: func(ctx context.Context, _, _ string) (*nodeapi.Operation, error) {
+	client := &stubNodeClient{getOperation: func(ctx context.Context, _, _ string) (*OperationSnapshot, error) {
 		startOnce.Do(func() { close(started) })
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -579,3 +587,16 @@ func TestManagerRecoveryFailureDrainsSupervisorsBeforeClosingStore(t *testing.T)
 		t.Errorf("active jobs after recovery failure = %v, want none", active)
 	}
 }
+
+func testProfilingSpec(spec *profiling.Spec) Spec {
+	data, err := json.Marshal(profiling.ExecutionSpec{
+		Spec:            *spec,
+		DurationSeconds: 60,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+func ptr[T any](value T) *T { return &value }

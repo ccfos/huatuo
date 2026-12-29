@@ -49,17 +49,22 @@ func startToolstream(d *Daemon) (func(context.Context) error, error) {
 	}
 	cleanup := func(context.Context) error { return nil }
 	if cfg := config.Get().ProfilingStoreConfig(); cfg != nil {
-		cleanup, err = profiling.Register(context.Background(), srv, *cfg, &d.metadata)
+		cleanup, err = profiling.Register(context.Background(), srv, cfg, &d.metadata)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	if err := tracing.RegisterStoreService(srv, d.tracingWriter); err != nil {
+		return nil, errors.Join(err, cleanup(context.Background()))
+	}
 	if err := srv.Start(); err != nil {
 		return nil, errors.Join(fmt.Errorf("start: %w", err), cleanup(context.Background()))
 	}
 
-	return func(ctx context.Context) error { return errors.Join(srv.Close(), cleanup(ctx)) }, nil
+	return func(ctx context.Context) error {
+		return errors.Join(d.operationManager.Shutdown(ctx), srv.Close(), cleanup(ctx))
+	}, nil
 }
 
 func startTracing(d *Daemon) (func(context.Context) error, error) {

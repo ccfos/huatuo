@@ -108,7 +108,7 @@ func TestEmitResultsBuildsCorrelationFields(t *testing.T) {
 			test.status.HasMapCounters = test.readErr == nil
 			source := &dropwatchStatusStub{status: test.status, readErr: test.readErr}
 			sink := &retransmitDropWriterStub{}
-			session := &retransmitDropSession{readDropwatchStatus: source.ReadStatus, sink: sink, sourceType: "tools"}
+			session := &retransmitDropSession{readDropwatchStatus: source.ReadStatus, sink: sink}
 			result := correlationResult{
 				retransmit: input, drop: test.drop, reason: test.reason,
 				netNamespace: test.reason == types.CorrelationMatched || test.netNamespace,
@@ -179,7 +179,6 @@ func TestEmitResultsPreservesErrors(t *testing.T) {
 	session := &retransmitDropSession{
 		readDropwatchStatus: source.ReadStatus,
 		sink:                &retransmitDropWriterStub{err: writeErr},
-		sourceType:          "tools",
 	}
 	err := session.emitResults(t.Context(), []correlationResult{{
 		retransmit: &retransmitEvent{},
@@ -210,7 +209,6 @@ func TestEmitResultsReadsDropwatchStatusOncePerBatch(t *testing.T) {
 	session := &retransmitDropSession{
 		readDropwatchStatus: source.ReadStatus,
 		sink:                sink,
-		sourceType:          "tools",
 	}
 	if err := session.emitResults(t.Context(), results); err != nil {
 		t.Fatalf("emitResults() error = %v", err)
@@ -240,7 +238,6 @@ func TestEmitResultsSkipsEmptyBatch(t *testing.T) {
 	session := &retransmitDropSession{
 		readDropwatchStatus: source.ReadStatus,
 		sink:                sink,
-		sourceType:          "tools",
 	}
 	if err := session.emitResults(t.Context(), nil); err != nil {
 		t.Fatalf("emitResults() error = %v", err)
@@ -267,8 +264,6 @@ func TestEmitResultsUsesLatestDropwatchStatus(t *testing.T) {
 		readDropwatchStatus: source.ReadStatus,
 
 		sink: sink,
-
-		sourceType: "tools",
 	}
 
 	if err := session.emitResults(t.Context(), []correlationResult{result}); err != nil {
@@ -305,8 +300,6 @@ func TestEmitResultsWritesOnceWhenDropwatchStatusFails(t *testing.T) {
 		readDropwatchStatus: source.ReadStatus,
 
 		sink: sink,
-
-		sourceType: "tools",
 	}
 
 	err := session.emitResults(t.Context(), []correlationResult{result})

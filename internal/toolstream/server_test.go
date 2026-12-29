@@ -178,8 +178,8 @@ func TestUnregisteredServiceReturnsCommitError(t *testing.T) {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := c.Send(ctx, testEvent{ID: 99}, toolstream.SendOptions{End: true, Commit: true}); err == nil ||
-		!strings.Contains(err.Error(), "no handler registered") {
+	if err := checkCommit(c.Commit(ctx, testEvent{ID: 99})); err == nil ||
+		!strings.Contains(err.Error(), "remote commit failed") {
 		t.Fatalf("unregistered tool commit error = %v", err)
 	}
 

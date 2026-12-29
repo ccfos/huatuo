@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/timeutil"
+
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
@@ -43,6 +45,7 @@ const (
 )
 
 type profileRequest struct {
+	started     timeutil.Timestamp
 	tool        string
 	duration    time.Duration
 	containerID string
@@ -122,6 +125,7 @@ func runProfilerCommand(parent context.Context, request profileRequest) (profile
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
 		"--task-id", taskID,
+		"--tracer-started-timestamp", request.started.FormatUTC(),
 	}
 	if request.containerID != "" {
 		args = append(args, "--container-id", request.containerID)

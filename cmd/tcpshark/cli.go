@@ -17,7 +17,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,14 +25,13 @@ import (
 	"github.com/ccfos/huatuo/cmd/tcpshark/retransmit"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/pcapfilter"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
 const (
 	cliFlagMode               = "mode"
 	cliFlagEnableTLP          = "enable-tlp"
-	cliFlagBPFPath            = "bpf-path"
-	cliFlagBPFPathDir         = "bpf-path-dir"
 	cliFlagWithDropwatch      = "with-dropwatch"
 	cliFlagFilter             = "filter"
 	cliFlagDevice             = "device"
@@ -43,8 +41,8 @@ const (
 	cliFlagOutputStorage      = "output-storage"
 	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
-	cliFlagSourceTypes        = "source-types"
-	cliFlagEnablePProf        = "enable-pprof"
+
+	cliFlagEnablePProf = "enable-pprof"
 )
 
 const (
@@ -55,24 +53,20 @@ const (
 
 func appFlags() []cli.Flag {
 	return []cli.Flag{
+		toolcli.SyncModeFlag(),
+		toolcli.TracerTypeFlag(),
+		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
-			Name:     cliFlagMode,
-			Usage:    "capture mode: retransmit",
-			Required: true,
+			Name:  cliFlagMode,
+			Usage: "required for capture: retransmit",
 		},
 		&cli.BoolFlag{
 			Name:    cliFlagEnableTLP,
 			Aliases: []string{"tlp"},
 			Usage:   "include Tail Loss Probe events in retransmit mode",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagBPFPath,
-			Usage: "path to tcp_retransmit.o; required without --with-dropwatch",
-		},
-		&cli.StringFlag{
-			Name:  cliFlagBPFPathDir,
-			Usage: "directory containing tcp_retransmit.o and net_dropwatch.o",
-		},
+		toolcli.BPFPathFlag(),
+		toolcli.BPFPathDirFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagWithDropwatch,
 			Usage: "correlate retransmissions with embedded dropwatch",
@@ -114,11 +108,6 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagTaskID,
 			Usage: "task ID to associate with this session (requires --output-storage)",
 		},
-		&cli.StringFlag{
-			Name:   cliFlagSourceTypes,
-			Value:  toolstream.SourceTypeTool,
-			Hidden: true,
-		},
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -127,24 +116,18 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
-	if c.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
+	if err := toolcli.ValidateBPFPaths(c); err != nil {
+		return err
 	}
+	if toolcli.SyncMode(c) == toolstream.SyncModeSync && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--output-sync-mode sync requires --output-storage")
+	}
+
 	if mode := c.String(cliFlagMode); mode != modeRetransmit {
-		return fmt.Errorf("invalid --mode %q; want %q", mode, modeRetransmit)
+		return fmt.Errorf("invalid --mode %q; capture requires --mode %s", mode, modeRetransmit)
 	}
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
-	}
-	switch sourceType := c.String(cliFlagSourceTypes); sourceType {
-	case toolstream.SourceTypeEvent, toolstream.SourceTypeTool:
-	default:
-		return fmt.Errorf(
-			"invalid --source-types %q; want %q or %q",
-			sourceType,
-			toolstream.SourceTypeTool,
-			toolstream.SourceTypeEvent,
-		)
 	}
 	outputStorage := c.String(cliFlagOutputStorage)
 	if outputStorage == "" {
@@ -165,22 +148,8 @@ func validateFlags(c *cli.Context) error {
 	if (device != "" || deviceExcluded != "") && !c.Bool(cliFlagWithDropwatch) {
 		return errors.New("--device and --device-excluded require --with-dropwatch")
 	}
-	bpfPath := strings.TrimSpace(c.String(cliFlagBPFPath))
-	bpfPathDir := strings.TrimSpace(c.String(cliFlagBPFPathDir))
-	if c.Bool(cliFlagWithDropwatch) {
-		if bpfPath != "" {
-			return errors.New("--bpf-path cannot be used with --with-dropwatch; use --bpf-path-dir")
-		}
-		if bpfPathDir == "" {
-			return errors.New("--bpf-path-dir is required with --with-dropwatch")
-		}
-	} else {
-		if bpfPathDir != "" {
-			return errors.New("--bpf-path-dir requires --with-dropwatch")
-		}
-		if bpfPath == "" {
-			return errors.New("--bpf-path is required without --with-dropwatch")
-		}
+	if c.Bool(cliFlagWithDropwatch) && c.IsSet(toolcli.BPFPathFlagName) {
+		return errors.New("--bpf-path cannot be used with --with-dropwatch; use --bpf-path-dir")
 	}
 	if filter := resolveFilterExpression(c); filter != "" {
 		if err := pcapfilter.ValidateL3Compatible(filter); err != nil {
@@ -215,24 +184,23 @@ func resolveFilterExpression(c *cli.Context) string {
 func resolveRunOptions(c *cli.Context, version string) runOptions {
 	cfg := retransmit.RunConfig{
 		Tracing: retransmit.Config{
-			BPFPath:            strings.TrimSpace(c.String(cliFlagBPFPath)),
+			BPFPath:            toolcli.BPFObjectPath(c, "tcp_retransmit.o"),
 			FilterExpression:   resolveFilterExpression(c),
 			MaxEventsPerSecond: c.Uint64(cliFlagMaxEventsPerSecond),
 			TLPEnabled:         c.Bool(cliFlagEnableTLP),
 		},
-		SourceType:    c.String(cliFlagSourceTypes),
+		TracerType:    c.String(toolcli.TracerTypeFlagName),
 		Output:        c.App.Writer,
 		OutputFormat:  c.String(cliFlagOutput),
 		OutputStorage: c.String(cliFlagOutputStorage),
 		ToolName:      tcpSharkToolName,
 		Version:       version,
 		TaskID:        c.String(cliFlagTaskID),
+		SyncMode:      toolcli.SyncMode(c),
 	}
 	if c.Bool(cliFlagWithDropwatch) {
-		directory := strings.TrimSpace(c.String(cliFlagBPFPathDir))
-		cfg.Tracing.BPFPath = filepath.Join(directory, "tcp_retransmit.o")
 		cfg.Dropwatch = &dropwatch.Config{
-			BPFPath:            filepath.Join(directory, "net_dropwatch.o"),
+			BPFPath:            toolcli.BPFObjectPath(c, "net_dropwatch.o"),
 			FilterExpression:   cfg.Tracing.FilterExpression,
 			MaxEventsPerSecond: cfg.Tracing.MaxEventsPerSecond,
 			HardwareMode:       dropwatch.HardwareAuto,

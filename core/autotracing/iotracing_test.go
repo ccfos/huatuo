@@ -25,6 +25,10 @@ import (
 	"testing"
 	"time"
 
+	promblockdevice "github.com/prometheus/procfs/blockdevice"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
@@ -34,12 +38,9 @@ import (
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/observation"
+	domain "github.com/ccfos/huatuo/pkg/tracing"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	promblockdevice "github.com/prometheus/procfs/blockdevice"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // A blocking backend observes the real writer path before persistence completes.
@@ -71,14 +72,21 @@ func (b *blockingIOTracingBackend) Save(
 func (*blockingIOTracingBackend) Close(context.Context) error { return nil }
 
 func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "io.sock")
 	exitErr := errors.New("child failed")
 	saveErr := errors.New("save failed")
 	for _, test := range []struct {
-		name    string
-		exitErr error
-		saveErr error
+		name               string
+		exitErr            error
+		saveErr            error
+		synchronous        bool
+		missingObservation bool
 	}{
 		{name: "success"},
+		{name: "missing observation notifies waiter", missingObservation: true},
+		{name: "missing observation notifies synchronous waiter", synchronous: true, missingObservation: true},
+		{name: "synchronous automatic snapshot", synchronous: true},
+		{name: "synchronous save failure", synchronous: true, saveErr: saveErr},
 		{name: "failed child keeps partial report", exitErr: exitErr},
 		{name: "save failure", saveErr: saveErr},
 		{name: "child and save failure", exitErr: exitErr, saveErr: saveErr},
@@ -114,25 +122,44 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 					t.Errorf("close tracing store: %v", err)
 				}
 			})
-			if err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
+			writer, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{
 				Region:   "test-region",
 				Hostname: "test-node",
-			})); err != nil {
-				t.Fatal(err)
+			}))
+			require.NoError(t, err)
+			server, err := toolstream.NewServer(socket)
+			require.NoError(t, err)
+			require.NoError(t, tracing.RegisterStoreService(server, writer))
+			require.NoError(t, server.Start())
+			t.Cleanup(func() { require.NoError(t, server.Close()) })
+			mode := toolstream.SyncModeAsync
+			if test.synchronous {
+				mode = toolstream.SyncModeSync
 			}
+			client, err := toolstream.NewClient(&toolstream.ClientOptions{
+				SockPath:    socket,
+				ServiceName: domain.StoreServiceName,
+				ToolName:    iotracingToolName,
+				TaskID:      taskID,
+				SyncMode:    mode,
+				Version:     "1",
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, client.Close()) })
 			pending := &pendingIOTracingCondition{
 				conditionSnapshot: &types.IOConditionSnapshot{
 					Type:     string(ioReasonUtil),
 					Device:   "sda",
 					IOStatus: types.IODiskStatus{IOUtil: 95},
 				},
-				startedTimestamp: timeutil.Now(),
-				received:         make(chan struct{}),
-				result:           make(chan error, 1),
+				received: make(chan struct{}),
+				result:   make(chan error, 1),
 			}
 			pendingIOConditions.Store(taskID, pending)
+			started := timeutil.Now()
 			report := &types.IOTracingSnapshot{
-				Processes: []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
+				ObservedTimestamp: timeutil.Now(),
+				Processes:         []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
 				StallStacks: []types.IOScheduleEvent{{
 					PID: 42, TID: 43, CPU: 2, Comm: "writer", ScheduleLatencyUS: 2500,
 					ContainerHostname: "container", Stack: []string{"io_schedule"},
@@ -153,26 +180,30 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if value, ok := pendingIOConditions.Load(taskID); !ok || value != pending {
 				t.Fatal("child exit did not retain its pending condition snapshot")
 			}
-			handlerDone := make(chan error, 1)
-			handlerStopped := make(chan struct{})
-			go func() {
-				defer close(handlerStopped)
-				handlerDone <- handleIotracingEvent(t.Context(),
-					&toolstream.Request[types.IOTracingSnapshot]{TaskID: taskID, Data: report})
-			}()
 			t.Cleanup(func() {
 				select {
 				case <-backend.release:
 				default:
 					close(backend.release)
 				}
-				select {
-				case <-handlerStopped:
-				case <-time.After(time.Second):
-					t.Error("handler did not stop after releasing save")
-				}
 				pendingIOConditions.Delete(taskID)
 			})
+			frame := domain.Output[*types.IOTracingSnapshot]{
+				TracerType: types.TracerRunTypeAutotracing, TracerStartedUnixNano: started.UnixNano(),
+				Sample: report,
+			}
+			if test.missingObservation {
+				report.ObservedTimestamp = timeutil.Timestamp{}
+				require.NoError(t, client.Send(t.Context(), frame, toolstream.SendOptions{}))
+				select {
+				case err := <-waitDone:
+					require.ErrorContains(t, err, "sample observation timestamp")
+				case <-time.After(time.Second):
+					t.Fatal("producer did not receive the sample validation error")
+				}
+				return
+			}
+			require.NoError(t, client.Send(t.Context(), frame, toolstream.SendOptions{End: !test.synchronous}))
 			var record driver.Record
 			select {
 			case record = <-backend.started:
@@ -180,17 +211,22 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatal("save did not start")
 			}
 			var document struct {
-				TracerName       string             `json:"tracer_name"`
-				TracerRunType    string             `json:"tracer_type"`
-				StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
-				TracerData       types.IOPayload    `json:"tracer_data"`
+				TaskID            string             `json:"task_id"`
+				TracerName        string             `json:"tracer_name"`
+				TracerRunType     string             `json:"tracer_type"`
+				StartedTimestamp  timeutil.Timestamp `json:"started_timestamp"`
+				ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+				TracerData        types.IOPayload    `json:"tracer_data"`
 			}
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
 			}
+			if document.TaskID != taskID {
+				t.Fatalf("tool task association was lost: %q", document.TaskID)
+			}
 			if document.TracerName != iotracingToolName ||
 				document.TracerRunType != types.TracerRunTypeAutotracing ||
-				!document.StartedTimestamp.Equal(pending.startedTimestamp.Time) {
+				!document.ObservedTimestamp.Equal(report.ObservedTimestamp.Time) || !document.StartedTimestamp.Equal(started.Time) {
 				t.Fatalf("saved document metadata = %+v", document)
 			}
 			wantData := types.IOPayload{
@@ -216,13 +252,15 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			case <-time.After(10 * time.Millisecond):
 			}
 			close(backend.release)
-			select {
-			case err := <-handlerDone:
-				if !errors.Is(err, test.saveErr) {
-					t.Fatalf("handler error = %v, want %v", err, test.saveErr)
+			if test.synchronous {
+				ack, err := client.Commit(t.Context(), nil)
+				require.NoError(t, err)
+				if test.saveErr != nil {
+					require.Equal(t, toolstream.StatusIncomplete, ack.Status)
+					require.Equal(t, uint64(1), ack.FailedDataFrames)
+				} else {
+					require.NoError(t, ack.Err())
 				}
-			case <-time.After(time.Second):
-				t.Fatal("handler did not finish after save returned")
 			}
 			select {
 			case err := <-waitDone:

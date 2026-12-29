@@ -39,7 +39,7 @@
             }
           }
         },
-        "description": "Request ID conflicts with another Operation kind."
+        "description": "An existing Operation uses this request_id with a different kind or different request parameters. Use a new request_id for the changed request."
       },
       "ContainerNotFound": {
         "content": {
@@ -214,6 +214,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "For a terminal operation, omit or use null if unknown. A supplied timestamp must be nonzero.",
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -226,6 +227,7 @@
             "type": "string"
           },
           "started_at": {
+            "description": "Required and nonzero when the operation is running.",
             "format": "date-time",
             "nullable": true,
             "type": "string"
@@ -366,6 +368,11 @@
             "minLength": 1,
             "type": "string"
           },
+          "duration_seconds": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
           "host_cpu_list": {
             "description": "Host logical CPU list for both host and container scopes, for example \"1,3-10\"; empty or omitted means all CPUs. Native CPU supports multiple CPUs; IRQ currently supports one. Java, Python and memory CPU targeting are unsupported.",
             "maxLength": 65536,
@@ -383,7 +390,8 @@
         },
         "required": [
           "type",
-          "mode"
+          "mode",
+          "duration_seconds"
         ],
         "type": "object"
       },
@@ -407,7 +415,7 @@
             "minLength": 1,
             "type": "string"
           },
-          "duration_seconds": {
+          "execution_timeout_seconds": {
             "format": "int64",
             "minimum": 1,
             "type": "integer"
@@ -435,7 +443,7 @@
         },
         "required": [
           "request_id",
-          "duration_seconds",
+          "execution_timeout_seconds",
           "scope",
           "kind",
           "spec"
@@ -445,27 +453,27 @@
       "TracingOperationSpec": {
         "additionalProperties": false,
         "properties": {
-          "type": {
-            "$ref": "#/components/schemas/TracingType"
+          "args": {
+            "description": "Capture arguments. A leading help subcommand or a help or version flag returns HTTP 400.",
+            "items": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "cli": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string",
+            "x-go-name": "Cli"
           }
         },
         "required": [
-          "type"
+          "cli",
+          "args"
         ],
         "type": "object"
-      },
-      "TracingType": {
-        "enum": [
-          "networking_drop",
-          "io_tracing",
-          "tcp_retransmit"
-        ],
-        "type": "string",
-        "x-enum-varnames": [
-          "TracingTypeNetworkingDrop",
-          "TracingTypeIO",
-          "TracingTypeTCPRetransmit"
-        ]
       },
       "UpdateConfigRequest": {
         "additionalProperties": false,
@@ -912,7 +920,7 @@
                 }
               }
             },
-            "description": "Existing idempotent Operation."
+            "description": "The node returned the existing Operation for the same request_id, kind, and request parameters."
           },
           "202": {
             "content": {
@@ -947,9 +955,6 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
-          },
-          "501": {
-            "$ref": "#/components/responses/NotImplemented"
           },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
@@ -1096,6 +1101,10 @@
       "description": "The Operation executor could not be stopped.",
       "httpStatus": 500
     },
+    "execution_timed_out": {
+      "description": "The execution exceeded its deadline and was stopped.",
+      "httpStatus": 500
+    },
     "finalization_failed": {
       "description": "The Operation result finalization failed.",
       "httpStatus": 500
@@ -1117,12 +1126,8 @@
       "httpStatus": 404
     },
     "request_id_conflict": {
-      "description": "The request ID belongs to another Operation kind.",
+      "description": "An existing Operation uses this request_id with a different kind or different request parameters.",
       "httpStatus": 409
-    },
-    "service_not_implemented": {
-      "description": "The service protocol exists but has no executor.",
-      "httpStatus": 501
     }
   }
 }

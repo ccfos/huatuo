@@ -18,10 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	apiv1 "github.com/ccfos/huatuo/apis/v1"
-	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
-	"github.com/ccfos/huatuo/client"
 )
 
 // reconcileJobWithError keeps failure transitions independent of the Node
@@ -36,10 +32,10 @@ func (r *runtime) reconcileJobWithError(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return false, ctxErr
 	}
-	var nodeErr *client.NodeError
+	var nodeErr *ExecutionError
 	if !errors.As(err, &nodeErr) || nodeErr == nil {
 		return false, fmt.Errorf(
-			"reconcile Node error for Job %q: expected *client.NodeError: %w",
+			"reconcile Node error for Job %q: expected *job.ExecutionError: %w",
 			r.id,
 			err,
 		)
@@ -59,9 +55,8 @@ func (r *runtime) reconcileJobWithError(
 	updated := cloneJob(current)
 
 	nodeUnavailable := false
-	switch nodeErr.Code {
-	case nodeapi.ErrorCodeOperationNotFound:
-		// StartedAt is durable evidence that Node previously returned a running Operation.
+	switch nodeErr.Reason {
+	case FailureReasonOperationLost:
 		if !current.StartedAt.IsZero() {
 			setTerminal(updated, &TerminalResult{
 				Outcome: OutcomeFailed,
@@ -71,53 +66,17 @@ func (r *runtime) reconcileJobWithError(
 		} else {
 			setTerminal(updated, &TerminalResult{Outcome: OutcomeUnknown}, now)
 		}
-	case client.NodeErrorCodeInvalidArgument,
-		apiv1.ErrorCodeInvalidRequest,
-		nodeapi.ErrorCodeRequestIDConflict:
-		setTerminal(updated, &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonInvalidNodeRequest,
-			Message: nodeErr.Message,
-		}, now)
-	case client.NodeErrorCodeProtocol:
-		setTerminal(updated, &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonProtocolError,
-			Message: "Node response violated the Operation protocol",
-		}, now)
-	case client.NodeErrorCodeTransport,
-		apiv1.ErrorCodeInternal,
-		apiv1.ErrorCodeServiceUnavailable:
+	case FailureReasonNodeUnavailable:
 		nodeUnavailable = true
-	case nodeapi.ErrorCodeOperationLimitExceeded:
-		setTerminal(updated, &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonExecutionCapacityExceeded,
-			Message: nodeErr.Message,
-		}, now)
-	case nodeapi.ErrorCodeExecutionEnvironmentUnsupported,
-		nodeapi.ErrorCodeServiceNotImplemented,
-		nodeapi.ErrorCodeExecutionStartFailed,
-		nodeapi.ErrorCodeLaunchTimeout:
-		setTerminal(updated, &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonExecutionStartFailed,
-			Message: nodeErr.Message,
-		}, now)
-	case nodeapi.ErrorCodeExecutionFailed,
-		nodeapi.ErrorCodeExecutionStopFailed,
-		nodeapi.ErrorCodeFinalizationFailed,
-		nodeapi.ErrorCodeFinalizationTimeout:
-		setTerminal(updated, &TerminalResult{
-			Outcome: OutcomeFailed,
-			Reason:  FailureReasonExecutionFailed,
-			Message: nodeErr.Message,
-		}, now)
 	default:
+		reason := nodeErr.Reason
+		if !isValidFailureReason(reason) {
+			reason = FailureReasonProtocolError
+		}
 		setTerminal(updated, &TerminalResult{
 			Outcome: OutcomeFailed,
-			Reason:  FailureReasonProtocolError,
-			Message: "Node response violated the Operation protocol",
+			Reason:  reason,
+			Message: nodeErr.Message,
 		}, now)
 	}
 

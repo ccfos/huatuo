@@ -21,6 +21,8 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+
 	"github.com/urfave/cli/v2"
 	"golang.org/x/sys/unix"
 
@@ -46,7 +48,7 @@ func main() {
 		Name:      tcpSharkToolName,
 		Usage:     "trace TCP events",
 		Flags:     appFlags(),
-		Before:    validateFlags,
+		Before:    toolcli.ValidateRootArgs,
 		Writer:    os.Stdout,
 		ErrWriter: os.Stderr,
 	}
@@ -57,7 +59,15 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 	app.Action = func(c *cli.Context) (returnErr error) {
+		if err := validateFlags(c); err != nil {
+			return err
+		}
 		options := resolveRunOptions(c, versionInfo.Version)
+		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, options.retransmit.TracerType)
+		if err != nil {
+			return err
+		}
+		options.retransmit.TracerStartedUnixNano = tracerStartedUnixNano
 		if c.Bool(cliFlagEnablePProf) {
 			server, err := serverpprof.StartDefault(c.Context)
 			if err != nil {

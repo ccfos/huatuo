@@ -96,7 +96,7 @@ run_tcpshark_output_cancellation() (
 
 	toolstream_connection_logged() {
 		local state=$1
-		grep -Eq "(^|[[:space:]\"])${state} service=tcpshark .*task_id=${TOOLSTREAM_TASK}(\"|[[:space:]]|$)" "${TOOLSTREAM_LOG}"
+		grep -Eq "(^|[[:space:]\"])${state} service=tracing_store_service .*task_id=${TOOLSTREAM_TASK}(\"|[[:space:]]|$)" "${TOOLSTREAM_LOG}"
 	}
 
 	toolstream_receiver_stopped() {
