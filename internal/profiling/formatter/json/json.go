@@ -20,11 +20,12 @@ import (
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type formatter struct {
-	destination *output.LocalDestination
+	destination *localfile.Destination
 }
 
 func (*formatter) Name() output.OutputFormat { return output.FormatJSON }

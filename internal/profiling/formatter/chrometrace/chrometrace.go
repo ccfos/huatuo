@@ -21,9 +21,9 @@ import (
 	"fmt"
 	"io"
 
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
-
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -32,7 +32,7 @@ import (
 type formatter struct {
 	events      []event
 	endUS       int64
-	destination *output.LocalDestination
+	destination *localfile.Destination
 }
 
 type event struct {

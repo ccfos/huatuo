@@ -93,7 +93,7 @@ func TestSaveAtomicallyReplacesFileOnlyAfterWriteSucceeds(t *testing.T) {
 			destination, err := NewLocalDestination(Config{Destination: outputPath, Format: FormatTUI})
 			require.NoError(t, err)
 			writeErr := errors.New("injected write failure")
-			_, err = destination.SaveAtomically(t.Context(), ".gob", func(w io.Writer) error {
+			_, err = destination.SaveAtomically(t.Context(), func(w io.Writer) error {
 				_, err := io.WriteString(w, "partial")
 				return errors.Join(err, writeErr)
 			})
@@ -105,7 +105,7 @@ func TestSaveAtomicallyReplacesFileOnlyAfterWriteSucceeds(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, entries, 1)
 
-			saved, err := destination.SaveAtomically(t.Context(), ".gob", func(w io.Writer) error {
+			saved, err := destination.SaveAtomically(t.Context(), func(w io.Writer) error {
 				_, err := io.WriteString(w, "complete")
 				return err
 			})
@@ -143,7 +143,7 @@ func TestSaveAtomicallyCancelsWhileWriting(t *testing.T) {
 
 	saveDone := make(chan error, 1)
 	go func() {
-		_, err := destination.SaveAtomically(ctx, ".gob", func(w io.Writer) error {
+		_, err := destination.SaveAtomically(ctx, func(w io.Writer) error {
 			close(started)
 			<-release
 			_, err := io.WriteString(w, "late output")

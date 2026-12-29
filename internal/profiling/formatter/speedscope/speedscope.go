@@ -21,9 +21,9 @@ import (
 	"io"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
-
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -33,7 +33,7 @@ type formatter struct {
 	taskID       string
 	pending      []pendingProfile
 	pendingIndex map[[2]string]int
-	destination  *output.LocalDestination
+	destination  *localfile.Destination
 	sampleType   string
 	sampleUnit   string
 }

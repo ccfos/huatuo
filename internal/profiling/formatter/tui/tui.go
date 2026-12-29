@@ -28,6 +28,7 @@ import (
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -36,7 +37,7 @@ import (
 type tuiFormatter struct {
 	aggregator  *aggregation.Aggregator
 	taskID      string
-	destination *output.LocalDestination // nil for terminal-only output
+	destination *localfile.Destination // nil for terminal-only output
 	profile     tuiProfile
 	model       *flamegraphtui.Model
 }
@@ -119,7 +120,7 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	if f.destination != nil {
 		// A canceled save may still encode the immutable samples after Close.
 		profile := f.profile
-		path, err := f.destination.SaveAtomically(ctx, ".gob", func(w io.Writer) error {
+		path, err := f.destination.SaveAtomically(ctx, func(w io.Writer) error {
 			return writeTUIGob(ctx, w, &profile)
 		})
 		if err != nil {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -26,7 +27,7 @@ import (
 type formatter struct {
 	aggregator  *aggregation.Aggregator
 	taskID      string
-	destination *output.LocalDestination
+	destination *localfile.Destination
 }
 
 var _ output.Formatter = (*formatter)(nil)

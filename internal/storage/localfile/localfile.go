@@ -25,6 +25,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -162,6 +164,25 @@ func (b *Storage) writerByName(name string) (io.Writer, error) {
 	w = filerotate.NewFileRotator(path.Join(b.path, name), b.maxRotation, b.rotationSize)
 	b.writers[name] = w
 	return w, nil
+}
+
+// Open opens a named output file. Rotation applies only to appended records.
+func Open(filename string, mode WriteMode, rotation *Rotation) (io.WriteCloser, error) {
+	if mode != Append && mode != AppendLines && mode != Replace {
+		return nil, fmt.Errorf("invalid file write mode %d", mode)
+	}
+	if dir, _ := splitOutputPath(filename); dir != "" {
+		if err := makeOutputDirectory(dir); err != nil {
+			return nil, err
+		}
+	}
+	if rotation == nil {
+		return openRegular(filename, mode, nil)
+	}
+	if mode != Append || rotation.SizeMiB < 0 || rotation.MaxFiles < 0 {
+		return nil, errors.New("rotation requires append mode and nonnegative size and retention")
+	}
+	return filerotate.NewFileRotator(filename, rotation.MaxFiles, rotation.SizeMiB), nil
 }
 
 func tracerFilename(rec driver.Record) string {

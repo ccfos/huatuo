@@ -18,12 +18,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/ccfos/huatuo/internal/storage/driver"
 )
@@ -341,5 +344,297 @@ func TestBackendSaveMissingTracerName(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("files in %q = %d, want 0", dir, len(entries))
+	}
+}
+
+func TestCreateOutputFileUsesUniqueNames(t *testing.T) {
+	dir := t.TempDir()
+
+	first, err := createOutputFile(dir, "perf", ".folded")
+	if err != nil {
+		t.Fatalf("create first output file: %v", err)
+	}
+	firstName := first.Name()
+	if _, err := first.WriteString("first profile"); err != nil {
+		t.Fatalf("write first output file: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close first output file: %v", err)
+	}
+
+	second, err := createOutputFile(dir, "perf", ".folded")
+	if err != nil {
+		t.Fatalf("create second output file: %v", err)
+	}
+	secondName := second.Name()
+	if err := second.Close(); err != nil {
+		t.Fatalf("close second output file: %v", err)
+	}
+
+	if firstName == secondName {
+		t.Fatalf("createOutputFile reused %q", firstName)
+	}
+	for _, name := range []string{firstName, secondName} {
+		base := filepath.Base(name)
+		if !strings.HasPrefix(base, "perf_") || !strings.HasSuffix(base, ".folded") {
+			t.Errorf("output filename %q does not preserve prefix and extension", base)
+		}
+	}
+
+	data, err := os.ReadFile(firstName)
+	if err != nil {
+		t.Fatalf("read first output file: %v", err)
+	}
+	if got, want := string(data), "first profile"; got != want {
+		t.Errorf("first output content = %q, want %q", got, want)
+	}
+}
+
+func TestAppendLinesLockContention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	original := []byte(`{"id":1}`)
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if err := syscall.Flock(int(owner.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	appendLine := func() error {
+		w, err := Open(path, AppendLines, nil)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, "{\"id\":2}\n")
+		return errors.Join(err, w.Close())
+	}
+	done := make(chan error, 1)
+	go func() { done <- appendLine() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !strings.Contains(err.Error(), path) {
+			t.Fatalf("append to locked file: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("append waited for the lock")
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("locked file = %q, err = %v", data, err)
+	}
+	if err := syscall.Flock(int(owner.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendLine(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "{\"id\":1}\n{\"id\":2}\n" {
+		t.Fatalf("unlocked file = %q, err = %v", data, err)
+	}
+}
+
+func TestAppendLinesToWriteOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read write-only files")
+	}
+	path := filepath.Join(t.TempDir(), "events")
+	if err := os.WriteFile(path, nil, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(path, AppendLines, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("{}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path, AppendLines, nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("append to a nonempty write-only file: got %v, want permission error", err)
+	}
+}
+
+func TestOpenReportsRegularFileParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "events")
+	if err := os.WriteFile(parent, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(filepath.Join(parent, "memburst"), Append, &Rotation{SizeMiB: 1})
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("expected a non-directory parent error, got %v", err)
+	}
+}
+
+func TestDestinationFollowsSymlinkBeforeParent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "real", "child"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real/child", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"named/result", "generated/"} {
+		d, err := NewDestination(dir+"/link/../"+path, "event", ".txt", Replace, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.WriteAndClose(func(w io.Writer) error {
+			_, err := io.WriteString(w, "sample")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pattern := range []string{"named/result", "generated/event_*.txt"} {
+		files, err := filepath.Glob(filepath.Join(dir, "real", pattern))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("result under resolved directory %q: files %v, err %v", pattern, files, err)
+		}
+	}
+}
+
+func TestWriteAndClosePropagatesOutputFailures(t *testing.T) {
+	writeFailure := errors.New("write failed")
+	closeFailure := errors.New("close failed")
+	for _, tc := range []struct {
+		name               string
+		writeErr, closeErr error
+	}{
+		{name: "success"},
+		{name: "write", writeErr: writeFailure},
+		{name: "close", closeErr: closeFailure},
+		{name: "both", writeErr: writeFailure, closeErr: closeFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := &failingOutputFile{closeErr: tc.closeErr}
+			err := writeAndClose(file, func(io.Writer) error { return tc.writeErr })
+			if file.closes != 1 {
+				t.Fatalf("Close called %d times", file.closes)
+			}
+			for _, failure := range []error{tc.writeErr, tc.closeErr} {
+				if failure != nil && !errors.Is(err, failure) {
+					t.Fatalf("output error %v does not include %v", err, failure)
+				}
+			}
+			//nolint:errorlint // Successful cleanup preserves the write error unchanged.
+			if tc.closeErr == nil && err != tc.writeErr {
+				t.Fatalf("write error was wrapped: %v", err)
+			}
+		})
+	}
+}
+
+type failingOutputFile struct {
+	closeErr error
+	closes   int
+}
+
+func (*failingOutputFile) Write(p []byte) (int, error) { return len(p), nil }
+func (f *failingOutputFile) Close() error {
+	f.closes++
+	return f.closeErr
+}
+
+func TestNamedOutputRotatesBetweenRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.txt")
+	writer, err := Open(path, Append, &Rotation{SizeMiB: 1, MaxFiles: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := strings.Repeat("frame\n", 100000)
+	for _, header := range []string{"first\n", "second\n"} {
+		if _, err := io.WriteString(writer, header+record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(path), "events*.txt"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("rotated files: %v, %v", files, err)
+	}
+	for _, p := range files {
+		want := "first\n" + record
+		if p == path {
+			want = "second\n" + record
+		}
+		got, err := os.ReadFile(p)
+		if err != nil || string(got) != want {
+			t.Fatalf("incomplete record in %s, bytes=%d, err=%v", p, len(got), err)
+		}
+	}
+}
+
+func TestMissingAncestorBeforeDirectorySymlink(t *testing.T) {
+	for _, method := range []string{"named", "directory", "atomic link", "open"} {
+		t.Run(method, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "target"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("target", filepath.Join(dir, "alias")); err != nil {
+				t.Fatal(err)
+			}
+			path := dir + "/scratch/../alias"
+			expected := filepath.Join(dir, "target", "result")
+			switch method {
+			case "open":
+				w, err := Open(path+"/result", Append, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+			case "atomic link":
+				if err := os.WriteFile(expected, []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("result", filepath.Join(dir, "target", "link")); err != nil {
+					t.Fatal(err)
+				}
+				dest, err := NewDestination(path+"/link", "sample", ".txt", Atomic, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = dest.SaveAtomically(t.Context(), func(w io.Writer) error { _, err := io.WriteString(w, "sample"); return err }); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = os.Readlink(filepath.Join(dir, "target", "link")); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if method == "named" {
+					path += "/result"
+				}
+				dest, err := NewDestination(path, "sample", ".txt", Replace, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := dest.WriteAndClose(func(w io.Writer) error { _, err := io.WriteString(w, "sample"); return err }); err != nil {
+					t.Fatal(err)
+				}
+				if method == "directory" {
+					matches, err := filepath.Glob(filepath.Join(dir, "target", "sample_*.txt"))
+					if err != nil || len(matches) != 1 {
+						t.Fatalf("expected one generated file: %v, %v", matches, err)
+					}
+					expected = matches[0]
+				}
+			}
+			data, err := os.ReadFile(expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if method != "open" && string(data) != "sample" {
+				t.Fatalf("result = %q", data)
+			}
+		})
 	}
 }

@@ -17,7 +17,6 @@ package formatter
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
@@ -46,12 +45,4 @@ func ValidateTUITerminal() error {
 		return fmt.Errorf("tui output requires terminal stdin and stdout")
 	}
 	return nil
-}
-
-func isStdoutDestination(path string) bool {
-	switch filepath.Clean(path) {
-	case "-", "stdout", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1":
-		return true
-	}
-	return false
 }
