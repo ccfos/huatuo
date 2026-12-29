@@ -119,11 +119,15 @@ func (m *Model) renderFlamegraph() (string, int) {
 	cursorRow := len(selectedPath) - 1 - m.offset
 	cursorColumn := -1
 
-	var draw func(node *Node, left, right, depth int)
-	draw = func(node *Node, left, right, depth int) {
+	var draw func(node *Node, start, end int64, depth int)
+	draw = func(node *Node, start, end int64, depth int) {
 		if depth >= m.offset+len(rows) || node.Value <= 0 {
 			return
 		}
+		// Project sample offsets from the focus, since rounding each parent's
+		// width can shrink a hot path by a column at every level.
+		left := frameColumn(start, focus.Value, width)
+		right := frameColumn(end, focus.Value, width)
 		if left >= right {
 			// Every descendant of a zero-width frame shares its column boundary.
 			if depth < len(selectedPath) && selectedPath[depth] == node {
@@ -139,18 +143,15 @@ func (m *Model) renderFlamegraph() (string, int) {
 			shown++
 		}
 
-		// Cumulative boundaries keep adjacent blocks aligned and preserve self time.
-		consumed := min(max(node.Self, 0), node.Value)
-		start := left + frameColumn(consumed, node.Value, right-left)
+		childStart := start + min(max(node.Self, 0), end-start)
 		for _, child := range node.Children {
-			consumed += min(max(child.Value, 0), node.Value-consumed)
-			end := left + frameColumn(consumed, node.Value, right-left)
-			draw(child, start, end, depth+1)
-			start = end
+			childEnd := childStart + min(max(child.Value, 0), end-childStart)
+			draw(child, childStart, childEnd, depth+1)
+			childStart = childEnd
 		}
 	}
 	if focus != nil {
-		draw(focus, 0, width, 0)
+		draw(focus, 0, focus.Value, 0)
 	}
 
 	var out strings.Builder
