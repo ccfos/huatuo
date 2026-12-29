@@ -77,7 +77,7 @@ assert_dload_logs() {
 	local reject_index=""
 	if [[ -n ${DLOAD_REJECTING_INDEX:-} && ${dload_index} == "${DLOAD_REJECTING_INDEX}" ]]; then
 		reject_index=${DLOAD_REJECTING_INDEX}
-		expected+='|msg="dload profile publication failed"|profiling_store_service: handler:.*(mapper_parsing_exception|document_parsing_exception)'
+		expected+='|msg="dload profile publication failed"'
 	fi
 
 	# Toolstream reports failed commits with the service and task ID.
