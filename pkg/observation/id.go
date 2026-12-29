@@ -1,0 +1,35 @@
+// Copyright 2026 The HuaTuo Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package observation
+
+import (
+	"errors"
+
+	"github.com/rs/xid"
+)
+
+// NewID returns a fresh XID for a job, collection task or observation.
+func NewID() string {
+	return xid.New().String()
+}
+
+// ValidateID checks the canonical XID shared by jobs, collection tasks and observations.
+func ValidateID(value string) error {
+	id, err := xid.FromString(value)
+	if err != nil || id.IsNil() {
+		return errors.New("must be a non-zero 20-character XID")
+	}
+	return nil
+}

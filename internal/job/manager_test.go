@@ -24,8 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -303,12 +301,8 @@ func TestManagerCreateTreatsEachRequestAsIndependent(t *testing.T) {
 	if string(first.Spec) != string(request.Spec) {
 		t.Fatal("Job changed its business specification")
 	}
-	parsedID, err := uuid.Parse(first.ID)
-	if err != nil {
+	if err := observation.ValidateID(first.ID); err != nil {
 		t.Fatalf("parse first Create() ID %q: %v", first.ID, err)
-	}
-	if parsedID.String() != first.ID {
-		t.Fatalf("first Create() ID = %q, want canonical UUID", first.ID)
 	}
 	second, err := manager.Create(t.Context(), testCreateRequest())
 	if err != nil {

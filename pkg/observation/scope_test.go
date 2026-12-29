@@ -14,7 +14,10 @@
 
 package observation
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseScope(t *testing.T) {
 	t.Parallel()
@@ -117,5 +120,21 @@ func TestValidateScope(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestValidateID(t *testing.T) {
+	for _, id := range []string{NewID(), "0000000000000000000g", "vvvvvvvvvvvvvvvvvvvg"} {
+		if err := ValidateID(id); err != nil {
+			t.Errorf("ValidateID(%q): %v", id, err)
+		}
+	}
+	for _, id := range []string{
+		"", "nightly#12", "job-1", "All", "550e8400-e29b-41d4-a716-446655440000",
+		strings.Repeat("0", 20), strings.Repeat("A", 19) + "0", "d0000000000000000011",
+	} {
+		if err := ValidateID(id); err == nil {
+			t.Errorf("ValidateID(%q) accepted an invalid XID", id)
+		}
 	}
 }

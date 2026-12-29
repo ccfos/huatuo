@@ -23,9 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 const (
@@ -164,7 +163,7 @@ func (m *Manager) Create(ctx context.Context, request *CreateRequest) (*Job, err
 	}
 	now := m.runtimeDeps.now()
 	newJob := &Job{
-		ID:               uuid.NewString(),
+		ID:               observation.NewID(),
 		Kind:             request.Kind,
 		UserID:           request.UserID,
 		Hostname:         request.Hostname,
