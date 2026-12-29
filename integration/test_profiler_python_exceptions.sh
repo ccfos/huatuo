@@ -131,7 +131,13 @@ for test_case in some-killed all-killed interrupt-after-targets-exit backend-kil
 			IFS=,
 			echo "${target_pids[*]}"
 		)
-		start_cpu_profiler "${case_dir}" python 30 30 \
+		capture_seconds=30
+		if [[ ${test_case} == some-killed ]]; then
+			# Keep the capture alive for the explicit interrupt. Five sequential
+			# waits can each take 15 seconds before the test sends SIGINT.
+			capture_seconds=90
+		fi
+		start_cpu_profiler "${case_dir}" python "${capture_seconds}" "${capture_seconds}" \
 			--tool-path "${PYTHON_EXCEPTIONS_DIR}/tools" --pid "${pid_list}"
 		assert_collector_messages 'Sampling process' "${target_count}"
 		assert_eq "${#collector_pids[@]}" "${target_count}" "py-spy collector count" \
