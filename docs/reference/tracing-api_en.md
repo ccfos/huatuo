@@ -74,7 +74,7 @@ After business conversion, a synchronous result document is limited to 32 MiB an
 
 If the requested raw page exceeds 64 MiB, the API returns `413 result_too_large`. Reduce `limit` and retry. Skipped events and the lookahead event are excluded. Old Job payloads are not read; deploy with a new Jobs.StoreDSN. Existing business ES data follows its existing retention policy.
 
-Dropwatch, tcpshark, iotracing, and sched-blame support `--output-sync-mode async|sync` for remote output. The CLI default is `async`. A standalone CLI can use `sync` without an API Job. The node sets `--output-storage` and `--output-sync-mode sync` for API jobs. Both modes use `tracing_store_service` on the existing Unix socket. Deploy the daemon and tool binaries together for toolstream protocol v5.
+Dropwatch, tcpshark, iotracing, and sched-blame support `--output-sync-mode async|sync` for remote output. The CLI default is `async`. A standalone CLI can use `sync` without an API Job. The node sets `--output-storage` and `--output-sync-mode sync` for API jobs. Both modes use `tracing_store_service` on the existing Unix socket. Deploy the daemon and tool binaries together for toolstream protocol v6.
 
 With `sync`, the node writes each accepted event to the configured backends. The CLI waits once, at the end. The ACK carries a status and a count of failed data frames. Earlier failures allow later valid events to be saved. An `incomplete` or `failed` ACK causes a nonzero exit. An empty stream succeeds if a write backend is configured. Losing the ACK leaves the remote outcome unconfirmed. With `async`, the CLI may exit before persistence completes.
 
@@ -82,13 +82,25 @@ Each synchronous Elasticsearch write waits for search visibility. The refresh in
 
 Perf is outside this on-demand API's supported scope. Sched-blame reuses existing collection and event construction with the same output confirmation protocol; native collection still requires a supported kernel.
 
-Custom CLIs admitted through `Tracing.Tools` accept the same node-supplied arguments. For remote output, send `tracing.Output[T]` to `tracing_store_service` with the tool name and task ID on the connection. Set `TracerType` on each output. For tracing and autotracing, set `TracerStartedUnixNano` once at command entry and reuse that value for every sample. Omit it for event output. For example, a data frame containing one on-demand sample is
+Custom CLIs admitted through `Tracing.Tools` accept the same node-supplied arguments. Go tools built inside the HuaTuo source tree can encode `tracing.StreamMetadata` as JSON and pass it to `toolstream.NewClient` in `ClientOptions.Metadata`.
+
+An independently built CLI can use the Cap’n Proto schema at `internal/toolstream/transport/event.capnp` in the node release’s source tree. Open the Unix socket for each execution and use standard unpacked Cap’n Proto stream framing. Send one `Message.connect` with `protoVersion=6`, `serviceName="tracing_store_service"`, the tool’s `toolName` and `version`, the selected `syncMode` and the supplied `taskID`. Put the UTF-8 JSON metadata in `ConnectRequest.metadata`. An on-demand run uses the following metadata.
 
 ```json
-{"tracer_type":"tracing","started_unix_nano":1797811200000000000,"sample":{"sequence":1,"observed_timestamp":"2026-12-21T00:00:01Z"}}
+{"tracer_type":"tracing","started_unix_nano":1797811200000000000}
 ```
 
-The receiver stores the sample in `tracer_data` and the capture metadata in the document’s top-level fields.
+`tracer_type` accepts `event`, `tracing`, or `autotracing`. For tracing and autotracing, determine a positive `started_unix_nano` once at command entry and reuse it throughout the execution. Omit it for event output. Metadata stays fixed for the connection and must be valid even when no samples are produced.
+
+Send a `Message.chunk` for each native sample. Its `Chunk.data` field contains UTF-8 JSON like the following sample.
+
+```json
+{"sequence":1,"observed_timestamp":"2026-12-21T00:00:01Z"}
+```
+
+For synchronous output, set both `end=true` and `commit=true` on the last chunk. It can carry the last sample or have empty `data`. Read one `Message.ack` and report success only if `status=committed` and `failedDataFrames=0`. Exit nonzero on a missing, invalid or unsuccessful ACK. For asynchronous output, finish with `end=true` and `commit=false` and close the connection.
+
+The receiver stores the native sample in `tracer_data` and the connection's classification and execution start time in the document's top-level fields.
 
 ## Running tools directly
 

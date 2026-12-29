@@ -15,6 +15,7 @@
 package toolstream_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -110,16 +111,19 @@ func TestRegisterAndReceive(t *testing.T) {
 
 	t.Cleanup(func() { _ = srv.Close() })
 
+	metadata := []byte{0, 255, 1}
 	c, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    sockPath,
 		ServiceName: "testtool",
 		Version:     "1.0",
+		Metadata:    metadata,
 	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
 
 	defer endClient(t, c)
+	metadata[0] = 42
 
 	events := []testEvent{
 		{ID: 1, Value: "alpha"},
@@ -135,7 +139,11 @@ func TestRegisterAndReceive(t *testing.T) {
 
 	got := rec.waitN(t, 3)
 
-	for i, g := range got {
+	for i := range got {
+		g := &got[i]
+		if !bytes.Equal(g.sess.Metadata, []byte{0, 255, 1}) {
+			t.Errorf("event %d: metadata=%x", i, g.sess.Metadata)
+		}
 		if g.event.ID != events[i].ID {
 			t.Errorf("event %d: ID=%d want %d", i, g.event.ID, events[i].ID)
 		}

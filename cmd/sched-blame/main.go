@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -198,6 +199,14 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	var write func(context.Context, *tracing.WriteRequest) error
 	var stream *toolstream.Client
 	if socket != "" {
+		metadata, err := json.Marshal(tracingdomain.StreamMetadata{
+			TracerType:            tracerType,
+			TracerStartedUnixNano: tracerStartedUnixNano,
+		})
+		if err != nil {
+			return fmt.Errorf("encode tracing stream metadata: %w", err)
+		}
+
 		stream, err = toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    socket,
 			ServiceName: tracingdomain.StoreServiceName,
@@ -206,17 +215,14 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 			TaskID:      cliCtx.String("task-id"),
 			Version:     "1",
 			SendTimeout: 30 * time.Second,
+			Metadata:    metadata,
 		})
 		if err != nil {
 			return err
 		}
 		defer func() { returnErr = errors.Join(returnErr, stream.Close()) }()
 		write = func(ctx context.Context, event *tracing.WriteRequest) error {
-			return stream.Send(ctx, tracingdomain.Output[*tracing.WriteRequest]{
-				TracerType:            tracerType,
-				TracerStartedUnixNano: tracerStartedUnixNano,
-				Sample:                event,
-			}, toolstream.SendOptions{})
+			return stream.Send(ctx, event, toolstream.SendOptions{})
 		}
 	} else {
 		output, err := newSchedBlameEventFile(cliCtx.String(flagOutputFile))

@@ -43,6 +43,8 @@ type ClientOptions struct {
 	Version     string
 	TaskID      string
 	SyncMode    SyncMode
+	// Metadata is sent once during setup; its format belongs to the service.
+	Metadata []byte
 
 	// SendTimeout bounds connection setup (dial and handshake) and each Send,
 	// including Commit acknowledgement. Each operation gets its own budget.
@@ -89,6 +91,7 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 		Version:      opts.Version,
 		TaskID:       opts.TaskID,
 		SyncMode:     opts.SyncMode,
+		Metadata:     opts.Metadata,
 		SetupTimeout: sendTimeout,
 	})
 	if err != nil {

@@ -22,7 +22,6 @@ import (
 	"os"
 
 	"github.com/ccfos/huatuo/internal/toolstream"
-	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -53,18 +52,12 @@ func (s *jsonWriter) Write(snapshot *types.IOTracingSnapshot) error {
 }
 
 type socketWriter struct {
-	tracerType            string
-	tracerStartedUnixNano int64
-	client                *toolstream.Client
-	outputCtx             context.Context
+	client    *toolstream.Client
+	outputCtx context.Context
 }
 
 func (s *socketWriter) Write(snapshot *types.IOTracingSnapshot) error {
-	return s.client.Send(s.outputCtx, tracingdomain.Output[*types.IOTracingSnapshot]{
-		TracerType:            s.tracerType,
-		TracerStartedUnixNano: s.tracerStartedUnixNano,
-		Sample:                snapshot,
-	}, toolstream.SendOptions{})
+	return s.client.Send(s.outputCtx, snapshot, toolstream.SendOptions{})
 }
 
 func newWriter(outputFmt string) writer {

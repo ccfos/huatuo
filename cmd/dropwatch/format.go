@@ -109,18 +109,12 @@ func (s *jsonWriter) Write(ev *types.DropWatchTracing) error {
 }
 
 type socketWriter struct {
-	tracerType            string
-	tracerStartedUnixNano int64
-	client                *toolstream.Client
-	outputCtx             context.Context
+	client    *toolstream.Client
+	outputCtx context.Context
 }
 
 func (s *socketWriter) Write(ev *types.DropWatchTracing) error {
-	return s.client.Send(s.outputCtx, tracingdomain.Output[*types.DropWatchTracing]{
-		TracerType:            s.tracerType,
-		TracerStartedUnixNano: s.tracerStartedUnixNano,
-		Sample:                ev,
-	}, toolstream.SendOptions{})
+	return s.client.Send(s.outputCtx, ev, toolstream.SendOptions{})
 }
 
 type writerOptions struct {
@@ -136,6 +130,14 @@ type writerOptions struct {
 
 func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
 	if options.socketPath != "" {
+		metadata, err := json.Marshal(tracingdomain.StreamMetadata{
+			TracerType:            options.tracerType,
+			TracerStartedUnixNano: options.tracerStartedUnixNano,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode tracing stream metadata: %w", err)
+		}
+
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    options.socketPath,
 			ServiceName: tracingdomain.StoreServiceName,
@@ -143,6 +145,7 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 			ToolName:    options.toolName,
 			Version:     options.version,
 			TaskID:      options.taskID,
+			Metadata:    metadata,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("create event sink: %w", err)
@@ -158,10 +161,8 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		}
 
 		return &socketWriter{
-			tracerType:            options.tracerType,
-			tracerStartedUnixNano: options.tracerStartedUnixNano,
-			client:                client,
-			outputCtx:             outputCtx,
+			client:    client,
+			outputCtx: outputCtx,
 		}, cleanup, nil
 	}
 

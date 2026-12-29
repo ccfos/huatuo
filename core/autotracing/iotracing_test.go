@@ -136,6 +136,12 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if test.synchronous {
 				mode = toolstream.SyncModeSync
 			}
+			started := timeutil.Now()
+			metadata, err := json.Marshal(domain.StreamMetadata{
+				TracerType:            types.TracerRunTypeAutotracing,
+				TracerStartedUnixNano: started.UnixNano(),
+			})
+			require.NoError(t, err)
 			client, err := toolstream.NewClient(&toolstream.ClientOptions{
 				SockPath:    socket,
 				ServiceName: domain.StoreServiceName,
@@ -143,6 +149,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				TaskID:      taskID,
 				SyncMode:    mode,
 				Version:     "1",
+				Metadata:    metadata,
 			})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, client.Close()) })
@@ -156,7 +163,6 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				result:   make(chan error, 1),
 			}
 			pendingIOConditions.Store(taskID, pending)
-			started := timeutil.Now()
 			report := &types.IOTracingSnapshot{
 				ObservedTimestamp: timeutil.Now(),
 				Processes:         []types.ProcessFileIOStats{{PID: 42, Comm: "writer", TotalDiskWriteBps: 4096}},
@@ -188,13 +194,9 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				}
 				pendingIOConditions.Delete(taskID)
 			})
-			frame := domain.Output[*types.IOTracingSnapshot]{
-				TracerType: types.TracerRunTypeAutotracing, TracerStartedUnixNano: started.UnixNano(),
-				Sample: report,
-			}
 			if test.missingObservation {
 				report.ObservedTimestamp = timeutil.Timestamp{}
-				require.NoError(t, client.Send(t.Context(), frame, toolstream.SendOptions{}))
+				require.NoError(t, client.Send(t.Context(), report, toolstream.SendOptions{}))
 				select {
 				case err := <-waitDone:
 					require.ErrorContains(t, err, "sample observation timestamp")
@@ -203,7 +205,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				}
 				return
 			}
-			require.NoError(t, client.Send(t.Context(), frame, toolstream.SendOptions{End: !test.synchronous}))
+			require.NoError(t, client.Send(t.Context(), report, toolstream.SendOptions{End: !test.synchronous}))
 			var record driver.Record
 			select {
 			case record = <-backend.started:
@@ -916,4 +918,57 @@ func TestIOConditionSnapshotPreservesIntegerDiskStatusSchema(t *testing.T) {
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(payload, &fields))
 	assert.JSONEq(t, string(raw), string(fields["reason_snapshot"]))
+}
+
+func TestIOTracingInvalidMetadataRetainsPendingCondition(t *testing.T) {
+	store, err := tracingstore.NewFromConfig(t.Context(), tracingstore.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close(context.Background())) })
+	writer, err := tracing.EnableDocumentWriter(store, document.New(&observation.Metadata{Hostname: "node"}))
+	require.NoError(t, err)
+	t.Cleanup(tracing.DisableDocumentWriter)
+	socket := filepath.Join(t.TempDir(), "io.sock")
+	server, err := toolstream.NewServer(socket)
+	require.NoError(t, err)
+	require.NoError(t, tracing.RegisterStoreService(server, writer))
+	require.NoError(t, server.Start())
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+
+	taskID := t.Name()
+	pending := &pendingIOTracingCondition{
+		received: make(chan struct{}),
+		result:   make(chan error, 1),
+	}
+	pendingIOConditions.Store(taskID, pending)
+	t.Cleanup(func() { pendingIOConditions.Delete(taskID) })
+	metadata, err := json.Marshal(domain.StreamMetadata{TracerType: types.TracerRunTypeAutotracing})
+	require.NoError(t, err)
+	client, err := toolstream.NewClient(&toolstream.ClientOptions{
+		SockPath:    socket,
+		ServiceName: domain.StoreServiceName,
+		ToolName:    iotracingToolName,
+		TaskID:      taskID,
+		Version:     "1",
+		SyncMode:    toolstream.SyncModeSync,
+		Metadata:    metadata,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	ack, err := client.Commit(t.Context(), &types.IOTracingSnapshot{ObservedTimestamp: timeutil.Now()})
+	require.NoError(t, err)
+	require.Equal(t, toolstream.StatusFailed, ack.Status)
+	require.Equal(t, uint64(1), ack.FailedDataFrames)
+	value, ok := pendingIOConditions.Load(taskID)
+	require.True(t, ok, "invalid metadata consumed the pending condition")
+	require.Same(t, pending, value)
+	select {
+	case <-pending.received:
+		t.Fatal("invalid metadata signaled snapshot receipt")
+	default:
+	}
+	select {
+	case err := <-pending.result:
+		t.Fatalf("invalid metadata notified the unclaimed producer: %v", err)
+	default:
+	}
 }

@@ -15,6 +15,7 @@
 package tracing
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/ccfos/huatuo/pkg/types"
@@ -23,11 +24,26 @@ import (
 // StoreServiceName routes remote output independently of its source tool.
 const StoreServiceName = "tracing_store_service"
 
-// Output carries execution metadata with one native sample.
-type Output[T any] struct {
+// StreamMetadata fixes execution identity for all samples on one connection.
+type StreamMetadata struct {
 	TracerType            string `json:"tracer_type"`
 	TracerStartedUnixNano int64  `json:"started_unix_nano,omitempty"`
-	Sample                T      `json:"sample"`
+}
+
+func (m StreamMetadata) Validate() error {
+	if err := ValidateTracerType(m.TracerType); err != nil {
+		return err
+	}
+	if m.TracerType == types.TracerRunTypeEvent {
+		if m.TracerStartedUnixNano != 0 {
+			return errors.New("event stream cannot carry an execution start timestamp")
+		}
+		return nil
+	}
+	if m.TracerStartedUnixNano <= 0 {
+		return errors.New("tracing stream requires a positive execution start timestamp")
+	}
+	return nil
 }
 
 // ValidateTracerType checks the classifications accepted from tracing tools.

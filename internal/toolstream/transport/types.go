@@ -19,7 +19,7 @@ import (
 	"fmt"
 )
 
-const protocolVersion = 5
+const protocolVersion = 6
 
 //go:generate sh -c "capnp compile -I$(GOFLAGS=-mod=mod go list -m -f '{{.Dir}}' capnproto.org/go/capnp/v3)/std -ogo:. event.capnp"
 
@@ -44,6 +44,8 @@ type Session struct {
 	Version     string
 	TaskID      string
 	SyncMode    SyncMode
+	// Own the metadata independently of the Connect frame's buffers.
+	Metadata []byte
 	// PriorFailed describes the connection before the current callback.
 	PriorFailed bool
 	// Context is canceled when the connection ends or the transport shuts down.

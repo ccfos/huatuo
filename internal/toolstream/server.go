@@ -34,9 +34,11 @@ type Request[T any] struct {
 	Version     string
 	TaskID      string
 	SyncMode    SyncMode
-	Data        *T
-	End         bool
-	Commit      bool
+	// Metadata is shared by all frames; handlers must not modify it.
+	Metadata []byte
+	Data     *T
+	End      bool
+	Commit   bool
 	// PriorFailed describes earlier frames only.
 	PriorFailed bool
 	// Err contains tool, protocol or decoding failures for this frame.
@@ -114,6 +116,7 @@ func Register[T any](srv *Server, serviceName string, handler func(context.Conte
 			Version:     session.Version,
 			TaskID:      session.TaskID,
 			SyncMode:    session.SyncMode,
+			Metadata:    session.Metadata,
 			End:         chunk.End,
 			Commit:      chunk.Commit,
 			PriorFailed: session.PriorFailed,

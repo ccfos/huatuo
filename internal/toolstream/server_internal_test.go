@@ -15,6 +15,7 @@
 package toolstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,14 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 		}
 		return nil
 	})
-	session := &transport.Session{Context: t.Context(), ServiceName: "test", ToolName: "source", TaskID: "task", Version: "v1"}
+	session := &transport.Session{
+		Context:     t.Context(),
+		ServiceName: "test",
+		ToolName:    "source",
+		TaskID:      "task",
+		Version:     "v1",
+		Metadata:    []byte{0, 255, 1},
+	}
 	if err := server.dispatch(session, transport.ChunkMsg{Data: []byte("1")}); !errors.Is(err, failure) {
 		t.Fatalf("first frame: %v", err)
 	}
@@ -58,6 +66,11 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 	}
 	if !requests[1].PriorFailed || requests[1].Err == nil || requests[1].Data != nil {
 		t.Fatalf("invalid decoding request: %+v", requests[1])
+	}
+	for _, request := range requests {
+		if !bytes.Equal(request.Metadata, session.Metadata) {
+			t.Fatalf("connection metadata changed: %x", request.Metadata)
+		}
 	}
 	last := requests[2]
 	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !last.PriorFailed {
@@ -118,6 +131,11 @@ func benchmarkToolDecode[T any](b *testing.B, name string, sample T) {
 				b.Fatal(err)
 			}
 			frame := transport.ChunkMsg{Data: payload}
+			session := &transport.Session{
+				ServiceName: name,
+				ToolName:    name,
+				Context:     b.Context(),
+			}
 			switch route {
 			case "typed":
 				Register(srv, name, func(_ context.Context, req *Request[T]) error { return req.Err })
@@ -127,21 +145,81 @@ func benchmarkToolDecode[T any](b *testing.B, name string, sample T) {
 					return json.Unmarshal(*req.Data, &decoded)
 				})
 			case "capture":
-				frame.Data, err = json.Marshal(tracing.Output[T]{TracerType: types.TracerRunTypeEvent, Sample: sample})
+				session.Metadata, err = json.Marshal(tracing.StreamMetadata{TracerType: types.TracerRunTypeEvent})
 				if err != nil {
 					b.Fatal(err)
 				}
 				Register(srv, name, func(_ context.Context, req *Request[json.RawMessage]) error {
-					var decoded tracing.Output[*T]
+					var metadata tracing.StreamMetadata
+					if err := json.Unmarshal(req.Metadata, &metadata); err != nil {
+						return err
+					}
+					if err := metadata.Validate(); err != nil {
+						return err
+					}
+					var decoded *T
 					return json.Unmarshal(*req.Data, &decoded)
 				})
 			}
-			session := &transport.Session{ServiceName: name, ToolName: name, Context: b.Context()}
 			b.ReportAllocs()
 			b.SetBytes(int64(len(frame.Data)))
 			for b.Loop() {
 				if err := srv.dispatch(session, frame); err != nil {
 					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkClientSession(b *testing.B) {
+	server, err := NewServer(b.TempDir() + "/s")
+	if err != nil {
+		b.Fatal(err)
+	}
+	Register(server, "benchmark", func(context.Context, *Request[int]) error { return nil })
+	if err := server.Start(); err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			b.Error(err)
+		}
+	})
+	for _, test := range []struct {
+		name     string
+		metadata []byte
+	}{
+		{name: "empty"},
+		{
+			name:     "metadata",
+			metadata: []byte(`{"tracer_type":"tracing","started_unix_nano":1797811200000000000}`),
+		},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			opts := &ClientOptions{
+				SockPath:    server.sockPath,
+				ServiceName: "benchmark",
+				Version:     "1",
+				SyncMode:    SyncModeSync,
+				Metadata:    test.metadata,
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				client, err := NewClient(opts)
+				if err != nil {
+					b.Fatal(err)
+				}
+				ack, commitErr := client.Commit(b.Context(), nil)
+				closeErr := client.Close()
+				if commitErr != nil {
+					b.Fatal(commitErr)
+				}
+				if err := ack.Err(); err != nil {
+					b.Fatal(err)
+				}
+				if closeErr != nil {
+					b.Fatal(closeErr)
 				}
 			}
 		})

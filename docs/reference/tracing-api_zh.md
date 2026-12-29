@@ -72,7 +72,7 @@ CLI 调用动作不另写 ES，任务元数据继续使用 SQLite。apiserver �
 
 请求的 raw 页超过 64 MiB 时返回 `413 result_too_large`，可减小 `limit` 后重试。计数仅包含本页，跳过的事件和用于判断下一页的事件均不占用额度。旧 Job payload 不再读取；部署时使用新的 Jobs.StoreDSN，业务 ES 数据沿用原有保留策略。
 
-dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output-sync-mode async|sync`，CLI 默认使用 `async`。手动调用可直接使用 `sync`。API 任务由节点指定 `--output-storage` 和 `--output-sync-mode sync`。两种模式共用 Unix socket 上的 `tracing_store_service`。toolstream v5 需要配套部署节点和工具二进制。
+dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output-sync-mode async|sync`，CLI 默认使用 `async`。手动调用可直接使用 `sync`。API 任务由节点指定 `--output-storage` 和 `--output-sync-mode sync`。两种模式共用 Unix socket 上的 `tracing_store_service`。toolstream v6 需要配套部署节点和工具二进制。
 
 使用 `sync` 时，节点将每条有效事件写入配置的后端，CLI 在最后等待一次 ACK。回执只携带状态和失败数据帧数。中途写入失败后，后续有效事件继续保存。`incomplete` 和 `failed` 均使 CLI 非零退出。空输出成功提交需要已配置写后端。未收到有效回执时，远端提交状态待确认。使用 `async` 时，CLI 可能在后端完成存储前退出。
 
@@ -80,13 +80,25 @@ dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output
 
 本次按需接口不支持 perf。sched-blame 复用现有采集与事件构造逻辑，使用相同输出确认协议；实际采集仍要求其支持的内核版本。
 
-列入 `Tracing.Tools` 的自定义 CLI 也需要接收节点注入的参数。远端输出向 `tracing_store_service` 发送 `tracing.Output[T]`，在连接中提供工具名和任务 ID。每条输出填写 `TracerType`。tracing 和 autotracing 在命令启动时确定一次 `TracerStartedUnixNano`，同次采集的样本共用该值。event 输出省略开始时间。下面的数据帧包含一条按需样本。
+列入 `Tracing.Tools` 的自定义 CLI 需要接收节点注入的参数。华佗源码树内的 Go 工具可以将 `tracing.StreamMetadata` 编码为 JSON，通过 `ClientOptions.Metadata` 传给 `toolstream.NewClient`。
+
+独立构建的 CLI 可以使用节点对应版本源码中的 Cap’n Proto 协议定义 `internal/toolstream/transport/event.capnp`。每次执行连接一次 Unix socket，使用标准的非压缩（unpacked）Cap’n Proto 流格式。首帧发送 `Message.connect`，设置 `protoVersion=6`、`serviceName="tracing_store_service"`、工具的 `toolName` 和 `version`、选定的 `syncMode` 以及调用方提供的 `taskID`。`ConnectRequest.metadata` 填写 UTF-8 编码的 JSON。下面是一次按需 tracing 的连接元数据。
 
 ```json
-{"tracer_type":"tracing","started_unix_nano":1797811200000000000,"sample":{"sequence":1,"observed_timestamp":"2026-12-21T00:00:01Z"}}
+{"tracer_type":"tracing","started_unix_nano":1797811200000000000}
 ```
 
-接收器将原生样本写入 `tracer_data`，将分类和采集开始时间写入文档顶层。
+`tracer_type` 接受 `event`、`tracing`、`autotracing`。tracing 和 autotracing 在命令启动时确定一次正数 `started_unix_nano`，同次执行共用；event 省略该字段。元数据在连接期间固定，空输出也必须提供合法元数据。
+
+每条原生样本使用一个 `Message.chunk` 发送，`Chunk.data` 填写 UTF-8 编码的 JSON。下面是一条样本。
+
+```json
+{"sequence":1,"observed_timestamp":"2026-12-21T00:00:01Z"}
+```
+
+同步输出在最后一个 chunk 上同时设置 `end=true` 和 `commit=true`，可以携带最后一条样本，也可以留空 `data`。随后读取一个 `Message.ack`，仅当 `status=committed` 且 `failedDataFrames=0` 时提交成功。回执缺失、格式错误或提交失败时，CLI 以非零状态退出。异步输出在最后一个 chunk 上设置 `end=true` 和 `commit=false`，随后关闭连接。
+
+接收器将原生样本写入 `tracer_data`，将连接声明的分类和执行开始时间写入文档顶层。
 
 ## 手动调用工具
 

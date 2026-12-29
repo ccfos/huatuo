@@ -32,6 +32,7 @@ type ClientOptions struct {
 	Version     string
 	TaskID      string
 	SyncMode    SyncMode
+	Metadata    []byte
 
 	// SetupTimeout is the shared budget for dialing and writing the Connect frame.
 	// A nonpositive budget is already expired.
@@ -80,6 +81,9 @@ func (c *Client) handshake(opts *ClientOptions) error {
 	}
 
 	if err := connect.SetTaskID(opts.TaskID); err != nil {
+		return err
+	}
+	if err := connect.SetMetadata(opts.Metadata); err != nil {
 		return err
 	}
 

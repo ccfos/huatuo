@@ -122,6 +122,24 @@ tracing_visible_sequences_are standalone-rejected '[0,1]' || fatal "failed Commi
 tracing_request GET /v1/tracing/standalone-sync 404
 tracing_request GET /v1/tracing/standalone-sync/raw 404
 
+# Invalid connection metadata must fail both sample and empty-stream commits.
+tracing_metadata_id=0
+for tracing_events in 0 1; do
+	for tracing_metadata in 'null' '{"tracer_type":"tracing"}' '{"tracer_type":"event","started_unix_nano":1}'; do
+		tracing_metadata_id=$((tracing_metadata_id + 1))
+		tracing_invalid_id="invalid-metadata-${tracing_metadata_id}"
+		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+			--task-id "${tracing_invalid_id}" --output-sync-mode sync --events "${tracing_events}" \
+			--stream-metadata "${tracing_metadata}" \
+			> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.err"; then
+			fatal "invalid metadata was committed with ${tracing_events} samples"
+		fi
+		rg -Fxq "remote commit failed: failed data frames: ${tracing_events}" "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.err" \
+			|| fatal "missing remote metadata rejection: $(< "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.err")"
+		tracing_visible_sequences_are "${tracing_invalid_id}" '[]' || fatal "invalid metadata persisted a sample"
+	done
+done
+
 tracing_create tracing-fixture '["--events","3"]'
 tracing_completed_id=${tracing_job_id}
 tracing_wait "${tracing_job_id}" completed
@@ -203,14 +221,16 @@ tracing_wait "${tracing_job_id}" completed
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e '.data.items==[] and (.data.has_more|not)' "${TRACING_RESPONSE}" > /dev/null || fatal "expected an empty committed capture"
 for tracing_lang in en zh; do
-	tracing_frame=$(rg '^\{"tracer_type":"tracing","started_unix_nano":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
+	tracing_metadata=$(rg '^\{"tracer_type":"tracing","started_unix_nano":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
+	tracing_frame=$(rg '^\{"sequence":1,"observed_timestamp":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
 	"${TRACING_TOOLS_DIR}/tracing-fixture" --mode stdin --output-sync-mode sync --task-id "${tracing_job_id}" \
-		--output-storage /var/run/huatuo-toolstream.sock <<< "${tracing_frame}" || fatal "cannot commit ${tracing_lang} reference frame"
+		--output-storage /var/run/huatuo-toolstream.sock --stream-metadata "${tracing_metadata}" <<< "${tracing_frame}" || fatal "cannot commit ${tracing_lang} reference frame"
 done
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e '(.data.items|length)==2 and all(.data.items[];
 	.tracer_data.sequence==1 and .tracer_data.observed_timestamp=="2026-12-21T00:00:01Z"
-	and .observed_timestamp=="2026-12-21T00:00:01.000000000Z")' "${TRACING_RESPONSE}" > /dev/null || fatal "custom CLI example did not round-trip"
+	and .observed_timestamp=="2026-12-21T00:00:01.000000000Z"
+	and .started_timestamp=="2026-12-21T00:00:00.000000000Z")' "${TRACING_RESPONSE}" > /dev/null || fatal "custom CLI example did not round-trip"
 
 # The native iotracing tool emits one snapshot even for a quiet interval.
 tracing_create iotracing '["--duration","3"]'

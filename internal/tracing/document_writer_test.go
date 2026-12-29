@@ -114,12 +114,14 @@ func init() {
 	})
 }
 
-func marshalTestOutput(t testing.TB, tracerStartedUnixNano int64, sample json.RawMessage) *json.RawMessage {
+func marshalTestMetadata(t testing.TB, tracerType string, startedUnixNano int64) []byte {
 	t.Helper()
-	encoded, err := json.Marshal(tracingdomain.Output[json.RawMessage]{TracerType: types.TracerRunTypeTracing, TracerStartedUnixNano: tracerStartedUnixNano, Sample: sample})
+	encoded, err := json.Marshal(tracingdomain.StreamMetadata{
+		TracerType:            tracerType,
+		TracerStartedUnixNano: startedUnixNano,
+	})
 	require.NoError(t, err)
-	raw := json.RawMessage(encoded)
-	return &raw
+	return encoded
 }
 
 func TestSyncOutputPropagation(t *testing.T) {
@@ -136,7 +138,13 @@ func TestSyncOutputPropagation(t *testing.T) {
 			r := streamReceiver{writer: writer, outputs: registeredOutputs()}
 			raw := json.RawMessage(`{"observed_timestamp":"2026-12-19T00:00:01Z","tracer_name":"fixture","tracer_data":{"count":1},"tracer_id":"original","tracer_type":"autotracing","started_timestamp":"2026-12-19T00:00:00Z"}`)
 			tracerStartedUnixNano := time.Now().UnixNano()
-			req := &toolstream.Request[json.RawMessage]{ToolName: "fixture", TaskID: id, SyncMode: toolstream.SyncModeSync, Data: marshalTestOutput(t, tracerStartedUnixNano, raw)}
+			req := &toolstream.Request[json.RawMessage]{
+				ToolName: "fixture",
+				TaskID:   id,
+				SyncMode: toolstream.SyncModeSync,
+				Metadata: marshalTestMetadata(t, types.TracerRunTypeTracing, tracerStartedUnixNano),
+				Data:     &raw,
+			}
 			require.NoError(t, r.HandleStream(ctx, req))
 			select {
 			case doc := <-events:
@@ -155,7 +163,12 @@ func TestSyncOutputPropagation(t *testing.T) {
 
 func TestSyncOutputRequiresBackend(t *testing.T) {
 	r := streamReceiver{writer: &DocumentWriter{store: newTracingStore(t, tracingstore.Config{})}}
-	req := &toolstream.Request[json.RawMessage]{SyncMode: toolstream.SyncModeSync, ToolName: "fixture", End: true}
+	req := &toolstream.Request[json.RawMessage]{
+		SyncMode: toolstream.SyncModeSync,
+		ToolName: "fixture",
+		End:      true,
+		Metadata: marshalTestMetadata(t, types.TracerRunTypeTracing, time.Now().UnixNano()),
+	}
 	require.ErrorContains(t, r.HandleStream(t.Context(), req), "without commit")
 	req.Commit = true
 	require.ErrorContains(t, r.HandleStream(t.Context(), req), "storage is not configured")
@@ -180,7 +193,12 @@ func TestSyncOutputNotifiesWaitingProducer(t *testing.T) {
 			return out, err
 		}
 		raw := json.RawMessage(`{"observed_timestamp":"2026-12-19T00:00:01Z","tracer_name":"fixture","tracer_data":{"count":1}}`)
-		req := &toolstream.Request[json.RawMessage]{ToolName: "fixture", SyncMode: toolstream.SyncModeSync, Data: marshalTestOutput(t, time.Now().UnixNano(), raw)}
+		req := &toolstream.Request[json.RawMessage]{
+			ToolName: "fixture",
+			SyncMode: toolstream.SyncModeSync,
+			Metadata: marshalTestMetadata(t, types.TracerRunTypeTracing, time.Now().UnixNano()),
+			Data:     &raw,
+		}
 		err := r.HandleStream(t.Context(), req)
 		if configured {
 			require.NoError(t, err)
@@ -216,7 +234,13 @@ func BenchmarkSyncOutput(b *testing.B) {
 			output := streamReceiver{writer: writer, outputs: registeredOutputs()}
 			raw := json.RawMessage(`{"observed_timestamp":"2026-12-19T00:00:01Z","tracer_name":"fixture","tracer_data":{"seq":1234}}`)
 			tracerStartedUnixNano := time.Now().UnixNano()
-			req := &toolstream.Request[json.RawMessage]{SyncMode: toolstream.SyncModeSync, ToolName: "fixture", TaskID: id, Data: marshalTestOutput(b, tracerStartedUnixNano, raw)}
+			req := &toolstream.Request[json.RawMessage]{
+				SyncMode: toolstream.SyncModeSync,
+				ToolName: "fixture",
+				TaskID:   id,
+				Metadata: marshalTestMetadata(b, types.TracerRunTypeTracing, tracerStartedUnixNano),
+				Data:     &raw,
+			}
 			b.ReportAllocs()
 			for b.Loop() {
 				if err := output.HandleStream(b.Context(), req); err != nil {
@@ -253,8 +277,9 @@ func TestSynchronousEventPreservesProducerMetadata(t *testing.T) {
 		SockPath:    socketPath,
 		ServiceName: tracingdomain.StoreServiceName,
 		ToolName:    "fixture", SyncMode: toolstream.SyncModeSync,
-		Version: "1",
-		TaskID:  "call",
+		Version:  "1",
+		TaskID:   "call",
+		Metadata: marshalTestMetadata(t, types.TracerRunTypeEvent, 0),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -265,12 +290,12 @@ func TestSynchronousEventPreservesProducerMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	observed := timeutil.Timestamp{Time: observedTime}
-	ack, err := client.Commit(t.Context(), tracingdomain.Output[*WriteRequest]{TracerType: types.TracerRunTypeEvent, Sample: &WriteRequest{
+	ack, err := client.Commit(t.Context(), &WriteRequest{
 		TaskID:            "untrusted",
 		TracerName:        types.TracerNameSchedBlameExternal,
 		ObservedTimestamp: observed,
 		TracerData:        map[string]any{"runtime_ns": json.Number("9007199254740993")},
-	}})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,20 +341,31 @@ func TestSyncConnectionsConfirmEachEvent(t *testing.T) {
 			return nil
 		}
 	}
-	dial := func(id string, mode toolstream.SyncMode) *toolstream.Client {
+	metadata := marshalTestMetadata(t, types.TracerRunTypeTracing, time.Now().UnixNano())
+	dial := func(id string, mode toolstream.SyncMode, metadata []byte) *toolstream.Client {
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
-			SockPath: socket, ServiceName: tracingdomain.StoreServiceName, ToolName: "fixture", Version: "1", TaskID: id, SyncMode: mode,
+			SockPath:    socket,
+			ServiceName: tracingdomain.StoreServiceName,
+			ToolName:    "fixture",
+			Version:     "1",
+			TaskID:      id,
+			SyncMode:    mode,
+			Metadata:    metadata,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, client.Close()) })
 		return client
 	}
-	sample := tracingdomain.Output[*WriteRequest]{TracerType: types.TracerRunTypeTracing, TracerStartedUnixNano: time.Now().UnixNano(), Sample: &WriteRequest{ObservedTimestamp: timeutil.Now(), TracerName: "fixture", TracerData: 1}}
-	abandoned := dial("", toolstream.SyncModeSync)
+	sample := &WriteRequest{
+		ObservedTimestamp: timeutil.Now(),
+		TracerName:        "fixture",
+		TracerData:        1,
+	}
+	abandoned := dial("", toolstream.SyncModeSync, metadata)
 	require.NoError(t, abandoned.Send(t.Context(), sample, toolstream.SendOptions{}))
 	require.Empty(t, next().TaskID)
 	for _, id := range []string{"", "api"} {
-		peer := dial(id, toolstream.SyncModeSync)
+		peer := dial(id, toolstream.SyncModeSync, metadata)
 		require.NoError(t, peer.Send(t.Context(), sample, toolstream.SendOptions{}))
 		require.Equal(t, id, next().TaskID)
 		ack, err := peer.Commit(t.Context(), sample)
@@ -339,30 +375,160 @@ func TestSyncConnectionsConfirmEachEvent(t *testing.T) {
 	}
 	require.NoError(t, abandoned.Close())
 	for _, mode := range []toolstream.SyncMode{0, 99, toolstream.SyncModeAsync} {
-		client := dial("", mode)
+		client := dial("", mode, metadata)
 		ack, err := client.Commit(t.Context(), nil)
 		require.NoError(t, err)
 		require.Equal(t, toolstream.StatusFailed, ack.Status)
 	}
-	for _, tc := range []struct {
-		output tracingdomain.Output[json.RawMessage]
-		want   string
-	}{
-		{tracingdomain.Output[json.RawMessage]{Sample: json.RawMessage("{}")}, "invalid tracer type"},
-		{tracingdomain.Output[json.RawMessage]{TracerType: types.TracerRunTypeTracing, Sample: json.RawMessage("{}")}, "execution start timestamp"},
-		{tracingdomain.Output[json.RawMessage]{TracerType: sample.TracerType, TracerStartedUnixNano: sample.TracerStartedUnixNano, Sample: json.RawMessage("null")}, "native sample"},
-	} {
-		client := dial("", toolstream.SyncModeSync)
-		ack, err := client.Commit(t.Context(), tc.output)
+	for _, payload := range []json.RawMessage{json.RawMessage("null"), json.RawMessage(`"invalid native sample"`)} {
+		client := dial("", toolstream.SyncModeSync, metadata)
+		ack, err := client.Commit(t.Context(), payload)
 		require.NoError(t, err)
-		require.Equal(t, toolstream.StatusFailed, ack.Status, tc.want)
+		require.Equal(t, toolstream.StatusFailed, ack.Status)
 		require.Equal(t, uint64(1), ack.FailedDataFrames)
 	}
-	bad := dial("", toolstream.SyncModeSync)
-	require.NoError(t, bad.Send(t.Context(), tracingdomain.Output[string]{TracerType: sample.TracerType, TracerStartedUnixNano: sample.TracerStartedUnixNano, Sample: "invalid native sample"}, toolstream.SendOptions{}))
+
+	for _, invalid := range [][]byte{nil, []byte(`{"tracer_type":"tracing"}`)} {
+		for _, payload := range []any{nil, sample} {
+			client := dial("", toolstream.SyncModeSync, invalid)
+			ack, err := client.Commit(t.Context(), payload)
+			require.NoError(t, err)
+			require.Equal(t, toolstream.StatusFailed, ack.Status)
+			var failed uint64
+			if payload != nil {
+				failed = 1
+			}
+			require.Equal(t, failed, ack.FailedDataFrames)
+		}
+	}
+	bad := dial("", toolstream.SyncModeSync, metadata)
+	require.NoError(t, bad.Send(t.Context(), "invalid native sample", toolstream.SendOptions{}))
 	ack, err := bad.Commit(t.Context(), sample)
 	require.NoError(t, err)
 	require.Equal(t, toolstream.StatusIncomplete, ack.Status)
 	require.Equal(t, uint64(1), ack.FailedDataFrames)
 	require.Equal(t, "", next().TaskID)
+}
+
+func TestStreamMetadataValidatedBeforeConversion(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		metadata string
+		want     string
+	}{
+		{
+			name: "missing",
+			want: "decode tracing stream metadata",
+		},
+		{
+			name:     "null",
+			metadata: "null",
+			want:     "invalid tracer type",
+		},
+		{
+			name:     "malformed",
+			metadata: "{",
+			want:     "decode tracing stream metadata",
+		},
+		{
+			name:     "array",
+			metadata: "[]",
+			want:     "decode tracing stream metadata",
+		},
+		{
+			name:     "unknown classification",
+			metadata: `{"tracer_type":"profiling"}`,
+			want:     "invalid tracer type",
+		},
+		{
+			name:     "event with start",
+			metadata: `{"tracer_type":"event","started_unix_nano":1}`,
+			want:     "event stream cannot carry",
+		},
+		{
+			name:     "tracing without start",
+			metadata: `{"tracer_type":"tracing"}`,
+			want:     "positive execution start timestamp",
+		},
+		{
+			name:     "automatic negative start",
+			metadata: `{"tracer_type":"autotracing","started_unix_nano":-1}`,
+			want:     "positive execution start timestamp",
+		},
+		{
+			name:     "invalid start type",
+			metadata: `{"tracer_type":"tracing","started_unix_nano":"1"}`,
+			want:     "decode tracing stream metadata",
+		},
+	} {
+		for _, frame := range []string{"filtered sample", "end", "empty commit"} {
+			t.Run(test.name+"/"+frame, func(t *testing.T) {
+				called := false
+				r := streamReceiver{outputs: map[string]prepareOutput{
+					"fixture": func(req *toolstream.Request[json.RawMessage]) (PreparedOutput, error) {
+						return decodeOutput(req, func(_ OutputMeta, _ *WriteRequest) (PreparedOutput, error) {
+							called = true
+							return PreparedOutput{}, nil
+						})
+					},
+				}}
+				req := &toolstream.Request[json.RawMessage]{
+					ToolName: "fixture",
+					SyncMode: toolstream.SyncModeAsync,
+					Metadata: []byte(test.metadata),
+				}
+				switch frame {
+				case "filtered sample":
+					raw := json.RawMessage(`{}`)
+					req.Data = &raw
+				case "end":
+					req.End = true
+				case "empty commit":
+					req.End, req.Commit, req.SyncMode = true, true, toolstream.SyncModeSync
+				}
+				require.ErrorContains(t, r.HandleStream(t.Context(), req), test.want)
+				require.False(t, called, "invalid metadata reached the business converter")
+			})
+		}
+	}
+}
+
+func TestRawStreamPreservesNativeSample(t *testing.T) {
+	store := newLocalTracingStore(t)
+	events, unsubscribe := store.Subscribe()
+	t.Cleanup(unsubscribe)
+	r := streamReceiver{writer: &DocumentWriter{
+		store:     store,
+		documents: document.New(&observation.Metadata{Hostname: "node"}),
+	}}
+	raw := json.RawMessage(`{"observed_timestamp":"2026-12-19T00:00:01Z","value":9007199254740993}`)
+	started := time.Now().UnixNano()
+	req := &toolstream.Request[json.RawMessage]{
+		ToolName: "unregistered-tool",
+		SyncMode: toolstream.SyncModeSync,
+		Metadata: marshalTestMetadata(t, types.TracerRunTypeTracing, started),
+		Data:     &raw,
+		End:      true,
+		Commit:   true,
+	}
+	prepared, err := r.prepare(req)
+	require.NoError(t, err)
+	payload, ok := prepared.Event.TracerData.(json.RawMessage)
+	require.True(t, ok)
+	require.Equal(t, raw, payload)
+	require.Same(t, &raw[0], &payload[0], "raw conversion must reuse the request payload")
+
+	require.NoError(t, r.HandleStream(t.Context(), req))
+	select {
+	case doc := <-events:
+		require.Empty(t, doc.TaskID)
+		require.Equal(t, req.ToolName, doc.TracerName)
+		require.Equal(t, started, doc.StartedTimestamp.UnixNano())
+		require.Equal(t, "2026-12-19T00:00:01Z", doc.ObservedTimestamp.Format(time.RFC3339Nano))
+		encoded, err := json.Marshal(doc.TracerData)
+		require.NoError(t, err)
+		require.Equal(t, string(raw), string(encoded))
+	default:
+		t.Fatal("raw sample was not published")
+	}
 }

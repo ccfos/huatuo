@@ -62,38 +62,49 @@ func Register[T any](name string, prepare func(OutputMeta, *T) (PreparedOutput, 
 	}
 }
 
-// Decode the metadata and the registered native type in one JSON pass.
-func decodeOutput[T any](req *toolstream.Request[json.RawMessage], prepare func(OutputMeta, *T) (PreparedOutput, error)) (PreparedOutput, error) {
-	var frame domain.Output[*T]
-	if err := json.Unmarshal(*req.Data, &frame); err != nil {
-		return PreparedOutput{}, fmt.Errorf("decode %s output: %w", req.ToolName, err)
+func decodeStreamMetadata(data []byte) (domain.StreamMetadata, error) {
+	var metadata domain.StreamMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return metadata, fmt.Errorf("decode tracing stream metadata: %w", err)
 	}
-	if err := domain.ValidateTracerType(frame.TracerType); err != nil {
+	if err := metadata.Validate(); err != nil {
+		return metadata, fmt.Errorf("validate tracing stream metadata: %w", err)
+	}
+	return metadata, nil
+}
+
+func decodeOutput[T any](req *toolstream.Request[json.RawMessage], prepare func(OutputMeta, *T) (PreparedOutput, error)) (PreparedOutput, error) {
+	metadata, err := decodeStreamMetadata(req.Metadata)
+	if err != nil {
 		return PreparedOutput{}, err
 	}
-	if frame.Sample == nil {
+	// Toolstream owns the raw JSON, so raw converters can retain it directly.
+	sample, isRaw := any(req.Data).(*T)
+	if !isRaw {
+		if err := json.Unmarshal(*req.Data, &sample); err != nil {
+			return PreparedOutput{}, fmt.Errorf("decode %s sample: %w", req.ToolName, err)
+		}
+	}
+	if sample == nil {
 		return PreparedOutput{}, errors.New("tracing output requires a native sample")
 	}
-	out, err := prepare(OutputMeta{TaskID: req.TaskID, TracerType: frame.TracerType}, frame.Sample)
+	out, err := prepare(OutputMeta{
+		TaskID:     req.TaskID,
+		TracerType: metadata.TracerType,
+	}, sample)
 	if err != nil || out.Event == nil {
 		return out, err
 	}
-	if frame.TracerType != types.TracerRunTypeEvent && frame.TracerStartedUnixNano <= 0 {
-		return out, errors.New("tracing output requires an execution start timestamp")
-	}
-	if frame.TracerType == types.TracerRunTypeEvent && frame.TracerStartedUnixNano != 0 {
-		return out, errors.New("event output cannot carry an execution start timestamp")
-	}
 	event := out.Event
 	event.TaskID = req.TaskID
-	event.TracerRunType = frame.TracerType
+	event.TracerRunType = metadata.TracerType
 	if event.ObservedTimestamp.IsZero() {
 		return out, fmt.Errorf("%s output requires a sample observation timestamp", req.ToolName)
 	}
-	if frame.TracerType == types.TracerRunTypeEvent {
+	if metadata.TracerType == types.TracerRunTypeEvent {
 		event.StartedTimestamp = timeutil.Timestamp{}
 	} else {
-		event.StartedTimestamp = timeutil.Timestamp{Time: time.Unix(0, frame.TracerStartedUnixNano).UTC()}
+		event.StartedTimestamp = timeutil.Timestamp{Time: time.Unix(0, metadata.TracerStartedUnixNano).UTC()}
 	}
 	return out, nil
 }

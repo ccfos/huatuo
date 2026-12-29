@@ -56,6 +56,8 @@ func (r *streamReceiver) HandleStream(ctx context.Context, req *toolstream.Reque
 	var err error
 	if req.Data != nil {
 		out, err = r.prepare(req)
+	} else {
+		_, err = decodeStreamMetadata(req.Metadata)
 	}
 	if err == nil {
 		switch {

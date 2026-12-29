@@ -638,11 +638,11 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	received := make(chan *types.TCPRetransmitTracing, 1)
-	toolstream.Register(server, tracingdomain.StoreServiceName, func(_ context.Context, request *toolstream.Request[tracingdomain.Output[*types.TCPRetransmitTracing]]) error {
+	toolstream.Register(server, tracingdomain.StoreServiceName, func(_ context.Context, request *toolstream.Request[types.TCPRetransmitTracing]) error {
 		if request.Data == nil {
 			return nil
 		}
-		event := request.Data.Sample
+		event := request.Data
 		select {
 		case received <- event:
 			return nil

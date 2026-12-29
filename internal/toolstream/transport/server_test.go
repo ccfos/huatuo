@@ -15,6 +15,7 @@
 package transport
 
 import (
+	"bytes"
 	"fmt"
 	"net"
 	"sync"
@@ -427,7 +428,7 @@ func TestParseSessionRejectsPreviousProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []uint32{1, 2, 3, 4, 6} {
+	for _, version := range []uint32{0, 1, 2, 3, 4, 5, 7} {
 		connect.SetProtoVersion(version)
 		if _, err := parseSession(msg); err == nil {
 			t.Fatalf("accepted unsupported protocol %d", version)
@@ -587,5 +588,52 @@ func TestCloseRejectsConnectionAcceptedDuringShutdown(t *testing.T) {
 
 	if got := rec.snapshot(); len(got) != 0 {
 		t.Fatalf("want 0 handler calls, got %d", len(got))
+	}
+}
+
+func TestParseSessionOwnsMetadata(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		metadata []byte
+	}{
+		{name: "absent"},
+		{
+			name:     "opaque bytes",
+			metadata: []byte{0, 255, 1},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			msg, seg, err := capnp.NewMessage(capnp.SingleSegment(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer msg.Release()
+			root, err := NewRootMessage(seg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			connect, err := root.NewConnect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			connect.SetProtoVersion(protocolVersion)
+			if err := connect.SetMetadata(test.metadata); err != nil {
+				t.Fatal(err)
+			}
+			session, err := parseSession(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := connect.Metadata()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(wire) > 0 {
+				wire[0] ^= 255
+			}
+			if !bytes.Equal(session.Metadata, test.metadata) {
+				t.Fatalf("session metadata depends on Connect memory: %x", session.Metadata)
+			}
+		})
 	}
 }

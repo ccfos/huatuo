@@ -18,6 +18,7 @@ struct ConnectRequest {
     protoVersion @3 :UInt32 = 1;
     serviceName  @4 :Text;   # required handler route; toolName is optional source metadata
     syncMode     @5 :SyncMode;
+    metadata     @6 :Data;   # opaque connection metadata owned by the selected service
 }
 
 # Chunk is every subsequent data / control frame.

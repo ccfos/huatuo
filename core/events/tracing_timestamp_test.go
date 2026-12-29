@@ -64,12 +64,24 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 		}
 	})
 	send := func(tool string, event any) error {
-		client, err := toolstream.NewClient(&toolstream.ClientOptions{SockPath: socket, ServiceName: domain.StoreServiceName, ToolName: tool, TaskID: "tool-call-" + tool, Version: "1", SyncMode: toolstream.SyncModeAsync})
+		metadata, err := json.Marshal(domain.StreamMetadata{TracerType: types.TracerRunTypeEvent})
+		if err != nil {
+			return err
+		}
+		client, err := toolstream.NewClient(&toolstream.ClientOptions{
+			SockPath:    socket,
+			ServiceName: domain.StoreServiceName,
+			ToolName:    tool,
+			TaskID:      "tool-call-" + tool,
+			Version:     "1",
+			SyncMode:    toolstream.SyncModeAsync,
+			Metadata:    metadata,
+		})
 		if err != nil {
 			return err
 		}
 		defer client.Close()
-		return client.Send(t.Context(), domain.Output[any]{TracerType: types.TracerRunTypeEvent, Sample: event}, toolstream.SendOptions{End: true})
+		return client.Send(t.Context(), event, toolstream.SendOptions{End: true})
 	}
 	events, cancel := store.Subscribe()
 	defer cancel()

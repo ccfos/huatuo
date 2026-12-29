@@ -431,13 +431,13 @@ Remote results receive a completion marker only after `remote-store` commits the
 
 ### Upgrading remote profiling
 
-The node's toolstream receiver accepts only transport protocol v5. It rejects other versions during the handshake. Upgrade each node in this order.
+The node's toolstream receiver accepts only transport protocol v6. It rejects other versions during the handshake. Upgrade each node in this order.
 
 1. Pause new remote captures on the node and wait for active captures to finish committing their data.
 2. Upgrade `huatuo-bamai` and the CLIs that use its toolstream socket, including `profiler` and `irqtracing`, to the same release. Then start the updated `huatuo-bamai`.
 3. Run a `remote-store` capture with a new `--task-id`. Resume regular captures once the command exits successfully.
 
-Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 4. Each window carries the execution start time and the pprof window time separately. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time. Senders using complete pprof payloads (v1 or v2) also need a v5 connection and must supply `started_unix_nano`.
+Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 4. Each window carries the execution start time and the pprof window time separately. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time. Senders using complete pprof payloads (v1 or v2) also need a v6 connection and must supply `started_unix_nano`.
 
 ### Sample Loss
 

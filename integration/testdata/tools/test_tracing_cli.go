@@ -38,6 +38,7 @@ func main() {
 	socket := flag.String("output-storage", "", "toolstream socket")
 	taskID := flag.String("task-id", "", "task ID to associate with remote observations")
 	mode := flag.String("output-sync-mode", "async", "remote output confirmation: sync or async")
+	metadata := flag.String("stream-metadata", "", "override tracing stream metadata JSON")
 	count := flag.Int("events", 3, "events to emit")
 	payloadBytes := flag.Int("payload-bytes", 0, "padding bytes per event")
 	delay := flag.Duration("delay", 0, "wait before sending")
@@ -57,19 +58,29 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, *socket, *taskID, *count, *payloadBytes, *delay, *behavior, *tracerType, syncMode); err != nil {
+	if err := run(ctx, *socket, *taskID, *count, *payloadBytes, *delay, *behavior, *tracerType, syncMode, *metadata); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, socket, taskID string, count, payloadBytes int, delay time.Duration, mode string, tracerType string, syncMode toolstream.SyncMode) error {
+func run(ctx context.Context, socket, taskID string, count, payloadBytes int, delay time.Duration, mode string, tracerType string, syncMode toolstream.SyncMode, metadataJSON string) error {
 	var tracerStartedUnixNano int64
 	if tracerType != "event" {
 		tracerStartedUnixNano = time.Now().UnixNano()
 	}
 	if count < 0 || count > 1000 || payloadBytes < 0 || payloadBytes > 4<<20 || delay < 0 {
 		return errors.New("invalid fixture event count, padding, or delay")
+	}
+	metadata, err := json.Marshal(tracingdomain.StreamMetadata{
+		TracerType:            tracerType,
+		TracerStartedUnixNano: tracerStartedUnixNano,
+	})
+	if err != nil {
+		return fmt.Errorf("encode tracing stream metadata: %w", err)
+	}
+	if metadataJSON != "" {
+		metadata = []byte(metadataJSON)
 	}
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    socket,
@@ -79,6 +90,7 @@ func run(ctx context.Context, socket, taskID string, count, payloadBytes int, de
 		TaskID:      taskID,
 		Version:     "1",
 		SendTimeout: 10 * time.Second,
+		Metadata:    metadata,
 	})
 	if err != nil {
 		return err
@@ -118,7 +130,7 @@ func run(ctx context.Context, socket, taskID string, count, payloadBytes int, de
 		if mode == "invalid-storage" && i == count-1 {
 			payload.Value = json.Number("18446744073709551615")
 		}
-		if err := client.Send(ctx, tracingdomain.Output[any]{TracerType: tracerType, TracerStartedUnixNano: tracerStartedUnixNano, Sample: payload}, toolstream.SendOptions{}); err != nil {
+		if err := client.Send(ctx, payload, toolstream.SendOptions{}); err != nil {
 			return err
 		}
 	}

@@ -15,6 +15,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -123,6 +124,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	}
 
 	sess, err := parseSession(firstMsg)
+	firstMsg.Release()
 	if err != nil {
 		log.Warnf("connect: %v", err)
 		return
@@ -251,6 +253,10 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 	toolName, _ := connect.ToolName()
 	version, _ := connect.Version()
 	taskID, _ := connect.TaskID()
+	metadata, err := connect.Metadata()
+	if err != nil {
+		return nil, fmt.Errorf("transport: decode connect metadata: %w", err)
+	}
 
 	return &Session{
 		ServiceName: serviceName,
@@ -258,6 +264,7 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 		Version:     version,
 		TaskID:      taskID,
 		SyncMode:    connect.SyncMode(),
+		Metadata:    bytes.Clone(metadata),
 	}, nil
 }
 
