@@ -244,7 +244,9 @@ unit: gen-build
 	@go test -count=1 -v ./... -coverprofile=$(APP_CMD_OUTPUT)/unit-coverage.txt -timeout=5m
 	@go tool cover -html=$(APP_CMD_OUTPUT)/unit-coverage.txt -o $(APP_CMD_OUTPUT)/unit-coverage.html
 
-_output/tests/profiling-probe: integration/testdata/test_apiserver_profiling_probe.go go.mod go.sum
+# Let go build track the probe's transitive dependencies on Huatuo packages.
+.PHONY: _output/tests/profiling-probe
+_output/tests/profiling-probe: integration/testdata/test_apiserver_profiling_probe.go
 _output/tests/profiling-workload: integration/testdata/test_profiling_workload.go
 _output/tests/sysbench: $(wildcard integration/testdata/sysbench/*.go) go.mod go.sum
 _output/tests/sysbench: private TEST_BUILD_INPUT := ./integration/testdata/sysbench
