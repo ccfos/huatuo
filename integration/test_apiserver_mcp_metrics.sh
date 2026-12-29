@@ -60,13 +60,19 @@ for mcp_shape in trend pulse fall fluctuation; do
 		|| fatal "Cannot construct query_metrics request"
 	assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-	jq -e --arg pattern "${mcp_expected_pattern}" '
-  .result.structuredContent.series[0]
-  | (.statistic_changes[0].description.patterns | index($pattern) != null)
-    and any(.statistics[]; .function == "avg" and .value != null)
-    and any(.statistics[]; .function == "stddev" and .value != null)
+	jq -e --arg shape "${mcp_shape}" --arg pattern "${mcp_expected_pattern}" '
+  .result.structuredContent.series
+  | length == 1 and (.[0]
+    | .labels == {region: "test", hostname: "node-a", shape: $shape}
+      and (.statistic_changes[0].description.patterns | index($pattern) != null)
+      and (.statistics | map({key: .function, value: .value}) | from_entries
+        | if $shape == "trend" then
+            .avg == 45 and (.stddev > 22.912878 and .stddev < 22.912879)
+          else
+            .avg != null and .stddev != null
+          end))
 ' "${MCP_RESPONSE}" > /dev/null \
-		|| fatal "MCP did not identify ${mcp_expected_pattern}"
+		|| fatal "MCP returned incorrect statistics or pattern for ${mcp_shape}"
 done
 mcp_request="$(jq -c '
   .names = ["mcp_shape"]
