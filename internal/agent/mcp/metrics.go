@@ -135,7 +135,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 		} else {
 			used := discoveryQueries
 			usedPoints := discoveryPoints
-			primary, statuses, err := s.fetchMetricStatistics(ctx, backend, &request, metricStatisticFunctions[:], "/series", limits, &used, &usedPoints)
+			primary, statuses, err := s.fetchMetricStatistics(ctx, backend, &request, metricStatisticFunctions[:], "/series", limits, &used, &usedPoints, "")
 			if err != nil {
 				return QueryMetricsResponse{}, err
 			}
@@ -184,7 +184,7 @@ func (s *Queries) QueryMetrics(ctx context.Context, input *QueryMetricsRequest) 
 							}
 							side.Names = names
 						}
-						stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, metricStatisticFunctions[:], "/series", limits, &used, &usedPoints)
+						stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, metricStatisticFunctions[:], "/series", limits, &used, &usedPoints, "")
 						if err != nil {
 							if ctx.Err() != nil {
 								return QueryMetricsResponse{}, ctx.Err()
@@ -474,7 +474,7 @@ func supportsMetricRate(metadata *mcpstorage.PrometheusMetadataResponse) bool {
 	return true
 }
 
-func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, functions []string, path string, limits metricQueryLimits, used, usedPoints *int) (_ []metricSeriesStatistics, _ []QueryIssue, returnedErr error) {
+func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, functions []string, path string, limits metricQueryLimits, used, usedPoints *int, expectedSeriesKey string) (_ []metricSeriesStatistics, _ []QueryIssue, returnedErr error) {
 	defer func() { returnedErr = normalizeQueryError(returnedErr) }()
 	var statistics []metricSeriesStatistics
 	indexes := map[string]int{}
@@ -532,6 +532,10 @@ func (s *Queries) fetchMetricStatistics(ctx context.Context, backend *mcpstorage
 					return nil, nil, fmt.Errorf("Prometheus statistics region does not match query region")
 				}
 				key := metricSeriesKey(name, values)
+				// Equality matchers also return series with additional labels.
+				if expectedSeriesKey != "" && key != expectedSeriesKey {
+					continue
+				}
 				index, found := indexes[key]
 				if !found {
 					if len(statistics) >= limits.MaxPoints {

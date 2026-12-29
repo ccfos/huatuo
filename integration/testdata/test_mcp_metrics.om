@@ -38,6 +38,14 @@ mcp_shape{region="test",hostname="node-a",shape="trend"} 60 1735689900
 mcp_shape{region="test",hostname="node-a",shape="trend"} 70 1735689960
 mcp_shape{region="test",hostname="node-a",shape="trend"} 80 1735690020
 mcp_shape{region="test",hostname="node-a",shape="trend"} 999 1735690080
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689600
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689660
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689720
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689780
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689840
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689900
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735689960
+mcp_shape{region="test",hostname="node-a",shape="trend",cpu="0"} 99 1735690020
 mcp_shape{region="test",hostname="node-a",shape="pulse"} 10 1735689600
 mcp_shape{region="test",hostname="node-a",shape="pulse"} 10 1735689660
 mcp_shape{region="test",hostname="node-a",shape="pulse"} 10 1735689720

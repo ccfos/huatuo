@@ -60,7 +60,12 @@ for mcp_shape in trend pulse fall fluctuation; do
 		|| fatal "Cannot construct query_metrics request"
 	assert_mcp_tool query_metrics "${mcp_request}" "${MCP_RESPONSE}" \
 		|| fatal "query_metrics returned an invalid response; inspect ${MCP_RESPONSE}"
-	jq -e --arg pattern "${mcp_expected_pattern}" '.result.structuredContent.series[0].statistic_changes[0].description.patterns | index($pattern) != null' "${MCP_RESPONSE}" > /dev/null \
+	jq -e --arg pattern "${mcp_expected_pattern}" '
+  .result.structuredContent.series[0]
+  | (.statistic_changes[0].description.patterns | index($pattern) != null)
+    and any(.statistics[]; .function == "avg" and .value != null)
+    and any(.statistics[]; .function == "stddev" and .value != null)
+' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP did not identify ${mcp_expected_pattern}"
 done
 mcp_request="$(jq -c '
