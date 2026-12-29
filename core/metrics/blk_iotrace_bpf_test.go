@@ -17,7 +17,6 @@ package collector
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -31,7 +30,6 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
-	"github.com/ccfos/huatuo/internal/utils/netutil"
 	"github.com/ccfos/huatuo/pkg/types"
 
 	"github.com/cilium/ebpf/btf"
@@ -213,63 +211,24 @@ func TestBlkIOTraceTracepointArgumentSelection(t *testing.T) {
 
 func TestBlkIOTraceKernelStartup(t *testing.T) {
 	for _, test := range []struct {
-		name        string
-		symbols     string
-		config      string
-		hostConfig  string
-		localConfig string
-		want        string
-		root        uint64
-		bioFlag     uint32
+		name    string
+		symbols string
+		root    uint64
+		bioFlag uint32
 	}{
 		{
-			name:   "fallback not configured",
-			config: "CONFIG_BLOCK=y\n# CONFIG_BLK_INLINE_ENCRYPTION is not set\n",
-		},
-		{
-			name:   "fallback disabled",
-			config: "CONFIG_BLK_INLINE_ENCRYPTION=y\n# CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK is not set\n",
-		},
-		{
-			name:       "container reads host boot config without proc config",
-			hostConfig: "# CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK is not set\n",
-		},
-		{
-			name:        "container config cannot disable host fallback",
-			hostConfig:  "CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y\n",
-			localConfig: "# CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK is not set\n",
-			want:        "tfms_inited",
-		},
-		{
-			name:        "container config cannot replace missing host config",
-			localConfig: "# CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK is not set\n",
-			want:        "kernel config",
-		},
-		{
-			name:    "root blkcg address is a startup constant",
+			name:    "root blkcg address without kernel config",
 			symbols: "ffffffff82003000 B blkcg_root\n",
-			config:  "CONFIG_BLOCK=y\n",
 			root:    0xffffffff82003000,
 		},
 		{
-			name:    "anonymous bio flag is a startup constant",
-			config:  "CONFIG_BLOCK=y\n",
+			name:    "anonymous bio flag without kernel config",
 			bioFlag: 6,
-		},
-		{
-			name:   "enabled fallback requires its data symbol",
-			config: "CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y\n",
-			want:   "tfms_inited",
-		},
-		{
-			name: "unavailable configuration is not disabled fallback",
-			want: "kernel config",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			root := t.TempDir()
 			previous := filepath.Dir(procfs.DefaultPath())
-			procfs.RootPrefix(root)
+			procfs.RootPrefix(t.TempDir())
 			t.Cleanup(func() { procfs.RootPrefix(previous) })
 			word := &btf.Int{Name: "unsigned long", Size: 8, Encoding: btf.Unsigned}
 			kernelTypes := []btf.Type{word}
@@ -280,52 +239,12 @@ func TestBlkIOTraceKernelStartup(t *testing.T) {
 				})
 			}
 			writeBlkIOTraceKernelBTF(t, kernelTypes)
-			if err := os.MkdirAll(procfs.DefaultPath(), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(procfs.Path("kallsyms"), []byte(test.symbols), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if test.hostConfig != "" || test.localConfig != "" {
-				const release = "test-kernel"
-				require.NoError(t, os.MkdirAll(procfs.Path("sys", "kernel"), 0o700))
-				require.NoError(t, os.WriteFile(procfs.Path("sys", "kernel", "osrelease"), []byte(release+"\n"), 0o600))
-				for path, config := range map[string]string{
-					procfs.Path("1", "root", "boot", "config-"+release): test.hostConfig,
-					filepath.Join(root, "boot", "config-"+release):      test.localConfig,
-				} {
-					if config != "" {
-						require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-						require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
-					}
-				}
-			}
-			if test.config != "" {
-				var compressed bytes.Buffer
-				writer := gzip.NewWriter(&compressed)
-				if _, err := writer.Write([]byte(test.config)); err != nil {
-					t.Fatal(err)
-				}
-				if err := writer.Close(); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(procfs.Path("config.gz"), compressed.Bytes(), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			require.NoError(t, os.MkdirAll(procfs.DefaultPath(), 0o700))
+			require.NoError(t, os.WriteFile(procfs.Path("kallsyms"), []byte(test.symbols), 0o600))
+
 			constants, err := loadBlkIOTraceKernelConstants()
-			if test.want != "" {
-				if err == nil || !strings.Contains(err.Error(), test.want) {
-					t.Fatalf("startup error = %v; want %q", err, test.want)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if constants["blk_iotrace_root_blkcg"] != test.root {
-				t.Fatalf("root blkcg = %v; want %#x", constants["blk_iotrace_root_blkcg"], test.root)
-			}
+			require.NoError(t, err)
+			require.Equal(t, test.root, constants["blk_iotrace_root_blkcg"])
 			flag := test.bioFlag
 			if flag == 0 {
 				flag = 10
@@ -443,77 +362,6 @@ func TestBlkIOTraceBioTraceCompletion(t *testing.T) {
 			require.Equal(t, test.want, flag)
 		})
 	}
-}
-
-// Software blk-crypto prerequisite decoding.
-
-func TestBlkIOTraceCryptoModeCount(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		bounds     []uint64
-		isReversed bool
-		want       uint32
-	}{
-		{name: "four modes", bounds: []uint64{4}, want: 4},
-		{name: "five modes", bounds: []uint64{5}, want: 5},
-		{name: "missing bound"},
-		{name: "empty array", bounds: []uint64{0}},
-		{name: "array exceeds probe capacity", bounds: []uint64{65}},
-		{name: "equivalent enums", bounds: []uint64{4, 4}, want: 4},
-		{name: "equivalent enums reversed", bounds: []uint64{4, 4}, isReversed: true, want: 4},
-		{name: "conflicting enums", bounds: []uint64{4, 5}},
-		{name: "conflicting enums reversed", bounds: []uint64{5, 4}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			candidates := []btf.Type{}
-			for index, bound := range test.bounds {
-				// Compilation units may disagree on values unrelated to the bound.
-				candidates = append(candidates, &btf.Enum{
-					Name: "blk_crypto_mode_num", Size: 4,
-					Values: []btf.EnumValue{
-						{Name: "BLK_ENCRYPTION_MODE_MAX", Value: bound},
-						{Name: "other", Value: uint64(index)},
-					},
-				})
-			}
-			if len(candidates) == 0 {
-				candidates = append(candidates, &btf.Enum{
-					Name: "blk_crypto_mode_num", Size: 4,
-					Values: []btf.EnumValue{{Name: "BLK_ENCRYPTION_MODE_INVALID", Value: 0}},
-				})
-			}
-			if test.isReversed {
-				slices.Reverse(candidates)
-			}
-			builder, err := btf.NewBuilder(candidates, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, err := builder.Marshal(nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			spec, err := btf.LoadSpecFromReader(bytes.NewReader(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
-			count, err := blkIOTraceCryptoModeCount(spec)
-			if test.want == 0 {
-				if err == nil {
-					t.Fatal("invalid array bound accepted")
-				}
-			} else if err != nil || count != test.want {
-				t.Fatalf("mode count = %d, %v; want %d", count, err, test.want)
-			}
-		})
-	}
-}
-
-type fakeBlkIOTraceCryptoBPF struct {
-	bpf.BPF
-	result    int64
-	attachErr error
-	readErr   error
 }
 
 // Queue timestamps and disk enrollment isolation.
@@ -708,41 +556,4 @@ func TestBlkIOTraceQueueProbeDiskIsolation(t *testing.T) {
 		7: {Major: 259, Minor: 7, Scsi: 1}, 8: {Major: 259, Minor: 8, Scsi: 1},
 		9: {Major: 259, Minor: 9}, 10: {Major: 259, Minor: 10},
 	}, object.host)
-}
-
-// Software blk-crypto probe results.
-
-func (b *fakeBlkIOTraceCryptoBPF) AttachWithOptions(_ []bpf.AttachOption) error {
-	return b.attachErr
-}
-
-func (b *fakeBlkIOTraceCryptoBPF) MapIDByName(_ string) uint32 { return 1 }
-
-func (b *fakeBlkIOTraceCryptoBPF) ReadMap(_ uint32, _ []byte) ([]byte, error) {
-	value := make([]byte, 8)
-	netutil.NativeEndian.PutUint64(value, uint64(b.result))
-	return value, b.readErr
-}
-
-func TestBlkIOTraceCryptoProbeResult(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		bpf  fakeBlkIOTraceCryptoBPF
-		want error
-	}{
-		{name: "all modes uninitialized", bpf: fakeBlkIOTraceCryptoBPF{result: 1}},
-		{name: "initialized mode stops tracing", bpf: fakeBlkIOTraceCryptoBPF{result: 2}, want: types.ErrTracingStopped},
-		{name: "kernel data read error", bpf: fakeBlkIOTraceCryptoBPF{result: -int64(unix.EFAULT)}, want: unix.EFAULT},
-		{name: "attach failure", bpf: fakeBlkIOTraceCryptoBPF{attachErr: unix.EPERM}, want: unix.EPERM},
-		{name: "map read failure", bpf: fakeBlkIOTraceCryptoBPF{readErr: unix.EIO}, want: unix.EIO},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := readBlkIOTraceCryptoProbe(&test.bpf); !errors.Is(err, test.want) {
-				t.Fatalf("probe error = %v; want %v", err, test.want)
-			}
-		})
-	}
-	if err := readBlkIOTraceCryptoProbe(&fakeBlkIOTraceCryptoBPF{}); err == nil {
-		t.Fatal("an unexecuted probe was accepted as disabled fallback")
-	}
 }

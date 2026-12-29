@@ -24,7 +24,6 @@ enum blk_iotrace_layout {
 	BLK_IOTRACE_OPERATIONS = 2,
 	BLK_IOTRACE_DISK_NAME_LEN = 32,
 	BLK_IOTRACE_REQUEST_SCAN_BUDGET = 512,
-	BLK_IOTRACE_CRYPTO_MODE_CAPACITY = 64,
 };
 
 enum blk_iotrace_stage {
@@ -50,12 +49,6 @@ enum blk_iotrace_queue_probe_status {
 	BLK_IOTRACE_PROBE_SKIPPED,
 	BLK_IOTRACE_PROBE_SUPPORTED,
 	BLK_IOTRACE_PROBE_DISABLED,
-};
-
-enum blk_iotrace_crypto_probe_status {
-	BLK_IOTRACE_CRYPTO_PENDING = 0,
-	BLK_IOTRACE_CRYPTO_UNUSED,
-	BLK_IOTRACE_CRYPTO_INITIALIZED,
 };
 
 /* Preserve the Q2D, D2C, Q2G wire order when indexing stages on either side. */
@@ -102,6 +95,5 @@ BPF_ABI_EXPORT_ENUM(blk_iotrace_stage);
 BPF_ABI_EXPORT_ENUM(blk_iotrace_counter_kind);
 BPF_ABI_EXPORT_ENUM(blk_iotrace_failure);
 BPF_ABI_EXPORT_ENUM(blk_iotrace_queue_probe_status);
-BPF_ABI_EXPORT_ENUM(blk_iotrace_crypto_probe_status);
 
 #endif /* __BPF_ABI_BLK_IOTRACE_H__ */

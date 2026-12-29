@@ -492,8 +492,7 @@ to disable it. `blk_iostat` provides disk metrics. `iotracing` runs automatic di
 NVMe, and virtio disks and containers. Only disks with `iostats` and
 request-time accounting enabled at startup are included. Disabling these settings
 during operation is unsupported.
-If software blk-crypto fallback is initialized at startup, the entire
-`blk_iotrace` collector remains disabled.
+`blk_iotrace` does not support software blk-crypto fallback. Disable the collector on systems that use it.
 
 SCSI issued sizes use the kernel's 16-bit sector count and wrap at 32 MiB.
 When requests merge different blkcgs, container issued-size attribution is

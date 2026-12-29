@@ -487,7 +487,7 @@ netlink 还提供细分错误指标和 `receive_nohandler`，细分错误可能�
 
 `blk_iotrace` 统计 SCSI/SAS、NVMe、virtio 磁盘及容器读写 IO 的延时和大小分布。
 仅采集启动时已开启 `iostats` 和请求时间统计的磁盘，运行中不支持关闭这些配置。
-启动时若软件 blk-crypto fallback 已初始化，整个 `blk_iotrace` 不启动。
+`blk_iotrace` 不支持使用 blk-crypto 软件加密回退的场景。在这类环境中请手动禁用该模块。
 
 SCSI 下发大小沿用内核的 16 位扇区计数，达到 32 MiB 会回绕。
 跨 blkcg 合并 request 时，容器下发大小为近似归属，宿主机统计不受影响。
