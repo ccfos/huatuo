@@ -119,38 +119,39 @@ func (m *Model) renderFlamegraph() (string, int) {
 	cursorRow := len(selectedPath) - 1 - m.offset
 	cursorColumn := -1
 
-	var draw func(node *Node, left, right, depth int)
-	draw = func(node *Node, left, right, depth int) {
+	var draw func(node *Node, start, end int64, depth int)
+	draw = func(node *Node, start, end int64, depth int) {
 		if depth >= m.offset+len(rows) || node.Value <= 0 {
 			return
 		}
-		if left >= right {
+		// Project sample offsets from the focus, since rounding each parent's
+		// width can shrink a hot path by a column at every level.
+		screenLeft := frameColumn(start, focus.Value, width)
+		screenRight := frameColumn(end, focus.Value, width)
+		if screenLeft >= screenRight {
 			// Every descendant of a zero-width frame shares its column boundary.
 			if depth < len(selectedPath) && selectedPath[depth] == node {
-				cursorColumn = min(left, width-1)
+				cursorColumn = min(screenLeft, width-1)
 			}
 			return
 		}
 		if depth >= m.offset {
 			row := depth - m.offset
-			rows[row].WriteString(strings.Repeat(" ", left-columns[row]))
-			rows[row].WriteString(m.renderBlock(node, right-left, node == selected))
-			columns[row] = right
+			rows[row].WriteString(strings.Repeat(" ", screenLeft-columns[row]))
+			rows[row].WriteString(m.renderBlock(node, screenRight-screenLeft, node == selected))
+			columns[row] = screenRight
 			shown++
 		}
 
-		// Cumulative boundaries keep adjacent blocks aligned and preserve self time.
-		consumed := min(max(node.Self, 0), node.Value)
-		start := left + frameColumn(consumed, node.Value, right-left)
+		childStart := start + min(max(node.Self, 0), end-start)
 		for _, child := range node.Children {
-			consumed += min(max(child.Value, 0), node.Value-consumed)
-			end := left + frameColumn(consumed, node.Value, right-left)
-			draw(child, start, end, depth+1)
-			start = end
+			childEnd := childStart + min(max(child.Value, 0), end-childStart)
+			draw(child, childStart, childEnd, depth+1)
+			childStart = childEnd
 		}
 	}
 	if focus != nil {
-		draw(focus, 0, width, 0)
+		draw(focus, 0, focus.Value, 0)
 	}
 
 	var out strings.Builder

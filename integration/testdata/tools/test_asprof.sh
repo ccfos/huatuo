@@ -41,6 +41,17 @@ if [[ ${pprof_action} == stop && -n ${pprof_output} ]]; then
 		: > "${pprof_output}"
 		exit
 	fi
+	if [[ ${PPROF_FIXTURE_DEEP:-0} == 1 ]]; then
+		pprof_stack=root
+		{
+			for ((pprof_index = 0; pprof_index < 10; pprof_index++)); do
+				printf '%s;tail 1\n' "${pprof_stack}"
+				pprof_stack+=';hot'
+			done
+			printf '%s;hot_leaf 1140\n%s;peer 50\n' "${pprof_stack}" "${pprof_stack}"
+		} > "${pprof_output}"
+		exit
+	fi
 	cat > "${pprof_output}" << 'SAMPLES'
 shared 2
 shared_[k] 3

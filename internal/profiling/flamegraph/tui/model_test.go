@@ -190,6 +190,24 @@ func TestGraphGeometryAndTinyFrames(t *testing.T) {
 	require.Equal(t, "cold", m.selectedNode().Label)
 }
 
+func TestGraphPreservesDeepHotPath(t *testing.T) {
+	const depth = 80
+	paths := make(map[string]int64, depth+1)
+	path := "root"
+	for range depth {
+		paths[path+";tail"] = 1
+		path += ";hot"
+	}
+	paths[path] = 10000
+	m := testModel(t, paths)
+	m.width, m.height = 80, headerLines+depth+1+footerLines
+
+	// All 80 tails together weigh less than one column.
+	last := viewRows(t, &m)[headerLines+depth]
+	require.Equal(t, "hot", strings.TrimSpace(last))
+	require.Equal(t, 79, ansi.StringWidth(last))
+}
+
 func TestTerminalTextAndRawSearch(t *testing.T) {
 	const root = "根\x1b]0;title\a"
 	const raw = "函数\x1b[2J\n\r\u009b\u202e\xff"
