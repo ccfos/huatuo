@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -553,7 +552,7 @@ func TestPipelineSnapshotTransfersDroppedSamples(t *testing.T) {
 }
 
 func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
-	for _, format := range []output.OutputFormat{output.FormatRemoteStore, output.FormatJSON} {
+	for _, format := range []output.OutputFormat{output.FormatStream, output.FormatJSON} {
 		t.Run(string(format), func(t *testing.T) {
 			f := &captureOutput{name: format}
 			cfg := pipelineConfig(f)
@@ -577,7 +576,7 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 
 				got := &f.windows[i].Aggregated
 				want := delta
-				if format == output.FormatRemoteStore {
+				if format == output.FormatStream {
 					want = totals[i]
 					if got.TimeNanos != end.UnixNano() || got.DurationNanos != 0 {
 						t.Fatal("retained result is not timestamped at observation")
@@ -598,7 +597,7 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 			}
 
 			wantWindows := len(deltas)
-			if format == output.FormatRemoteStore {
+			if format == output.FormatStream {
 				wantWindows++
 			}
 
@@ -607,7 +606,7 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 			}
 			seen := make(map[string]bool)
 			for i, w := range f.windows {
-				if format == output.FormatRemoteStore {
+				if format == output.FormatStream {
 					if w.TracerID == "" || seen[w.TracerID] {
 						t.Fatalf("remote window %d has missing or repeated tracer_id %q", i, w.TracerID)
 					}
@@ -621,7 +620,7 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 }
 
 func TestPipelineSnapshotEmitsInitialZeroAndRejectsLoss(t *testing.T) {
-	f := &captureOutput{name: output.FormatRemoteStore}
+	f := &captureOutput{name: output.FormatStream}
 	cfg := pipelineConfig(f)
 	cfg.ProfileType = "memory:physical_usage:bytes:space:bytes"
 	p := NewPipeline(cfg)

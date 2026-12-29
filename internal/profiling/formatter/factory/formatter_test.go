@@ -361,7 +361,7 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 
 	defer listener.Close()
 	f, err := factory.NewFormatter(output.Config{
-		Format:       output.FormatRemoteStore,
+		Format:       output.FormatStream,
 		Destination:  path,
 		TracerTaskID: "test",
 		ToolName:     "profiler",
@@ -370,7 +370,7 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != output.FormatRemoteStore {
+	if f.Name() != output.FormatStream {
 		t.Fatalf("remote formatter name = %q", f.Name())
 	}
 

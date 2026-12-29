@@ -33,7 +33,7 @@ const (
 	FormatJSON        OutputFormat = "json"
 	FormatSpeedscope  OutputFormat = "speedscope"
 	FormatChromeTrace OutputFormat = "chrometrace"
-	FormatRemoteStore OutputFormat = "remote-store" // upload to a remote storage backend
+	FormatStream      OutputFormat = "stream" // upload to a remote storage backend
 )
 
 // Formatter borrows immutable windows until Add returns. Add errors are not

@@ -36,10 +36,14 @@ for output_flags_tool in profiler irqtracing; do
 	else
 		output_flags_command+=(--bpf-path unused.o)
 	fi
-	assert_output_flags_rejected 'must both be specified'
-	assert_output_flags_rejected 'must both be specified' --output-path profile
-	assert_output_flags_rejected 'must both be specified' --output-format collapsed
+	assert_output_flags_rejected 'requires --output-path' --output-format stream
+	assert_output_flags_rejected 'requires --output-format stream' --output-sync-mode async
 	assert_output_flags_rejected 'must not be empty' --output-format collapsed --output-path ''
+	assert_output_flags_rejected 'must not be empty' --output-format tui --output-path ''
+	assert_output_flags_rejected 'tui output requires terminal' --output-format tui
+	for tui_path in stdout - "${HUATUO_BAMAI_TEST_TMPDIR}/profile.gob"; do
+		assert_output_flags_rejected 'tui output requires terminal' --output-format tui --output-path "${tui_path}"
+	done
 	assert_output_flags_rejected 'flag provided but not defined' --output-storage unused.sock
 	assert_output_flags_rejected 'flag provided but not defined' --output collapsed
 	assert_output_flags_rejected 'unsupported output format' --output-format pprof --output-path profile

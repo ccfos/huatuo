@@ -8,7 +8,7 @@ weight: 6
 
 This reference lists `profiler` parameters, defaults, and applicability. See [CLI Collection](/docs/best-practice/continuous-profiling_en.md#cli-collection) for prerequisites and examples, and [Output Formats](/docs/best-practice/continuous-profiling_en.md#output-formats) to choose a format.
 
-Specify `--output-format` explicitly when collecting samples. You can omit `--output-path` with `--output-format=tui`. Other formats require an output path.
+Local collection defaults to collapsed stacks on stdout. Stream requires an explicit Unix socket.
 
 ## General
 
@@ -21,8 +21,9 @@ Specify `--output-format` explicitly when collecting samples. You can omit `--ou
 | `--duration`, `-d` | `10` | Collection | Total collection duration in seconds, minimum 1 |
 | `--aggr-interval` | `10` | Collection | Aggregation interval in seconds; cannot exceed duration |
 | `--freq`, `-F` | `99` | CPU | Samples per second; Java maximum: 1000 |
-| `--output-path` | Optional for TUI | Collection | Local file, directory, or `stdout`. Use a Unix socket for `remote-store`. End new directory paths with `/`. Specify a path explicitly for other formats |
-| `--output-format` | Required | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `chrometrace` or `remote-store`. `chrometrace` requires a time-based profile |
+| `--output-path` | `stdout` | Collection | Local file, directory, or `stdout`. Use a Unix socket for `stream`. End new directory paths with `/` |
+| `--output-format` | `collapsed` | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `chrometrace` or `stream`. `chrometrace` requires a time-based profile |
+| `--output-sync-mode` | `sync` | stream | Wait for the storage acknowledgement |
 | `--tui-open FILE` | None | Report replay | Open a saved terminal flame graph report |
 | `--max-concurrent-procs` | `0` | Java, Python | Maximum concurrent collection child processes; `0` is unlimited |
 | `--tool-path` | None | Java, Python | Shared root directory for external tools; required |

@@ -25,12 +25,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/timeutil"
-
 	"github.com/stretchr/testify/assert"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -130,7 +129,8 @@ exit 2`)
 		"--cpu-list", "4",
 		"--duration", "3",
 		"--max-events-per-second-per-cpu", "1000",
-		"--output-format", "remote-store",
+		"--output-format", "stream",
+		"--output-sync-mode", "sync",
 		"--output-path", toolstream.DefaultSockPath,
 		"--tracer-task-id", "irq-task",
 		"--tracer-started-timestamp", started.FormatUTC(),

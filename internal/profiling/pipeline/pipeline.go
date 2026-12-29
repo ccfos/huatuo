@@ -180,7 +180,7 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 }
 
 func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
-	remote := p.formatter.Name() == output.FormatRemoteStore
+	remote := p.formatter.Name() == output.FormatStream
 	// Remote storage currently needs live totals; future snapshot destinations
 	// can reuse this state while local summary formats continue receiving deltas.
 	retain := p.profileType == profiling.ProfileTypePhysicalUsage && remote

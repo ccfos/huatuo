@@ -17,12 +17,14 @@ package main
 import (
 	"github.com/urfave/cli/v2"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+	"github.com/ccfos/huatuo/internal/toolcli"
 )
 
-var appFlags = []cli.Flag{
+var profileOutput = toolcli.OutputSpec{DefaultFormat: "collapsed", Formats: []string{"collapsed", "svg", "flamegraph", "json", "tui", toolcli.Stream, "speedscope", "chrometrace"}}
+
+var appFlags = append(
+	toolcli.OutputFlags(profileOutput),
 	toolcli.TracerStartedTimestampFlag(),
 	&cli.StringFlag{
 		Name:    "type",
@@ -104,15 +106,6 @@ var appFlags = []cli.Flag{
 		Usage:   "Collection duration in seconds",
 		Value:   10,
 	},
-	&cli.StringFlag{
-		Name:  "output-path",
-		Usage: "Output path: file|directory|socket|stdout (WARNING: stdout may expose data)",
-	},
-	&cli.StringFlag{
-		Name:  "output-format",
-		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, remote-store",
-		Value: "collapsed",
-	},
 	profcli.TUIOpenFlag(),
 	&cli.StringFlag{
 		Name:  "log-level",
@@ -150,4 +143,4 @@ var appFlags = []cli.Flag{
 		Usage: "Binary path used to match target processes",
 	},
 	toolcli.TracerTaskIDFlag(),
-}
+)

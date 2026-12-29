@@ -36,7 +36,7 @@ sudo ./_output/bin/irqtracing \
 
 ## 输出
 
-必须显式指定 `--output-format`，支持 `collapsed`（帮助中显示的默认值）、`flamegraph`、`svg`、`tui`、`json`、`remote-store`。只有 `tui` 可省略 `--output-path`。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`
+`--output-format` 支持 `collapsed`（默认）、`flamegraph`、`svg`、`tui`、`json`、`stream`。本地输出默认写 stdout；stream 需要 Unix socket 并等待存储确认。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`
 输出可供火焰图工具使用的 folded stack：
 
 ```text
@@ -59,13 +59,13 @@ sudo ./_output/bin/irqtracing \
 
 ### 远端存储
 
-需要上传标准 profile 和丢样计数时，使用 `remote-store`，指定 toolstream Unix socket 和唯一任务 ID：
+需要上传标准 profile 和丢样计数时，使用 `stream`，指定 toolstream Unix socket 和唯一任务 ID：
 
 ```bash
 sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
-  --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock \
   --tracer-task-id d5v5b8m4r3c2f1a0k010
 ```
 

@@ -406,4 +406,4 @@ For Grafana label-filter controls, see [View the Flame Graph](/docs/best-practic
 
 flamegraph_view_url uses the observation hostname rather than the job node routing address.
 
-Remote-store output waits for storage confirmation for both standalone tools and profiling jobs.
+When `profiler` or `irqtracing` uses `--output-format stream`, it waits for storage confirmation in both standalone runs and API jobs.

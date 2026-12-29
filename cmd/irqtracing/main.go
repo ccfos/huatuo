@@ -20,9 +20,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -31,7 +28,9 @@ import (
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/irqtracing.c -o $BPF_DIR/irqtracing.o
@@ -81,7 +80,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		bpfPath:                  cfg.bpfPath,
 		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
-		requireProfile:           cfg.output == profileroutput.FormatRemoteStore,
+		requireProfile:           cfg.output == profileroutput.FormatStream,
 	})
 	return profile.Run(ctx, &profile.RunConfig{
 		TracerStartedUnixNano: tracerStartedUnixNano,

@@ -33,9 +33,9 @@ func TestValidateFlags(t *testing.T) {
 		args    []string
 		wantErr string
 	}{
-		{name: "both missing", wantErr: "must both be specified"},
-		{name: "format missing", args: []string{"--output-path", "profile"}, wantErr: "must both be specified"},
-		{name: "path missing", args: []string{"--output-format", "collapsed"}, wantErr: "must both be specified"},
+		{name: "both missing"},
+		{name: "format missing", args: []string{"--output-path", "profile"}},
+		{name: "path missing", args: []string{"--output-format", "collapsed"}},
 		{name: "empty path", args: []string{"--output-format", "collapsed", "--output-path", ""}, wantErr: "must not be empty"},
 		{name: "blank TUI path", args: []string{"--output-format", "tui", "--output-path", " "}, wantErr: "--output-path must not be empty"},
 		{name: "stdout", args: []string{"--output-format", "collapsed", "--output-path", "stdout"}},
@@ -44,9 +44,9 @@ func TestValidateFlags(t *testing.T) {
 		{name: "flamegraph", args: []string{"--output-format", "flamegraph", "--output-path", "profile.svg"}},
 		{name: "svg", args: []string{"--output-format", "svg", "--output-path", "profile.svg"}},
 		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile"}},
-		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
-		{name: "reserved All", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "All"}, wantErr: "non-zero 20-character XID"},
-		{name: "remote missing task", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock"}},
+		{name: "stream", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
+		{name: "reserved All", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "All"}, wantErr: "non-zero 20-character XID"},
+		{name: "remote missing task", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock"}},
 		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--tracer-task-id", "d0000000000000000010"}},
 		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
 	} {

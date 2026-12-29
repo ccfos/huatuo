@@ -19,12 +19,11 @@ import (
 	"math"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-
 	"github.com/urfave/cli/v2"
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -53,8 +52,11 @@ type irqTracingConfig struct {
 	output                   profileroutput.OutputFormat
 }
 
+var irqOutput = toolcli.OutputSpec{DefaultFormat: "collapsed", Formats: []string{"collapsed", "svg", "flamegraph", "json", "tui", toolcli.Stream}}
+
 func appFlags() []cli.Flag {
-	return []cli.Flag{
+	return append(
+		toolcli.OutputFlags(irqOutput),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagBPFPath,
@@ -74,22 +76,13 @@ func appFlags() []cli.Flag {
 			Value: defaultMaxEventsPerSecondPerCPU,
 			Usage: "limit source and victim stack samples to N events/sec per traced CPU (0 = unlimited)",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagOutputPath,
-			Usage: "Output path: file|directory|socket|stdout (WARNING: stdout may expose data)",
-		},
-		&cli.StringFlag{
-			Name:  cliFlagOutputFormat,
-			Value: string(profileroutput.FormatCollapsed),
-			Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, remote-store",
-		},
 		profcli.TUIOpenFlag(),
 		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
 		},
-	}
+	)
 }
 
 func validateFlags(c *cli.Context) error {
@@ -101,27 +94,13 @@ func validateFlags(c *cli.Context) error {
 }
 
 func validateOutputFlags(c *cli.Context) error {
-	format := profileroutput.OutputFormat(c.String(cliFlagOutputFormat))
-	path := c.String(cliFlagOutputPath)
-	if format == profileroutput.FormatTUI {
-		if err := profileroutput.ValidateTUIDestination(path); err != nil {
-			return err
-		}
-		return profileroutput.ValidateTUITerminal()
-	}
-
-	if !c.IsSet(cliFlagOutputPath) || !c.IsSet(cliFlagOutputFormat) {
-		return fmt.Errorf("--output-path and --output-format must both be specified")
-	}
-	if err := profileroutput.ValidateDestination(path); err != nil {
+	out, err := toolcli.ParseOutput(c, irqOutput)
+	if err != nil {
 		return err
 	}
-
-	switch format {
-	case profileroutput.FormatCollapsed, profileroutput.FormatFlameGraph, profileroutput.FormatSVG,
-		profileroutput.FormatJSON, profileroutput.FormatRemoteStore:
-	default:
-		return fmt.Errorf("unsupported output format %q", format)
+	format := profileroutput.OutputFormat(out.Format)
+	if format == profileroutput.FormatTUI {
+		return profileroutput.ValidateTUITerminal()
 	}
 
 	return nil

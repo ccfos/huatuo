@@ -8,7 +8,7 @@ weight: 6
 
 本文列出 `profiler` 的参数、默认值和适用范围。构建条件与采集示例见[命令行采集](/docs/best-practice/continuous-profiling_zh.md#命令行采集)，格式选择见[输出格式](/docs/best-practice/continuous-profiling_zh.md#输出格式)。
 
-采集时必须显式传入 `--output-format`。使用 `--output-format=tui` 时可省略 `--output-path`，其余格式需要指定输出路径。
+本地采集默认以 collapsed 格式写入 stdout。stream 需要显式指定 Unix socket。
 
 ## 通用参数
 
@@ -21,8 +21,9 @@ weight: 6
 | `--duration`, `-d` | `10` | 采集 | 总采集时长，单位为秒，最小为 1 |
 | `--aggr-interval` | `10` | 采集 | 聚合周期，单位为秒，不得大于采集时长 |
 | `--freq`, `-F` | `99` | CPU | 每秒采样次数；Java 最大为 1000 |
-| `--output-path` | TUI 可省略 | 采集 | 本地文件、目录或 `stdout`，`remote-store` 时为 Unix socket。新目录路径以 `/` 结尾。其他格式需显式指定路径 |
-| `--output-format` | 必填 | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`chrometrace` 或 `remote-store`。`chrometrace` 需要带时间单位的采集 |
+| `--output-path` | `stdout` | 采集 | 本地文件、目录或 `stdout`，`stream` 时为 Unix socket。新目录路径以 `/` 结尾 |
+| `--output-format` | `collapsed` | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`chrometrace` 或 `stream`。`chrometrace` 需要带时间单位的采集 |
+| `--output-sync-mode` | `sync` | stream | 等待存储确认 |
 | `--tui-open FILE` | 无 | 报告回看 | 打开已保存的终端火焰图报告 |
 | `--max-concurrent-procs` | `0` | Java、Python | 并发采集子进程上限；`0` 表示不限制 |
 | `--tool-path` | 无 | Java、Python | 外部采集工具统一根目录，必填 |

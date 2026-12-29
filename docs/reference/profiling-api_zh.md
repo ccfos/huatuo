@@ -423,4 +423,4 @@ Grafana 标签过滤的操作说明见[查看火焰图](/docs/best-practice/cont
 
 flamegraph_view_url 使用业务观测的 hostname，不直接把任务的节点寻址 IP 作为数据标签。
 
-profiler、irqtracing 选择 remote-store 输出时均等待存储确认，手动调用与 API 任务沿用相同语义。
+profiler、irqtracing 选择 stream 输出时均等待存储确认，手动调用与 API 任务沿用相同语义。

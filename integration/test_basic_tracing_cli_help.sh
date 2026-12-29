@@ -44,10 +44,8 @@ done
 
 error_log="${HUATUO_BAMAI_TEST_TMPDIR}/task-id.err"
 for tool in dropwatch tcpshark iotracing sched-blame profiler irqtracing; do
-	args=(--output-format stream --output-path unused.sock)
-	case $tool in profiler | irqtracing) args=(--output-format remote-store --output-path unused.sock) ;; esac
 	for id in '*' all All '$__all' ' ' 'nightly#12' 00000000000000000000 d0000000000000000011; do
-		if timeout 5 "${ROOT_DIR}/_output/bin/$tool" "${args[@]}" --tracer-task-id "$id" > "$error_log" 2>&1; then
+		if timeout 5 "${ROOT_DIR}/_output/bin/$tool" --output-format stream --output-path unused.sock --tracer-task-id "$id" > "$error_log" 2>&1; then
 			fatal "$tool accepted invalid --tracer-task-id"
 		fi
 		grep -Fq -- '--tracer-task-id: must be a non-zero 20-character XID' "$error_log" \

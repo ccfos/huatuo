@@ -43,7 +43,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		return speedscope.NewFormatter(cfg)
 	case output.FormatChromeTrace:
 		return chrometrace.NewFormatter(cfg)
-	case output.FormatRemoteStore:
+	case output.FormatStream:
 		return remotestore.NewFormatter(cfg)
 	default:
 		return nil, fmt.Errorf("unsupported profiling output format %q", cfg.Format)

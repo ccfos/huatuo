@@ -386,7 +386,7 @@ A run with no samples may produce no display file; an existing file alone does n
 | `json` | One JSON line per collection window; streaming collection may emit multiple lines | Preserve windows, sample labels, and signed values |
 | `speedscope` | Speedscope profile JSON | Inspect the profile interactively at speedscope.app or in any Speedscope viewer |
 | `chrometrace` | Chrome tracing JSON | Load the collection into `chrome://tracing` or Perfetto; the timeline is synthesised from the sample unit, so it does not preserve the real event order or concurrency |
-| `remote-store` | Uploads pprof-compatible data through a Unix socket without a local flame graph | HUATUO storage integration; not for offline viewing |
+| `stream` | Uploads pprof-compatible data through a Unix socket without a local flame graph | HUATUO storage integration; not for offline viewing |
 
 `chrometrace` only accepts time-based profiles (CPU and off-CPU); `--type=memory` is rejected. `speedscope` has no such restriction.
 
@@ -401,7 +401,7 @@ main;handleRequest;parsePayload 428
 main;handleRequest;writeResponse 172
 ```
 
-`remote-store` requires the HUATUO toolstream Unix socket. Omit `--tracer-task-id` to generate a fresh task ID.
+`stream` requires the HUATUO toolstream Unix socket. Omit `--tracer-task-id` to generate a fresh task ID.
 
 ### Collection Windows
 
@@ -427,7 +427,7 @@ After the collection duration or SIGINT (Ctrl+C), the CLI stops collection, read
 
 API stop requests abort tasks without publishing a result completion marker. See [Stop a Task](/docs/reference/profiling-api_en.md#stop-a-task) for result rules. Output is not transactional: windows or local data written before failure may remain.
 
-Remote results receive a completion marker only after `remote-store` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success.
+Remote results receive a completion marker only after `stream` commits them. Raw task-result queries depend on this marker. General flame graph queries do not guarantee exclusion of all incomplete windows, so chart data alone does not prove task success.
 
 ### Upgrading remote profiling
 
@@ -435,7 +435,7 @@ The node's toolstream receiver accepts only transport protocol v6. It rejects ot
 
 1. Pause new remote captures on the node and wait for active captures to finish committing their data.
 2. Upgrade `huatuo-bamai` and the CLIs that use its toolstream socket, including `profiler` and `irqtracing`, to the same release. Then start the updated `huatuo-bamai`.
-3. Run a `remote-store` capture with a new `--tracer-task-id`. Resume regular captures once the command exits successfully.
+3. Run a `stream` capture with a new `--tracer-task-id`. Resume regular captures once the command exits successfully.
 
 Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 5. Each window carries its own `tracer_id`, the execution start time, and the pprof window time. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time.
 

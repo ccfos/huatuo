@@ -71,7 +71,7 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 				"--type", "cpu",
 				"--language", "c",
 				"--pid", strconv.Itoa(os.Getpid()),
-				"--output-format", "remote-store",
+				"--output-format", "stream",
 				"--output-path", "/var/run/huatuo-toolstream.sock",
 			},
 		},
@@ -317,17 +317,10 @@ func TestOffCPUStatsFlag(t *testing.T) {
 }
 
 func TestValidateOutputFormat(t *testing.T) {
-	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "remote-store"} {
-		require.NoError(t, validateOutputFormat(format, profiling.TypeCPU))
+	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "stream"} {
+		ctx := newValidationCLIContext(t, "--output-format", format, "--output-path", "/run/huatuo.sock", "--tracer-task-id", "d0000000000000000010", "--pid", strconv.Itoa(os.Getpid()), "--type", "cpu")
+		require.NoError(t, validateCommonOptions(ctx))
 	}
-	require.NoError(t, validateOutputFormat("chrometrace", profiling.TypeCPU))
-	require.EqualError(
-		t,
-		validateOutputFormat("chrometrace", profiling.TypeMemory),
-		"--output-format=chrometrace needs a time-based profile and is not supported by --type=memory",
-	)
-	require.NoError(t, validateOutputFormat("speedscope", profiling.TypeMemory))
-	require.EqualError(t, validateOutputFormat("pprof", profiling.TypeCPU), `unsupported output format "pprof"`)
 }
 
 func TestValidateCommonOptionsOutputFormat(t *testing.T) {
@@ -694,17 +687,17 @@ func TestCLIOutputOptions(t *testing.T) {
 		args      []string
 		wantError string
 	}{
-		{name: "both missing", wantError: "must both be specified"},
-		{name: "format missing", args: []string{"--output-path", "profile"}, wantError: "must both be specified"},
-		{name: "path missing", args: []string{"--output-format", "collapsed"}, wantError: "must both be specified"},
+		{name: "both missing"},
+		{name: "format missing", args: []string{"--output-path", "profile"}},
+		{name: "path missing", args: []string{"--output-format", "collapsed"}},
 		{name: "empty path", args: []string{"--output-format", "collapsed", "--output-path", ""}, wantError: "must not be empty"},
 		{name: "stdout", args: []string{"--output-format", "collapsed", "--output-path", "stdout"}},
 		{name: "stdout alias", args: []string{"--output-format", "collapsed", "--output-path", "-"}},
 		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
 		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile.json"}},
-		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
-		{name: "reserved all", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "all"}, wantError: "non-zero 20-character XID"},
-		{name: "reserved *", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "*"}, wantError: "non-zero 20-character XID"},
+		{name: "stream", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
+		{name: "reserved all", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "all"}, wantError: "non-zero 20-character XID"},
+		{name: "reserved *", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "*"}, wantError: "non-zero 20-character XID"},
 		{
 			name:      "tui blank path",
 			args:      []string{"--output-format", "tui", "--output-path", " "},

@@ -31,14 +31,6 @@ func ValidateDestination(path string) error {
 	return nil
 }
 
-// ValidateTUIDestination also accepts an omitted path for terminal-only output.
-func ValidateTUIDestination(path string) error {
-	if path == "" {
-		return nil
-	}
-	return ValidateDestination(path)
-}
-
 // ValidateTUITerminal requires terminal stdin and stdout for the viewer.
 func ValidateTUITerminal() error {
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {

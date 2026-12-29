@@ -31,7 +31,7 @@ type formatter struct {
 	client *toolstream.Client
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatRemoteStore }
+func (*formatter) Name() output.OutputFormat { return output.FormatStream }
 
 func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -78,6 +78,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    path,
 		ServiceName: profiling.StoreServiceName,
+		SyncMode:    toolstream.SyncModeSync,
 		ToolName:    cfg.ToolName,
 		ID:          cfg.TracerTaskID,
 		Version:     profiling.AggregationWindowVersion,

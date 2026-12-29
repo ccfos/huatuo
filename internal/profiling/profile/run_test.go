@@ -29,9 +29,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -203,7 +202,7 @@ func newRunOutput(t *testing.T) (RunConfig, *runOutput) {
 		}
 	})
 	return RunConfig{
-		OutputFormat:      output.FormatRemoteStore,
+		OutputFormat:      output.FormatStream,
 		OutputDestination: path,
 	}, received
 }
@@ -467,7 +466,7 @@ func TestRunRejectsInvalidFormatterBeforeCollection(t *testing.T) {
 	startErr := errors.New("collector must not start")
 	cfg := RunConfig{
 		Duration:          0,
-		OutputFormat:      output.FormatRemoteStore,
+		OutputFormat:      output.FormatStream,
 		OutputDestination: "",
 	}
 	err := Run(ctx, &cfg, &ProfilerMeta{
@@ -509,7 +508,7 @@ func TestRunClosesRemoteOutputOnCollectionFailure(t *testing.T) {
 
 			cfg := RunConfig{
 				Duration:          0,
-				OutputFormat:      output.FormatRemoteStore,
+				OutputFormat:      output.FormatStream,
 				OutputDestination: path,
 			}
 			cfg.ID = "task-1"
@@ -618,7 +617,7 @@ func TestRunRemoteTaskIdentity(t *testing.T) {
 			defer cancel()
 			if err := Run(t.Context(), &RunConfig{
 				ID:                taskID,
-				OutputFormat:      output.FormatRemoteStore,
+				OutputFormat:      output.FormatStream,
 				OutputDestination: path,
 			}, task); err != nil {
 				t.Fatal(err)
@@ -1008,7 +1007,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 		return waitForValue(0)
 	}}
 	err = Run(t.Context(), &RunConfig{
-		OutputFormat:        output.FormatRemoteStore,
+		OutputFormat:        output.FormatStream,
 		OutputDestination:   path,
 		AggregationInterval: time.Millisecond,
 	}, &ProfilerMeta{
@@ -1199,7 +1198,7 @@ func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
 	err = run(
 		t.Context(),
 		&RunConfig{
-			OutputFormat:      output.FormatRemoteStore,
+			OutputFormat:      output.FormatStream,
 			OutputDestination: path,
 
 			AggregationInterval: time.Millisecond,

@@ -24,12 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/timeutil"
-
 	"github.com/google/go-cmp/cmp"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
@@ -203,7 +202,8 @@ exit 2`,
 				wantArgs = []string{
 					"--type", "cpu", "--language", "c", "--cpu-mode", "oncpu",
 					"--duration", "3", "--aggr-interval", "3",
-					"--output-format", "remote-store", "--output-path", toolstream.DefaultSockPath,
+					"--output-format", "stream", "--output-sync-mode", "sync",
+					"--output-path", toolstream.DefaultSockPath,
 					"--tracer-task-id", result.taskID,
 					"--tracer-started-timestamp", started.FormatUTC(),
 				}

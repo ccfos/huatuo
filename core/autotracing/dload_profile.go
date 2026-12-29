@@ -66,7 +66,7 @@ func publishDloadSnapshot(
 	// formatter bounds each send, including the publication ACK.
 	sendCtx := context.WithoutCancel(ctx)
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatRemoteStore,
+		Format:       output.FormatStream,
 		Destination:  socketPath,
 		TracerTaskID: taskID,
 		ToolName:     types.TracerNameDLoad,

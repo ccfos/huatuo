@@ -26,11 +26,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
-
 	capnp "capnproto.org/go/capnp/v3"
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -53,6 +52,9 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 			commits.Add(1)
 		}
 
+		if request.SyncMode != toolstream.SyncModeSync {
+			t.Errorf("profiling handshake sync mode = %v, want sync", request.SyncMode)
+		}
 		if request.Version != profilingapi.AggregationWindowVersion {
 			t.Errorf("version = %q", request.Version)
 		}
@@ -85,7 +87,7 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 	})
 
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatRemoteStore,
+		Format:       output.FormatStream,
 		Destination:  sockPath,
 		TracerTaskID: "d0000000000000000100",
 		ToolName:     "irqtracing",
@@ -155,7 +157,7 @@ func TestRemoteStoreFormatterCloseDoesNotCommit(t *testing.T) {
 
 	defer listener.Close()
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatRemoteStore,
+		Format:       output.FormatStream,
 		Destination:  path,
 		TracerTaskID: "task",
 		ToolName:     "profiler",
@@ -210,7 +212,7 @@ func TestRemoteStoreFormatterRejectsNonSocket(t *testing.T) {
 			}
 
 			if _, err := remotestore.NewFormatter(output.Config{
-				Format:      output.FormatRemoteStore,
+				Format:      output.FormatStream,
 				Destination: path,
 			}); err == nil {
 				t.Fatal("accepted non-socket remote destination")
@@ -248,7 +250,7 @@ func TestRemoteStoreFormatterReturnsCommitFailure(t *testing.T) {
 		}
 	})
 	f, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatRemoteStore,
+		Format:       output.FormatStream,
 		Destination:  path,
 		TracerTaskID: "failed-commit",
 		ToolName:     "profiler",
@@ -299,7 +301,7 @@ func TestRemoteStoreCommitCanExceedDefaultTimeout(t *testing.T) {
 	}
 	defer server.Close()
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
+		Format:      output.FormatStream,
 		Destination: path,
 		ToolName:    "profiler",
 	})

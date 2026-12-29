@@ -383,7 +383,7 @@ _output/bin/profiler \
 | `json` | 每个采集窗口一行 JSON，流式采集可输出多行 | 保留窗口、样本标签和有符号值 |
 | `speedscope` | Speedscope 格式的 profile JSON | 在 speedscope.app 或任意 Speedscope 查看器中交互分析 |
 | `chrometrace` | Chrome tracing 格式 JSON | 导入 `chrome://tracing` 或 Perfetto 查看；时间轴由样本单位合成，不代表真实事件顺序或并发关系 |
-| `remote-store` | 不生成本地火焰图，通过 Unix socket 上传 pprof 兼容数据 | 接入 HUATUO 存储链路时使用，不适合离线查看 |
+| `stream` | 不生成本地火焰图，通过 Unix socket 上传 pprof 兼容数据 | 接入 HUATUO 存储链路时使用，不适合离线查看 |
 
 `chrometrace` 只能用于带时间单位的采集（CPU、off-CPU），`--type=memory` 会被直接拒绝；`speedscope` 不受这个限制。
 
@@ -398,7 +398,7 @@ main;handleRequest;parsePayload 428
 main;handleRequest;writeResponse 172
 ```
 
-需要保留原始数据并支持后续使用不同配色或过滤规则重新渲染时，选择 `collapsed`。只需直接定位热点时，选择 `flamegraph`。`remote-store` 依赖 HUATUO toolstream Unix socket；省略 `--tracer-task-id` 时自动生成任务 ID，独立离线使用时不应选择该格式。
+需要保留原始数据并支持后续使用不同配色或过滤规则重新渲染时，选择 `collapsed`。只需直接定位热点时，选择 `flamegraph`。`stream` 依赖 HUATUO toolstream Unix socket；省略 `--tracer-task-id` 时自动生成任务 ID，独立离线使用时不应选择该格式。
 
 ### 采集窗口
 
@@ -424,7 +424,7 @@ main;handleRequest;writeResponse 172
 
 API 主动停止会中止任务，不发布结果完成标记，结果规则见 [API 停止任务](/docs/reference/profiling-api_zh.md#停止任务)。输出不提供事务回滚，失败前已经写出的窗口或本地数据可能保留。
 
-远端结果经 `remote-store` 提交后才具有完成标记。任务原始结果查询依赖该标记；通用火焰图查询不保证排除所有未完成窗口，不能据图表出现数据就认定任务成功。
+远端结果经 `stream` 提交后才具有完成标记。任务原始结果查询依赖该标记；通用火焰图查询不保证排除所有未完成窗口，不能据图表出现数据就认定任务成功。
 
 ### 升级远端采集
 
@@ -432,7 +432,7 @@ API 主动停止会中止任务，不发布结果完成标记，结果规则见 
 
 1. 暂停向该节点发起新的远端采集，等待正在运行的采集完成提交。
 2. 将 `huatuo-bamai` 与连接其 toolstream socket 的 CLI（包括 `profiler` 和 `irqtracing`）升级到同一发行版本，再启动新版 `huatuo-bamai`。
-3. 使用新的 `--tracer-task-id` 运行一次 `remote-store` 采集，确认命令成功退出后恢复常规采集。
+3. 使用新的 `--tracer-task-id` 运行一次 `stream` 采集，确认命令成功退出后恢复常规采集。
 
 `profiler` 和 `irqtracing` 在此连接上传输 v5 聚合窗口载荷。每个窗口携带独立的 `tracer_id`，并分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。
 

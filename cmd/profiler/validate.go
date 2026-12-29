@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/pod"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -226,21 +227,18 @@ func validateCommonOptions(ctx *cli.Context) error {
 		return err
 	}
 
-	format, path := ctx.String("output-format"), ctx.String("output-path")
-	if format == string(output.FormatTUI) {
-		if err := output.ValidateTUIDestination(path); err != nil {
-			return err
-		}
-		return output.ValidateTUITerminal()
-	}
-
-	if !ctx.IsSet("output-path") || !ctx.IsSet("output-format") {
-		return fmt.Errorf("--output-path and --output-format must both be specified")
-	}
-	if err := output.ValidateDestination(path); err != nil {
+	out, err := toolcli.ParseOutput(ctx, profileOutput)
+	if err != nil {
 		return err
 	}
-	return validateOutputFormat(format, profiling.Type(ctx.String("type")))
+	format := out.Format
+	if format == string(output.FormatTUI) {
+		return output.ValidateTUITerminal()
+	}
+	if format == string(output.FormatChromeTrace) && profiling.Type(ctx.String("type")) == profiling.TypeMemory {
+		return fmt.Errorf("--output-format=chrometrace needs a time-based profile and is not supported by --type=memory")
+	}
+	return nil
 }
 
 func validateNumericOptions(profileType profiling.Type, freq, maxProfilerProcesses int) error {
@@ -324,23 +322,6 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 		}
 	}
 	return nil
-}
-
-func validateOutputFormat(format string, profileType profiling.Type) error {
-	switch format {
-	case "collapsed", "flamegraph", "svg", "tui", "json", "speedscope", "remote-store":
-		return nil
-	case "chrometrace":
-		// The trace formatter derives event durations from the sample unit, and
-		// memory profiles carry bytes rather than a time unit.
-		if profileType == profiling.TypeMemory {
-			return fmt.Errorf("--output-format=chrometrace needs a time-based profile and is not supported by --type=memory")
-		}
-
-		return nil
-	default:
-		return fmt.Errorf("unsupported output format %q", format)
-	}
 }
 
 func validateMemoryMode(lang profiling.Language, typ profiling.Type, value string) error {

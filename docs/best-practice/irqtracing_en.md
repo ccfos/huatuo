@@ -36,7 +36,7 @@ The optional `--max-events-per-second-per-cpu N` limits the total source and vic
 
 ## Output
 
-Explicitly specify `--output-format`. Supported formats are `collapsed` (the default shown in help), `flamegraph`, `svg`, `tui`, `json`, and `remote-store`. Only `tui` can omit `--output-path`. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
+Supported formats are `collapsed` (default), `flamegraph`, `svg`, `tui`, `json`, and `stream`. Local output defaults to stdout. Stream requires a Unix socket and uses synchronous storage acknowledgement. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
 
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
@@ -58,13 +58,13 @@ The shared collection framework logs a warning when a window contains dropped sa
 
 ### Remote Storage
 
-To upload a standard profile and dropped-sample counts, use `remote-store` with a toolstream Unix socket and a unique task ID:
+To upload a standard profile and dropped-sample counts, use `stream` with a toolstream Unix socket and a unique task ID:
 
 ```bash
 sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
-  --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
+  --output-format stream --output-path /var/run/huatuo-toolstream.sock \
   --tracer-task-id d5v5b8m4r3c2f1a0k010
 ```
 
