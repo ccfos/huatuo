@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+OPERATION_PREFIX = "/v1/operations/"
+
 
 class Node(BaseHTTPRequestHandler):
     def operation(self, status, request_id, phase):
@@ -38,8 +40,8 @@ class Node(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path.endswith("/stop"):
-            request_id = self.path.removeprefix("/v1/operations/").removesuffix("/stop")
+        if self.path.startswith(OPERATION_PREFIX) and self.path.endswith("/stop"):
+            request_id = self.path[len(OPERATION_PREFIX):-len("/stop")]
             if request_id in jobs:
                 self.operation(200, request_id, "stop")
             else:
@@ -56,7 +58,10 @@ class Node(BaseHTTPRequestHandler):
         self.operation(202, request_id, "start")
 
     def do_GET(self):
-        request_id = self.path.removeprefix("/v1/operations/")
+        if not self.path.startswith(OPERATION_PREFIX):
+            self.send_error(404)
+            return
+        request_id = self.path[len(OPERATION_PREFIX):]
         if request_id not in jobs:
             self.send_error(404)
             return
