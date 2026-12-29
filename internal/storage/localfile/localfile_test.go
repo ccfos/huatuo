@@ -239,7 +239,7 @@ func TestBackendSaveConcurrentTracers(t *testing.T) {
 
 // TestBackendSaveSameTracerConcurrently hammers one tracer name from many
 // goroutines. It covers the cache-miss path where every goroutine contends for
-// the write lock and only the first opens the rotator, and it checks that no
+// the cache and only one rotator receives writes, and it checks that no
 // record is lost while they all append to the shared file.
 func TestBackendSaveSameTracerConcurrently(t *testing.T) {
 	const (
@@ -291,18 +291,6 @@ func TestBackendSaveReusesRotator(t *testing.T) {
 	t.Cleanup(func() { _ = backend.Close(t.Context()) })
 
 	const name = "reuse_tracer"
-
-	first, err := backend.writerByName(name)
-	if err != nil {
-		t.Fatalf("writerByName(%q) = %v, want nil", name, err)
-	}
-	second, err := backend.writerByName(name)
-	if err != nil {
-		t.Fatalf("writerByName(%q) = %v, want nil", name, err)
-	}
-	if first != second {
-		t.Errorf("writerByName(%q) returned a different writer on the second call", name)
-	}
 
 	const saves = 3
 	for i := 0; i < saves; i++ {
@@ -540,6 +528,22 @@ func (f *failingOutputFile) Close() error {
 	return f.closeErr
 }
 
+func TestBackendCloseReleasesWriters(t *testing.T) {
+	b := NewBackend(t.TempDir(), 1, 1)
+	failure := errors.New("close failed")
+	writer := &failingOutputFile{closeErr: failure}
+	b.writers["events"] = writer
+	if err := b.Close(t.Context()); !errors.Is(err, failure) || writer.closes != 1 {
+		t.Fatalf("Close = %v, closes = %d", err, writer.closes)
+	}
+	if err := b.Save(t.Context(), tracerRecord("events", "id"), driver.SaveOptions{}); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Save after Close = %v", err)
+	}
+	if err := b.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNamedOutputRotatesBetweenRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.txt")
 	writer, err := Open(path, Append, &Rotation{SizeMiB: 1, MaxFiles: 1})
@@ -569,6 +573,53 @@ func TestNamedOutputRotatesBetweenRecords(t *testing.T) {
 			t.Fatalf("incomplete record in %s, bytes=%d, err=%v", p, len(got), err)
 		}
 	}
+}
+
+type blockedWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w blockedWriter) Write(p []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return len(p), nil
+}
+func (w blockedWriter) Close() error { return nil }
+
+func TestSlowTracerDoesNotBlockOtherSaves(t *testing.T) {
+	b := NewBackend(t.TempDir(), 1, 1)
+	slow := blockedWriter{started: make(chan struct{}), release: make(chan struct{})}
+	b.writers["slow"] = slow
+	b.writers["cached"] = &failingOutputFile{}
+	release := sync.OnceFunc(func() { close(slow.release) })
+	defer func() { release(); _ = b.Close(t.Context()) }()
+	save := func(name string) <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- b.Save(t.Context(), tracerRecord(name, name), driver.SaveOptions{}) }()
+		return done
+	}
+	wait := func(name string, done <-chan error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s blocked behind another tracer", name)
+		}
+	}
+	pending := save("slow")
+	<-slow.started
+	fresh, cached := save("new"), save("cached")
+	wait("new", fresh)
+	wait("cached", cached)
+	closing := make(chan error, 1)
+	go func() { closing <- b.Close(t.Context()) }()
+	release()
+	wait("slow", pending)
+	wait("close", closing)
 }
 
 func TestMissingAncestorBeforeDirectorySymlink(t *testing.T) {

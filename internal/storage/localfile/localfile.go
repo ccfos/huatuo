@@ -16,9 +16,7 @@
 // files with rotation support.
 //
 // Writers are opened lazily, one per tracer name, and shared by every
-// concurrent Save for that name. The backend is a process-wide singleton
-// reached from one goroutine per toolstream connection, so all writer
-// bookkeeping is guarded by a single lock.
+// concurrent Save for that name.
 package localfile
 
 import (
@@ -39,16 +37,13 @@ import (
 
 // Storage appends records to local files. It is bound to one collection by Init.
 type Storage struct {
-	// mu guards writers. Every access to writers must happen while holding mu:
-	// Save runs on one goroutine per toolstream connection, and an
-	// unsynchronized map read that races with a map write makes the Go runtime
-	// abort the whole agent process with "concurrent map read and map write".
-	mu      sync.RWMutex
-	writers map[string]io.Writer
+	// lifecycle keeps writers open until all in-flight saves have finished.
+	lifecycle sync.RWMutex
+	mu        sync.RWMutex
+	writers   map[string]io.WriteCloser
 
-	path         string
-	rotationSize int
-	maxRotation  int
+	path     string
+	rotation Rotation
 }
 
 var _ driver.Backend = (*Storage)(nil)
@@ -64,10 +59,9 @@ func init() {
 // NewBackend creates a local file backend.
 func NewBackend(path string, rotationSize, maxRotation int) *Storage {
 	return &Storage{
-		path:         path,
-		rotationSize: rotationSize,
-		maxRotation:  maxRotation,
-		writers:      make(map[string]io.Writer),
+		path:     path,
+		rotation: Rotation{SizeMiB: rotationSize, MaxFiles: maxRotation},
+		writers:  make(map[string]io.WriteCloser),
 	}
 }
 
@@ -93,12 +87,45 @@ func (b *Storage) Save(
 		log.Warnf("localfile: failed to format JSON for record, writing raw data: %v", err)
 		data = rec.Data
 	}
-	w, err := b.writerByName(filename)
+	b.lifecycle.RLock()
+	defer b.lifecycle.RUnlock()
+	if b.writers == nil {
+		return os.ErrClosed
+	}
+	w, err := b.writer(filename)
 	if err != nil {
 		return err
 	}
 	_, err = w.Write(data)
 	return err
+}
+
+// writer only publishes one rotator per tracer. Filesystem calls can block
+// independently of cache reads and writes for other tracers.
+func (b *Storage) writer(filename string) (io.WriteCloser, error) {
+	b.mu.RLock()
+	w := b.writers[filename]
+	b.mu.RUnlock()
+	if w != nil {
+		return w, nil
+	}
+	candidate, err := Open(path.Join(b.path, filename), Append, &b.rotation)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	w = b.writers[filename]
+	if w == nil {
+		b.writers[filename] = candidate
+	}
+	b.mu.Unlock()
+	if w == nil {
+		return candidate, nil
+	}
+	if err := candidate.Close(); err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
 func (b *Storage) Get(context.Context, string) (driver.Record, error) {
@@ -125,45 +152,18 @@ func (b *Storage) Values(context.Context, string, driver.Query, int) ([]string, 
 	return nil, driver.ErrUnsupported
 }
 
-// Close is a no-op: the file rotator flushes on each Write, so there is
-// nothing buffered to drain at shutdown.
+// Close waits for active writes before releasing the cached files.
 func (b *Storage) Close(_ context.Context) error {
-	return nil
-}
-
-// writerByName returns the rotator for name, creating it on first use.
-//
-// The fast path takes only the read lock so Saves for different tracer names do
-// not serialize, but it must still hold a lock: an unlocked read of the writers
-// map races with the insert below and crashes the process. The write lock is
-// taken only on a cache miss, where the double-check keeps the common case from
-// opening the same file twice.
-func (b *Storage) writerByName(name string) (io.Writer, error) {
-	b.mu.RLock()
-	w, ok := b.writers[name]
-	b.mu.RUnlock()
-	if ok {
-		return w, nil
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	// Re-check under the write lock: another goroutine may have created the
-	// rotator while this one waited for the lock.
-	if existing, ok := b.writers[name]; ok {
-		return existing, nil
-	}
-
-	if _, err := os.Stat(b.path); os.IsNotExist(err) {
-		if mkdirErr := os.MkdirAll(b.path, 0o755); mkdirErr != nil {
-			return nil, mkdirErr
+	b.lifecycle.Lock()
+	defer b.lifecycle.Unlock()
+	var err error
+	for name, w := range b.writers {
+		if closeErr := w.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", name, closeErr))
 		}
 	}
-
-	w = filerotate.NewFileRotator(path.Join(b.path, name), b.maxRotation, b.rotationSize)
-	b.writers[name] = w
-	return w, nil
+	b.writers = nil
+	return err
 }
 
 // Open opens a named output file. Rotation applies only to appended records.
