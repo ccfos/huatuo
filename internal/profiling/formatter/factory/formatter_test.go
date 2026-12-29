@@ -16,6 +16,7 @@ package factory_test
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"net"
 	"os"
 	"path/filepath"
@@ -430,5 +431,71 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 				t.Fatalf("weight changed: %s", data)
 			}
 		})
+	}
+}
+
+// Preserve the profile-wide scale when a parent owns samples not belonging to
+// any child. Verify the public SVG output, including absolute sibling offsets.
+func TestRenderSelfSamples(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile.svg")
+	f, err := factory.NewFormatter(output.Config{Format: output.FormatSVG, Destination: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	window := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
+		Frames: []types.ProfileFrame{{Name: "a"}, {Name: "child"}, {Name: "leaf"}, {Name: "sibling"}, {Name: "b"}},
+		Stacks: [][]uint32{{0}, {0, 1}, {0, 1, 2}, {0, 3}, {4}},
+		Samples: []types.AggregatedSample{
+			{UserStack: 1, Value: 40},
+			{UserStack: 2, Value: 20},
+			{UserStack: 3, Value: 10},
+			{UserStack: 4, Value: 10},
+			{UserStack: 5, Value: 20},
+		},
+	}}
+	if err := f.Add(t.Context(), window); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Frames []struct {
+			Title string `xml:"title"`
+			Rect  struct {
+				X     float64 `xml:"x,attr"`
+				Width float64 `xml:"width,attr"`
+			} `xml:"rect"`
+		} `xml:"g"`
+	}
+	if err := xml.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][2]float64{
+		"a (80 samples, 80.00%)":       {10, 944},
+		"child (30 samples, 30.00%)":   {10, 354},
+		"leaf (10 samples, 10.00%)":    {10, 118},
+		"sibling (10 samples, 10.00%)": {364, 118},
+		"b (20 samples, 20.00%)":       {954, 236},
+	}
+	for _, fr := range document.Frames {
+		if dimensions, ok := want[fr.Title]; ok {
+			if fr.Rect.X != dimensions[0] || fr.Rect.Width != dimensions[1] {
+				t.Errorf("%s: got x=%g, width=%g; want %v", fr.Title, fr.Rect.X, fr.Rect.Width, dimensions)
+			}
+			delete(want, fr.Title)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing frames: %v", want)
 	}
 }
