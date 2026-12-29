@@ -43,7 +43,11 @@ func NewLocalDestination(cfg Config) (*LocalDestination, error) {
 	if err := ValidateDestination(cfg.Destination); err != nil {
 		return nil, err
 	}
-	d := &LocalDestination{path: cfg.Destination, format: cfg.Format, isStdout: isStdoutDestination(cfg.Destination)}
+	d := &LocalDestination{
+		path:     cfg.Destination,
+		format:   cfg.Format,
+		isStdout: IsStdoutDestination(cfg.Destination),
+	}
 	if d.isStdout {
 		return d, nil
 	}

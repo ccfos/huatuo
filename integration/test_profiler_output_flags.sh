@@ -33,8 +33,10 @@ for output_flags_tool in profiler irqtracing; do
 	output_flags_command=("${ROOT_DIR}/_output/bin/${output_flags_tool}")
 	if [[ "${output_flags_tool}" == profiler ]]; then
 		output_flags_command+=(--type cpu --language c --pid "$$")
+		assert_output_flags_rejected 'unsupported output format' --output-format unknown --output-path profile
 	else
 		output_flags_command+=(--bpf-path unused.o)
+		assert_output_flags_rejected 'unsupported output format' --output-format pprof --output-path profile
 	fi
 	assert_output_flags_rejected 'must both be specified'
 	assert_output_flags_rejected 'must both be specified' --output-path profile
@@ -42,6 +44,5 @@ for output_flags_tool in profiler irqtracing; do
 	assert_output_flags_rejected 'must not be empty' --output-format collapsed --output-path ''
 	assert_output_flags_rejected 'flag provided but not defined' --output-storage unused.sock
 	assert_output_flags_rejected 'flag provided but not defined' --output collapsed
-	assert_output_flags_rejected 'unsupported output format' --output-format pprof --output-path profile
 	assert_output_flags_rejected 'unsupported output format' --output-format remote --output-path unused.sock --task-id task
 done

@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # Exercise the built profiler from deterministic async-profiler output across
-# the SVG, Speedscope, Chrome Trace, and terminal flame graph formatters. JVM sampling and symbolization
+# the SVG, pprof, Speedscope, Chrome Trace, and terminal flame graph formatters. JVM sampling and symbolization
 # are outside this output-contract test.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
@@ -128,6 +128,41 @@ java -cp "${OUTPUT_FORMATS_CLASSES_DIR}" TestProfilerJavaMultiPID alpha \
 target_pid=$!
 wait_until 30 1 grep -qx ready "${OUTPUT_FORMATS_TARGET_LOG}" \
 	|| fatal "JVM fixture did not become ready: $(cat "${OUTPUT_FORMATS_TARGET_LOG}")"
+
+# Both verbose and explicit stdout logging must leave pprof bytes intact.
+pprof_args=(
+	--type cpu --language java --pid "${target_pid}"
+	--tool-path "${OUTPUT_FORMATS_TOOL_DIR}" --duration 1 --freq 100 --aggr-interval 1
+	--output-format pprof
+)
+for mode in file verbose info; do
+	profile="${HUATUO_BAMAI_TEST_TMPDIR}/${mode}.pprof.gz"
+	diagnostics="${profile}.log"
+	stream="${profile}"
+	case "${mode}" in
+	file)
+		options=(--output-path "${profile}")
+		stream=/dev/null
+		;;
+	verbose) options=(--output-path stdout --verbose) ;;
+	info) options=(--output-path /dev/stdout --log-file stdout --log-level info) ;;
+	esac
+	timeout 30 "${ROOT_DIR}/_output/bin/profiler" "${pprof_args[@]}" "${options[@]}" \
+		> "${stream}" 2> "${diagnostics}" || fatal "profiler pprof ${mode}: $(cat "${diagnostics}")"
+	if [[ ${mode} != file ]]; then
+		grep -Fq 'using profiler:' "${diagnostics}" || fatal "missing pprof diagnostics on stderr"
+	fi
+	python3 - "${profile}" << 'PY'
+import gzip
+import sys
+with gzip.open(sys.argv[1]) as profile:
+    assert b"shared" in profile.read(), "missing pprof fixture frame"
+PY
+	if command -v go > /dev/null; then
+		go tool pprof -top "${profile}" > "${profile}.top"
+		grep -Fq shared "${profile}.top" || fatal "pprof could not recover the fixture stack"
+	fi
+done
 
 for flamegraph_format in svg flamegraph; do
 	flamegraph_output="${HUATUO_BAMAI_TEST_TMPDIR}/${flamegraph_format}.svg"

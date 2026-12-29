@@ -48,7 +48,8 @@ func ValidateTUITerminal() error {
 	return nil
 }
 
-func isStdoutDestination(path string) bool {
+// IsStdoutDestination identifies output paths that use the process stdout stream.
+func IsStdoutDestination(path string) bool {
 	switch filepath.Clean(path) {
 	case "-", "stdout", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1":
 		return true

@@ -110,7 +110,7 @@ var appFlags = []cli.Flag{
 	},
 	&cli.StringFlag{
 		Name:  "output-format",
-		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, remote-store",
+		Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, speedscope, chrometrace, pprof, remote-store",
 		Value: "collapsed",
 	},
 	profcli.TUIOpenFlag(),
@@ -121,7 +121,7 @@ var appFlags = []cli.Flag{
 	},
 	&cli.StringFlag{
 		Name:  "log-file",
-		Usage: "Log output destination: file path for rotating logs, or \"stdout\" for standard output",
+		Usage: "Log output destination: file path for rotating logs, or \"stdout\" for standard output (stderr when streaming pprof to stdout)",
 		Value: "stdout",
 	},
 	&cli.IntFlag{
@@ -135,7 +135,7 @@ var appFlags = []cli.Flag{
 	},
 	&cli.BoolFlag{
 		Name:  "verbose",
-		Usage: "Shorthand for --log-level debug --log-file stdout; overrides explicit values of both flags",
+		Usage: "Shorthand for --log-level debug --log-file stdout; uses stderr when streaming pprof to stdout",
 	},
 	&cli.BoolFlag{
 		Name:  "enable-pprof",

@@ -15,13 +15,20 @@
 package factory_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	pprofprofile "github.com/google/pprof/profile"
+	"golang.org/x/sys/unix"
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/chrometrace"
@@ -69,6 +76,11 @@ func TestNewFormatterFormats(t *testing.T) {
 			format: output.FormatSpeedscope,
 			name:   output.FormatSpeedscope,
 			suffix: ".speedscope.json",
+		},
+		{
+			format: output.FormatPprof,
+			name:   output.FormatPprof,
+			suffix: ".pprof.gz",
 		},
 		{
 			format: output.FormatChromeTrace,
@@ -430,5 +442,201 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 				t.Fatalf("weight changed: %s", data)
 			}
 		})
+	}
+}
+
+func newPprofFormatter(t *testing.T, path string) output.Formatter {
+	t.Helper()
+	f, err := factory.NewFormatter(output.Config{
+		Format:      output.FormatPprof,
+		Destination: path,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f
+}
+
+func pprofWindow(typ, unit string) *types.AggregationWindow {
+	return &types.AggregationWindow{
+		ProfileType: "profiler:" + typ + ":" + unit + ":cpu:nanoseconds",
+		Aggregated: types.AggregatedProfile{
+			TimeNanos:     100,
+			DurationNanos: 20,
+			Frames:        []types.ProfileFrame{{Name: "root"}, {Name: "leaf"}},
+			Stacks:        [][]uint32{{0, 1}},
+			Samples: []types.AggregatedSample{{
+				UserStack: 1,
+				Value:     7,
+			}},
+		},
+	}
+}
+
+func TestLocalPprofRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		typ  string
+		unit string
+	}{
+		{
+			typ:  "cpu",
+			unit: "nanoseconds",
+		},
+		{
+			typ:  "memory",
+			unit: "bytes",
+		},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "local.pprof.gz")
+			f := newPprofFormatter(t, path)
+			w := pprofWindow(tc.typ, tc.unit)
+			for _, start := range []int64{100, 110} {
+				w.Aggregated.TimeNanos = start
+				if err := f.Add(t.Context(), w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("premature output: %v", err)
+			}
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := f.Complete(canceled); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if err := f.Complete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+				t.Fatal("missing gzip header")
+			}
+			p, err := pprofprofile.ParseData(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.SampleType) != 1 || p.SampleType[0].Unit != tc.unit || p.SampleType[0].Type != tc.typ ||
+				p.TimeNanos != 100 || p.DurationNanos != 30 || len(p.Sample) != 1 || p.Sample[0].Value[0] != 14 {
+				t.Fatalf("unexpected merged profile: %v", p)
+			}
+			locations := p.Sample[0].Location
+			if len(locations) != 2 || locations[0].Line[0].Function.Name != "leaf" {
+				t.Fatalf("unexpected stack: %v", locations)
+			}
+			cmd := exec.CommandContext(t.Context(), "go", "tool", "pprof", "-top", path)
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "leaf") {
+				t.Fatalf("go tool pprof: %v: %s", err, out)
+			}
+		})
+	}
+}
+
+func TestLocalPprofEmptyCollectCreatesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	f := newPprofFormatter(t, dir)
+	if err := f.Complete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("empty collection: %v, %v", files, err)
+	}
+}
+
+func pprofStdout(t *testing.T, dst *os.File) output.Formatter {
+	t.Helper()
+	saved := os.Stdout
+	os.Stdout = dst
+	t.Cleanup(func() {
+		os.Stdout = saved
+		if err := dst.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Error(err)
+		}
+	})
+	f := newPprofFormatter(t, "stdout")
+	if err := f.Add(t.Context(), pprofWindow("cpu", "nanoseconds")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestLocalPprofPipe(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	f := pprofStdout(t, writer)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := f.Complete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Only the caller closes stdout. The reader must then see a complete
+	// profile followed by EOF, with no duplicate descriptor left open.
+	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := pprofprofile.Parse(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Sample) != 1 || profile.Sample[0].Value[0] != 7 {
+		t.Fatalf("pipe profile: %v", profile)
+	}
+}
+
+func TestLocalPprofBlockedStdout(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	f := pprofStdout(t, writer)
+	size, err := unix.FcntlInt(writer.Fd(), unix.F_GETPIPE_SZ, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keep the read end open without consuming anything. Only break the
+	// pipe as a last resort so a regression cannot hang the test suite.
+	guard := time.AfterFunc(5*time.Second, func() { reader.Close() })
+	defer guard.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := f.Complete(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked write: %v", err)
+	}
+	if !guard.Stop() {
+		t.Fatal("blocked write required closing the reader")
+	}
+	if _, err := writer.Stat(); err != nil {
+		t.Fatalf("formatter closed caller stdout: %v", err)
+	}
+}
+
+func TestLocalPprofStdoutError(t *testing.T) {
+	dst, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := pprofStdout(t, dst)
+	if err := f.Complete(t.Context()); !errors.Is(err, unix.ENOSPC) {
+		t.Fatalf("stdout write: %v", err)
 	}
 }

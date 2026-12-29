@@ -37,6 +37,8 @@ func runBefore(ctx *cli.Context) error {
 		level:   ctx.String("log-level"),
 		file:    ctx.String("log-file"),
 		size:    ctx.Int("log-size"),
+		binaryStdout: ctx.String("output-format") == string(output.FormatPprof) &&
+			output.IsStdoutDestination(ctx.String("output-path")),
 	}
 	if err := validateLoggingOptions(loggingOpts, ctx.IsSet("log-size")); err != nil {
 		return err
@@ -331,7 +333,7 @@ func validateProfilerFlagCompatibility(ctx *cli.Context, lang profiling.Language
 
 func validateOutputFormat(format string, profileType profiling.Type) error {
 	switch format {
-	case "collapsed", "flamegraph", "svg", "tui", "json", "speedscope", "remote-store":
+	case "collapsed", "flamegraph", "svg", "tui", "json", "speedscope", "pprof", "remote-store":
 		return nil
 	case "chrometrace":
 		// The trace formatter derives event durations from the sample unit, and
