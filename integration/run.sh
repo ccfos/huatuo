@@ -121,7 +121,10 @@ command -v jq > /dev/null || {
 	log_error "test reports require jq; install jq"
 	exit 1
 }
-RUNNER_OUTPUT_DIR=$(mktemp -d /tmp/huatuo-test.XXXXXX)
+# Workers change directories after launch and inherit this path.
+TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
+export TMPDIR
+RUNNER_OUTPUT_DIR=$(mktemp -d --tmpdir huatuo-test.XXXXXX)
 export RUNNER_OUTPUT_DIR
 report_init "${TEST_SUITE}" "${REQUESTED_REPEAT_COUNT}" "${test_scripts[@]}"
 supervisor_pid="" supervisor_reason="" supervisor_signal=""

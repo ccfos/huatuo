@@ -90,7 +90,7 @@ E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑�
 
 失败后停止启动新用例；未启动项和被取消的执行记为 SKIP。INT/TERM 中断返回 130/143。仅有跳过项时可能返回成功，因此应同时检查计数和跳过原因。
 
-每次有效调用创建 `/tmp/huatuo-test.XXXXXX/`。集成测试的所有执行均通过且终端摘要输出成功后，会删除该目录；存在跳过、失败或中断时保留，以便排查。E2E 测试无论结果如何都保留目录。运行目录包含 `test_run_results.json`；每次执行的工作目录包含 `stdout.log`、`stderr.log` 及服务日志、配置和响应数据。集成测试全部通过时，终端摘要中的 `output_dir` 和 `results_path` 指向运行结束后已删除的目录。
+每次有效调用在 `TMPDIR` 下创建 `huatuo-test.XXXXXX/`，默认父目录为 `/tmp`。可通过 `sudo env TMPDIR=/path/to/disk/tmp bash integration/run.sh` 将中间文件和报告放在已有的可写磁盘目录。相对 `TMPDIR` 以启动测试时的工作目录为基准。集成测试的所有执行均通过且终端摘要输出成功后，会删除该目录；存在跳过、失败或中断时保留，以便排查。E2E 测试无论结果如何都保留目录。运行目录包含 `test_run_results.json`；每次执行的工作目录包含 `stdout.log`、`stderr.log` 及服务日志、配置和响应数据。集成测试全部通过时，终端摘要中的 `output_dir` 和 `results_path` 指向运行结束后已删除的目录。
 
 ### 终端摘要
 

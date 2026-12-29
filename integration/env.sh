@@ -34,7 +34,7 @@ HUATUO_BAMAI_BIN="${ROOT_DIR}/_output/bin/huatuo-bamai"
 export HUATUO_BAMAI_BIN
 HUATUO_APISERVER_BIN="${ROOT_DIR}/_output/bin/huatuo-apiserver"
 export HUATUO_APISERVER_BIN
-HUATUO_BAMAI_TEST_TMPDIR=${RUNNER_OUTPUT_DIR:-$(mktemp -d /tmp/huatuo-test.XXXXXX)}
+HUATUO_BAMAI_TEST_TMPDIR=${RUNNER_OUTPUT_DIR:-$(realpath -e -- "$(mktemp -d --tmpdir huatuo-test.XXXXXX)")}
 export HUATUO_BAMAI_TEST_TMPDIR
 HUATUO_BAMAI_TEST_FIXTURES="${ROOT_DIR}/integration/fixtures"
 export HUATUO_BAMAI_TEST_FIXTURES

@@ -90,7 +90,7 @@ On a Kubernetes test node, run `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Lega
 
 After a failure, no new cases start. Unstarted and cancelled executions are SKIP. INT/TERM interruption returns 130/143. A run with only skipped cases can return success, so also inspect counts and skip reasons.
 
-Each valid invocation creates `/tmp/huatuo-test.XXXXXX/`. Integration runs remove this directory after every execution passes and the final summary is printed. Runs with skips, failures, or interruptions retain it for diagnosis. E2E runs retain it regardless of outcome. The run directory contains `test_run_results.json`; each execution directory contains `stdout.log`, `stderr.log`, and service logs, configuration, and response data. For a fully passing integration run, the printed `output_dir` and `results_path` refer to the directory removed at completion.
+Each valid invocation creates `huatuo-test.XXXXXX/` under `TMPDIR`, which defaults to `/tmp`. To put intermediate files and reports on disk, select an existing writable directory with `sudo env TMPDIR=/path/to/disk/tmp bash integration/run.sh`. Relative `TMPDIR` paths are resolved from the directory that launches the runner. Integration runs remove this directory after every execution passes and the final summary is printed. Runs with skips, failures, or interruptions retain it for diagnosis. E2E runs retain it regardless of outcome. The run directory contains `test_run_results.json`; each execution directory contains `stdout.log`, `stderr.log`, and service logs, configuration, and response data. For a fully passing integration run, the printed `output_dir` and `results_path` refer to the directory removed at completion.
 
 ### Console Summary
 

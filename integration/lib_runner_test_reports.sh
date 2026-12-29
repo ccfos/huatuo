@@ -81,14 +81,21 @@ cancel | cancel_failure)
 esac
 EOF
 	local mode report stdout stderr
+	local report_tmp="${HUATUO_BAMAI_TEST_TMPDIR}/report-tmp"
+	mkdir -p "${report_tmp}"
 	for mode in pass skip fail caught_success; do
-		local code=0 counts='{"total":1,"passed":1,"skipped":0,"failed":0}'
+		local temp_root="${report_tmp}" code=0 counts='{"total":1,"passed":1,"skipped":0,"failed":0}'
 		case ${mode} in
-		skip) counts='{"total":1,"passed":0,"skipped":1,"failed":0}' ;;
+		# assert_runner_result starts the runner in /.
+		skip)
+			temp_root=${report_tmp#/}
+			counts='{"total":1,"passed":0,"skipped":1,"failed":0}'
+			;;
 		fail) code=1 counts='{"total":1,"passed":0,"skipped":0,"failed":1}' ;;
 		esac
-		REPORT_MODE=${mode} assert_runner_result integration "report-${mode}" "${code}" "${counts}" test_report.sh
+		TMPDIR="${temp_root}" REPORT_MODE=${mode} assert_runner_result integration "report-${mode}" "${code}" "${counts}" test_report.sh
 		report=$(assert_runner_summary "${HUATUO_BAMAI_TEST_TMPDIR}/integration-report-${mode}.log" | jq -r .results_path)
+		[[ ${report} == "${report_tmp}"/huatuo-test.*/test_run_results.json ]] || fatal "runner report outside TMPDIR: ${report}"
 		if [[ ${mode} == pass || ${mode} == caught_success ]]; then
 			[[ ! -e ${report%/*} ]] || fatal "${mode}: successful integration directory was retained"
 			continue
