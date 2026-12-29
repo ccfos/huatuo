@@ -33,7 +33,7 @@ EnabledModules = []
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "netdev_ipv4", "netdev_ipv6", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | 字段 | 说明 |
@@ -50,6 +50,8 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 | 黑名单项 | 功能 |
 | --- | --- |
 | `netdev_hw` | 网卡硬件统计 |
+| `netdev_ipv4` | 每个网络命名空间的 IPv4 和 ICMP 计数器 |
+| `netdev_ipv6` | 每个接口的 IPv6 和 ICMPv6 计数器 |
 | `netdev_qdisc` | 队列统计 |
 | `net_conntrack` | 连接跟踪统计 |
 | `metax_gpu` | Metax GPU 指标 |
@@ -1117,6 +1119,24 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 | `EnableNetlink` | 是否使用 Netlink 替代 procfs 读取网卡统计，默认 `false`。Netlink 查询目标宿主机或容器的网络命名空间，需有权限访问该命名空间。 |
 | `DeviceIncluded` | 纳入统计的网卡名称正则，默认 `""`（不限制纳入范围）。 |
 | `DeviceExcluded` | 排除网卡的正则，内置默认值为 `""`（不排除）。配置文件显式设置上方正则，排除匹配的 lo、docker 和 veth 接口。 |
+
+**可选的 IP 协议计数器**
+
+随附配置默认禁用这两个采集器。可按需从 `BlackList` 中移除一个或两个名称并重启。
+仅在功能测试中，可在顶层配置 `EnabledModules = ["netdev_ipv4", "netdev_ipv6"]`
+来单独运行这两个采集器。非空的 `EnabledModules` 列表会覆盖黑名单设置。
+
+- `netdev_ipv4` 从 `/proc/<pid>/net/snmp` 读取 IP 和 ICMP 计数器。
+  Linux 按网络命名空间统计。例如，`huatuo_bamai_netdev_ipv4_IpInReceives_total`
+  没有 `device` 标签。接口过滤不影响 IPv4 计数。
+- `netdev_ipv6` 先应用 `NetdevStats.DeviceIncluded` 和 `DeviceExcluded`，
+  再读取 `/proc/<pid>/net/dev_snmp6/<device>`。例如，
+  `huatuo_bamai_netdev_ipv6_Ip6InDiscards_total{device="eth0",...}`
+  统计该接口丢弃的 IPv6 包。缺少 IPv6 目录的命名空间不产生对应指标。
+
+两个采集器均从 procfs 取数，不受 `EnableNetlink` 影响。已发现容器的指标使用
+`container_` 前缀和容器标签。采集期间若接口消失，对应采集器会报告失败，并保留
+其他可读取的计数器。接口索引、TTL、转发配置和重组超时时间不计入指标。
 
 #### 9.2 网卡优先级流控（PFC）
 

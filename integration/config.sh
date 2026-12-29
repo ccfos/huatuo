@@ -61,7 +61,7 @@ write_config_blacklist_except() {
 		memory_free memory_oom_kill memory_others memory_reclaim memory_reclaim_events \
 		memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
 		mthreads_xid net_conntrack net_rx_latency netdev netdev_bonding_lacp \
-		netdev_dcb netdev_events netdev_hw netdev_qdisc netdev_rdma_link \
+		netdev_dcb netdev_events netdev_hw netdev_ipv4 netdev_ipv6 netdev_qdisc netdev_rdma_link \
 		netdev_txqueue_timeout netstat ras runqlat sched_blame \
 		sched_tick sockstat softirq softlockup tcp_memory \
 		tcp_retransmit tracing_status xfs; do
@@ -193,6 +193,17 @@ write_config_bamai_netdev_rdma_link() {
 	write_config_enabled_modules netdev_rdma_link
 	write_config_bamai_auth
 	write_config_bamai_http "127.0.0.1:${RDMA_PORT}"
+}
+
+write_config_bamai_netdev_ip() {
+	write_config_enabled_modules "${ip_modules[@]}"
+	write_config_bamai_auth
+	write_config_bamai_http
+	cat << EOF
+[MetricCollector.NetdevStats]
+    DeviceIncluded = "^lo$"
+    DeviceExcluded = "${ip_excluded}"
+EOF
 }
 
 write_config_bamai_netdev_qdisc() {

@@ -50,6 +50,7 @@ declare -A runner_test_groups=(
 	["integration/test_metrics_exclude_filter.sh"]=nodeps
 	["integration/test_metrics_include_filter.sh"]=nodeps
 	["integration/test_metrics_memory_host.sh"]=nodeps
+	["integration/test_metrics_netdev_ip.sh"]=network
 	["integration/test_metrics_netdev_qdisc.sh"]=nodeps
 	["integration/test_node_cloud_events_api.sh"]=nodeps
 	["integration/test_node_config_api.sh"]=nodeps

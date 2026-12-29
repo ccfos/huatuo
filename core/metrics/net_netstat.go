@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -217,7 +218,7 @@ func (c *netstatCollector) Update() ([]*metric.Data, error) {
 func buildNetAndSnmpStat(container *pod.Container, f *matcher.ValueMatcher) ([]*metric.Data, error) {
 	pid := container.InitPidOrInitnsPid()
 
-	netStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "netstat"))
+	netStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "netstat"), "Tcp", "TcpExt")
 	if err != nil {
 		// Runtime metadata can outlive the container's process.
 		if container != nil && errors.Is(err, os.ErrNotExist) {
@@ -226,7 +227,7 @@ func buildNetAndSnmpStat(container *pod.Container, f *matcher.ValueMatcher) ([]*
 		return nil, err
 	}
 
-	snmpStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "snmp"))
+	snmpStats, err := parseNetStat(procfs.Path(strconv.Itoa(pid), "net", "snmp"), "Tcp", "TcpExt")
 	if err != nil {
 		if container != nil && errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -267,7 +268,7 @@ func buildNetAndSnmpStat(container *pod.Container, f *matcher.ValueMatcher) ([]*
 	return metrics, nil
 }
 
-func parseNetStat(fileName string) (map[string]map[string]string, error) {
+func parseNetStat(fileName string, protocols ...string) (map[string]map[string]string, error) {
 	file, err := os.Open(fileName)
 	if err != nil {
 		return nil, err
@@ -280,19 +281,24 @@ func parseNetStat(fileName string) (map[string]map[string]string, error) {
 	)
 
 	for scanner.Scan() {
-		nameParts := strings.Split(scanner.Text(), " ")
-
-		scanner.Scan()
-		valueParts := strings.Split(scanner.Text(), " ")
-
-		// remove trailing ":"
-		protocol := nameParts[0][:len(nameParts[0])-1]
-		if protocol != "Tcp" && protocol != "TcpExt" {
+		nameParts := strings.Fields(scanner.Text())
+		if len(nameParts) == 0 {
+			continue
+		}
+		if !scanner.Scan() {
+			if err := scanner.Err(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("missing values in %s for %s", fileName, nameParts[0])
+		}
+		protocol := strings.TrimSuffix(nameParts[0], ":")
+		if !slices.Contains(protocols, protocol) {
 			continue
 		}
 
+		valueParts := strings.Fields(scanner.Text())
 		stats[protocol] = map[string]string{}
-		if len(nameParts) != len(valueParts) {
+		if len(nameParts) != len(valueParts) || valueParts[0] != nameParts[0] {
 			return nil, fmt.Errorf("mismatch: %s:%s", fileName, protocol)
 		}
 

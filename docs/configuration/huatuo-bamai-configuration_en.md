@@ -33,7 +33,7 @@ EnabledModules = []
 # Global blacklist for tracing and metrics.
 # Default: [] (empty). The list below explicitly disables these modules.
 #
-BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
+BlackList = ["netdev_hw", "netdev_qdisc", "netdev_ipv4", "netdev_ipv6", "net_conntrack", "metax_gpu", "ascend_npu", "tcp_retransmit", "mthreads_gpu", "mthreads_xid"]
 ```
 
 | Field | Description |
@@ -50,6 +50,8 @@ The configuration file explicitly disables these modules:
 | Blacklist entry | Function |
 | --- | --- |
 | `netdev_hw` | Network interface hardware statistics |
+| `netdev_ipv4` | IPv4 and ICMP counters per network namespace |
+| `netdev_ipv6` | IPv6 and ICMPv6 counters per interface |
 | `netdev_qdisc` | Queue statistics |
 | `net_conntrack` | Connection tracking statistics |
 | `metax_gpu` | Metax GPU metrics |
@@ -1118,6 +1120,28 @@ This section configures system, network, and device metrics. `Included` and `Exc
 | `EnableNetlink` | Whether to read network interface statistics through Netlink instead of procfs. Default: `false`. Netlink queries the target host or container network namespace and requires permission to access it. |
 | `DeviceIncluded` | Regular expression for interface names to include. Default: `""` (no inclusion restriction). |
 | `DeviceExcluded` | Regular expression for interfaces to exclude. The built-in default is `""` (exclude nothing). The configuration file explicitly uses the expression above to exclude matching lo, docker, and veth interfaces. |
+
+**Optional IP protocol counters**
+
+The supplied configuration disables both collectors. Remove either or both
+names from `BlackList` and restart. For functional tests only, set the
+top-level option `EnabledModules = ["netdev_ipv4", "netdev_ipv6"]` to run
+only these collectors. A nonempty list overrides the blacklist.
+
+- `netdev_ipv4` reads IP and ICMP counters from `/proc/<pid>/net/snmp`.
+  Linux reports these per network namespace. For example,
+  `huatuo_bamai_netdev_ipv4_IpInReceives_total` has no `device` label.
+  Interface filters do not apply to IPv4.
+- `netdev_ipv6` reads `/proc/<pid>/net/dev_snmp6/<device>` after applying
+  `NetdevStats.DeviceIncluded` and `DeviceExcluded`. For example,
+  `huatuo_bamai_netdev_ipv6_Ip6InDiscards_total{device="eth0",...}`
+  tracks discarded IPv6 packets. A missing IPv6 directory produces no series.
+
+Both use procfs regardless of `EnableNetlink`. Discovered containers use
+the `container_` metric prefix and container labels. Interfaces that disappear
+during collection cause a failed scrape for that collector. Other readable
+counters are retained. Interface indices, TTL, forwarding settings and
+reassembly timeouts are excluded.
 
 #### 9.2 Priority flow control (PFC)
 
