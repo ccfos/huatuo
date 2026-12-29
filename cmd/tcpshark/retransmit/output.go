@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
@@ -47,7 +48,7 @@ type textWriter struct{ w io.Writer }
 func (s *textWriter) Write(ev *types.TCPRetransmitTracing) error {
 	// Full events are normally below 512 bytes, so one allocation covers the
 	// common hot path without retaining an unbounded buffer between events.
-	line := make([]byte, 0, textEventBufferSize)
+	line := make([]byte, 0, textEventBufferSize+len(ev.DropStack)+6*strings.Count(ev.DropStack, "\n"))
 	line = append(line, ev.ObservedTimestamp.FormatUTC()...)
 	line = append(line, " ["...)
 	line = append(line, ev.Phase...)
@@ -157,17 +158,12 @@ func (s *textWriter) Write(ev *types.TCPRetransmitTracing) error {
 	}
 	line = append(line, '\n')
 
+	line = symbol.AppendStackLines(line, ev.DropStack)
 	n, err := s.w.Write(line)
-	if err != nil {
-		return err
-	}
-	if n != len(line) {
+	if err == nil && n != len(line) {
 		return io.ErrShortWrite
 	}
-	if ev.DropStack != "" {
-		return symbol.FormatStackLines(s.w, ev.DropStack)
-	}
-	return nil
+	return err
 }
 
 type jsonWriter struct{ w io.Writer }

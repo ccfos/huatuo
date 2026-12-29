@@ -45,7 +45,7 @@ type writer interface {
 type textWriter struct{ w io.Writer }
 
 func (s *textWriter) Write(ev *types.DropWatchTracing) error {
-	line := make([]byte, 0, 256)
+	line := make([]byte, 0, 256+len(ev.Stack)+6*strings.Count(ev.Stack, "\n"))
 	line = append(line, ev.ObservedTimestamp.FormatUTC()...)
 	if ev.KernelObservedTimestamp != nil {
 		line = append(line, " kernel_observed_timestamp="...)
@@ -78,19 +78,12 @@ func (s *textWriter) Write(ev *types.DropWatchTracing) error {
 	line = append(line, "] addr="...)
 	line = append(line, ev.PacketSkbAddr...)
 	line = append(line, '\n')
+	line = symbol.AppendStackLines(line, ev.Stack)
 	n, err := s.w.Write(line)
-	if err != nil {
-		return err
-	}
-	if n != len(line) {
+	if err == nil && n != len(line) {
 		return io.ErrShortWrite
 	}
-
-	if err := symbol.FormatStackLines(s.w, ev.Stack); err != nil {
-		return err
-	}
-
-	return nil
+	return err
 }
 
 type jsonWriter struct{ w io.Writer }

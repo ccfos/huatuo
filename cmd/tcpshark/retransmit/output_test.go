@@ -421,6 +421,19 @@ func BenchmarkTextWriter(b *testing.B) {
 	}
 }
 
+func BenchmarkTextWriterWithStack(b *testing.B) {
+	event := benchmarkEvent()
+	event.DropStack = strings.Repeat("kernel_frame_name+0x14/0xc0\n", 16)
+	w := &textWriter{w: io.Discard}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := w.Write(event); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkJSONWriter(b *testing.B) {
 	event := benchmarkEvent()
 	w := &jsonWriter{w: io.Discard}

@@ -768,18 +768,22 @@ func lowerDirFromMountInfo(pid uint32) (string, error) {
 	return "", fmt.Errorf("lowerdir not found for pid %d", pid)
 }
 
-// FormatStackLines formats a stack trace (newline-separated addresses)
-// and writes it to w with frame indices.
-func FormatStackLines(w io.Writer, stack string) error {
+// AppendStackLines keeps a multiline event together in a single destination write.
+func AppendStackLines(dst []byte, stack string) []byte {
 	i := 0
-	for _, frame := range strings.Split(strings.TrimRight(stack, "\n"), "\n") {
+	for frame := range strings.SplitSeq(stack, "\n") {
 		if frame == "" {
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "\t#%-2d  %s\n", i, frame); err != nil {
-			return err
+		dst = append(dst, "\t#"...)
+		dst = strconv.AppendInt(dst, int64(i), 10)
+		if i < 10 {
+			dst = append(dst, ' ')
 		}
+		dst = append(dst, "  "...)
+		dst = append(dst, frame...)
+		dst = append(dst, '\n')
 		i++
 	}
-	return nil
+	return dst
 }

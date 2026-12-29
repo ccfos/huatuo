@@ -240,6 +240,27 @@ func BenchmarkTextWriter(b *testing.B) {
 	}
 }
 
+func BenchmarkTextWriterWithStack(b *testing.B) {
+	event := &types.DropWatchTracing{
+		ObservedTimestamp:       timeutil.Timestamp{Time: time.Date(2026, 8, 4, 1, 2, 3, 456789000, time.UTC)},
+		KernelObservedTimestamp: &timeutil.Timestamp{Time: time.Date(2026, 8, 4, 1, 2, 3, 456000000, time.UTC)},
+		DropSource:              dropwatch.SourceHardware,
+		DropReason:              "ingress_vlan_filter",
+		DropReasonGroup:         "l2_drops",
+		PacketLenBytes:          1500,
+		NetdevName:              "eth0",
+	}
+	event.Stack = strings.Repeat("kernel_frame_name+0x14/0xc0\n", 16)
+	w := &textWriter{w: io.Discard}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := w.Write(event); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkJSONWriter(b *testing.B) {
 	var record abi.DropwatchPacketEvent
 	record.Meta.KernelObservedNS = uint64(time.Second)
