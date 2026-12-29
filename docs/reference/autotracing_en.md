@@ -13,7 +13,7 @@ This reference covers AutoTracing record fields, units, and examples. See [AutoT
 
 Automatic tracing events are written to Elasticsearch or local files according to enabled storage settings. Filter by `tracer_type=autotracing`, `tracer_name`, host or container identifiers, and time range. The JSON examples illustrate field structure, not measured results.
 
-CPU examples use `perf`. With `profiler`, events retain trigger metrics; profiles are stored separately in Elasticsearch with the same `tracer_id`. See [Node Configuration](/docs/configuration/huatuo-bamai-configuration_en.md#7-automatic-tracing) for storage requirements and viewing instructions.
+CPU examples use `perf`. With `profiler`, events retain trigger metrics; profiles are stored separately in Elasticsearch with the same `tracer_task_id`. See [Node Configuration](/docs/configuration/huatuo-bamai-configuration_en.md#7-automatic-tracing) for storage requirements and viewing instructions.
 
 ### Common Fields
 
@@ -30,7 +30,8 @@ Records contain these common fields. Container fields are provided only when a c
 | `container_type` | Container type |
 | `container_qos` | Container QoS class |
 | `tracer_name` | Event name, such as `cpusys` or `memburst` |
-| `tracer_id` | ID of this trace |
+| `tracer_task_id` | Collection ID shared by the trigger and its profile windows |
+| `tracer_id` | Record ID. The trigger uses the collection ID; every profile window has its own record ID |
 | `started_timestamp` | Trace start time |
 | `tracer_type` | Observation type; always `autotracing` for AutoTracing records |
 | `tracer_data` | Event-specific data described below |
@@ -68,7 +69,7 @@ Example with some common fields omitted:
 | `system_percent_delta` | Increase between consecutive samples (percentage points) |
 | `system_percent_delta_threshold` | Increase threshold (percentage points) |
 | `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
-| `flamedata` | `perf`: flame graph frames, with fields listed below. `profiler`: `null`; query the separate profile using the event `tracer_id` |
+| `flamedata` | `perf`: flame graph frames, with fields listed below. `profiler`: `null`; query the separate profile using the event `tracer_task_id` |
 | `flamedata.level` | Stack depth |
 | `flamedata.value` | Sample count for the frame, including children |
 | `flamedata.self` | Sample count for the frame alone, excluding children |
@@ -123,7 +124,7 @@ Example with some common fields omitted:
 | `total_percent` / `total_percent_threshold` | Container total CPU utilization at trigger time (%) and its threshold |
 | `total_percent_delta` / `total_percent_delta_threshold` | Total utilization increase (percentage points) and its threshold |
 | `profile_tool` | Tool used for this capture, either `perf` or `profiler`. Historical records may omit this field. |
-| `flamedata` | `perf`: container flame graph frames, with the same fields as `cpusys`. `profiler`: `null`; query the separate profile using the event `tracer_id` |
+| `flamedata` | `perf`: container flame graph frames, with the same fields as `cpusys`. `profiler`: `null`; query the separate profile using the event `tracer_task_id` |
 
 ### Container D-State Load
 
@@ -141,7 +142,8 @@ Example of a cgroup v1 event with some common fields omitted:
 {
     "tracer_name": "dload",
     "tracer_type": "autotracing",
-    "tracer_id": "dload-task-id",
+    "tracer_task_id": "d5v5b8m4r3c2f1a0k010",
+    "tracer_id": "d5v5b8m4r3c2f1a0k010",
     "tracer_data": {
         "threshold": 5,
         "nr_sleeping": 120,
@@ -172,7 +174,7 @@ Example of a cgroup v1 event with some common fields omitted:
 | `known_issue` | Matched known-issue description; empty if none matched |
 | `stack` | Kernel stacks of D-state processes as multiline text |
 
-The dload text event and flame graph use the same stack capture and share the event's `tracer_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
+The dload text event and flame graph use the same stack capture and share the event's `tracer_task_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
 
 Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → details** and select the link in the first column, **Flame graph**, to open **Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
@@ -201,7 +203,7 @@ Flame graph widths count usable stack records. Container collection reads the cg
 
 ### Host IRQ
 
-The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → IRQ autotracing details** to view the selected CPU's usage and open the flame graph after publication.
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_task_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → IRQ autotracing details** to view the selected CPU's usage and open the flame graph after publication.
 
 | `tracer_data` field | Meaning |
 | --- | --- |

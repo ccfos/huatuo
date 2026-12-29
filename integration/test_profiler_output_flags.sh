@@ -43,5 +43,5 @@ for output_flags_tool in profiler irqtracing; do
 	assert_output_flags_rejected 'flag provided but not defined' --output-storage unused.sock
 	assert_output_flags_rejected 'flag provided but not defined' --output collapsed
 	assert_output_flags_rejected 'unsupported output format' --output-format pprof --output-path profile
-	assert_output_flags_rejected 'unsupported output format' --output-format remote --output-path unused.sock --task-id task
+	assert_output_flags_rejected 'unsupported output format' --output-format remote --output-path unused.sock --tracer-task-id d0000000000000000010
 done

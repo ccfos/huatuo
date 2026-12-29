@@ -247,9 +247,13 @@ Task states:
 
 ## Get Results
 
-`GET /v1/profiling/:request_id/raw` returns raw windows for tasks with `terminal.outcome` of `completed` or `unknown` only while the durable publication marker exists. The result query filters by both `task_id = request_id` and `tracer_type = profiling` before pagination. Windows are ordered by upload time, newest first. The task flame graph uses the same task ID to select windows. An observation link selects by `tracer_id`. Historical windows without the task ID are excluded. A missing or expired marker returns `result_not_found`. Active states return `result_not_ready`; `failed` and `stopped` return `result_unavailable`.
+`GET /v1/profiling/:request_id/raw` returns raw windows for tasks with `terminal.outcome` of `completed` or `unknown` only while the durable publication marker exists. Each entry in `data.items[]` carries the Job’s `request_id` value as `tracer_task_id`. Its `tracer_id` identifies the individual window. The result query filters by both `tracer_task_id = Job.ID` and `tracer_type = profiling` before pagination. Windows are ordered by upload time, newest first. The task flame graph uses the same task ID to select windows. An observation link selects one window by its `tracer_id`, assigned before the first send and reused on retransmission. A missing or expired marker returns `result_not_found`. Active states return `result_not_ready`; `failed` and `stopped` return `result_unavailable`.
 
-Each new API Job gets its own task ID. If a manual CLI run reuses a published Job's ID in `--task-id`, both runs share its publication marker. New windows can appear in the Job's raw response before the manual run commits. Use a fresh task ID to query the runs separately.
+The Job, collection task, and each window use non-zero, 20-character XIDs. Elasticsearch stores a window under its `tracer_id` and a successful task’s publication marker under `profiling-publication:<tracer_task_id>`, including when the task produced zero windows.
+
+The first write for a `tracer_id` determines the stored window, its task and its upload time. A duplicate is skipped with a rate-limited warning, even if the submitted content or task differs. The writer continues without reading the original record, and the task can still publish.
+
+Each new API Job gets its own task ID. If a manual CLI run reuses a published Job's ID in `--tracer-task-id`, both runs share its publication marker. New windows can appear in the Job's raw response before the manual run commits. Use a fresh task ID to query the runs separately.
 
 Responses may be large; save them directly to a file:
 
@@ -308,8 +312,11 @@ The root `total` shows the total weight for the query. Label groups use
 
 For Dload, use `scope="container"` for the profile. Within it, `stack_scope`
 selects container or host stacks, `comm` selects the sampled task name, and
-`pid` selects the host process ID (TGID) as a decimal string. Combine them
-in a selector such as `{scope="container",tracer_id="event-1",stack_scope="host",comm="worker",pid="1234"}`.
+`pid` selects the host process ID (TGID) as a decimal string. These sample filters can be used alone or together.
+
+- Starting from a Dload trigger event, use its `tracer_task_id` to find the associated windows, for example `{scope="container",tracer_task_id="d5v5b8m4r3c2f1a0k010"}`.
+- To select one window, use that profiling window’s own `tracer_id` (from the corresponding `data.items[]` entry in a Job raw response), for example `{scope="container",tracer_id="d5v5b8m4r3c2f1a0k01g",stack_scope="host",comm="worker",pid="1234"}`.
+
 Only profiles collected after the upgrade contain the new labels. Older
 profiles with `stack_scope` still support filtering by collection scope.
 
@@ -333,12 +340,12 @@ check the server logs and storage configuration.
 
 `SelectMergeStacktraces` selectors require `scope="host"` or `scope="container"`.
 `region` is the Agent's configured region; `hostname` is only the collection node.
-Use `task_id` to select all windows for a task, or `tracer_id` (alias `id`) to select an observation. Combining the selectors returns their intersection. Container queries require a container ID, a task ID, or an observation ID. Host queries cannot include container filters.
-For example: `{region="example",hostname="node-01",scope="container",container_id="…",task_id="…"}`.
+Use `tracer_task_id` to select all windows for a task, or `tracer_id` to select an observation. Combining the selectors returns their intersection. Container queries require a container ID, a task ID, or an observation ID. Host queries cannot include container filters.
+For example: `{region="example",hostname="node-01",scope="container",container_id="…",tracer_task_id="…"}`.
 
-Document labels (node, container, task, and similar metadata) accept one equality condition. On this endpoint the wildcard values `*`, `all`,
+Document labels (node, container, task, and similar metadata) accept one equality condition. On this endpoint the wildcard values `*`, `all`, `All`,
 and the empty string only drop the restriction for that label, so
-`{scope="host",hostname="*",task_id="job-1"}` still selects one task; `scope` is still required.
+`{scope="host",hostname="*",tracer_task_id="d5v5b8m4r3c2f1a0k010"}` still selects one task; `scope` is still required.
 Container filters also support `container_name`, `container_hostname`, `container_namespace`, `container_type`, and `container_qos`, each matching the complete field value. Names and namespaces do not replace the container ID.
 Repeating a label with the same value is accepted, while contradictory duplicates such as
 `{hostname="host-a",hostname="host-b"}` are rejected with `400` and the error reports both
@@ -346,7 +353,7 @@ values, because one query cannot select two hosts. A document matcher that uses 
 than `=` is rejected as well, including `hostname!="*"`.
 
 Sample labels `pid`, `comm`, `cpu`, and extension labels support `=` and `=~`, combined with AND.
-For example, `{scope="host",task_id="job-1",pid="1234",cpu="0"}` filters by host PID and CPU 0.
+For example, `{scope="host",tracer_task_id="d5v5b8m4r3c2f1a0k010",pid="1234",cpu="0"}` filters by host PID and CPU 0.
 Native on-CPU `cpu` identifies the CPU at sampling time. Native off-CPU `cpu` identifies the
 original switch-out CPU, preserved across blocked/runqueue phases even if the thread wakes
 or resumes on another CPU. `pid` is the host TGID; `comm` is the sampled thread's name,
@@ -367,7 +374,7 @@ Native off-CPU samples use `offcpu_reason` to attribute time away from the CPU:
 | `runqueue_missed_wakeup` | No wakeup was observed, so blocked and run queue time cannot be separated |
 | `unknown` | Unrecognized event kind |
 
-For example, `{scope="host",task_id="job-1",offcpu_reason="blocked"}` selects blocked time.
+For example, `{scope="host",tracer_task_id="d5v5b8m4r3c2f1a0k010",offcpu_reason="blocked"}` selects blocked time.
 `offcpu_reason=~"runqueue.*"` selects all reasons with the `runqueue` prefix;
 `runqueue_missed_wakeup` does not establish that the interval was spent on a run queue.
 Sample weights are in nanoseconds.
@@ -376,7 +383,7 @@ Label queries use `LabelNames` and `LabelValues`:
 
 | Field | Constraints |
 | --- | --- |
-| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` sample labels, both methods require the type and one `task_id` or `tracer_id`. |
+| `matchers` | One selector string. `LabelValues` requires `__profile_type__`; for `physical_usage` sample labels, both methods require the type and one `tracer_task_id` or `tracer_id`. |
 | `name` | Required label name for `LabelValues`, such as `pid`. |
 | `start`, `end` | Unix milliseconds, with `end >= start`. Omitted fields become `0`, not an unbounded range. |
 
@@ -385,7 +392,7 @@ Example request fields; encode as Protobuf before sending:
 ```json
 {
   "name": "pid",
-  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",task_id=\"job-1\"}"],
+  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",tracer_task_id=\"d5v5b8m4r3c2f1a0k010\"}"],
   "start": "1787565600000",
   "end": "1787565660000"
 }

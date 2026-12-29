@@ -41,6 +41,8 @@ func TestWatchEventJSONContract(t *testing.T) {
 					Region:            "test",
 					ObservedTimestamp: "2026-07-22T00:00:00Z",
 					TracerName:        "iotracing",
+					TracerTaskID:      "job",
+					TracerID:          "event-1",
 				},
 			},
 			want: map[string]any{
@@ -54,17 +56,21 @@ func TestWatchEventJSONContract(t *testing.T) {
 					"hostname":           "node-1",
 					"region":             "test",
 					"observed_timestamp": "2026-07-22T00:00:00Z",
+					"tracer_task_id":     "job",
+					"tracer_id":          "event-1",
 					"tracer_name":        "iotracing",
 				},
 			},
 		},
 		{
 			name:  "optional container fields are omitted",
-			value: WatchEventData{Hostname: "node-1", Region: "test", ObservedTimestamp: "2026-07-22T00:00:00Z"},
+			value: WatchEventData{TracerTaskID: "job", TracerID: "event-1", Hostname: "node-1", Region: "test", ObservedTimestamp: "2026-07-22T00:00:00Z"},
 			want: map[string]any{
 				"hostname":           "node-1",
 				"region":             "test",
 				"observed_timestamp": "2026-07-22T00:00:00Z",
+				"tracer_task_id":     "job",
+				"tracer_id":          "event-1",
 			},
 		},
 	}

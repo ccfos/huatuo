@@ -829,6 +829,20 @@ func (response GetOperation200JSONResponse) VisitGetOperationResponse(w http.Res
 	return err
 }
 
+type GetOperation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOperation400JSONResponse) VisitGetOperationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOperation401JSONResponse struct{ UnauthenticatedJSONResponse }
 
 func (response GetOperation401JSONResponse) VisitGetOperationResponse(w http.ResponseWriter) error {
@@ -904,6 +918,20 @@ func (response StopOperation202JSONResponse) VisitStopOperationResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopOperation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StopOperation400JSONResponse) VisitStopOperationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }

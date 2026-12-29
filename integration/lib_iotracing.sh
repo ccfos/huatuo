@@ -182,7 +182,7 @@ iotracing_filesystem_test() {
 
 	assert_iotracing_cli_output_conflict() {
 		assert_invalid_args output-conflict --output json \
-			--output-storage "${TOOL_WORK_DIR}/unused.sock" --task-id cli-invalid
+			--output-storage "${TOOL_WORK_DIR}/unused.sock" --tracer-task-id d0000000000000000010
 		grep -Fq -- '--output and --output-storage are mutually exclusive' \
 			"${TOOL_WORK_DIR}/invalid-output-conflict.err" \
 			|| fatal "output-conflict: missing the mutually exclusive parameter error"

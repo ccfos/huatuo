@@ -12,8 +12,8 @@ assert_sample_label_filters() {
 	local job_id=$1 profile_type=process_cpu:cpu:nanoseconds:cpu:nanoseconds
 	local selector request_json pid total filtered_total expression
 	local result="${HUATUO_BAMAI_TEST_TMPDIR}/sample-labels.json"
-	selector=$(jq -nr --arg id "$job_id" --arg type "$profile_type" '
-		"{scope=\"host\",task_id=" + ($id|tojson) + ",__profile_type__=" + ($type|tojson) + "}"')
+	selector=$(jq -nr --arg id "$job_id" --arg type "$profile_type" --arg comm "$(< "/proc/$TARGET_PID/comm")" '
+		"{scope=\"host\",tracer_task_id=" + ($id|tojson) + ",__profile_type__=" + ($type|tojson) + ",comm=" + ($comm|tojson) + "}"')
 	request_json=$(jq -nc --arg selector "$selector" '{matchers:[$selector],end:"4102444800000"}')
 	assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" LabelNames "$request_json" "$result"
 	for expression in pid comm cpu; do
@@ -22,12 +22,11 @@ assert_sample_label_filters() {
 	done
 	request_json=$(jq -nc --arg selector "$selector" '{name:"pid",matchers:[$selector],end:"4102444800000"}')
 	assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" LabelValues "$request_json" "$result"
-	pid=$(jq -r '.names[0] // empty' "$result")
-	assert_eq "$(jq '.names | length > 0' "$result")" true "sample PID values" || fatal "PID label has no values"
+	pid=$(jq -er '.names[0] // empty' "$result") || fatal "PID label missing for the sampling fixture"
 	total=$(jq -er '.flamegraph.total' "${HUATUO_BAMAI_TEST_TMPDIR}/flamegraph-${job_id}.json")
 	for expression in "pid=\"${pid}\"" 'future_label="unrecorded"'; do
 		request_json=$(jq -nc --arg type "$profile_type" --arg id "$job_id" --arg filter "$expression" '
-			{profileTypeID:$type,labelSelector:("{scope=\"host\",task_id="+($id|tojson)+","+$filter+"}"),end:"4102444800000"}')
+			{profileTypeID:$type,labelSelector:("{scope=\"host\",tracer_task_id="+($id|tojson)+","+$filter+"}"),end:"4102444800000"}')
 		assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" SelectMergeStacktraces "$request_json" "$result"
 		filtered_total=$(jq -er '.flamegraph.total' "$result")
 		assert_eq "$(jq -n --argjson total "$total" --argjson filtered "$filtered_total" \
@@ -45,24 +44,31 @@ assert_raw_profile_page_bytes() {
 	local completed=$1 index=$2
 	local -a CURL_TIMEOUT=(--connect-timeout 2 --max-time 60)
 	local i large_profile="${HUATUO_BAMAI_TEST_TMPDIR}/large-window.json" merge_request
-	jq -c --arg task "$completed" '.[0] | .task_id=$task | .tracer_id=("raw-page-"+$task)
-        | .uploaded_timestamp="2099-02-01T00:00:00Z" | .started_timestamp=.uploaded_timestamp
-        | .observed_timestamp=.uploaded_timestamp | .profile_data.profile.string_table += [" " * (22*1024*1024)]' \
-		"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json" > "$large_profile"
 	for i in 1 2 3; do
-		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/seed-window-$i.json" -X POST -H 'Content-Type: application/json' \
-			--data-binary "@$large_profile" "${STORAGE_ADDR}/${index}/_doc?refresh=true" || fatal "cannot seed large profiling window $i"
+		local window_id="d00000000000000050${i}0"
+		jq -c --arg task "$completed" --arg window "$window_id" '.[0] | .tracer_task_id=$task | .tracer_id=$window
+		    | .uploaded_timestamp="2099-02-01T00:00:00Z" | .started_timestamp=.uploaded_timestamp
+		    | .observed_timestamp=.uploaded_timestamp | .profile_data.profile.string_table += [" " * (22*1024*1024)]' \
+			"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json" > "$large_profile"
+		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/seed-window-$i.json" -X PUT -H 'Content-Type: application/json' \
+			--data-binary "@$large_profile" "${STORAGE_ADDR}/${index}/_doc/$window_id?refresh=true" || fatal "cannot seed large profiling window $i"
 	done
 	request GET "/v1/profiling/$completed/raw?limit=3" 413
 	assert_error_code result_too_large
 	request GET "/v1/profiling/$completed/raw?limit=2" 200
 	jq -e '.data.has_more and (.data.items|length)==2' "$RESPONSE" > /dev/null || fatal "lookahead consumed the raw profile page budget"
 	request GET "/v1/profiling/$completed/raw?limit=1&offset=3" 200
-	jq -e '.data.items[0].tracer_id=="independent-window"' "$RESPONSE" > /dev/null || fatal "skipped windows consumed the raw profile page budget"
-	merge_request=$(jq -nc --arg id "raw-page-$completed" '{profileTypeID:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-        labelSelector:("{scope=\"host\",id="+($id|tojson)+"}"),end:"4102444800000"}')
+	jq -e '.data.items[0].tracer_id=="independentindo00000"' "$RESPONSE" > /dev/null || fatal "skipped windows consumed the raw profile page budget"
+	merge_request=$(jq -nc --arg task "$completed" '{profileTypeID:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+        labelSelector:("{scope=\"host\",tracer_task_id="+($task|tojson)+"}"),
+        start:(("2099-02-01T00:00:00Z"|fromdateiso8601)*1000|tostring),end:(("2099-02-02T00:00:00Z"|fromdateiso8601)*1000|tostring)}')
 	assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" SelectMergeStacktraces "$merge_request" "$HUATUO_BAMAI_TEST_TMPDIR/large-merge.json"
 	jq -e '.flamegraph.total=="21"' "$HUATUO_BAMAI_TEST_TMPDIR/large-merge.json" > /dev/null || fatal "merge did not include all three large windows"
+	# Later lifecycle checks read this task under the normal request timeout.
+	for i in 1 2 3; do
+		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/remove-window-$i.json" -X DELETE \
+			"${STORAGE_ADDR}/${index}/_doc/d00000000000000050${i}0?refresh=true" || fatal "cannot remove large profiling window $i"
+	done
 }
 
 check_oncpu_result() {
@@ -121,15 +127,15 @@ functional_cases() {
 	CURRENT_CASE=profiling-task-type-isolation
 	local index window sibling
 	index=$(storage_test_index huatuo_continuous_profiling_test)
-	window=$(jq -c --arg id "$completed" '.[0] | .task_id=$id | .tracer_id="independent-window" |
+	window=$(jq -c --arg id "$completed" '.[0] | .tracer_task_id=$id | .tracer_id="independentindo00000" |
 	    .uploaded_timestamp="2099-01-01T00:00:00Z" | .started_timestamp=.uploaded_timestamp |
 	    .observed_timestamp=.uploaded_timestamp' "$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json")
 	for sibling in "$window" "$(jq -c --arg id "$completed" '.tracer_id=$id | .tracer_type="tracing" | del(.profile_data)' <<< "$window")"; do
-		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/mixed-window.json" -X POST -H 'Content-Type: application/json' \
-			--data-binary "$sibling" "${STORAGE_ADDR}/${index}/_doc?refresh=true" || fatal "cannot seed shared index"
+		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/mixed-window.json" -X PUT -H 'Content-Type: application/json' \
+			--data-binary "$sibling" "${STORAGE_ADDR}/${index}/_doc/$(jq -r .tracer_id <<< "$sibling")?refresh=true" || fatal "cannot seed shared index"
 	done
 	request GET "/v1/profiling/$completed/raw?limit=1" 200
-	jq -e --arg id "$completed" '.data.has_more and .data.items[0].task_id==$id and .data.items[0].tracer_id=="independent-window"' \
+	jq -e --arg id "$completed" '.data.has_more and .data.items[0].tracer_task_id==$id and .data.items[0].tracer_id=="independentindo00000"' \
 		"$RESPONSE" > /dev/null || fatal "profiling did not select its window by task ID and type"
 	pass
 	CURRENT_CASE=invalid-requests
@@ -144,7 +150,7 @@ functional_cases() {
 	request POST /v1/profiling 400 '{'
 	request GET '/v1/profiling?limit=0' 400
 	request GET "/v1/profiling/$completed/raw?limit=0" 400
-	request GET /v1/profiling/does-not-exist 404
+	request GET /v1/profiling/doesnoteist000000000 404
 	create 43200
 	wait_job "$JOB_ID" running
 	stop_job "$JOB_ID"
@@ -222,17 +228,18 @@ functional_cases() {
 	# Later windows with this task ID share the existing publication marker.
 	local fixtures="$HUATUO_BAMAI_TEST_TMPDIR/window-selectors.ndjson" selector response="$HUATUO_BAMAI_TEST_TMPDIR/window-selectors.json"
 	jq -c --arg task "$completed" '.[0] as $window |
-	    range(1;4) as $i | {index:{}}, ($window |
+	    (1,2,3) as $i | ("d00000000000000052"+($i|tostring)+"0") as $id | {index:{_id:$id}}, ($window |
 	    .uploaded_timestamp="2099-12-01T00:00:00Z" | .observed_timestamp=.uploaded_timestamp |
-	    .started_timestamp=.uploaded_timestamp | .task_id=(if $i==3 then "other-task" else $task end) |
-	    .id=("window-"+($i|tostring)) | .tracer_id=.id)' \
+	    .started_timestamp=.uploaded_timestamp | .tracer_task_id=(if $i==3 then "othertask00000000000" else $task end) |
+	    .tracer_id=$id)' \
 		"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json" > "$fixtures"
 	storage_request "$response" -X POST -H 'Content-Type: application/x-ndjson' --data-binary "@$fixtures" \
 		"$STORAGE_ADDR/$index/_bulk?refresh=true" || fatal "cannot seed independent windows"
 	jq -e '.errors==false' "$response" > /dev/null || fatal "window fixture was rejected"
 	request GET "/v1/profiling/$completed/raw?limit=2" 200
-	jq -e '[.data.items[].tracer_id]==["window-1","window-2"]' "$RESPONSE" > /dev/null || fatal "task windows are missing or out of order"
-	for selector in "task_id=\"$completed\"" 'tracer_id="window-1"'; do
+	jq -e --arg task "$completed" '.data.items | map(.tracer_id)==["d0000000000000005210","d0000000000000005220"]
+        and all(.[]; .tracer_task_id==$task and (has("request_id")|not))' "$RESPONSE" > /dev/null || fatal "wrong raw window identity or order"
+	for selector in "tracer_task_id=\"$completed\"" 'tracer_id="d0000000000000005210"'; do
 		body=$(jq -nc --arg selector "$selector" '{profileTypeID:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 		    labelSelector:("{scope=\"host\","+ $selector +"}"), start:"4097088000000",end:"4102444800000"}')
 		assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" SelectMergeStacktraces "$body" "$response"
@@ -243,10 +250,10 @@ functional_cases() {
 	pass
 
 	CURRENT_CASE=damaged-profile-lookahead
-	window=$(jq -nc --arg task "$completed" '{task_id:$task,tracer_type:"profiling",tracer_id:"damaged",
+	window=$(jq -nc --arg task "$completed" '{tracer_task_id:$task,tracer_type:"profiling",tracer_id:"damaged0000000000000",
 	    uploaded_timestamp:"2099-11-01T00:00:00Z"}')
-	storage_request "$response" -X POST -H 'Content-Type: application/json' --data-binary "$window" \
-		"$STORAGE_ADDR/$index/_doc?refresh=true" || fatal "cannot seed damaged window"
+	storage_request "$response" -X PUT -H 'Content-Type: application/json' --data-binary "$window" \
+		"$STORAGE_ADDR/$index/_doc/damaged0000000000000?refresh=true" || fatal "cannot seed damaged window"
 	request GET "/v1/profiling/$completed/raw?limit=2" 200
 	jq -e '.data.has_more and (.data.items|length)==2' "$RESPONSE" > /dev/null || fatal "damaged probe affected profile page"
 	request GET "/v1/profiling/$completed/raw?limit=1&offset=2" 503

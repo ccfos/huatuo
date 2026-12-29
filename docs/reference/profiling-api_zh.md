@@ -260,7 +260,11 @@ Operation 最终状态，但持久发布的结果仍可能可用。
 
 ## 获取结果
 
-查询先按 `task_id = request_id` 和 `tracer_type = profiling` 筛选，再分页。窗口按上传时间从新到旧返回。任务火焰图按相同的 task_id 选窗，单次观测链接按 tracer_id 筛选。窗口可使用独立的 `tracer_id`，历史窗口缺少任务 ID 时不参与匹配。
+每个 raw 条目（`data.items[]`）的 `tracer_task_id` 等于创建 Job 时返回的 `data.request_id`，`tracer_id` 标识该窗口。查询先按 `tracer_task_id = Job.ID` 和 `tracer_type = profiling` 筛选，再分页。窗口按上传时间从新到旧返回。任务火焰图按相同的 tracer_task_id 选窗，单次观测链接按 tracer_id 筛选。每个窗口在首次发送前分配独立的 `tracer_id`，重发时沿用该 ID。
+
+Job、采集任务和窗口均使用非零的 20 位 XID。Elasticsearch 以 `tracer_id` 为窗口记录键，以 `profiling-publication:<tracer_task_id>` 为成功任务的发布标记键。成功的空任务也会写入发布标记。
+
+同一 `tracer_id` 以首次写入的窗口、所属任务和上传时间为准。再次写入时，即使内容或任务不同，采集端也会跳过该窗口并限频记录警告。此路径无需回查原记录，后续窗口和任务发布可继续。
 
 `GET /v1/profiling/:request_id/raw` 仅在持久发布标记仍存在时返回
 `terminal.outcome` 为 `completed` 或 `unknown` 的 Job 原始剖析窗口。发布标记
@@ -268,7 +272,7 @@ Operation 最终状态，但持久发布的结果仍可能可用。
 `failed` 和 `stopped` 返回
 `result_unavailable`。
 
-每次通过 API 新建 Job 都会分配独立的任务 ID。手动运行 CLI 时，如果 `--task-id` 复用了已发布 Job 的 ID，两次采集共享该任务的发布标记。手动采集的新窗口可能在本次提交前就出现在原 Job 的 raw 响应中。如需分别查询两次采集，请使用新的任务 ID。
+每次通过 API 新建 Job 都会分配独立的任务 ID。手动运行 CLI 时，如果 `--tracer-task-id` 复用了已发布 Job 的 ID，两次采集共享该任务的发布标记。手动采集的新窗口可能在本次提交前就出现在原 Job 的 raw 响应中。如需分别查询两次采集，请使用新的任务 ID。
 
 数据量可能较大，可以直接保存到文件：
 
@@ -331,7 +335,11 @@ curl -sS \
 
 Dload profile 使用 `scope="container"`。`stack_scope` 可选容器侧或宿主机侧的栈，
 `comm` 为采样任务名称，`pid` 为十进制字符串形式的宿主机进程 ID（TGID）。
-三者可单独或组合筛选，例如 `{scope="container",tracer_id="event-1",stack_scope="host",comm="worker",pid="1234"}`。
+三者可单独或组合筛选。
+
+- 从 Dload 触发事件查配套窗口，使用事件的 `tracer_task_id`，例如 `{scope="container",tracer_task_id="d5v5b8m4r3c2f1a0k010"}`。
+- 查单个窗口，使用该 profiling 窗口自身的 `tracer_id`（在 Job raw 响应中取自对应的 `data.items[]` 条目），例如 `{scope="container",tracer_id="d5v5b8m4r3c2f1a0k01g",stack_scope="host",comm="worker",pid="1234"}`。
+
 升级后采集的 profile 才有新增标签，已有 `stack_scope` 的历史 profile 仍支持按采集范围查询。
 
 Grafana 通过 `huatuo-apiserver` 数据源调用 `GET /v1/profiling/flamegraph/autotracing-views` 批量获取已发布的自动追踪火焰图链接。
@@ -351,18 +359,18 @@ Grafana 使用 `/v1/profiling/flamegraph/querier.v1.QuerierService/` 下的 Pyro
 
 `SelectMergeStacktraces` 的标签选择器必须指定 `scope="host"` 或 `scope="container"`。
 `region` 是 Agent 配置的区域，`hostname` 仅表示采集节点，不隐含宿主机范围。
-`task_id` 选择整个任务的窗口，`tracer_id`（别名 `id`）选择一次观测，同时指定时取交集。容器查询可使用容器 ID、任务 ID 或观测 ID 定位目标。宿主机查询不能携带容器条件。
-例如 `{region="example",hostname="node-01",scope="container",container_id="…",task_id="…"}`。
+`tracer_task_id` 选择整个任务的窗口，`tracer_id`选择一次观测，同时指定时取交集。容器查询可使用容器 ID、任务 ID 或观测 ID 定位目标。宿主机查询不能携带容器条件。
+例如 `{region="example",hostname="node-01",scope="container",container_id="…",tracer_task_id="…"}`。
 
-文档标签（节点、容器、任务等）只接受一个等值条件。在本接口上，通配值 `*`、`all` 和空字符串只表示取消该标签
-的限制，因此 `{scope="host",hostname="*",task_id="job-1"}` 仍只选中一个任务，`scope` 依旧必填。
+文档标签（节点、容器、任务等）只接受一个等值条件。在本接口上，通配值 `*`、`all`、`All` 和空字符串只表示取消该标签
+的限制，因此 `{scope="host",hostname="*",tracer_task_id="d5v5b8m4r3c2f1a0k010"}` 仍只选中一个任务，`scope` 依旧必填。
 容器筛选还支持 `container_name`、`container_hostname`、`container_namespace`、`container_type` 和 `container_qos`，均匹配完整字段值；名称和命名空间不能代替容器 ID。
 重复同一个等值条件会被接受，而 `{hostname="host-a",hostname="host-b"}` 这类互相矛盾的
 同名条件会返回 `400`，错误信息同时给出两个值，因为一次查询无法同时选中两台主机。
 文档标签使用 `=` 以外运算符的条件（包括 `hostname!="*"`）同样会被拒绝。
 
 样本标签 `pid`、`comm`、`cpu` 及扩展标签支持 `=`、`=~`，多个条件取 AND。
-例如 `{scope="host",task_id="job-1",pid="1234",cpu="0"}` 按宿主机 PID 和 CPU 0 过滤。
+例如 `{scope="host",tracer_task_id="d5v5b8m4r3c2f1a0k010",pid="1234",cpu="0"}` 按宿主机 PID 和 CPU 0 过滤。
 native on-CPU 的 `cpu` 表示采样时所在 CPU；native off-CPU 的 `cpu` 表示最初切出时的 CPU，
 blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁移 CPU。`pid` 为宿主机 TGID，
 `comm` 为采集线程名称；off-CPU 使用切出时的名称。历史样本缺失 `cpu` 时不会补为 CPU 0。
@@ -381,7 +389,7 @@ blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁
 | `runqueue_missed_wakeup` | 未观察到唤醒，无法区分阻塞与运行队列等待的区间 |
 | `unknown` | 未识别的事件种类 |
 
-例如 `{scope="host",task_id="job-1",offcpu_reason="blocked"}` 仅选择阻塞等待；
+例如 `{scope="host",tracer_task_id="d5v5b8m4r3c2f1a0k010",offcpu_reason="blocked"}` 仅选择阻塞等待；
 `offcpu_reason=~"runqueue.*"` 选择所有 `runqueue` 前缀的归因，其中
 `runqueue_missed_wakeup` 不能视为已确认的运行队列等待。样本权重单位为纳秒。
 
@@ -389,7 +397,7 @@ blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁
 
 | 字段 | 约束 |
 | --- | --- |
-| `matchers` | 一个选择器字符串。`LabelValues` 必须包含 `__profile_type__`；查询 `physical_usage` 样本标签时，两者均须指定类型和单个 `task_id` 或 `tracer_id`。 |
+| `matchers` | 一个选择器字符串。`LabelValues` 必须包含 `__profile_type__`；查询 `physical_usage` 样本标签时，两者均须指定类型和单个 `tracer_task_id` 或 `tracer_id`。 |
 | `name` | `LabelValues` 必填的标签名称，如 `pid`。 |
 | `start`、`end` | Unix 毫秒时间戳，`end >= start`；省略为 `0`，不是无限范围。 |
 
@@ -398,7 +406,7 @@ blocked/runqueue 各阶段均保留该值，即使唤醒或恢复运行时已迁
 ```json
 {
   "name": "pid",
-  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",task_id=\"job-1\"}"],
+  "matchers": ["{__profile_type__=\"process_cpu:cpu:nanoseconds:cpu:nanoseconds\",tracer_task_id=\"d5v5b8m4r3c2f1a0k010\"}"],
   "start": "1787565600000",
   "end": "1787565660000"
 }

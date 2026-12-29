@@ -17,6 +17,7 @@ package profiling
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -58,17 +59,13 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 						t.Error(err)
 					}
 				})
-				version := "2"
-				if tool == "profiler" {
-					version = "4"
-				}
 
 				client, err := toolstream.NewClient(&toolstream.ClientOptions{
 					ServiceName: profilingapi.StoreServiceName,
 					SockPath:    path,
 					ToolName:    tool,
-					Version:     version,
-					TaskID:      "request",
+					Version:     profilingapi.AggregationWindowVersion,
+					ID:          "d0000000000000000010",
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -82,21 +79,19 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 				for i := range count {
 					window := validProfilingWindow()
 					window.Profile.TimeNanos += int64(i) * int64(time.Second)
-					var payload any = window
-					if tool == "profiler" {
-						payload = &types.AggregationWindow{
-							TracerStartedUnixNano: window.TracerStartedUnixNano,
-							ProfileType:           window.ProfileType,
-							Aggregated: types.AggregatedProfile{
-								TimeNanos: window.Profile.TimeNanos,
-								Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},
-								Stacks:    [][]uint32{{0, 1}},
-								Samples: []types.AggregatedSample{{
-									UserStack: 1,
-									Value:     70000000,
-								}},
-							},
-						}
+					payload := &types.AggregationWindow{
+						TracerID:              fmt.Sprintf("d00000000000000001%d0", i),
+						TracerStartedUnixNano: window.TracerStartedUnixNano,
+						ProfileType:           window.ProfileType,
+						Aggregated: types.AggregatedProfile{
+							TimeNanos: window.Profile.TimeNanos,
+							Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},
+							Stacks:    [][]uint32{{0, 1}},
+							Samples: []types.AggregatedSample{{
+								UserStack: 1,
+								Value:     70000000,
+							}},
+						},
 					}
 
 					if err := client.Send(t.Context(), payload, toolstream.SendOptions{}); err != nil {
@@ -144,7 +139,7 @@ func TestCommitRequiresDurableWindows(t *testing.T) {
 					t.Fatalf("persisted aggregate: %v", document.ProfileData.Profile)
 				}
 
-				if document.TracerName != tool || document.TracerID != "request" {
+				if document.TracerName != tool || document.TracerTaskID != "d0000000000000000010" || document.TracerID != fmt.Sprintf("d00000000000000001%d0", count-1) {
 					t.Fatalf("document = %+v", document)
 				}
 			})
@@ -175,8 +170,8 @@ func TestCommitPropagatesPublicationFailure(t *testing.T) {
 		ServiceName: profilingapi.StoreServiceName,
 		SockPath:    path,
 		ToolName:    "profiler",
-		Version:     "2",
-		TaskID:      "empty",
+		Version:     profilingapi.AggregationWindowVersion,
+		ID:          "d0000000000000000020",
 	})
 	if err != nil {
 		t.Fatal(err)

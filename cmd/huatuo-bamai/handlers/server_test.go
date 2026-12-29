@@ -35,6 +35,9 @@ func TestNodeRouterTokenAuthentication(t *testing.T) {
 		token      string
 		wantStatus int
 	}{
+		{name: "zero XID", path: "/v1/operations/00000000000000000000", token: "node-secret", wantStatus: http.StatusBadRequest},
+		{name: "noncanonical XID", path: "/v1/operations/d0000000000000000011", token: "node-secret", wantStatus: http.StatusBadRequest},
+		{name: "missing operation with minimal XID", path: "/v1/operations/0000000000000000000g", token: "node-secret", wantStatus: http.StatusNotFound},
 		{name: "public readiness", path: "/readyz", wantStatus: http.StatusNoContent},
 		{
 			name:       "public container metadata",
@@ -43,18 +46,18 @@ func TestNodeRouterTokenAuthentication(t *testing.T) {
 		},
 		{
 			name:       "missing token",
-			path:       "/v1/operations/job-1",
+			path:       "/v1/operations/d0000000000000000010",
 			wantStatus: http.StatusUnauthorized,
 		},
 		{
 			name:       "invalid token",
-			path:       "/v1/operations/job-1",
+			path:       "/v1/operations/d0000000000000000010",
 			token:      "other-secret",
 			wantStatus: http.StatusUnauthorized,
 		},
 		{
 			name:       "valid token",
-			path:       "/v1/operations/job-1",
+			path:       "/v1/operations/d0000000000000000010",
 			token:      "node-secret",
 			wantStatus: http.StatusNotFound,
 		},

@@ -822,6 +822,7 @@ type GetOperationResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *OperationResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON404      *NotFound
 	JSON500      *InternalError
@@ -856,6 +857,7 @@ type StopOperationResponse struct {
 	HTTPResponse *http.Response
 	JSON200      *OperationResponse
 	JSON202      *OperationResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON404      *NotFound
 	JSON500      *InternalError
@@ -1309,6 +1311,13 @@ func ParseGetOperationResponse(rsp *http.Response) (*GetOperationResponse, error
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -1362,6 +1371,13 @@ func ParseStopOperationResponse(rsp *http.Response) (*StopOperationResponse, err
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated

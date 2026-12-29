@@ -21,6 +21,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		t.Fatalf("toolstream.NewServer() error = %v", err)
 	}
 
-	received := make(chan *types.AggregationWindow, 1)
+	received := make(chan *types.AggregationWindow, 4)
 	var commits atomic.Int32
 	toolstream.Register(server, profilingapi.StoreServiceName, func(
 		_ context.Context,
@@ -52,7 +53,7 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 			commits.Add(1)
 		}
 
-		if request.Version != "4" {
+		if request.Version != profilingapi.AggregationWindowVersion {
 			t.Errorf("version = %q", request.Version)
 		}
 
@@ -65,8 +66,8 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		}
 
 		result := request.Data
-		if request.TaskID != "task-1" {
-			t.Errorf("TaskID = %q, want task-1", request.TaskID)
+		if request.ID != "d0000000000000000100" {
+			t.Errorf("ID = %q, want d0000000000000000100", request.ID)
 		}
 
 		received <- result
@@ -84,10 +85,10 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 	})
 
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: sockPath,
-		TaskID:      "task-1",
-		ToolName:    "irqtracing",
+		Format:       output.FormatRemoteStore,
+		Destination:  sockPath,
+		TracerTaskID: "d0000000000000000100",
+		ToolName:     "irqtracing",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +100,15 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		}
 	})
 
+	for _, id := range []string{"", "nightly#12"} {
+		window := &types.AggregationWindow{TracerID: id}
+		if err := formatter.Add(t.Context(), window); err == nil || !strings.Contains(err.Error(), "tracer_id") || window.TracerID != id {
+			t.Fatalf("Add with invalid tracer_id %q: tracer_id=%q, err=%v", id, window.TracerID, err)
+		}
+	}
+
 	result := &types.AggregationWindow{
+		TracerID:       "d0000000000000000110",
 		ProfileType:    "irqtracing:irq:count:irq:count",
 		DroppedSamples: map[string]uint64{types.DropReasonCollection: 3},
 	}
@@ -108,6 +117,13 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := formatter.Add(t.Context(), result); err != nil {
+		t.Fatal(err)
+	}
+	second := &types.AggregationWindow{TracerID: "d0000000000000000120", ProfileType: result.ProfileType}
+	if err := formatter.Add(t.Context(), second); err != nil {
+		t.Fatal(err)
+	}
 	if err := formatter.Complete(t.Context()); err != nil {
 		t.Fatalf("send end marker: %v", err)
 	}
@@ -116,13 +132,17 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		t.Fatalf("commits = %d, want 1", commits.Load())
 	}
 
-	select {
-	case got := <-received:
-		if got.DroppedSamples[types.DropReasonCollection] != 3 {
-			t.Fatalf("received result = %+v", got)
+	if len(received) != 3 {
+		t.Fatalf("received %d windows, want 3", len(received))
+	}
+	for _, want := range []struct {
+		id      string
+		dropped uint64
+	}{{"d0000000000000000110", 3}, {"d0000000000000000110", 3}, {"d0000000000000000120", 0}} {
+		got := <-received
+		if got.TracerID != want.id || got.DroppedSamples[types.DropReasonCollection] != want.dropped {
+			t.Fatalf("received window = %+v, want tracer_id=%q, dropped=%d", got, want.id, want.dropped)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for Toolstream result")
 	}
 }
 
@@ -135,10 +155,10 @@ func TestRemoteStoreFormatterCloseDoesNotCommit(t *testing.T) {
 
 	defer listener.Close()
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: path,
-		TaskID:      "task",
-		ToolName:    "profiler",
+		Format:       output.FormatRemoteStore,
+		Destination:  path,
+		TracerTaskID: "task",
+		ToolName:     "profiler",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -228,10 +248,10 @@ func TestRemoteStoreFormatterReturnsCommitFailure(t *testing.T) {
 		}
 	})
 	f, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: path,
-		TaskID:      "failed-commit",
-		ToolName:    "profiler",
+		Format:       output.FormatRemoteStore,
+		Destination:  path,
+		TracerTaskID: "failed-commit",
+		ToolName:     "profiler",
 	})
 	if err != nil {
 		t.Fatal(err)

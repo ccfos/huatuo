@@ -132,7 +132,7 @@ exit 2`)
 		"--max-events-per-second-per-cpu", "1000",
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
-		"--task-id", "irq-task",
+		"--tracer-task-id", "irq-task",
 		"--tracer-started-timestamp", started.FormatUTC(),
 	}
 	assert.Equal(t, want, args)

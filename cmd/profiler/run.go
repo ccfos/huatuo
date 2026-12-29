@@ -79,7 +79,7 @@ func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer) error {
 
 	return profile.Run(ctx, &profile.RunConfig{
 		TracerStartedUnixNano: tracerStartedUnixNano,
-		ID:                    cfg.TaskID,
+		ID:                    cfg.TracerTaskID,
 		Duration:              cfg.Provider.Duration,
 		AggregationInterval:   cfg.Provider.AggregationInterval,
 		OutputFormat:          cfg.Output.Format,

@@ -38,7 +38,7 @@ for tracing_id in "${tracing_first_id}" "${tracing_second_id}"; do
 	tracing_wait "${tracing_id}" completed
 	tracing_request GET "/v1/tracing/${tracing_id}/raw" 200
 	jq -e --arg id "${tracing_id}" --argjson count "${tracing_expected}" \
-		'(.data.items | length)==$count and all(.data.items[]; .task_id==$id)' "${TRACING_RESPONSE}" > /dev/null \
+		'(.data.items | length)==$count and all(.data.items[]; .tracer_task_id==$id)' "${TRACING_RESPONSE}" > /dev/null \
 		|| fatal "concurrent tasks mixed their results"
 done
 
@@ -52,7 +52,7 @@ tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e '.data.items == [] and (.data.has_more|not)' "${TRACING_RESPONSE}" > /dev/null || fatal "unknown job lost its empty page"
 tracing_request GET "/v1/profiling/${tracing_job_id}/raw" 404
 
-tracing_count_query=$(jq -nc --arg id "${tracing_job_id}" '{query:{term:{"task_id.keyword":$id}}}')
+tracing_count_query=$(jq -nc --arg id "${tracing_job_id}" '{query:{term:{"tracer_task_id.keyword":$id}}}')
 storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/empty-task-count.json" \
 	-H 'Content-Type: application/json' --data-binary "${tracing_count_query}" \
 	"${STORAGE_ADDR}/${TRACING_INDEX}/_count" || fatal "cannot inspect zero-event storage"
@@ -60,15 +60,17 @@ jq -e '.count==0' "${HUATUO_BAMAI_TEST_TMPDIR}/empty-task-count.json" > /dev/nul
 	|| fatal "CLI invocation created an extra ES document"
 
 # Only on-demand tracing documents count towards the Job’s pages.
-tracing_profile=$(jq -nc --arg id "${tracing_job_id}" '{task_id:$id,tracer_id:$id,tracer_type:"profiling",
+tracing_profile=$(jq -nc --arg id "${tracing_job_id}" '{tracer_task_id:$id,tracer_id:"miedindo000000000000",tracer_type:"profiling",
     tracer_name:"profiler",uploaded_timestamp:"2026-01-01T00:00:00Z",started_timestamp:"2026-01-01T00:00:00Z",observed_timestamp:"2026-01-01T00:00:00Z",
     profile_data:{profile_type:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",profile:{}}}')
-storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/mixed-profile.json" -X POST -H 'Content-Type: application/json' \
-	--data-binary "${tracing_profile}" "${STORAGE_ADDR}/${TRACING_INDEX}/_doc?refresh=true" || fatal "cannot seed profiling window"
+storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/mixed-profile.json" -X PUT -H 'Content-Type: application/json' \
+	--data-binary "${tracing_profile}" "${STORAGE_ADDR}/${TRACING_INDEX}/_doc/miedindo000000000000?refresh=true" || fatal "cannot seed profiling window"
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=1" 200
 jq -e '.data.items==[] and (.data.has_more|not)' "${TRACING_RESPONSE}" > /dev/null || fatal "profiling window counted as a tracing sample"
 for tracing_class in tracing event autotracing tracing; do
-	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock --task-id "${tracing_job_id}" \
+	tracing_task_args=()
+	if [[ $tracing_class != event ]]; then tracing_task_args=(--tracer-task-id "${tracing_job_id}"); fi
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock "${tracing_task_args[@]}" \
 		--tracer-type "${tracing_class}" --output-sync-mode sync --events 1 || fatal "cannot store ${tracing_class} fixture"
 done
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=1" 200
@@ -79,11 +81,11 @@ jq -e --arg first "${tracing_first_event}" '(.data.items|length)==1 and (.data.h
 	"${TRACING_RESPONSE}" > /dev/null || fatal "invalid last mixed-index page"
 
 # A damaged observation fails its own page even when it was the previous page's probe.
-tracing_broken=$(jq -nc --arg id "${tracing_job_id}" '{task_id:$id,tracer_id:"damaged",tracer_type:"tracing",
+tracing_broken=$(jq -nc --arg id "${tracing_job_id}" '{tracer_task_id:$id,tracer_id:"damaged0000000000000",tracer_type:"tracing",
     tracer_name:"fixture",uploaded_timestamp:"2000-01-01T00:00:00Z",observed_timestamp:"2000-01-01T00:00:00Z",
     started_timestamp:"2000-01-01T00:00:00Z"}')
-storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/damaged-trace.json" -X POST -H 'Content-Type: application/json' \
-	--data-binary "${tracing_broken}" "${STORAGE_ADDR}/${TRACING_INDEX}/_doc?refresh=true" || fatal "cannot seed damaged observation"
+storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/damaged-trace.json" -X PUT -H 'Content-Type: application/json' \
+	--data-binary "${tracing_broken}" "${STORAGE_ADDR}/${TRACING_INDEX}/_doc/damaged0000000000000?refresh=true" || fatal "cannot seed damaged observation"
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=2" 200
 jq -e '.data.has_more and (.data.items | length)==2' "${TRACING_RESPONSE}" > /dev/null || fatal "damaged probe affected tracing page"
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=1&offset=2" 503

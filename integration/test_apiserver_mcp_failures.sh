@@ -176,7 +176,7 @@ jq -e '
   .result.structuredContent
   | .query_status.status == "partial"
     and (.documents | length) == 1
-    and .documents[0].tracer_id == "event-a"
+    and .documents[0].tracer_id == "eventa00000000000000"
     and (.next_cursor // "") == ""
     and (.query_status.issues | length) == 2
     and any(.query_status.issues[]; .path == "/documents" and .reason == "execution_timed_out" and .impact == "incomplete")
@@ -192,7 +192,7 @@ jq -e '
   .result.structuredContent
   | .query_status.status == "ok"
     and (.documents | length) == 1
-    and .documents[0].tracer_id == "event-a"
+    and .documents[0].tracer_id == "eventa00000000000000"
     and (.next_cursor | length) > 0
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP normal page omitted its continuation cursor"
@@ -206,7 +206,7 @@ jq -e '
   .result.structuredContent
   | .query_status.status == "ok"
     and (.documents | length) == 1
-    and .documents[0].tracer_id == "event-b"
+    and .documents[0].tracer_id == "eventb00000000000000"
     and (.next_cursor // "") == ""
 ' "${MCP_RESPONSE}" > /dev/null \
 	|| fatal "MCP continuation duplicated or skipped an ES result"

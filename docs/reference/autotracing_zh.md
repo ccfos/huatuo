@@ -13,7 +13,7 @@ weight: 2
 
 自动追踪事件按已启用的存储配置写入 Elasticsearch 或本地文件。可通过 `tracer_type=autotracing`、`tracer_name`、主机或容器标识及时间范围筛选。下列 JSON 为说明字段结构的示例，并非实测结果。
 
-CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，profile 独立存入 Elasticsearch，并与事件共用 `tracer_id`。存储要求与查看方式见[节点配置](/docs/configuration/huatuo-bamai-configuration_zh.md#7-自动追踪)。
+CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，profile 独立存入 Elasticsearch，并与事件共用 `tracer_task_id`。存储要求与查看方式见[节点配置](/docs/configuration/huatuo-bamai-configuration_zh.md#7-自动追踪)。
 
 ### 公共字段
 
@@ -30,7 +30,8 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `container_type` | 容器类型 |
 | `container_qos` | 容器 QoS 级别 |
 | `tracer_name` | 事件名称（如 `cpusys`、`memburst` 等） |
-| `tracer_id` | 本次追踪 ID |
+| `tracer_task_id` | 触发记录及其所有 profile 窗口共用的采集任务 ID |
+| `tracer_id` | 记录 ID。主触发记录取任务 ID，每个 profile 窗口单独生成 |
 | `started_timestamp` | 开始追踪的时间 |
 | `tracer_type` | 观测类型，自动追踪记录固定为 `autotracing` |
 | `tracer_data` | 特定事件私有数据（详见各事件说明） |
@@ -68,7 +69,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `system_percent_delta` | 相邻两次采样的系统态占用率增量（百分点） |
 | `system_percent_delta_threshold` | 系统态增量触发阈值（百分点） |
 | `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
-| `flamedata` | `perf`：火焰图帧列表，帧字段见下文；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
+| `flamedata` | `perf`：火焰图帧列表，帧字段见下文；`profiler`：`null`，通过事件的 `tracer_task_id` 查询独立存储的 profile |
 | `flamedata.level` | 调用栈层级深度 |
 | `flamedata.value` | 该帧（含子帧）的采样计数 |
 | `flamedata.self` | 该帧自身（不含子帧）的采样计数 |
@@ -123,7 +124,7 @@ CPU 示例使用 `perf`。使用 `profiler` 时，事件保留触发指标，pro
 | `total_percent` / `total_percent_threshold` | 触发时容器 CPU 总占用率（%）及其阈值 |
 | `total_percent_delta` / `total_percent_delta_threshold` | 总占用率增量（百分点）及其阈值 |
 | `profile_tool` | 本次采集工具，取值为 `perf` 或 `profiler`。历史记录可能省略该字段。 |
-| `flamedata` | `perf`：容器火焰图帧列表，帧字段同 `cpusys`；`profiler`：`null`，通过事件的 `tracer_id` 查询独立存储的 profile |
+| `flamedata` | `perf`：容器火焰图帧列表，帧字段同 `cpusys`；`profiler`：`null`，通过事件的 `tracer_task_id` 查询独立存储的 profile |
 
 ### 容器 D 状态负载
 
@@ -141,7 +142,8 @@ cgroup v1 事件示例（省略部分公共字段）：
 {
     "tracer_name": "dload",
     "tracer_type": "autotracing",
-    "tracer_id": "dload-task-id",
+    "tracer_task_id": "d5v5b8m4r3c2f1a0k010",
+    "tracer_id": "d5v5b8m4r3c2f1a0k010",
     "tracer_data": {
         "threshold": 5,
         "nr_sleeping": 120,
@@ -172,7 +174,7 @@ cgroup v1 事件示例（省略部分公共字段）：
 | `known_issue` | 命中的已知问题描述（为空表示未命中） |
 | `stack` | D 状态进程的内核调用栈（多进程多行文本） |
 
-dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_id`。分组中的 `container` 使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器显示为 `host (container)`。
+dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_task_id`。分组中的 `container` 使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器显示为 `host (container)`。
 
 设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → loadavg → details**，点击第一列 **Flame graph** 的链接可打开 **Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
 
@@ -195,7 +197,7 @@ dload 文本事件和火焰图使用同一次采集的调用栈，并共享事�
 
 ### 宿主机 IRQ
 
-追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_id`。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → irqtracing → IRQ autotracing details**，查看触发 CPU 的占用率。采集结果发布后可点击火焰图链接。
+追踪器 `irqtracing` 从 `/proc/stat` 检测宿主机 CPU 的硬中断与软中断占用率突增或持续高位。事件记录触发原因，独立的 profile 记录栈样本，两者共用 `tracer_task_id`。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → irqtracing → IRQ autotracing details**，查看触发 CPU 的占用率。采集结果发布后可点击火焰图链接。
 
 | `tracer_data` 字段 | 说明 |
 | --- | --- |

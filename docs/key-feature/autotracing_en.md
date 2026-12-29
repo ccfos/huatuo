@@ -41,14 +41,14 @@ Node Configuration also covers interrupt utilization anomalies and container mem
 
 Automatic tracing events are written to Elasticsearch or local files according to the enabled storage configuration. Filter by host, container, time range, and tracer, then correlate results with application requests.
 
-For CPU collection, `perf` embeds flame graph data in the event. With `profiler`, the event retains trigger metrics; profiles are stored separately in Elasticsearch and linked by the same `tracer_id`. See [Node Configuration](/docs/configuration/huatuo-bamai-configuration_en.md#7-automatic-tracing) for storage requirements and viewing instructions.
+For CPU collection, `perf` embeds flame graph data in the event. With `profiler`, the event retains trigger metrics; profiles are stored separately in Elasticsearch and linked by the same `tracer_task_id`. See [Node Configuration](/docs/configuration/huatuo-bamai-configuration_en.md#7-automatic-tracing) for storage requirements and viewing instructions.
 
 ### Common fields
 
 | Field | Purpose |
 | --- | --- |
 | `hostname` / `container_id` | Identify the node or container; container fields are provided only when association succeeds |
-| `tracer_name` / `tracer_id` | Identify the tracer and the individual trace |
+| `tracer_name` / `tracer_task_id` | Identify the tracer and the individual trace |
 | `started_timestamp` | Correlate the trace with the anomaly time |
 | `tracer_type` | Set to `autotracing` for automatic tracing records |
 | `tracer_data` | Triggering metrics and collected results |

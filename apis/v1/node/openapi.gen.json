@@ -15,8 +15,7 @@
         "name": "request_id",
         "required": true,
         "schema": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/components/schemas/apis_v1_components_XID"
         }
       }
     },
@@ -223,8 +222,7 @@
             "$ref": "#/components/schemas/OperationKind"
           },
           "request_id": {
-            "minLength": 1,
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "started_at": {
             "description": "Required and nonzero when the operation is running.",
@@ -424,8 +422,7 @@
             "$ref": "#/components/schemas/OperationKind"
           },
           "request_id": {
-            "minLength": 1,
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "scope": {
             "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
@@ -575,19 +572,24 @@
             "type": "string"
           },
           "tracer_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "tracer_name": {
             "type": "string"
           },
           "tracer_run_type": {
             "type": "string"
+          },
+          "tracer_task_id": {
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           }
         },
         "required": [
           "hostname",
           "region",
-          "observed_timestamp"
+          "observed_timestamp",
+          "tracer_task_id",
+          "tracer_id"
         ],
         "type": "object"
       },
@@ -690,6 +692,14 @@
           "ObservationScopeHost",
           "ObservationScopeContainer"
         ]
+      },
+      "apis_v1_components_XID": {
+        "description": "Non-zero XID identifying a job, collection task, or individual observation.",
+        "maxLength": 20,
+        "minLength": 20,
+        "pattern": "^(0*[1-9a-v][0-9a-v]*0|[0-9a-v]*g)$",
+        "type": "string",
+        "x-go-type": "string"
       }
     },
     "securitySchemes": {
@@ -984,6 +994,9 @@
             },
             "description": "Operation."
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
@@ -1037,6 +1050,9 @@
               }
             },
             "description": "Operation stop accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"

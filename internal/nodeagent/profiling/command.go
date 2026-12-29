@@ -53,7 +53,7 @@ func buildIRQTracingCommand(request *StartRequest, config *Config) executil.Spec
 			"--max-events-per-second-per-cpu", strconv.FormatUint(irqMaxEventsPerSecondPerCPU, 10),
 			"--output-format", "remote-store",
 			"--output-path", config.ToolstreamSocketPath,
-			"--task-id", request.RequestID,
+			"--tracer-task-id", request.RequestID,
 		},
 		MaxStdoutBytes: config.CommandOutputLimitBytes,
 	}
@@ -74,7 +74,7 @@ func buildProfilerCommand(request *StartRequest, config *Config) executil.Spec {
 		"--max-concurrent-procs", strconv.Itoa(config.MaxConcurrentProcesses),
 		"--output-format", "remote-store",
 		"--output-path", config.ToolstreamSocketPath,
-		"--task-id", request.RequestID,
+		"--tracer-task-id", request.RequestID,
 		"--tool-path", config.ToolDir,
 	}
 	if request.Scope == observation.ScopeTypeContainer {

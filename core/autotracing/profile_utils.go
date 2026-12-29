@@ -25,11 +25,11 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/pkg/observation"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
-	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -45,6 +45,7 @@ const (
 )
 
 type profileRequest struct {
+	taskID      string
 	started     timeutil.Timestamp
 	tool        string
 	duration    time.Duration
@@ -56,7 +57,8 @@ type profileResult struct {
 	taskID    string
 }
 
-func runProfileCommand(ctx context.Context, request profileRequest) (profileResult, error) {
+func runProfileCommand(ctx context.Context, request *profileRequest) (profileResult, error) {
+	request.taskID = observation.NewID()
 	switch request.tool {
 	case cpuToolPerf:
 		return runPerfCommand(ctx, request)
@@ -67,7 +69,7 @@ func runProfileCommand(ctx context.Context, request profileRequest) (profileResu
 	}
 }
 
-func runPerfCommand(parent context.Context, request profileRequest) (profileResult, error) {
+func runPerfCommand(parent context.Context, request *profileRequest) (profileResult, error) {
 	ctx, cancel := context.WithTimeout(parent, request.duration+profileCompletionGracePeriod)
 	defer cancel()
 
@@ -104,17 +106,13 @@ func runPerfCommand(parent context.Context, request profileRequest) (profileResu
 			fmt.Errorf("decode flame data: %w", err))
 	}
 
-	return profileResult{flameData: frames}, nil
+	return profileResult{flameData: frames, taskID: request.taskID}, nil
 }
 
-func runProfilerCommand(parent context.Context, request profileRequest) (profileResult, error) {
+func runProfilerCommand(parent context.Context, request *profileRequest) (profileResult, error) {
 	ctx, cancel := context.WithTimeout(parent, request.duration+profileCompletionGracePeriod)
 	defer cancel()
 
-	taskID, err := randomid.New()
-	if err != nil {
-		return profileResult{}, fmt.Errorf("allocate CPU profiling task id: %w", err)
-	}
 	duration := strconv.FormatInt(int64(request.duration/time.Second), 10)
 	args := []string{
 		"--type", "cpu",
@@ -124,7 +122,7 @@ func runProfilerCommand(parent context.Context, request profileRequest) (profile
 		"--aggr-interval", duration,
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
-		"--task-id", taskID,
+		"--tracer-task-id", request.taskID,
 		"--tracer-started-timestamp", request.started.FormatUTC(),
 	}
 	if request.containerID != "" {
@@ -146,7 +144,7 @@ func runProfilerCommand(parent context.Context, request profileRequest) (profile
 		return profileResult{}, profileCommandError(cpuToolProfiler, request.containerID, diagnostic, err)
 	}
 
-	return profileResult{taskID: taskID}, nil
+	return profileResult{taskID: request.taskID}, nil
 }
 
 func profileCommandError(tool, containerID string, output []byte, err error) error {

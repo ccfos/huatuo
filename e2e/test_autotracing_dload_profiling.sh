@@ -40,7 +40,7 @@ trap 'exit 130' INT
 
 dload_verify_flamegraph() {
 	local event="${dload_work}/profile-event.json" weights="${dload_work}/root-weights.json"
-	local mode expected query result task_id region view window
+	local mode expected query result tracer_task_id region view window
 	# Select a ready event that captured the same known worker in both scopes.
 	jq -e --slurpfile blocked "${dload_work}/blocked.json" '
 		first(.[] | select(.tracer_data.profile_status == "ready") |
@@ -51,12 +51,12 @@ dload_verify_flamegraph() {
 	' "${dload_work}/blocked-events.json" > "$event" \
 		|| fatal "no matching ready dload event has the known worker in both scopes; inspect blocked-events.json"
 
-	task_id=$(jq -er .tracer_id "$event")
+	tracer_task_id=$(jq -er .tracer_task_id "$event")
 	region=$(jq -er .region "$event")
 	view="${dload_work}/flamegraph-view.json"
 	fetch_autotracing_views "${APISERVER_ADDR}" "${DLOAD_API_TOKEN}" dload "$region" "$view" \
 		|| fatal "cannot fetch the published dload flame graph link"
-	window=$(profile_view_window "$(< "$view")" "$task_id" "$(jq -er .tracer_data.profile_type "$event")") \
+	window=$(profile_view_window "$(< "$view")" "$tracer_task_id" "$(jq -er .tracer_data.profile_type "$event")") \
 		|| fatal "dload flame graph link is missing its task, type or time range"
 
 	# Count task records from the event. Frame ordering and pprof encoding are covered by Go tests.
@@ -73,7 +73,7 @@ dload_verify_flamegraph() {
 			$event[0] as $e |
 			{profileTypeID:$e.tracer_data.profile_type,
 			 labelSelector:("{scope=\"container\",region=" + ($e.region|tojson) + ",hostname=" + ($e.hostname|tojson) +
-				",container_id=" + ($e.container_id|tojson) + ",id=" + ($e.tracer_id|tojson) +
+				",container_id=" + ($e.container_id|tojson) + ",tracer_task_id=" + ($e.tracer_task_id|tojson) +
 				(if $mode == "all" then "" else ",stack_scope=" + ($mode|tojson) end) + "}"),
 			 start:$window.from,end:$window.to}')
 		result="${dload_work}/flamegraph-${mode}.json"

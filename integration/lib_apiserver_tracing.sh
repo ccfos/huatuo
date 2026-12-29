@@ -75,6 +75,14 @@ Tools = ${tracing_api_tools}
 CONFIG
 }
 
+post_node_operation() {
+	local expected=$1 body=$2 status
+	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${TRACING_RESPONSE}" -w '%{http_code}' \
+		-H "Authorization: Bearer ${TRACING_NODE_TOKEN}" -H 'Content-Type: application/json' \
+		--data-binary "${body}" "${HUATUO_BAMAI_ADDR}/v1/operations") || fatal "cannot submit node operation"
+	[[ ${status} == "${expected}" ]] || fatal "node operation returned ${status}, expected ${expected}: $(< "${TRACING_RESPONSE}")"
+}
+
 tracing_request() {
 	local method=$1 path=$2 expected=$3 body=${4:-} token=${5:-${TRACING_API_TOKEN}}
 	local status curl_status=0

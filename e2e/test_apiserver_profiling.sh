@@ -45,7 +45,9 @@ for offset in 0 1; do
 	' "$RESPONSE" > /dev/null || fatal "incorrect job page at offset $offset"
 done
 raw="${HUATUO_BAMAI_TEST_TMPDIR}/raw-${completed}.json"
-jq -e '.data.items[0].uploaded_timestamp != .data.items[1].uploaded_timestamp' "$raw" > /dev/null || fatal 'raw windows need distinct timestamps for pagination'
+jq -e --arg id "$completed" '.data.items | all(.[]; .tracer_task_id == $id and (.tracer_id | type == "string" and length > 0))
+	and (map(.tracer_id) | unique | length) == length
+	and .[0].uploaded_timestamp != .[1].uploaded_timestamp' "$raw" > /dev/null || fatal 'invalid raw window IDs or timestamps for pagination'
 for offset in 0 1; do
 	request GET "/v1/profiling/$completed/raw?limit=1&offset=$offset" 200
 	cp "$RESPONSE" "${HUATUO_BAMAI_TEST_TMPDIR}/raw-${completed}-page-${offset}.json"

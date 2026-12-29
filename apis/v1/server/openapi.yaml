@@ -129,6 +129,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -152,6 +154,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -172,7 +176,7 @@ paths:
       responses:
         '200':
           description: >-
-            Windows for a completed or unknown Job, filtered by task_id equal to the request ID
+            Windows for a completed or unknown Job, filtered by the stored tracer_task_id matching the request_id
             and tracer_type equal to profiling, newest uploads first. Each new API Job gets its
             own ID. The publication marker applies to the task ID. If a manual CLI run reuses
             an already published task ID, its windows can appear here before that run commits.
@@ -418,6 +422,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -441,6 +447,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/PermissionDenied'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -460,7 +468,7 @@ paths:
         - $ref: '#/components/parameters/Offset'
       responses:
         '200':
-          description: Visible observations for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID.
+          description: Visible observations for a completed or unknown Job, filtered by the stored tracer_task_id matching the request_id and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID.
           content:
             application/json:
               schema:
@@ -541,8 +549,7 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        minLength: 1
+        $ref: '../components.yaml#/components/schemas/XID'
     Limit:
       name: limit
       in: query
@@ -827,8 +834,7 @@ components:
         - updated_at
       properties:
         request_id:
-          type: string
-          minLength: 1
+          $ref: '../components.yaml#/components/schemas/XID'
         hostname:
           type: string
           minLength: 1
@@ -896,14 +902,15 @@ components:
           items:
             $ref: '#/components/schemas/ProfilingCapability'
     RawProfile:
+      description: A profiling window identified by tracer_id and grouped by tracer_task_id.
       type: object
       additionalProperties: false
-      required: [hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, profile_type, profile]
+      required: [tracer_task_id, tracer_id, hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, profile_type, profile]
       properties:
-        task_id:
-          type: string
+        tracer_task_id:
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_id:
-          type: string
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_name:
           type: string
         flamegraph_view_url:
@@ -1036,13 +1043,14 @@ components:
         data:
           $ref: '#/components/schemas/RawProfilePage'
     RawTracingEvent:
+      description: A tracing observation identified by tracer_id and grouped by tracer_task_id.
       type: object
-      required: [task_id, tracer_id, tracer_name, hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, tracer_data]
+      required: [tracer_task_id, tracer_id, tracer_name, hostname, region, uploaded_timestamp, started_timestamp, observed_timestamp, tracer_data]
       properties:
-        task_id:
-          type: string
+        tracer_task_id:
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_id:
-          type: string
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_name:
           type: string
         hostname:

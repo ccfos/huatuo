@@ -144,7 +144,7 @@ dropwatch [flags]
 | `--duration <n>` | 0 | Exit after N seconds; 0 runs until Ctrl-C |
 | `--output <json\|text>` | `text` | Output format; ignored when `--output-storage` is set |
 | `--output-storage <path>` | None | Send events to huatuo-bamai through a Unix socket |
-| `--task-id <id>` | None | Task ID associated with this session, usually used with `--output-storage` |
+| `--tracer-task-id <id>` | None | Requires `--output-storage`. Groups the drops from one on-demand run. Resident `event` mode assigns each drop its own ID and rejects this flag. |
 | `--max-events-per-second <n>` | 0 | Global reporting rate limit; 0 is unlimited. Applied after `--device` / `--filter` |
 | `--enable-pprof` | `false` | Expose the tool process's Go runtime profiles on `127.0.0.1:6000`. |
 

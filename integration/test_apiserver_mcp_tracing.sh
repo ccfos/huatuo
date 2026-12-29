@@ -24,7 +24,7 @@ readonly MCP_FILTER_LITERAL=' container.*"\ '
 main() {
 	local mcp_object mcp_request mcp_integer mcp_event_request
 	local mcp_json_request mcp_json_id
-	local mcp_filter_request mcp_tool mcp_id mcp_tracer
+	local mcp_filter_request mcp_tool mcp_id mcp_tracer mcp_unmatched_task_request
 	require_commands curl jq ss python3
 
 	require_mcp_docker
@@ -45,9 +45,16 @@ main() {
 		|| fatal "MCP did not return a complete empty trace result"
 	mcp_seed_documents "${ROOT_DIR}/integration/testdata/test_mcp_traces.ndjson"
 
-	mcp_request="$(jq -nc --argjson object "${mcp_object}" '{regions:["test"],object:$object,tracer_types:["tracing"],task_ids:["cli-drop"],window:{start:"2025-01-01T00:42:00Z",end:"2025-01-01T00:43:00Z"}}')"
-	assert_mcp_tool query_traces "${mcp_request}" "${MCP_RESPONSE}" || fatal "MCP tracing observation query failed"
-	jq -e '[.result.structuredContent.documents[].tracer_id] == ["cli-drop-2"]' "${MCP_RESPONSE}" > /dev/null || fatal "MCP selected tracing samples outside their observation window"
+	mcp_request="$(jq -nc --argjson object "${mcp_object}" '{regions:["test"],object:$object,tracer_types:["tracing"],tracer_task_ids:["clidrop0000000000000"],window:{start:"2025-01-01T00:42:00Z",end:"2025-01-01T00:43:00Z"}}')"
+	mcp_unmatched_task_request=$(jq -c '.tracer_task_ids=["clidrop2000000000000"]' <<< "$mcp_request")
+	for mcp_tool in query_events query_traces; do
+		assert_mcp_tool "$mcp_tool" "${mcp_request}" "${MCP_RESPONSE}" || fatal "$mcp_tool rejected the on-demand tracing query"
+		jq -e '[.result.structuredContent.documents[] | [.tracer_task_id,.tracer_id]] == [["clidrop0000000000000","clidrop2000000000000"]]' "${MCP_RESPONSE}" > /dev/null \
+			|| fatal "$mcp_tool returned unexpected on-demand observation identities"
+		assert_mcp_tool "$mcp_tool" "$mcp_unmatched_task_request" "$MCP_RESPONSE" || fatal "$mcp_tool rejected a valid task filter"
+		jq -e '.result.structuredContent | .query_status.status=="ok" and .documents==[]' "$MCP_RESPONSE" > /dev/null \
+			|| fatal "$mcp_tool returned a record whose ID matched only the task filter value"
+	done
 
 	# Cross a run-type boundary as well as tracer names while paging stored JSON.
 	mcp_json_request="$(jq -nc --argjson object "${mcp_object}" '
@@ -60,7 +67,7 @@ main() {
   }
 ')" \
 		|| fatal "Cannot construct the mixed tracing request"
-	for mcp_json_id in trace-cpusys trace-memburst event-oom event-future; do
+	for mcp_json_id in tracecpuss0000000000 tracememburst0000000 eventoom000000000000 eventfuture000000000; do
 		assert_mcp_tool query_traces "${mcp_json_request}" "${MCP_RESPONSE}" \
 			|| fatal "MCP rejected mixed stored JSON"
 		jq -e --arg id "${mcp_json_id}" '
@@ -70,11 +77,11 @@ main() {
     and (.documents[0].tracer_data | .future_field == {value: true}
       and .sources == ["device-a"] and .completeness == {status: "observed"}
     )
-    and (if $id == "trace-cpusys" then
+    and (if $id == "tracecpuss0000000000" then
       (.documents[0] | .flamegraph_view_url == null and .tracer_data.flamedata[0].label == "legacy")
     else true end)
     and .query_status.status == "ok"
-    and ((.next_cursor != null) == ($id != "event-future"))
+    and ((.next_cursor != null) == ($id != "eventfuture000000000"))
 ' "${MCP_RESPONSE}" > /dev/null \
 			|| fatal "MCP changed a stored payload or its continuation"
 		mcp_integer="$(mcp_read_tracer_integer "${MCP_RESPONSE}" counter)" \
@@ -108,7 +115,7 @@ main() {
 	jq -e '
   .result.structuredContent
   | (.documents | length) == 1
-    and .documents[0].tracer_id == "event-a"
+    and .documents[0].tracer_id == "eventa00000000000000"
     and .next_cursor != null
     and .query_status.status == "ok"
     and (
@@ -155,7 +162,7 @@ main() {
 	jq -e '
   .result.structuredContent.documents[0]
   | .tracer_type == "autotracing"
-    and .tracer_id == "trace-a"
+    and .tracer_id == "tracea00000000000000"
     and .started_timestamp == "2025-01-01T00:03:00.000000000Z"
     and (has("timestamp") | not)
     and (.tracer_data | type) == "object"
@@ -167,10 +174,10 @@ main() {
 	mcp_filter_request="$(jq -c '.window = {start: "2025-01-01T00:40:00Z", end: "2025-01-01T00:41:00Z"} | .page.limit = 10' <<< "${mcp_event_request}")" \
 		|| fatal "Cannot construct the MCP tracing filter request"
 	for mcp_tool in query_events query_traces; do
-		mcp_id=event-filter-match
+		mcp_id=eventfiltermatch0000
 		mcp_tracer=blk_device_health
 		if [[ ${mcp_tool} == query_traces ]]; then
-			mcp_id=trace-filter-match
+			mcp_id=tracefiltermatch0000
 			mcp_tracer=iotracing
 		fi
 		mcp_request="$(jq -c --arg tracer "${mcp_tracer}" \

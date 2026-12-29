@@ -80,17 +80,17 @@ serve_stat_samples() {
 }
 
 irq_profile_is_published() {
-	local mode=$1 task_id
+	local mode=$1 tracer_task_id
 	storage_curl --fail -H 'Content-Type: application/json' \
 		"${STORAGE_ADDR}/${IRQTRACING_INDEX}*/_search" \
 		-d '{"query":{"term":{"tracer_name.keyword":"irqtracing"}}}' \
 		> "${IRQTRACING_RESULT}" || return 1
-	task_id=$(jq -er --arg mode "$mode" '
-		.hits.hits | map(._source) as $documents |
+	tracer_task_id=$(jq -er --arg mode "$mode" '
+		.hits.hits | select(all(.[]; ._id == ._source.tracer_id)) | map(._source) as $documents |
 		($documents | map(select(.tracer_type == "autotracing" and .tracer_data.mode == $mode))) as $events |
-		($documents | map(select(.tracer_type == "profiling" and .tracer_id == $events[0].tracer_id))) as $profiles |
+		($documents | map(select(.tracer_type == "profiling" and .tracer_task_id == $events[0].tracer_id))) as $profiles |
 		select(($events | length) == 1 and ($profiles | length) == 1 and
-		    ($events[0] | .tracer_id != "" and .started_timestamp == $profiles[0].started_timestamp and ($profiles[0].observed_timestamp | type) == "string" and
+		    ($events[0] | .tracer_id != "" and .tracer_task_id == .tracer_id and .started_timestamp == $profiles[0].started_timestamp and ($profiles[0].observed_timestamp | type) == "string" and
 		        .uploaded_timestamp >= $profiles[0].uploaded_timestamp and
 		        (.tracer_data | .profile_status == "ready" and .profile_cpu == 0 and
 		            .irq_sample_interval_secs == 1 and .irq_percent == 100 and
@@ -101,13 +101,13 @@ irq_profile_is_published() {
 		                .irq_percent_threshold == 100 and .irq_sample_threshold == 10 and
 		                .profile_should_cpus == [{cpu:0, previous_usage:100, current_usage:100, delta_usage:0}]
 		            end))) and
-		    ($profiles[0] | .profile_data.profile_type == "irqtracing:irq:count:irq:count" and
+		    ($profiles[0] | .tracer_id != .tracer_task_id and .profile_data.profile_type == "irqtracing:irq:count:irq:count" and
 		        .profile_data.profile.time_nanos > 0 and .profile_data.profile.duration_nanos > 0 and
 		        (has("tracer_data") | not))) | $events[0].tracer_id
 	' "${IRQTRACING_RESULT}") || return 1
 	storage_curl --fail -H 'Content-Type: application/json' \
 		"${STORAGE_ADDR}/${IRQTRACING_INDEX}*/_search" \
-		-d "$(jq -nc --arg id "profiling-publication:${task_id}" '{query:{ids:{values:[$id]}}}')" \
+		-d "$(jq -nc --arg id "profiling-publication:${tracer_task_id}" '{query:{ids:{values:[$id]}}}')" \
 		> "${IRQTRACING_PUBLICATION}" || return 1
 	jq -e '.hits.hits | length == 1' "${IRQTRACING_PUBLICATION}" > /dev/null
 }

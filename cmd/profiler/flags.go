@@ -149,8 +149,5 @@ var appFlags = []cli.Flag{
 		Name:  "binary-match-path",
 		Usage: "Binary path used to match target processes",
 	},
-	&cli.StringFlag{
-		Name:  "task-id",
-		Usage: "Profiling task ID; required for remote output, generated when empty for local output",
-	},
+	toolcli.TracerTaskIDFlag(),
 }

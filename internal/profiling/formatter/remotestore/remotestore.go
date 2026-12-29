@@ -22,6 +22,7 @@ import (
 
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -37,6 +38,12 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 		return err
 	}
 
+	if window == nil {
+		return fmt.Errorf("remote profiling window is required")
+	}
+	if err := observation.ValidateID(window.TracerID); err != nil {
+		return fmt.Errorf("remote profiling window tracer_id: %w", err)
+	}
 	return f.client.Send(ctx, window, toolstream.SendOptions{})
 }
 
@@ -72,7 +79,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		SockPath:    path,
 		ServiceName: profiling.StoreServiceName,
 		ToolName:    cfg.ToolName,
-		TaskID:      cfg.TaskID,
+		ID:          cfg.TracerTaskID,
 		Version:     profiling.AggregationWindowVersion,
 		SendTimeout: 30 * time.Second,
 	})

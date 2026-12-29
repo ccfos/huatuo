@@ -39,7 +39,6 @@ const (
 	cliFlagDuration           = "duration"
 	cliFlagOutput             = "output"
 	cliFlagOutputStorage      = "output-storage"
-	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
 	cliFlagEnablePProf = "enable-pprof"
@@ -104,10 +103,7 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagOutputStorage,
 			Usage: "unix socket path to send events to; when set, --output is ignored",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagTaskID,
-			Usage: "task ID to associate with this session (requires --output-storage)",
-		},
+		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -137,8 +133,8 @@ func validateFlags(c *cli.Context) error {
 			return fmt.Errorf("invalid --output %q; want json or text", output)
 		}
 	}
-	if taskID := c.String(cliFlagTaskID); taskID != "" && outputStorage == "" {
-		return errors.New("--task-id requires --output-storage")
+	if taskID := c.String(toolcli.TracerTaskIDFlagName); taskID != "" && outputStorage == "" {
+		return errors.New("--tracer-task-id requires --output-storage")
 	}
 	device := c.String(cliFlagDevice)
 	deviceExcluded := c.String(cliFlagDeviceExcluded)
@@ -195,7 +191,7 @@ func resolveRunOptions(c *cli.Context, version string) runOptions {
 		OutputStorage: c.String(cliFlagOutputStorage),
 		ToolName:      tcpSharkToolName,
 		Version:       version,
-		TaskID:        c.String(cliFlagTaskID),
+		TracerTaskID:  c.String(toolcli.TracerTaskIDFlagName),
 		SyncMode:      toolcli.SyncMode(c),
 	}
 	if c.Bool(cliFlagWithDropwatch) {

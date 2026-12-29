@@ -21,9 +21,9 @@ const (
 	ProfileToolProfiler = "profiler"
 )
 
-// ProfilingWindow is the legacy complete pprof envelope. It preserves metadata
-// that the scalar aggregation protocol cannot represent.
+// ProfilingWindow contains one decoded pprof window.
 type ProfilingWindow struct {
+	TracerID              string             `json:"tracer_id,omitempty"`
 	TracerStartedUnixNano int64              `json:"started_unix_nano"`
 	ContainerID           string             `json:"container_id,omitempty"`
 	ProfileType           string             `json:"profile_type"`
@@ -38,6 +38,8 @@ const (
 
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
+	// The producer assigns TracerID once before submitting a window to remote storage.
+	TracerID              string            `json:"tracer_id,omitempty"`
 	TracerStartedUnixNano int64             `json:"started_unix_nano"`
 	ContainerID           string            `json:"container_id,omitempty"`
 	ProfileType           string            `json:"profile_type"`

@@ -202,7 +202,8 @@ The `data` field contains a standard HUATUO event record:
     "region": "cn-beijing",
     "observed_timestamp": "2026-05-18T10:23:45Z",
     "tracer_name": "memory_oom_kill",
-    "tracer_id": "abc123",
+    "tracer_task_id": "d5v5b8m4r3c2f1a0k01g",
+    "tracer_id": "d5v5b8m4r3c2f1a0k01g",
     "tracer_run_type": "auto",
     "container_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "container_name": "app",
@@ -223,6 +224,7 @@ The `data` field contains a standard HUATUO event record:
 | `observed_timestamp` | string | UTC time when the producer observes the event in user space |
 | `kernel_observed_timestamp` | string | Optional kernel observation time in UTC |
 | `tracer_name` | string | Collector that triggered the event (see the event types below) |
+| `tracer_task_id` | string | Collection task XID. A resident event uses its own observation XID. |
 | `tracer_id` | string | Unique event instance ID |
 | `tracer_run_type` | string | Collection mode: `auto` (automatically triggered) or `manual` |
 | `container_id` | string | Container ID, present for container-level events |

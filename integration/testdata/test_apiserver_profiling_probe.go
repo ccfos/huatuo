@@ -16,6 +16,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,10 @@ import (
 	querier "github.com/grafana/pyroscope/api/gen/proto/go/querier/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/profiling"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func main() {
@@ -62,10 +67,37 @@ func fetch(method, url string, body []byte) ([]byte, error) {
 
 func run() error {
 	if len(os.Args) < 3 {
-		return fmt.Errorf("usage: profiling-probe flamegraph URL JOB RAW_JSON PROFILE_TYPE")
+		return fmt.Errorf("usage: profiling-probe flamegraph URL JOB RAW_JSON PROFILE_TYPE | submit-window TASK_ID | commit-empty TASK_ID")
 	}
-	base := os.Args[2]
 	switch os.Args[1] {
+	case "submit-window", "commit-empty":
+		if len(os.Args) != 3 {
+			return fmt.Errorf("%s requires TASK_ID", os.Args[1])
+		}
+		var payload any
+		if os.Args[1] == "submit-window" {
+			var window types.AggregationWindow
+			if err := json.NewDecoder(os.Stdin).Decode(&window); err != nil {
+				return err
+			}
+			payload = &window
+		}
+		client, err := toolstream.NewClient(&toolstream.ClientOptions{
+			SockPath:    toolstream.DefaultSockPath,
+			ServiceName: profiling.StoreServiceName,
+			ToolName:    types.ProfileToolProfiler,
+			Version:     profiling.AggregationWindowVersion,
+			ID:          os.Args[2],
+		})
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		ack, err := client.Commit(context.Background(), payload)
+		if err != nil {
+			return err
+		}
+		return ack.Err()
 	case "flamegraph":
 		if len(os.Args) != 6 {
 			return fmt.Errorf("flamegraph requires URL JOB RAW_JSON PROFILE_TYPE")
@@ -105,7 +137,7 @@ func run() error {
 		}
 		req := &querier.SelectMergeStacktracesRequest{
 			ProfileTypeID: os.Args[5],
-			LabelSelector: fmt.Sprintf("{scope=%q,task_id=%q}", scope, os.Args[3]),
+			LabelSelector: fmt.Sprintf("{scope=%q,tracer_task_id=%q}", scope, os.Args[3]),
 			Start:         start.Add(-time.Second).UnixMilli(),
 			End:           end.Add(time.Second).UnixMilli(),
 		}
@@ -113,7 +145,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		data, err := fetch("POST", base+"/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces", body)
+		data, err := fetch("POST", os.Args[2]+"/v1/profiling/flamegraph/querier.v1.QuerierService/SelectMergeStacktraces", body)
 		if err != nil {
 			return err
 		}

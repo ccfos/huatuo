@@ -164,6 +164,7 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
                             "_source": {
                                 "region": "test",
                                 "hostname": "node-a",
+                                "tracer_task_id": name,
                                 "tracer_id": name,
                                 "tracer_type": "event",
                                 "tracer_name": "blk_device_health",
@@ -172,7 +173,7 @@ class QueryHandler(http.server.BaseHTTPRequestHandler):
                                 "tracer_data": tracer_data,
                             },
                         }
-                        for name in ("event-a", "event-b")
+                        for name in ("eventa00000000000000", "eventb00000000000000")
                         if mode in ("es_page", "es_partial", "es_json", "es_json_null")
                         and request.path != "/_search/scroll"
                     ]

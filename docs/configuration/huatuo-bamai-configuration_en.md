@@ -331,7 +331,7 @@ Automatic tracing triggers performance collection based on resource usage and co
 Both tools use `RunTracingToolTimeout` as the collection duration in seconds. Failures do not switch tools.
 
 Open a flame graph from the CPU event list in Grafana. For both tools, the dashboard range comes from the event's `started_timestamp` and `uploaded_timestamp`.
-You can also find `profiler` results in the Continuous Profiling host or container dashboard. Set Task ID to the event's `tracer_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a range covering collection. [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph)
+You can also find `profiler` results in the Continuous Profiling host or container dashboard. Set Task ID to the event's `tracer_task_id`, set `type` to `process_cpu:cpu:nanoseconds:cpu:nanoseconds`, and select a range covering collection. [View the Flame Graph](/docs/best-practice/continuous-profiling_en.md#5-view-the-flame-graph)
 
 #### 7.1 Container CPU spikes
 
@@ -722,7 +722,7 @@ Monitoring covers running regular containers and restartable init sidecars. Each
 
 #### 7.7 Interrupt utilization anomalies
 
-This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. Automatic IRQ triggers write an Autotracing event with the trigger rule, CPU and publication status. The event shares its `tracer_id` with the profile. IRQ profiles use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
+This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtracing` to collect softirq source and victim call stacks. Automatic IRQ triggers write an Autotracing event with the trigger rule, CPU and publication status. The event shares its `tracer_task_id` with the profile. IRQ profiles use profiling storage, which requires Elasticsearch. An operation succeeds only after its window is queryable and its publication marker is saved. LocalFile alone cannot store these results.
 
 ```toml
 # irqtracing

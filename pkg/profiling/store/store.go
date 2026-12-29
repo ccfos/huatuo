@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/rs/xid"
+	"golang.org/x/time/rate"
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage"
@@ -35,6 +35,8 @@ const (
 	maxValuesSize = 1001
 )
 
+var duplicateWindowWarning = rate.Sometimes{Interval: time.Minute}
+
 // Config contains the Elasticsearch settings used by profiling storage.
 type Config struct {
 	Addresses []string
@@ -46,7 +48,6 @@ type Config struct {
 // Filter selects profiling aggregation windows.
 type Filter struct {
 	Scope              observation.Scope
-	ID                 string
 	Region             string
 	Hostname           string
 	ContainerID        string
@@ -56,7 +57,7 @@ type Filter struct {
 	ContainerType      string
 	ContainerQoS       string
 	TracerID           string
-	TaskID             string
+	TracerTaskID       string
 	StartTime          time.Time
 	Window             *observation.TimeRange
 	EndTime            time.Time
@@ -106,7 +107,8 @@ func NewFromConfig(ctx context.Context, config *Config) (*Store, error) {
 	}, nil
 }
 
-// SaveSync persists a profiling window and waits until subsequent queries can see it.
+// SaveSync waits for newly created windows to become searchable.
+// An existing tracer ID keeps its first window, including its upload time.
 func (s *Store) SaveSync(ctx context.Context, document *Document) error {
 	if s == nil || s.store == nil {
 		return errors.New("profile storage is not initialized")
@@ -114,11 +116,25 @@ func (s *Store) SaveSync(ctx context.Context, document *Document) error {
 	if document == nil {
 		return errors.New("profiling document is required")
 	}
-	document.UploadedTimestamp = timeutil.Now()
-	if document.ID == "" {
-		document.ID = xid.New().String()
+	candidate := *document
+	candidate.UploadedTimestamp = timeutil.Now()
+	err := s.store.Save(ctx, &candidate, driver.SaveOptions{
+		Mode:              driver.SaveModeCreateOnly,
+		WaitForVisibility: true,
+	})
+	if errors.Is(err, driver.ErrAlreadyExists) {
+		duplicateWindowWarning.Do(func() {
+			log.WithField("tracer_task_id", document.TracerTaskID).
+				WithField("tracer_id", document.TracerID).
+				Warn("profiling window skipped: tracer_id already exists")
+		})
+		return nil
 	}
-	return s.store.Save(ctx, document, driver.SaveOptions{WaitForVisibility: true})
+	if err != nil {
+		return err
+	}
+	document.UploadedTimestamp = candidate.UploadedTimestamp
+	return nil
 }
 
 // Close releases the underlying storage client.
@@ -143,13 +159,16 @@ func (s *Store) Ready(ctx context.Context) error {
 	return nil
 }
 
-// GetCommitted retrieves one window by document ID if its task is published.
-func (s *Store) GetCommitted(ctx context.Context, id string) (*Document, error) {
-	document, err := s.store.Get(ctx, id)
+// GetCommitted retrieves one window by tracer ID if its task is published.
+func (s *Store) GetCommitted(ctx context.Context, tracerID string) (*Document, error) {
+	if err := observation.ValidateID(tracerID); err != nil {
+		return nil, fmt.Errorf("tracer_id: %w", err)
+	}
+	document, err := s.store.Get(ctx, tracerID)
 	if err != nil {
 		return nil, err
 	}
-	published, err := s.IsCommitted(ctx, document.TaskID)
+	published, err := s.IsCommitted(ctx, document.TracerTaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +203,7 @@ func (s *Store) SearchPage(
 	}
 
 	q := buildSearchQuery(filter)
-	q.Sorts = append(q.Sorts, driver.Sort{Field: fieldID + ".keyword", UnmappedType: "keyword"})
+	q.Sorts = append(q.Sorts, driver.Sort{Field: types.DocumentFieldTracerID + ".keyword", UnmappedType: "keyword"})
 	return s.store.QueryPage(ctx, q, consume)
 }
 
@@ -274,17 +293,6 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 			Value: timeutil.FormatUTC(filter.EndTime),
 		})
 	}
-	if filter.TracerID != "" || filter.ID != "" {
-		id := filter.TracerID
-		if id == "" {
-			id = filter.ID
-		}
-		query.Filters = append(query.Filters, driver.Filter{
-			Field: types.DocumentFieldTracerID + ".keyword",
-			Op:    driver.OpEq,
-			Value: id,
-		})
-	}
 	appendTextFilter := func(field, value string) {
 		if value == "" {
 			return
@@ -295,7 +303,8 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 			Value: value,
 		})
 	}
-	appendTextFilter(types.DocumentFieldTaskID, filter.TaskID)
+	appendTextFilter(types.DocumentFieldTracerID, filter.TracerID)
+	appendTextFilter(types.DocumentFieldTracerTaskID, filter.TracerTaskID)
 	appendTextFilter(observation.FieldRegion, filter.Region)
 	appendTextFilter(observation.FieldContainerID, filter.ContainerID)
 	appendTextFilter(observation.FieldContainerName, filter.ContainerName)
@@ -322,8 +331,6 @@ func buildAggregationQuery(filter *Filter) driver.Query {
 
 func normalizeAggregationField(field string) (string, error) {
 	switch field {
-	case "id":
-		return types.DocumentFieldTracerID, nil
 	case "profile_type":
 		return fieldProfileType, nil
 	case observation.FieldRegion,
@@ -335,7 +342,7 @@ func normalizeAggregationField(field string) (string, error) {
 		observation.FieldContainerType,
 		observation.FieldContainerQoS,
 		types.DocumentFieldTracerName,
-		types.DocumentFieldTaskID,
+		types.DocumentFieldTracerTaskID,
 		types.DocumentFieldTracerID,
 		types.DocumentFieldTracerType:
 		return field, nil
@@ -351,23 +358,26 @@ func normalizeValuesSize(filter *Filter) int {
 	return min(filter.Limit, maxValuesSize)
 }
 
-// Commit publishes a task after its caller has persisted all windows successfully.
-func (s *Store) Commit(ctx context.Context, taskID string) error {
+// Commit publishes a task after its caller has processed all windows successfully.
+func (s *Store) Commit(ctx context.Context, tracerTaskID string) error {
 	if s == nil || s.commits == nil {
 		return errors.New("profiling commit store is not initialized")
 	}
-	if taskID == "" {
-		return errors.New("profiling commit requires task ID")
+	if err := observation.ValidateID(tracerTaskID); err != nil {
+		return fmt.Errorf("tracer_task_id: %w", err)
 	}
-	return s.commits.Commit(ctx, taskID)
+	return s.commits.Commit(ctx, tracerTaskID)
 }
 
 // IsCommitted reports whether a task has a durable completion marker.
-func (s *Store) IsCommitted(ctx context.Context, taskID string) (bool, error) {
+func (s *Store) IsCommitted(ctx context.Context, tracerTaskID string) (bool, error) {
 	if s == nil || s.commits == nil {
 		return false, errors.New("profiling commit store is not initialized")
 	}
-	return s.commits.IsCommitted(ctx, taskID)
+	if err := observation.ValidateID(tracerTaskID); err != nil {
+		return false, fmt.Errorf("tracer_task_id: %w", err)
+	}
+	return s.commits.IsCommitted(ctx, tracerTaskID)
 }
 
 func validateObservationWindow(filter *Filter) error {
@@ -389,14 +399,14 @@ func QueryLabels(scope observation.Scope) ([]observation.LabelDefinition, error)
 	if err != nil {
 		return nil, err
 	}
-	// The legacy empty LabelNames response exposes this declaration order.
+	// LabelNames exposes this declaration order.
 	result := []observation.LabelDefinition{
 		{
-			Name:      "tracer_id",
+			Name:      types.DocumentFieldTracerID,
 			Help:      "Profiling observation ID",
 			ValueKind: "string",
 		},
-		{Name: types.DocumentFieldTaskID, Help: "Profiling task ID", ValueKind: "string"},
+		{Name: types.DocumentFieldTracerTaskID, Help: "Profiling task ID", ValueKind: "string"},
 		{
 			Name:      "scope",
 			Help:      "Host or container scope",

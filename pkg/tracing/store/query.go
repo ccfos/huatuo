@@ -36,7 +36,7 @@ type Filter struct {
 	TracerRunType string
 	TracerNames   []string
 	TracerIDs     []string
-	TaskIDs       []string
+	TracerTaskIDs []string
 	Extra         []driver.Filter
 	Limit         int
 	Offset        int
@@ -184,11 +184,11 @@ func buildSearchQuery(filter *Filter) (driver.Query, error) {
 			Value: filter.TracerIDs,
 		})
 	}
-	if len(filter.TaskIDs) > 0 {
+	if len(filter.TracerTaskIDs) > 0 {
 		query.Filters = append(query.Filters, driver.Filter{
-			Field: types.DocumentFieldTaskID + ".keyword",
+			Field: types.DocumentFieldTracerTaskID + ".keyword",
 			Op:    driver.OpIn,
-			Value: filter.TaskIDs,
+			Value: filter.TracerTaskIDs,
 		})
 	}
 	// Extra is an internal, business-validated filter list, never raw caller DSL.
@@ -206,8 +206,8 @@ func QueryLabels() []observation.LabelDefinition {
 		fields[i].Operators = []string{"eq", "ne", "in", "exists", "not_exists"}
 	}
 	fields = append(fields, observation.LabelDefinition{
-		Name:      types.DocumentFieldTaskID,
-		Help:      "Correlation ID shared by related observations, omitted when unspecified",
+		Name:      types.DocumentFieldTracerTaskID,
+		Help:      "Collection ID shared by related observations",
 		ValueKind: "string",
 		Operators: []string{"eq", "ne", "in", "exists", "not_exists"},
 	})
@@ -216,7 +216,7 @@ func QueryLabels() []observation.LabelDefinition {
 
 // BuildFieldFilter validates a business condition before physical field mapping.
 func BuildFieldFilter(field string, operator driver.Op, values []string) (driver.Filter, error) {
-	if field != types.DocumentFieldTaskID && !observation.IsMetadataField(field) {
+	if field != types.DocumentFieldTracerTaskID && !observation.IsMetadataField(field) {
 		return driver.Filter{}, fmt.Errorf("%w: tracing field %q is not queryable", driver.ErrUnsupported, field)
 	}
 	result := driver.Filter{
@@ -260,7 +260,7 @@ func (s *Store) SearchTask(ctx context.Context, taskID string, limit, offset, ba
 				Value: types.TracerRunTypeTracing,
 			},
 			{
-				Field: types.DocumentFieldTaskID + ".keyword",
+				Field: types.DocumentFieldTracerTaskID + ".keyword",
 				Op:    driver.OpEq,
 				Value: taskID,
 			},

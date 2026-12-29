@@ -204,12 +204,12 @@ fetch_autotracing_views() {
 }
 
 profile_view_window() {
-	local response=$1 task_id=$2 profile_type=$3
-	jq -ce --arg id "$task_id" --arg type "$profile_type" '
+	local response=$1 tracer_task_id=$2 profile_type=$3
+	jq -ce --arg id "$tracer_task_id" --arg type "$profile_type" '
 		.rows[] | select(._id == $id) | .view_url | split("?") as [$path, $query] |
 		select($path == "d/continuous-profiling") |
 		$query | split("&") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries |
-		select(.["var-tracer_id"] == $id and .["var-task_id"] == ("$__all"|@uri) and .["var-type"] == ($type|@uri)) |
+		select(.["var-tracer_task_id"] == $id and .["var-tracer_id"] == ("$__all"|@uri) and .["var-type"] == ($type|@uri)) |
 		{from,to} | select((.from|tonumber) < (.to|tonumber))' <<< "$response"
 }
 

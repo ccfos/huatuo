@@ -32,7 +32,6 @@ const (
 	cliFlagDevice         = "device"
 	cliFlagOutput         = "output"
 	cliFlagOutputStorage  = "output-storage"
-	cliFlagTaskID         = "task-id"
 	cliFlagMaxStack       = "max-stack"
 	cliFlagMaxProcess     = "max-process"
 	cliFlagMaxFilesPerPid = "max-files-per-process"
@@ -96,10 +95,7 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagOutputStorage,
 			Usage: "unix socket path to send events to; mutually exclusive with --output",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagTaskID,
-			Usage: "task ID to associate with this session (requires --output-storage)",
-		},
+		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",

@@ -61,7 +61,7 @@ assert_profile_storage_request() {
 assert_profile_filter() {
 	local matcher=$1 expected=$2
 	assert_profile_query_result LabelValues \
-		"$(jq -nc --arg matcher "$matcher" '{name:"id",matchers:[$matcher]}')" \
+		"$(jq -nc --arg matcher "$matcher" '{name:"tracer_id",matchers:[$matcher]}')" \
 		".names == $expected"
 }
 
@@ -95,18 +95,18 @@ assert_eq "$(jq -r '.shards_acknowledged' "${HUATUO_BAMAI_TEST_TMPDIR}/create-in
 
 jq -cn --arg type "${PROFILE_FILTER_TYPE}" '
  [
-  {tracer_id:"host-absent",hostname:"host-a"},
-  {tracer_id:"host-null",hostname:"host-a",container_id:null},
-  {tracer_id:"host-empty",hostname:"host-a",container_id:""},
-  {tracer_id:"container-exact",hostname:"host-a",container_id:"container-a",container_hostname:"pod-a",container_name:"worker",container_namespace:"production",container_type:"normal",container_qos:"burstable",tracer_name:"profiling"},
-  {tracer_id:"container-phrase",hostname:"host-a",container_id:"container-b",container_name:"worker extra",container_hostname:"pod-a extra",container_namespace:"production extra",container_type:"sidecar",container_qos:"guaranteed"},
-  {tracer_id:"host-other",hostname:"host-b"},
-  {tracer_id:"host-west",hostname:"host-a",region:"west"},
-  {tracer_id:"host-phrase",hostname:"host-a extra"},
-  {tracer_id:"host-before",hostname:"host-a",uploaded_timestamp:"1969-12-31T23:59:59.999Z"},
-  {tracer_id:"host-after",hostname:"host-a",uploaded_timestamp:"1970-01-01T00:00:00.001Z"}
+  {tracer_id:"hostabsent0000000000",hostname:"host-a"},
+  {tracer_id:"hostnull000000000000",hostname:"host-a",container_id:null},
+  {tracer_id:"hostempt000000000000",hostname:"host-a",container_id:""},
+  {tracer_id:"containereact0000000",hostname:"host-a",container_id:"container-a",container_hostname:"pod-a",container_name:"worker",container_namespace:"production",container_type:"normal",container_qos:"burstable",tracer_name:"profiling"},
+  {tracer_id:"containerphrase00000",hostname:"host-a",container_id:"container-b",container_name:"worker extra",container_hostname:"pod-a extra",container_namespace:"production extra",container_type:"sidecar",container_qos:"guaranteed"},
+  {tracer_id:"hostother00000000000",hostname:"host-b"},
+  {tracer_id:"hostest0000000000000",hostname:"host-a",region:"west"},
+  {tracer_id:"hostphrase0000000000",hostname:"host-a extra"},
+  {tracer_id:"hostbefore0000000000",hostname:"host-a",uploaded_timestamp:"1969-12-31T23:59:59.999Z"},
+  {tracer_id:"hostafter00000000000",hostname:"host-a",uploaded_timestamp:"1970-01-01T00:00:00.001Z"}
  ][] | {index:{_id:.tracer_id}},
- ({region:"east",tracer_type:"profiling",uploaded_timestamp:"1970-01-01T00:00:00.000Z",profile_data:{profile_type:$type,profile:{string_table:["","cpu","nanoseconds"],sample_type:[{type:1,unit:2}],sample:[]}}} + .)
+ ({region:"east",tracer_task_id:.tracer_id,tracer_type:"profiling",uploaded_timestamp:"1970-01-01T00:00:00.000Z",profile_data:{profile_type:$type,profile:{string_table:["","cpu","nanoseconds"],sample_type:[{type:1,unit:2}],sample:[]}}} + .)
 ' > "${HUATUO_BAMAI_TEST_TMPDIR}/profiles.ndjson"
 assert_profile_storage_request "seed profiles" "${HUATUO_BAMAI_TEST_TMPDIR}/seed-profiles.json" \
 	-X POST "${STORAGE_ADDR}/${PROFILE_FILTER_INDEX}/_bulk?refresh=true" \
@@ -145,32 +145,32 @@ APISERVER_ADDR="${PROFILE_FILTER_ADDR}" integration_huatuo_apiserver_start :
 
 assert_profile_filter \
 	"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"host\"}" \
-	'["host-absent","host-null"]'
+	'["hostabsent0000000000","hostnull000000000000"]'
 assert_profile_filter \
 	"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"container\",container_id=\"container-a\"}" \
-	'["container-exact"]'
+	'["containereact0000000"]'
 assert_profile_filter \
 	"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"west\",hostname=\"host-a\",scope=\"host\"}" \
-	'["host-west"]'
+	'["hostest0000000000000"]'
 # Shared metadata filters match complete field values.
 for metadata_filter in 'container_name="worker"' 'container_namespace="production"' 'container_type="normal"' 'container_qos="burstable"'; do
 	assert_profile_filter \
 		"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"container\",${metadata_filter}}" \
-		'["container-exact"]'
+		'["containereact0000000"]'
 done
 # Without scope, hostname is only a node filter and includes container records.
 assert_profile_filter \
 	"{__profile_type__=\"${PROFILE_FILTER_TYPE}\",region=\"east\",hostname=\"host-a\"}" \
-	'["container-exact","container-phrase","host-absent","host-empty","host-null"]'
+	'["containereact0000000","containerphrase00000","hostabsent0000000000","hostempt000000000000","hostnull000000000000"]'
 # Observation order differs from delivery order. An out-of-range observation
 # delivered inside the range must not replace the latest zero snapshot.
 jq -cn '
  [
-  {id:"live-old",observed:"1970-01-01T00:00:00.100Z",uploaded:"1970-01-01T00:00:05Z",time:100000000,value:8192},
-  {id:"live-zero",observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,value:0},
-  {id:"live-outside",observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,value:4096}
+  {id:"liveold0000000000000",observed:"1970-01-01T00:00:00.100Z",uploaded:"1970-01-01T00:00:05Z",time:100000000,value:8192},
+  {id:"liveero0000000000000",observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,value:0},
+  {id:"liveoutside000000000",observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,value:4096}
  ][] | {index:{_id:.id}}, {
-  tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",
+  tracer_task_id:"livetask000000000000",tracer_id:.id,tracer_type:"profiling",hostname:"host-a",
   started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:.observed,uploaded_timestamp:.uploaded,
   profile_data:{profile_type:"memory:physical_usage:bytes:space:bytes",profile:{
    time_nanos:.time,string_table:["","physical_usage","bytes","work"],
@@ -188,7 +188,7 @@ assert_eq "$(jq -r '.errors' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-live.json")" \
 	false "seed live snapshots" || fatal "live snapshot writes failed"
 
 assert_profile_query_result SelectMergeStacktraces \
-	'{"profileTypeID":"memory:physical_usage:bytes:space:bytes","labelSelector":"{scope=\"host\",id=\"live-task\"}","end":"1000"}' \
+	'{"profileTypeID":"memory:physical_usage:bytes:space:bytes","labelSelector":"{scope=\"host\",tracer_task_id=\"livetask000000000000\"}","end":"1000"}' \
 	'.flamegraph | .total == "0" and .names == ["total"] and .levels == [{values:[0,0,0,0]}]'
 
 # Two tasks share stack identities; task bounds and sample filters must both apply.
@@ -204,20 +204,20 @@ assert_eq "$(jq -r '.errors' "${HUATUO_BAMAI_TEST_TMPDIR}/seed-sample-labels.jso
 
 assert_profile_query_result SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
-		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"sample-task-a\",pid=\"123\"}"}')" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",tracer_task_id=\"sampletaska000000000\",pid=\"123\"}"}')" \
 	'.flamegraph.total == "7"'
 # Literal values must not become regexes or an implicit All selection.
 assert_profile_query_result SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
-		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"sample-task-a\",comm=\"all\"}"}')" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",tracer_task_id=\"sampletaska000000000\",comm=\"all\"}"}')" \
 	'.flamegraph.total == "11"'
 assert_profile_query_result SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
-		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"sample-task-a\",future_label=\"a+b\"}"}')" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",tracer_task_id=\"sampletaska000000000\",future_label=\"a+b\"}"}')" \
 	'.flamegraph.total == "7"'
 assert_profile_query "$PROFILE_FILTER_ADDR" "$PROFILE_FILTER_TOKEN" SelectMergeStacktraces \
 	"$(jq -nc --arg type "$PROFILE_FILTER_TYPE" \
-		'{profileTypeID:$type,labelSelector:"{scope=\"host\",id=\"missing-task\"}"}')" \
+		'{profileTypeID:$type,labelSelector:"{scope=\"host\",tracer_task_id=\"missingtask000000000\"}"}')" \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" 404
 jq -e '.error.code == "result_not_found"' "${HUATUO_BAMAI_TEST_TMPDIR}/missing-profile.json" > /dev/null \
 	|| fatal "missing Profile did not return result_not_found"

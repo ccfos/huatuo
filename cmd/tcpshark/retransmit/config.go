@@ -43,5 +43,5 @@ type RunConfig struct {
 	SyncMode              toolstream.SyncMode
 	ToolName              string
 	Version               string
-	TaskID                string
+	TracerTaskID          string
 }

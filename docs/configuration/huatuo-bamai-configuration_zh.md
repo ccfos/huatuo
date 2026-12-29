@@ -332,7 +332,7 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 两种工具均使用 `RunTracingToolTimeout` 指定采集秒数。工具失败时不自动切换。
 
 点击 Grafana CPU 事件列表的火焰图入口，打开所选事件对应的图。两种工具的展示时间都取自事件的 `started_timestamp` 和 `uploaded_timestamp`。
-也可在 Continuous Profiling 的宿主机或容器面板查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
+也可在 Continuous Profiling 的宿主机或容器面板查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_task_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
 
 #### 7.1 容器 CPU 突增
 
@@ -722,7 +722,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 #### 7.7 中断利用率异常
 
 该模块检测单个 CPU 的 irq+softirq 利用率异常，并调用 `irqtracing` 采集
-softirq source 和 victim 调用栈。自动触发事件记录触发规则、CPU 和发布状态，通过 `tracer_id` 关联独立 profile。
+softirq source 和 victim 调用栈。自动触发事件记录触发规则、CPU 和发布状态，通过 `tracer_task_id` 关联独立 profile。
 IRQ profile 写入 profiling 存储，需要
 配置 Elasticsearch。窗口可查询且发布标记保存成功后，任务才成功；仅配置
 LocalFile 不足以保存该结果。

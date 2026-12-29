@@ -94,7 +94,7 @@
           }
         }
       },
-      "task_id": {
+      "tracer_task_id": {
         "type": "text",
         "fields": {
           "keyword": {

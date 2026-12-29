@@ -37,8 +37,7 @@
         "name": "request_id",
         "required": true,
         "schema": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/components/schemas/apis_v1_components_XID"
         }
       }
     },
@@ -297,8 +296,7 @@
             "type": "string"
           },
           "request_id": {
-            "minLength": 1,
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "scope": {
             "$ref": "#/components/schemas/apis_v1_components_ObservationScope"
@@ -593,6 +591,7 @@
       },
       "RawProfile": {
         "additionalProperties": false,
+        "description": "A profiling window identified by tracer_id and grouped by tracer_task_id.",
         "properties": {
           "container_hostname": {
             "type": "string"
@@ -647,14 +646,14 @@
               "path": "github.com/ccfos/huatuo/internal/timeutil"
             }
           },
-          "task_id": {
-            "type": "string"
-          },
           "tracer_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "tracer_name": {
             "type": "string"
+          },
+          "tracer_task_id": {
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "uploaded_timestamp": {
             "description": "UTC timestamp emitted with nine fractional digits.",
@@ -667,6 +666,8 @@
           }
         },
         "required": [
+          "tracer_task_id",
+          "tracer_id",
           "hostname",
           "region",
           "uploaded_timestamp",
@@ -717,6 +718,7 @@
         "type": "object"
       },
       "RawTracingEvent": {
+        "description": "A tracing observation identified by tracer_id and grouped by tracer_task_id.",
         "properties": {
           "container_hostname": {
             "type": "string"
@@ -761,17 +763,17 @@
               "path": "github.com/ccfos/huatuo/internal/timeutil"
             }
           },
-          "task_id": {
-            "type": "string"
-          },
           "tracer_data": {
             "x-go-type": "json.RawMessage"
           },
           "tracer_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "tracer_name": {
             "type": "string"
+          },
+          "tracer_task_id": {
+            "$ref": "#/components/schemas/apis_v1_components_XID"
           },
           "uploaded_timestamp": {
             "format": "date-time",
@@ -783,7 +785,7 @@
           }
         },
         "required": [
-          "task_id",
+          "tracer_task_id",
           "tracer_id",
           "tracer_name",
           "hostname",
@@ -956,6 +958,14 @@
           "ObservationScopeHost",
           "ObservationScopeContainer"
         ]
+      },
+      "apis_v1_components_XID": {
+        "description": "Non-zero XID identifying a job, collection task, or individual observation.",
+        "maxLength": 20,
+        "minLength": 20,
+        "pattern": "^(0*[1-9a-v][0-9a-v]*0|[0-9a-v]*g)$",
+        "type": "string",
+        "x-go-type": "string"
       }
     },
     "securitySchemes": {
@@ -1401,6 +1411,9 @@
             },
             "description": "Profiling Job."
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
@@ -1449,7 +1462,7 @@
                 }
               }
             },
-            "description": "Windows for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to profiling, newest uploads first. Each new API Job gets its own ID. The publication marker applies to the task ID. If a manual CLI run reuses an already published task ID, its windows can appear here before that run commits. A missing publication marker returns 404."
+            "description": "Windows for a completed or unknown Job, filtered by the stored tracer_task_id matching the request_id and tracer_type equal to profiling, newest uploads first. Each new API Job gets its own ID. The publication marker applies to the task ID. If a manual CLI run reuses an already published task ID, its windows can appear here before that run commits. A missing publication marker returns 404."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -1509,6 +1522,9 @@
               }
             },
             "description": "Current Profiling Job after applying the stop intent."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -1660,6 +1676,9 @@
             },
             "description": "Tracing Job."
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
           },
@@ -1708,7 +1727,7 @@
                 }
               }
             },
-            "description": "Visible observations for a completed or unknown Job, filtered by task_id equal to the request ID and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID."
+            "description": "Visible observations for a completed or unknown Job, filtered by the stored tracer_task_id matching the request_id and tracer_type equal to tracing, newest uploads first. The page may be empty. Completeness is unknown for an unknown Job. Includes later tracing runs sharing that ID."
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -1768,6 +1787,9 @@
               }
             },
             "description": "Current Tracing Job after applying the stop intent."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"

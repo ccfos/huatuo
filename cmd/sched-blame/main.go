@@ -73,10 +73,7 @@ func newApp() *cli.App {
 			Name:  "output-storage",
 			Usage: "Unix socket for toolstream output; excludes --output-file",
 		},
-		&cli.StringFlag{
-			Name:  "task-id",
-			Usage: "task ID to associate with remote observations",
-		},
+		toolcli.TracerTaskIDFlag(),
 		&cli.Int64Flag{
 			Name:  "duration",
 			Usage: "stop after this many seconds; zero runs until stopped",
@@ -199,6 +196,11 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	var write func(context.Context, *tracing.WriteRequest) error
 	var stream *toolstream.Client
 	if socket != "" {
+		id, err := toolcli.RemoteTaskID(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
+		if err != nil {
+			return err
+		}
+
 		metadata, err := json.Marshal(tracingdomain.StreamMetadata{
 			TracerType:            tracerType,
 			TracerStartedUnixNano: tracerStartedUnixNano,
@@ -206,13 +208,12 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		if err != nil {
 			return fmt.Errorf("encode tracing stream metadata: %w", err)
 		}
-
 		stream, err = toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    socket,
 			ServiceName: tracingdomain.StoreServiceName,
 			SyncMode:    toolcli.SyncMode(cliCtx),
 			ToolName:    schedBlameToolName,
-			TaskID:      cliCtx.String("task-id"),
+			ID:          id,
 			Version:     "1",
 			SendTimeout: 30 * time.Second,
 			Metadata:    metadata,

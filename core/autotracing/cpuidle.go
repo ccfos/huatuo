@@ -417,6 +417,7 @@ func (c *cpuIdleTracing) saveCPUIdleTrace(
 		ContainerID:       state.containerID,
 		StartedTimestamp:  traceTime,
 		ObservedTimestamp: timeutil.Timestamp{Time: state.lastSampleAt},
+		TracerTaskID:      result.taskID,
 		TracerID:          result.taskID,
 		TracerData:        &tracerData,
 		TracerRunType:     types.TracerRunTypeAutotracing,
@@ -460,7 +461,7 @@ func (c *cpuIdleTracing) Start(ctx context.Context) error {
 				WithField("duration_seconds", int64(c.traceDuration/time.Second)).
 				Info("starting container cpu profiling")
 
-			result, err := runProfileCommand(ctx, profileRequest{
+			result, err := runProfileCommand(ctx, &profileRequest{
 				started:     traceTime,
 				tool:        tool,
 				duration:    c.traceDuration,

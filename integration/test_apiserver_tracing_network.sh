@@ -25,7 +25,7 @@ dropwatch_completed() {
 wait_until 30 0.2 dropwatch_completed || fatal "dropwatch did not complete: $(< "${TRACING_STATUS}")"
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e --arg id "${tracing_job_id}" --argjson port "${tracing_port}" 'any(.data.items[];
-	.task_id==$id and .tracer_name=="dropwatch" and .tracer_data.layers.udp.dport==$port
+	.tracer_task_id==$id and .tracer_name=="dropwatch" and .tracer_data.layers.udp.dport==$port
 	and (.tracer_data.drop_reason | type=="string" and length>0))' "${TRACING_RESPONSE}" > /dev/null \
 	|| fatal "missing dropwatch observation for UDP port ${tracing_port}: $(< "${TRACING_RESPONSE}")"
 
@@ -47,6 +47,6 @@ unshare --net bash -eu -c '
 tracing_wait "${tracing_job_id}" completed
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 jq -e --arg id "${tracing_job_id}" --argjson port "${tracing_port}" 'any(.data.items[];
-	.task_id==$id and .tracer_name=="tcp_retransmit" and .tracer_data.tcp_dport==$port
+	.tracer_task_id==$id and .tracer_name=="tcp_retransmit" and .tracer_data.tcp_dport==$port
 	and .tracer_data.event_type=="tcp_retransmit_skb")' "${TRACING_RESPONSE}" > /dev/null \
 	|| fatal "missing TCP retransmit observation for port ${tracing_port}: $(< "${TRACING_RESPONSE}")"

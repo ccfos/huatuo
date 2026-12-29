@@ -54,7 +54,7 @@ tcpshark --mode retransmit [flags]
 | `--enable-pprof` | `false` | Expose the tool process's Go runtime profiles on `127.0.0.1:6000`. |
 | `--output <json\|text>` | `text` | Output format; ignored when `--output-storage` is set. |
 | `--output-storage <path>` | None | Send events to huatuo-bamai through a Unix socket. |
-| `--task-id <id>` | None | Task ID for the toolstream session; must be used with `--output-storage`. |
+| `--tracer-task-id <id>` | None | Task ID for the toolstream session; must be used with `--output-storage`. |
 
 If both `--output` and `--output-storage` are explicitly set, `--output` is ignored and a warning is printed.
 

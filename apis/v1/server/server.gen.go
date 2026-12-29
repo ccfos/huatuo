@@ -1506,6 +1506,20 @@ func (response GetProfilingJob200JSONResponse) VisitGetProfilingJobResponse(w ht
 	return err
 }
 
+type GetProfilingJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetProfilingJob400JSONResponse) VisitGetProfilingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetProfilingJob401JSONResponse struct{ UnauthenticatedJSONResponse }
 
 func (response GetProfilingJob401JSONResponse) VisitGetProfilingJobResponse(w http.ResponseWriter) error {
@@ -1717,6 +1731,20 @@ func (response StopProfilingJob200JSONResponse) VisitStopProfilingJobResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopProfilingJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StopProfilingJob400JSONResponse) VisitStopProfilingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2038,6 +2066,20 @@ func (response GetTracingJob200JSONResponse) VisitGetTracingJobResponse(w http.R
 	return err
 }
 
+type GetTracingJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTracingJob400JSONResponse) VisitGetTracingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetTracingJob401JSONResponse struct{ UnauthenticatedJSONResponse }
 
 func (response GetTracingJob401JSONResponse) VisitGetTracingJobResponse(w http.ResponseWriter) error {
@@ -2249,6 +2291,20 @@ func (response StopTracingJob200JSONResponse) VisitStopTracingJobResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StopTracingJob400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response StopTracingJob400JSONResponse) VisitStopTracingJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }

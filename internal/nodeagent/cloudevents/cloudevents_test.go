@@ -29,6 +29,7 @@ import (
 
 func TestDocumentToWatchEvent(t *testing.T) {
 	document := newTestDocument("cpu", types.TracerRunTypeEvent)
+	document.TracerTaskID, document.TracerID = "d0000000000000000020", "d0000000000000000020"
 	document.ContainerID = "container-a"
 	document.ContainerName = "worker"
 	document.ContainerHostname = "pod-a"
@@ -62,6 +63,8 @@ func TestDocumentToWatchEvent(t *testing.T) {
 		Region:             document.Region,
 		ObservedTimestamp:  document.ObservedTimestamp.FormatUTC(),
 		TracerName:         document.TracerName,
+		TracerTaskID:       document.TracerTaskID,
+		TracerID:           document.TracerID,
 		TracerRunType:      document.TracerRunType,
 	}
 	if diff := cmp.Diff(want, event.Data); diff != "" {
@@ -86,6 +89,8 @@ func newTestDocument(tracerName, runType string) *tracingstore.Document {
 		StartedTimestamp:  started,
 		ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
 		TracerName:        tracerName,
+		TracerID:          "d0000000000000000010",
+		TracerTaskID:      "d0000000000000000010",
 		TracerRunType:     runType,
 	}}
 }

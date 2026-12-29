@@ -240,9 +240,6 @@ func validateCommonOptions(ctx *cli.Context) error {
 	if err := output.ValidateDestination(path); err != nil {
 		return err
 	}
-	if format == string(output.FormatRemoteStore) && ctx.String("task-id") == "" {
-		return fmt.Errorf("--task-id must not be empty when --output-format=remote-store")
-	}
 	return validateOutputFormat(format, profiling.Type(ctx.String("type")))
 }
 

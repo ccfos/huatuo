@@ -36,6 +36,6 @@ type NodeClient interface {
 		ctx context.Context,
 		request *ExecutionRequest,
 	) (*OperationSnapshot, error)
-	GetOperation(ctx context.Context, host, requestID string) (*OperationSnapshot, error)
-	StopOperation(ctx context.Context, host, requestID string) (*OperationSnapshot, error)
+	GetOperation(ctx context.Context, host, id string) (*OperationSnapshot, error)
+	StopOperation(ctx context.Context, host, id string) (*OperationSnapshot, error)
 }

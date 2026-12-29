@@ -37,7 +37,7 @@ exercise_offcpu_reason_filters() {
 	assert_profile_flamegraph "$HUATUO_BAMAI_TEST_TMPDIR/flamegraph-$job_id.json" \
 		|| fatal "profiling flamegraph validation failed"
 	selector=$(jq -nr --arg id "$job_id" --arg type "$profile_type" --arg pid "$TARGET_PID" \
-		'"{scope=\"host\",id="+($id|tojson)+",pid="+($pid|tojson)+",__profile_type__="+($type|tojson)+"}"')
+		'"{scope=\"host\",tracer_task_id="+($id|tojson)+",pid="+($pid|tojson)+",__profile_type__="+($type|tojson)+"}"')
 	request_json=$(jq -nc --arg s "$selector" '{matchers:[$s],end:"4102444800000"}')
 	assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" LabelNames "$request_json" "$result"
 	assert_eq "$(jq '.names | index("offcpu_reason") != null' "$result")" true \
@@ -47,7 +47,7 @@ exercise_offcpu_reason_filters() {
 	assert_eq "$(jq '.names | index("blocked") != null' "$result")" true \
 		"blocked reason" || fatal "offcpu_reason has no blocked samples"
 	request_json=$(jq -nc --arg id "$job_id" --arg type "$profile_type" --arg pid "$TARGET_PID" \
-		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+",pid="+($pid|tojson)+",offcpu_reason=\"blocked\"}"),end:"4102444800000"}')
+		'{profileTypeID:$type,labelSelector:("{scope=\"host\",tracer_task_id="+($id|tojson)+",pid="+($pid|tojson)+",offcpu_reason=\"blocked\"}"),end:"4102444800000"}')
 	assert_profile_query "$APISERVER_ADDR" "$API_TOKEN" SelectMergeStacktraces "$request_json" "$result"
 	assert_eq "$(jq '.flamegraph.total | tonumber > 0' "$result")" true \
 		"blocked nanoseconds" || fatal "offcpu_reason=blocked selected no collected samples"

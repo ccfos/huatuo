@@ -1,6 +1,7 @@
 [
 	{
-		"tracer_id": "sample-task-a",
+		"tracer_task_id": "sampletaska000000000",
+		"tracer_id": "samplea1000000000000",
 		"tracer_type": "profiling",
 		"hostname": "host-a",
 		"region": "east",
@@ -75,7 +76,8 @@
 		}
 	},
 	{
-		"tracer_id": "sample-task-a",
+		"tracer_task_id": "sampletaska000000000",
+		"tracer_id": "samplea2000000000000",
 		"tracer_type": "profiling",
 		"hostname": "host-a",
 		"region": "east",
@@ -150,7 +152,8 @@
 		}
 	},
 	{
-		"tracer_id": "sample-task-b",
+		"tracer_task_id": "sampletaskb000000000",
+		"tracer_id": "sampleb1000000000000",
 		"tracer_type": "profiling",
 		"hostname": "host-a",
 		"region": "east",

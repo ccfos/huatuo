@@ -215,7 +215,7 @@ irq_profile_weights=$(jq -c 'with_entries(.value |= add)' <<< "${irq_profile_gro
 log_info "IRQ raw sample weights: ${irq_profile_weights}"
 
 irq_profile_selector=$(jq -nr --arg id "${irq_profile_id}" --arg type "${IRQ_PROFILE_TYPE}" \
-	'"{scope=\"host\",id="+($id|tojson)+",__profile_type__="+($type|tojson)+"}"')
+	'"{scope=\"host\",tracer_task_id="+($id|tojson)+",__profile_type__="+($type|tojson)+"}"')
 irq_profile_query=$(jq -nc --arg s "${irq_profile_selector}" '{matchers:[$s],end:"4102444800000"}')
 assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" LabelNames "${irq_profile_query}" \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-labels.json"
@@ -258,7 +258,7 @@ for irq_profile_case in all source victim source_pid; do
 	esac
 	irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
 		--arg filter "${irq_profile_filter}" --argjson window "$irq_profile_window" \
-		'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+$filter+"}"),start:$window.from,end:$window.to}')
+		'{profileTypeID:$type,labelSelector:("{scope=\"host\",tracer_task_id="+($id|tojson)+$filter+"}"),start:$window.from,end:$window.to}')
 	irq_profile_graph="${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph-${irq_profile_case}.json"
 	assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" \
 		"${irq_profile_graph}"
@@ -268,7 +268,7 @@ done
 irq_profile_missing_pid=$(jq -er '.missing_pid' <<< "${irq_profile_reference}")
 irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
 	--arg pid "${irq_profile_missing_pid}" \
-	'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+",irq_context=\"source\",pid="+($pid|tojson)+"}"),end:"4102444800000"}')
+	'{profileTypeID:$type,labelSelector:("{scope=\"host\",tracer_task_id="+($id|tojson)+",irq_context=\"source\",pid="+($pid|tojson)+"}"),end:"4102444800000"}')
 irq_profile_graph="${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph-missing-pid.json"
 assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" "${irq_profile_graph}"
 jq -e '.flamegraph | ((.total // "0") | tonumber) == 0 and (.levels | length) == 1' "${irq_profile_graph}" > /dev/null \
@@ -277,7 +277,7 @@ jq -e '.flamegraph | ((.total // "0") | tonumber) == 0 and (.levels | length) ==
 irq_profile_vector=$(jq -er '.names[0]' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-irq_vector.json")
 irq_profile_query=$(jq -nc --arg type "${IRQ_PROFILE_TYPE}" --arg id "${irq_profile_id}" \
 	--arg vector "${irq_profile_vector}" \
-	'{profileTypeID:$type,labelSelector:("{scope=\"host\",id="+($id|tojson)+",irq_type=\"softirq\",irq_vector="+($vector|tojson)+"}"),end:"4102444800000"}')
+	'{profileTypeID:$type,labelSelector:("{scope=\"host\",tracer_task_id="+($id|tojson)+",irq_type=\"softirq\",irq_vector="+($vector|tojson)+"}"),end:"4102444800000"}')
 assert_profile_query "${APISERVER_ADDR}" "${API_TOKEN}" SelectMergeStacktraces "${irq_profile_query}" \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json"
 jq -e '.flamegraph.total | tonumber > 0' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-flamegraph.json" > /dev/null \
@@ -286,10 +286,11 @@ jq -e '.flamegraph.total | tonumber > 0' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-flameg
 storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/irq-metadata.json" \
 	-H 'Content-Type: application/json' \
 	"${STORAGE_ADDR}/$(storage_test_index huatuo_continuous_profiling_test)*/_search" \
-	-d "$(jq -nc --arg id "${irq_profile_id}" '{query:{term:{"tracer_id.keyword":$id}}}')"
+	-d "$(jq -c '{query:{ids:{values:[.data.items[0].tracer_id]}}}' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json")"
 jq -e --slurpfile raw "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json" '
     (.hits.hits | length == 1 and all(.[]._source;
-        .tracer_name == "irqtracing" and .tracer_type == "profiling")) and
+        .tracer_name == "irqtracing" and .tracer_type == "profiling" and
+        .tracer_task_id == $raw[0].data.items[0].tracer_task_id and .tracer_id == $raw[0].data.items[0].tracer_id)) and
     ((.hits.hits[0]._source.profile_data.metrics.dropped_samples // {}) ==
         ($raw[0].data.items[0].dropped_samples // {}))
 ' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-metadata.json" > /dev/null \

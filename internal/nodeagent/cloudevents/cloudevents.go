@@ -49,6 +49,7 @@ func documentToWatchEvent(document *tracingstore.Document) types.WatchEvent {
 			ContainerQoS:            document.ContainerQoS,
 			TracerName:              document.TracerName,
 			TracerID:                document.TracerID,
+			TracerTaskID:            document.TracerTaskID,
 			TracerRunType:           document.TracerRunType,
 		},
 	}

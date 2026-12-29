@@ -40,6 +40,13 @@ components:
       type: http
       scheme: bearer
   schemas:
+    XID:
+      x-go-type: string
+      type: string
+      description: Non-zero XID identifying a job, collection task, or individual observation.
+      minLength: 20
+      maxLength: 20
+      pattern: '^(0*[1-9a-v][0-9a-v]*0|[0-9a-v]*g)$'
     ObservationScope:
       type: string
       description: Boundary observed by an on-demand operation.

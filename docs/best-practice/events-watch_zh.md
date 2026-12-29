@@ -202,7 +202,8 @@ curl -s -N -X POST http://<node-ip>:19704/v1/events/watch \
     "region": "cn-beijing",
     "observed_timestamp": "2026-05-18T10:23:45Z",
     "tracer_name": "memory_oom_kill",
-    "tracer_id": "abc123",
+    "tracer_task_id": "d5v5b8m4r3c2f1a0k01g",
+    "tracer_id": "d5v5b8m4r3c2f1a0k01g",
     "tracer_run_type": "auto",
     "container_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
     "container_name": "app",
@@ -223,6 +224,7 @@ curl -s -N -X POST http://<node-ip>:19704/v1/events/watch \
 | `observed_timestamp`       | string | 事件生产者在用户态观测事件的 UTC 时间          |
 | `kernel_observed_timestamp` | string | 可选；内核观测事件的 UTC 时间 |
 | `tracer_name`              | string | 触发事件的采集器名称（见下文内核事件列表）   |
+| `tracer_task_id` | string | 采集任务 XID。常驻事件使用本条观测的 XID。 |
 | `tracer_id`                | string | 事件实例唯一 ID                             |
 | `tracer_run_type`          | string | 采集模式，`auto`（自动触发）或 `manual`     |
 | `container_id`             | string | 容器 ID（容器级事件时存在）                 |

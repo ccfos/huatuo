@@ -51,7 +51,7 @@ main() {
 	jq -e '
   .result.structuredContent
   | (.documents | length) == 1
-    and .documents[0].tracer_id == "event-b"
+    and .documents[0].tracer_id == "eventb00000000000000"
     and .next_cursor == null
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP cursor skipped, duplicated, or included an out-of-window record"
@@ -65,10 +65,11 @@ main() {
 		|| fatal "Unexpected query_events error. Inspect ${MCP_RESPONSE}"
 	# Each document fits alone but exceeds the limit when duplicated as JSON text.
 	jq -nc '
-  ["large-a", "large-b"][]
+  ["largea00000000000000", "largeb00000000000000"][]
   | {index: {_id: .}}, {
     region: "test",
     hostname: "node-a",
+    tracer_task_id: .,
     tracer_id: .,
     tracer_type: "event",
     tracer_name: "blk_device_health",
@@ -83,9 +84,9 @@ main() {
 	huatuo_apiserver_stop
 	mcp_output_limit=${MCP_TRACING_OUTPUT_LIMIT}
 	integration_huatuo_apiserver_start write_config_apiserver_mcp
-	mcp_large_request="$(jq -c '.tracer_ids = ["large-a", "large-b"] | .page = {limit: 2}' <<< "${mcp_event_request}")" \
+	mcp_large_request="$(jq -c '.tracer_ids = ["largea00000000000000", "largeb00000000000000"] | .page = {limit: 2}' <<< "${mcp_event_request}")" \
 		|| fatal "Cannot construct MCP large request"
-	for mcp_large_id in large-a large-b; do
+	for mcp_large_id in largea00000000000000 largeb00000000000000; do
 		assert_mcp_tool query_events "${mcp_large_request}" "${MCP_RESPONSE}" \
 			|| fatal "MCP rejected a single-copy payload below the output limit"
 		jq -e --arg id "${mcp_large_id}" \
@@ -113,7 +114,7 @@ PY
 			|| fatal "MCP output fixture does not exercise the single-copy budget"
 		mcp_cursor="$(jq -r '.result.structuredContent.next_cursor // ""' "${MCP_RESPONSE}")" \
 			|| fatal "Cannot read the MCP continuation cursor"
-		if [[ ${mcp_large_id} == large-a ]]; then
+		if [[ ${mcp_large_id} == largea00000000000000 ]]; then
 			[[ -n ${mcp_cursor} ]] || fatal "MCP did not paginate at the output limit"
 			mcp_large_request="$(jq -c --arg cursor "${mcp_cursor}" '.page.cursor = $cursor' <<< "${mcp_large_request}")" \
 				|| fatal "Cannot construct MCP large request"

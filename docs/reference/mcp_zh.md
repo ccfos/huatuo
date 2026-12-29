@@ -25,11 +25,11 @@ MCP 在 `huatuo-apiserver` 的 `/v1/mcp` 提供只读查询，采用 Streamable 
 
 `search_objects.fields` 当前只支持 `region / hostname`，其他字段返回 `unsupported` 工具错误。
 
-事件和 AutoTracing 支持读取所有已存储的非 `null` JSON 载荷。`search_observations` 声明现有追踪器及其类型，不表示实际采集覆盖；目录之外的历史名称也可通过 `tracer_names` 查询。载荷字段及类型由生产者定义，查询保留扩展字段和整数精度；缺失或为 `null` 的载荷返回错误。`search_relations`、Pod 身份、生命周期和状态历史、分布式请求 Trace、原始 Profile 产物精确引用及容器 Profile 选择尚不支持。
+事件、自动追踪和按需追踪均支持读取所有已存储的非 `null` JSON 载荷。`search_observations` 声明现有追踪器及其类型，不表示实际采集覆盖；目录之外的历史名称也可通过 `tracer_names` 查询。载荷字段及类型由生产者定义，查询保留扩展字段和整数精度；缺失或为 `null` 的载荷返回错误。`search_relations`、Pod 身份、生命周期和状态历史、分布式请求 Trace、原始 Profile 产物精确引用及容器 Profile 选择尚不支持。
 
-`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识和已存储的时间字段 `uploaded_timestamp`、`started_timestamp`、`observed_timestamp`、`kernel_observed_timestamp`。用原查询的节点和时间窗口，并通过 `tracer_ids` 按记录的 `tracer_id` 复查。查询问题通过 `query_status.issues` 表达。`tracer_data` 的业务字段由生产者定义。独立指标时序和统计通过 `query_metrics` 查询。
+`query_events/query_traces` 返回 `documents[]`，每条保留原始主机、容器元数据、追踪器标识和已存储的时间字段 `uploaded_timestamp`、`started_timestamp`、`observed_timestamp`、`kernel_observed_timestamp`。两个工具都可通过 `"tracer_types": ["tracing"]` 查询按需追踪。在所选节点和时间窗口内，用 `tracer_task_ids` 按采集任务的 `tracer_task_id` 筛选，用 `tracer_ids` 按单条记录的 `tracer_id` 筛选。查询问题通过 `query_status.issues` 表达。`tracer_data` 的业务字段由生产者定义。独立指标时序和统计通过 `query_metrics` 查询。
 
-`query_traces` 返回已存储的自动追踪记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Grafana.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。已发布的 Dload 快照也会提供这个链接。链接使用记录的 `started_timestamp` 和 `uploaded_timestamp` 确定看板时间范围。链接构造报错记录在 `query_status.issues` 中。CPU 缺少工具名或工具名未知的历史记录保留原始载荷。
+`query_traces` 默认返回已存储的自动追踪记录。对于工具为 `perf` 或 `profiler` 的 `cpuidle` 和 `cpusys` 记录，响应始终保留触发指标并省略 `tracer_data.flamedata`。配置了 `Grafana.DashboardBaseURL` 且能够构造链接时，响应包含 `flamegraph_view_url`。已发布的 Dload 快照也会提供这个链接。链接使用记录的 `started_timestamp` 和 `uploaded_timestamp` 确定看板时间范围。链接构造报错记录在 `query_status.issues` 中。CPU 缺少工具名或工具名未知的历史记录保留原始载荷。
 
 两种链接共用 Grafana 基址。仅配置主机时自动补上 `/d`，也可指定 `/grafana/d` 等面板前缀。`perf` 面板的数据源须能读取触发记录所在的 Elasticsearch 索引，`profiler` 面板的数据源须能读取关联的 Profile 窗口。
 

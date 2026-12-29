@@ -23,13 +23,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ccfos/huatuo/pkg/profiling"
-
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/log"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -70,8 +70,8 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 		return errors.New("profiling result tool name is required")
 	}
 
-	if request.TaskID == "" {
-		return errors.New("profiling result request task id is required")
+	if err := observation.ValidateID(request.ID); err != nil {
+		return fmt.Errorf("profiling tracer_task_id: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -95,8 +95,8 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 	}
 
 	started := time.Now()
-	err := w.store.Commit(ctx, request.TaskID)
-	log.Debugf("profiling publication commit: request_id=%s elapsed=%s error=%v", request.TaskID, time.Since(started), err)
+	err := w.store.Commit(ctx, request.ID)
+	log.Debugf("profiling publication commit: tracer_task_id=%s elapsed=%s error=%v", request.ID, time.Since(started), err)
 	if err != nil {
 		return &toolstream.FinalizeError{Err: err}
 	}
@@ -106,6 +106,9 @@ func (w *DocumentWriter) Handle(ctx context.Context, request *toolstream.Request
 func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Request[types.ProfilingWindow]) error {
 	window := request.Data
 
+	if err := observation.ValidateID(window.TracerID); err != nil {
+		return fmt.Errorf("profiling window tracer_id: %w", err)
+	}
 	if window.ProfileType == "" {
 		return errors.New("profiling window profile type is required")
 	}
@@ -123,8 +126,8 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 
 	metadata, err := w.documents.Build(&document.Input{
 		TracerName:        request.ToolName,
-		TracerID:          request.TaskID,
-		TaskID:            request.TaskID,
+		TracerID:          window.TracerID,
+		TracerTaskID:      request.ID,
 		ContainerID:       window.ContainerID,
 		StartedTimestamp:  timeutil.Timestamp{Time: time.Unix(0, window.TracerStartedUnixNano).UTC()},
 		ObservedTimestamp: timeutil.Timestamp{Time: time.Unix(0, window.Profile.TimeNanos).UTC()},
@@ -147,66 +150,65 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 
 	started := time.Now()
 	err = w.store.SaveSync(ctx, document)
-	log.Debugf("profiling window storage: request_id=%s elapsed=%s error=%v", request.TaskID, time.Since(started), err)
+	log.Debugf("profiling window storage: tracer_task_id=%s elapsed=%s error=%v", request.ID, time.Since(started), err)
 	return err
 }
 
 // HandleStream dispatches business schemas independently of Toolstream framing.
-// Complete pprof and aggregate windows both carry an explicit execution start.
 func (w *DocumentWriter) HandleStream(ctx context.Context, request *toolstream.Request[json.RawMessage]) error {
 	if request == nil {
 		return errors.New("profiling result request is required")
 	}
 
-	if request.Version != "1" && request.Version != "2" && request.Version != profiling.AggregationWindowVersion {
+	if request.Version != profiling.AggregationWindowVersion {
 		return fmt.Errorf("unsupported profiling business version %q", request.Version)
 	}
 
-	legacy := &toolstream.Request[types.ProfilingWindow]{
+	decoded := &toolstream.Request[types.ProfilingWindow]{
 		ServiceName: request.ServiceName,
 		ToolName:    request.ToolName,
 		Version:     request.Version,
-		TaskID:      request.TaskID,
+		ID:          request.ID,
 		End:         request.End,
 		Commit:      request.Commit,
 		PriorFailed: request.PriorFailed,
 		Err:         request.Err,
 	}
 	if request.Data != nil {
+		if err := observation.ValidateID(request.ID); err != nil {
+			return fmt.Errorf("profiling tracer_task_id: %w", err)
+		}
 		started := time.Now()
-		log.Debugf("profiling window received: request_id=%s bytes=%d", request.TaskID, len(*request.Data))
+		log.Debugf("profiling window received: tracer_task_id=%s bytes=%d", request.ID, len(*request.Data))
 		decoder := json.NewDecoder(bytes.NewReader(*request.Data))
 		decoder.DisallowUnknownFields()
-		if request.Version == profiling.AggregationWindowVersion {
-			var window types.AggregationWindow
-			if err := decoder.Decode(&window); err != nil {
-				return fmt.Errorf("decode profiling aggregation window: %w", err)
-			}
-
-			if err := profilewindow.Validate(&window); err != nil {
-				return err
-			}
-
-			profile, err := profilewindow.BuildProfile(ctx, &window)
-			if err != nil {
-				return err
-			}
-
-			legacy.Data = &types.ProfilingWindow{
-				TracerStartedUnixNano: window.TracerStartedUnixNano,
-				ContainerID:           window.ContainerID,
-				ProfileType:           window.ProfileType,
-				Profile:               profile,
-				DroppedSamples:        window.DroppedSamples,
-			}
-		} else {
-			legacy.Data = &types.ProfilingWindow{}
-			if err := decoder.Decode(legacy.Data); err != nil {
-				return fmt.Errorf("decode legacy complete pprof: %w", err)
-			}
+		var window types.AggregationWindow
+		if err := decoder.Decode(&window); err != nil {
+			return fmt.Errorf("decode profiling aggregation window: %w", err)
 		}
-		log.Debugf("profiling window decoded: request_id=%s elapsed=%s", request.TaskID, time.Since(started))
+
+		if err := observation.ValidateID(window.TracerID); err != nil {
+			return fmt.Errorf("profiling window tracer_id: %w", err)
+		}
+		if err := profilewindow.Validate(&window); err != nil {
+			return err
+		}
+
+		profile, err := profilewindow.BuildProfile(ctx, &window)
+		if err != nil {
+			return err
+		}
+
+		decoded.Data = &types.ProfilingWindow{
+			TracerID:              window.TracerID,
+			TracerStartedUnixNano: window.TracerStartedUnixNano,
+			ContainerID:           window.ContainerID,
+			ProfileType:           window.ProfileType,
+			Profile:               profile,
+			DroppedSamples:        window.DroppedSamples,
+		}
+		log.Debugf("profiling window decoded: tracer_task_id=%s elapsed=%s", request.ID, time.Since(started))
 	}
 
-	return w.Handle(ctx, legacy)
+	return w.Handle(ctx, decoded)
 }

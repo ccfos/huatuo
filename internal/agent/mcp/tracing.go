@@ -122,7 +122,7 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 	if err != nil {
 		return QueryTracingResponse{}, err
 	}
-	request.TaskIDs, err = normalizedStrings(request.TaskIDs)
+	request.TracerTaskIDs, err = normalizedStrings(request.TracerTaskIDs)
 	if err != nil {
 		return QueryTracingResponse{}, err
 	}
@@ -168,7 +168,7 @@ func (s *Queries) queryTracing(ctx context.Context, input *QueryTracingRequest, 
 			TracerRunType: runType,
 			TracerNames:   request.TracerNames,
 			TracerIDs:     request.TracerIDs,
-			TaskIDs:       request.TaskIDs,
+			TracerTaskIDs: request.TracerTaskIDs,
 			Extra:         extra,
 			Limit:         limit - len(response.Documents) + 1,
 			Offset:        offset,

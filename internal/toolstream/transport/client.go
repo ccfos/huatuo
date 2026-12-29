@@ -30,7 +30,7 @@ type ClientOptions struct {
 	ServiceName string
 	ToolName    string
 	Version     string
-	TaskID      string
+	ID          string
 	SyncMode    SyncMode
 	Metadata    []byte
 
@@ -80,7 +80,7 @@ func (c *Client) handshake(opts *ClientOptions) error {
 		return err
 	}
 
-	if err := connect.SetTaskID(opts.TaskID); err != nil {
+	if err := connect.SetID(opts.ID); err != nil {
 		return err
 	}
 	if err := connect.SetMetadata(opts.Metadata); err != nil {

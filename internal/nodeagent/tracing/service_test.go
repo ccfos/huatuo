@@ -193,7 +193,7 @@ func TestBuildCommandPassesThroughToolArguments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := append([]string{"--tracer-type", "tracing", "--output-sync-mode", "sync", "--output-storage", service.config.ToolstreamSocketPath, "--task-id", "task"}, args...)
+			want := append([]string{"--tracer-type", "tracing", "--output-sync-mode", "sync", "--output-storage", service.config.ToolstreamSocketPath, "--tracer-task-id", "task"}, args...)
 			if cmd.Path != path || !slices.Equal(cmd.Args, want) {
 				t.Fatalf("buildCommand(%s,%q) = %+v, want %s %q", name, args, cmd, path, want)
 			}

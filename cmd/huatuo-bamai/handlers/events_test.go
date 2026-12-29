@@ -127,6 +127,8 @@ func TestWatchEventsWritesCloudEvent(t *testing.T) {
 		},
 		ObservedTimestamp:       &timeutil.Timestamp{Time: observedTimestamp},
 		KernelObservedTimestamp: &timeutil.Timestamp{Time: kernelObservedTimestamp},
+		TracerTaskID:            "d0000000000000000010",
+		TracerID:                "d0000000000000000010",
 		TracerName:              "cpu",
 		TracerRunType:           types.TracerRunTypeEvent,
 	}}); err != nil {

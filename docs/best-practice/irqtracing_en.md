@@ -65,7 +65,7 @@ sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
   --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
-  --task-id irq-demo-1
+  --tracer-task-id d5v5b8m4r3c2f1a0k010
 ```
 
 ### JSON
@@ -122,9 +122,8 @@ matched rule, selected CPU, utilization, and publication status.
 
 An automatic capture writes an event with `tracer_name=irqtracing` and
 `tracer_type=autotracing`. Its separate profile uses `tracer_type=profiling` and
-shares the event's `tracer_id`. Query profiles through the profiling API using
+shares the event's `tracer_task_id`. Query profiles through the profiling API using
 `irqtracing:irq:count:irq:count`. See [Host IRQ event fields](../reference/autotracing_en.md#host-irq).
-Historical tracing documents remain accessible through tracing queries.
 For the node and CLI upgrade procedure, see [Upgrading remote profiling](continuous-profiling_en.md#upgrading-remote-profiling).
 
 ### Grafana

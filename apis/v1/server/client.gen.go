@@ -1588,6 +1588,7 @@ type GetProfilingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *ProfilingJobResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON404      *NotFound
@@ -1660,6 +1661,7 @@ type StopProfilingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *ProfilingJobResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON404      *NotFound
@@ -1767,6 +1769,7 @@ type GetTracingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *TracingJobResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON404      *NotFound
@@ -1839,6 +1842,7 @@ type StopTracingJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *TracingJobResponse
+	JSON400      *BadRequest
 	JSON401      *Unauthenticated
 	JSON403      *PermissionDenied
 	JSON404      *NotFound
@@ -2599,6 +2603,13 @@ func ParseGetProfilingJobResponse(rsp *http.Response) (*GetProfilingJobResponse,
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -2734,6 +2745,13 @@ func ParseStopProfilingJobResponse(rsp *http.Response) (*StopProfilingJobRespons
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
@@ -2932,6 +2950,13 @@ func ParseGetTracingJobResponse(rsp *http.Response) (*GetTracingJobResponse, err
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -3067,6 +3092,13 @@ func ParseStopTracingJobResponse(rsp *http.Response) (*StopTracingJobResponse, e
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated

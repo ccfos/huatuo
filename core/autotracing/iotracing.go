@@ -32,10 +32,10 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
-	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -77,11 +77,12 @@ func prepareIOSnapshot(meta tracing.OutputMeta, sample *types.IOTracingSnapshot)
 		return out, nil
 	}
 
-	value, ok := pendingIOConditions.LoadAndDelete(meta.TaskID)
+	value, ok := pendingIOConditions.LoadAndDelete(meta.TracerTaskID)
 	if !ok {
 		return tracing.PreparedOutput{}, errors.New("iotracing snapshot has no pending request")
 	}
 	pending := value.(*pendingIOTracingCondition)
+	event.TracerID = meta.TracerTaskID
 	close(pending.received)
 	payload.Condition = pending.conditionSnapshot
 	out.AfterSave = func(err error) { pending.result <- err }
@@ -512,10 +513,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 	log.WithField("reason_snapshot", conditionSnapshot).
 		Debug("detected disk io event")
 
-	taskID, err := randomid.New()
-	if err != nil {
-		return fmt.Errorf("allocate iotracing task id: %w", err)
-	}
+	taskID := observation.NewID()
 
 	pending := &pendingIOTracingCondition{
 		conditionSnapshot: conditionSnapshot,
@@ -527,7 +525,7 @@ func (i *ioTracing) Start(ctx context.Context) error {
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
 		"--output-storage", toolstream.DefaultSockPath,
-		"--task-id", taskID,
+		"--tracer-task-id", taskID,
 		"--tracer-type", types.TracerRunTypeAutotracing,
 		"--tracer-started-timestamp", timeutil.Now().FormatUTC(),
 		"--duration", strconv.FormatUint(i.runDurationSeconds, 10),

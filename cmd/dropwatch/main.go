@@ -82,7 +82,7 @@ func main() {
 			outputFormat:          c.String(cliFlagOutput),
 			outputStorage:         c.String(cliFlagOutputStorage),
 			syncMode:              toolcli.SyncMode(c),
-			taskID:                c.String(cliFlagTaskID),
+			taskID:                c.String(toolcli.TracerTaskIDFlagName),
 			maxEventsPerSecond:    c.Uint64(cliFlagMaxEventsPerSecond),
 			tracerType:            tracerType,
 			tracerStartedUnixNano: tracerStartedUnixNano,

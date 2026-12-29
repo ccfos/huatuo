@@ -357,8 +357,8 @@ func TestAppRejectsInvalidFlags(t *testing.T) {
 		},
 		{
 			name:      "task id without storage",
-			args:      []string{"--task-id", "task-1"},
-			wantError: "--task-id requires --output-storage",
+			args:      []string{"--tracer-task-id", "d0000000000000000010"},
+			wantError: "--tracer-task-id requires --output-storage",
 		},
 		{
 			name:      "unknown tracer type",

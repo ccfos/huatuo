@@ -50,5 +50,8 @@ type ErrorResponse struct {
 // ObservationScope Boundary observed by an on-demand operation.
 type ObservationScope string
 
+// XID Non-zero XID identifying a job, collection task, or individual observation.
+type XID = string
+
 // bearerAuthContextKey is the context key for BearerAuth security scheme
 type bearerAuthContextKey string

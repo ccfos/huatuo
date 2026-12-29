@@ -96,9 +96,9 @@ cpusys_trigger_ready() {
 }
 
 cpu_profiler_view_ready() {
-	local task_id=$1 response=$2
+	local tracer_task_id=$1 response=$2
 	fetch_autotracing_views "${APISERVER_ADDR}" "${CPU_PROFILER_API_TOKEN}" cpusys dev "$response" || return 1
-	profile_view_window "$(< "$response")" "$task_id" 'process_cpu:cpu:nanoseconds:cpu:nanoseconds' > /dev/null
+	profile_view_window "$(< "$response")" "$tracer_task_id" 'process_cpu:cpu:nanoseconds:cpu:nanoseconds' > /dev/null
 }
 
 mkdir -p "${CPU_PROFILER_FIXTURE}/proc" "${CPU_PROFILER_FIXTURE}/sys"

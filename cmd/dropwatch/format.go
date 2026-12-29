@@ -130,6 +130,11 @@ type writerOptions struct {
 
 func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
 	if options.socketPath != "" {
+		id, err := toolcli.RemoteTaskID(options.tracerType, options.taskID)
+		if err != nil {
+			return nil, nil, err
+		}
+
 		metadata, err := json.Marshal(tracingdomain.StreamMetadata{
 			TracerType:            options.tracerType,
 			TracerStartedUnixNano: options.tracerStartedUnixNano,
@@ -137,14 +142,13 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		if err != nil {
 			return nil, nil, fmt.Errorf("encode tracing stream metadata: %w", err)
 		}
-
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
 			SockPath:    options.socketPath,
 			ServiceName: tracingdomain.StoreServiceName,
 			SyncMode:    options.syncMode,
 			ToolName:    options.toolName,
 			Version:     options.version,
-			TaskID:      options.taskID,
+			ID:          id,
 			Metadata:    metadata,
 		})
 		if err != nil {

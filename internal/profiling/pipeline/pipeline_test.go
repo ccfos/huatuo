@@ -72,18 +72,18 @@ func TestNewPipelineConfig(t *testing.T) {
 	for _, mode := range []AggregationMode{AggregationModeStreaming, AggregationModeOneShot} {
 		cfg := pipelineConfig(&captureOutput{})
 		cfg.AggregationMode = mode
-		cfg.TracerID = "task-123"
+		cfg.TracerTaskID = "task-123"
 		p := NewPipeline(cfg)
 		invalidInterval := p.aggregationInterval != defaultAggregationInterval || cfg.AggregationInterval != 0
 		invalidMode := p.aggregationMode != mode
-		invalidTracerID := p.tracerID != cfg.TracerID
-		if invalidInterval || invalidMode || invalidTracerID || cap(p.queue) != pipelineQueueCapacity {
+		invalidTaskID := p.tracerTaskID != cfg.TracerTaskID
+		if invalidInterval || invalidMode || invalidTaskID || cap(p.queue) != pipelineQueueCapacity {
 			t.Fatal("configuration changed")
 		}
 	}
 
-	if p := NewPipeline(&PipelineConfig{}); p.tracerID == "" {
-		t.Fatal("missing generated tracer id")
+	if p := NewPipeline(&PipelineConfig{}); p.tracerTaskID != "" {
+		t.Fatal("pipeline generated a second task identity")
 	}
 }
 
@@ -404,10 +404,10 @@ func TestPipelineLeavesFormatterCompletionToCaller(t *testing.T) {
 func testFormatter(t *testing.T, format output.OutputFormat, destination string) output.Formatter {
 	t.Helper()
 	formatter, err := factory.NewFormatter(output.Config{
-		Format:      format,
-		Destination: destination,
-		TaskID:      "task",
-		ToolName:    "test",
+		Format:       format,
+		Destination:  destination,
+		TracerTaskID: "task",
+		ToolName:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -604,6 +604,17 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 
 			if len(f.windows) != wantWindows {
 				t.Fatalf("idle windows=%d, want %d", len(f.windows), wantWindows)
+			}
+			seen := make(map[string]bool)
+			for i, w := range f.windows {
+				if format == output.FormatRemoteStore {
+					if w.TracerID == "" || seen[w.TracerID] {
+						t.Fatalf("remote window %d has missing or repeated tracer_id %q", i, w.TracerID)
+					}
+					seen[w.TracerID] = true
+				} else if w.TracerID != "" {
+					t.Fatalf("local window %d has tracer_id %q", i, w.TracerID)
+				}
 			}
 		})
 	}

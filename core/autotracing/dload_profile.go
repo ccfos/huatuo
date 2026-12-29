@@ -66,10 +66,10 @@ func publishDloadSnapshot(
 	// formatter bounds each send, including the publication ACK.
 	sendCtx := context.WithoutCancel(ctx)
 	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: socketPath,
-		TaskID:      taskID,
-		ToolName:    types.TracerNameDLoad,
+		Format:       output.FormatRemoteStore,
+		Destination:  socketPath,
+		TracerTaskID: taskID,
+		ToolName:     types.TracerNameDLoad,
 	})
 	if err != nil {
 		return false, fmt.Errorf("dload profile connect: %s", storageHint)
@@ -77,10 +77,11 @@ func publishDloadSnapshot(
 	defer func() {
 		if err := formatter.Close(); err != nil {
 			// A close error cannot revoke a successful publication acknowledgement.
-			log.WithField("task_id", taskID).Warn("close dload profile output")
+			log.WithField("tracer_task_id", taskID).Warn("close dload profile output")
 		}
 	}()
 
+	profile.TracerID = observation.NewID()
 	if err := formatter.Add(sendCtx, profile); err != nil {
 		return false, fmt.Errorf("dload profile send: %s", storageHint)
 	}

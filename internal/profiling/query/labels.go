@@ -175,7 +175,7 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(ctx context.Context,
 	}
 
 	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
-	if latestOnly && filter.ID == "" && filter.TaskID == "" {
+	if latestOnly && filter.TracerID == "" && filter.TracerTaskID == "" {
 		return fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
 
@@ -329,9 +329,6 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		if name == "profile_type" {
 			continue
 		}
-		if name == "tracer_id" {
-			name = "id"
-		}
 		documentNames = append(documentNames, name)
 	}
 	if len(req.Matchers) == 0 {
@@ -381,10 +378,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 		return nil, err
 	}
 	name := req.Name
-	switch name {
-	case "id":
-		name = "tracer_id"
-	case "__profile_type__":
+	if name == "__profile_type__" {
 		name = "profile_type"
 	}
 	documentLabel := false
@@ -431,7 +425,6 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 	for i := range definitions {
 		documentNames[definitions[i].Name] = true
 	}
-	documentNames["id"] = true
 	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(document *profilingstore.Document) error {
 		profileType := document.ProfileData.ProfileType
 		for _, matcher := range selector.SampleMatchers {

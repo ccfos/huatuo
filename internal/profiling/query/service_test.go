@@ -93,7 +93,7 @@ func newProfileQueryStore(t testing.TB, total int, fail bool, documents ...json.
 	t.Helper()
 	var cleared atomic.Bool
 	position, size := 0, 0
-	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
+	document := json.RawMessage(`{"hostname":"node-1","region":"test","uploaded_timestamp":"2026-10-08T00:00:00Z","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:00Z","tracer_type":"profiling","tracer_task_id":"d0000000000000000010", "tracer_id":"d0000000000000000010","profile_data":{"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","profile":{"string_table":["","cpu","nanoseconds","work"],"sample_type":[{"type":1,"unit":2}],"period_type":{"type":1,"unit":2},"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[1]}]}}}`)
 	if len(documents) == 0 {
 		documents = []json.RawMessage{document}
 	}
@@ -182,7 +182,7 @@ func TestSelectMergeStacktracesConsumesAllBatches(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := service.SelectMergeStacktraces(context.Background(), &querierv1.SelectMergeStacktracesRequest{
-				LabelSelector: `{scope="host",id="job-1"}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"}`,
 				ProfileTypeID: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			})
 			if tc.wantErr {
@@ -264,12 +264,12 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 		{
 			name:        "matching selector",
 			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			selector:    `{scope="host",id="job-1",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
 		},
 		{
 			name:        "matching repeated selector",
 			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
-			selector: `{scope="host",id="job-1",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds",` +
+			selector: `{scope="host",tracer_id="d0000000000000000010",__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds",` +
 				`__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds"}`,
 		},
 		{
@@ -358,7 +358,8 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 				document, err := json.Marshal(map[string]any{
 					"hostname":           "node-1",
 					"region":             "test",
-					"tracer_id":          "job-1",
+					"tracer_task_id":     "d0000000000000000010",
+					"tracer_id":          "d0000000000000000010",
 					"uploaded_timestamp": "2026-10-08T00:00:00Z",
 					"started_timestamp":  "2026-10-07T23:59:00Z",
 					"observed_timestamp": "2026-10-08T00:00:00Z",
@@ -385,7 +386,7 @@ func TestSelectMergeStacktracesProfileCompatibility(t *testing.T) {
 			}
 			selector := tc.selector
 			if selector == "" {
-				selector = `{scope="host",id="job-1"}`
+				selector = `{scope="host",tracer_id="d0000000000000000010"}`
 			}
 			result, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 				LabelSelector: selector,
@@ -421,37 +422,37 @@ func TestSelectMergeStacktracesRejectsConflictingProfileTypes(t *testing.T) {
 	}{
 		{
 			name:     "empty request type",
-			selector: `{scope="host",id="job-1"}`,
+			selector: `{scope="host",tracer_id="d0000000000000000010"}`,
 		},
 		{
 			name:        "conflicting selector",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__="` + offCPUType + `"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__="` + offCPUType + `"}`,
 		},
 		{
 			name:        "conflicting repeated selector",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__="` + offCPUType + `",__profile_type__="` + cpuType + `"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__="` + offCPUType + `",__profile_type__="` + cpuType + `"}`,
 		},
 		{
 			name:        "empty selector type",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__=""}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__=""}`,
 		},
 		{
 			name:        "wildcard selector type",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__="*"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__="*"}`,
 		},
 		{
 			name:        "regex selector type",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__=~".*"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__=~".*"}`,
 		},
 		{
 			name:        "negative selector type",
 			profileType: cpuType,
-			selector:    `{scope="host",id="job-1",__profile_type__!="` + cpuType + `"}`,
+			selector:    `{scope="host",tracer_id="d0000000000000000010",__profile_type__!="` + cpuType + `"}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -479,7 +480,7 @@ func TestSelectMergeStacktracesRejectsConflictingProfileTypes(t *testing.T) {
 			}
 			result, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 				ProfileTypeID: strings.Join(parts, ":"),
-				LabelSelector: `{scope="host",id="job-1"}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"}`,
 			})
 			if !errors.Is(err, ErrInvalidQuery) || result != nil {
 				t.Errorf("result=%v, error=%v; want invalid query for empty component %d", result, err, i)
@@ -535,7 +536,7 @@ func TestSelectMergeStacktracesPhysicalUsageSelectsLatestIncludingZero(t *testin
 	for _, latestValue := range []int64{0, 4096} {
 		t.Run(fmt.Sprint(latestValue), func(t *testing.T) {
 			document := func(observed, uploaded, value int64) json.RawMessage {
-				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_id":"job-1","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
+				return json.RawMessage(fmt.Sprintf(`{"hostname":"node-1","uploaded_timestamp":"2026-10-08T00:00:0%dZ","started_timestamp":"2026-10-07T23:59:00Z","observed_timestamp":"2026-10-08T00:00:0%dZ","tracer_type":"profiling","tracer_task_id":"d0000000000000000010", "tracer_id":"d0000000000000000010","profile_data":{"profile_type":"memory:physical_usage:bytes:space:bytes","profile":{"time_nanos":%d,"string_table":["","physical_usage","bytes","work"],"sample_type":[{"type":1,"unit":2}],"function":[{"id":1,"name":3}],"location":[{"id":1,"line":[{"function_id":1}]}],"sample":[{"location_id":[1],"value":[%d]}]}}}`, uploaded, observed, observed*1000000000, value))
 			}
 			// Delivery order differs from observation order. The latest zero must win.
 			store := newProfileQueryStore(t, 3, false,
@@ -546,7 +547,7 @@ func TestSelectMergeStacktracesPhysicalUsageSelectsLatestIncludingZero(t *testin
 			}
 
 			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
-				LabelSelector: `{scope="host",id="job-1"}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"}`,
 				ProfileTypeID: "memory:physical_usage:bytes:space:bytes",
 			})
 			if err != nil {
@@ -576,15 +577,15 @@ func TestSelectMergeStacktracesPhysicalUsageRequiresTask(t *testing.T) {
 func TestSelectMergeStacktracesRejectsInvalidScope(t *testing.T) {
 	service := &ProfileQueryService{}
 	for _, selector := range []string{
-		`{id="job"}`,
-		`{scope="other",id="job"}`,
-		`{scope="host",scope="container",id="job"}`,
-		`{scope="host",container_id="container",id="job"}`,
-		`{scope="host",container_namespace="team-a",id="job"}`,
-		`{scope="host",container_name="worker",id="job"}`,
-		`{scope="host",container_hostname="worker-pod",id="job"}`,
-		`{scope="host",container_type="normal",id="job"}`,
-		`{scope="host",container_qos="burstable",id="job"}`,
+		`{tracer_id="job"}`,
+		`{scope="other",tracer_id="job"}`,
+		`{scope="host",scope="container",tracer_id="job"}`,
+		`{scope="host",container_id="container",tracer_id="job"}`,
+		`{scope="host",container_namespace="team-a",tracer_id="job"}`,
+		`{scope="host",container_name="worker",tracer_id="job"}`,
+		`{scope="host",container_hostname="worker-pod",tracer_id="job"}`,
+		`{scope="host",container_type="normal",tracer_id="job"}`,
+		`{scope="host",container_qos="burstable",tracer_id="job"}`,
 		`{scope="container",hostname="node"}`,
 	} {
 		t.Run(selector, func(t *testing.T) {
@@ -617,10 +618,10 @@ func TestProfileMatcherSetAppliesEverySupportedLabel(t *testing.T) {
 		stored func(*profilingstore.Filter) string
 	}{
 		{
-			name:   "id",
-			label:  "id",
+			name:   "tracer_id",
+			label:  "tracer_id",
 			value:  "tracer-1",
-			stored: func(filter *profilingstore.Filter) string { return filter.ID },
+			stored: func(filter *profilingstore.Filter) string { return filter.TracerID },
 		},
 		{
 			name:   "region",
@@ -719,9 +720,9 @@ func TestProfileMatcherSetRejectsConflictingValues(t *testing.T) {
 			stored: func(filter *profilingstore.Filter) string { return filter.Hostname },
 		},
 		{
-			name:   "id",
-			label:  "id",
-			stored: func(filter *profilingstore.Filter) string { return filter.ID },
+			name:   "tracer_id",
+			label:  "tracer_id",
+			stored: func(filter *profilingstore.Filter) string { return filter.TracerID },
 		},
 		{
 			name:   "region",
@@ -955,12 +956,26 @@ func TestLabelValuesRejectsConflictingMatchers(t *testing.T) {
 }
 
 func TestTaskAndObservationSelectors(t *testing.T) {
-	selector, err := ParseSelector(`{task_id="P",tracer_id="W1"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if selector.DocumentFilter.TaskID != "P" || selector.DocumentFilter.TracerID != "W1" {
-		t.Fatalf("selector=%+v", selector.DocumentFilter)
+	const taskID = "d0000000000000000010"
+	const windowID = "d0000000000000000020"
+	for _, tc := range []struct {
+		name, value, wantID string
+	}{
+		{name: "all windows in task", value: "All"},
+		{name: "single window in task", value: windowID, wantID: windowID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expression := fmt.Sprintf(`{scope="host",hostname="node",tracer_task_id=%q,tracer_id=%q}`, taskID, tc.value)
+			selector, err := ParseSelector(expression, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter := &selector.DocumentFilter
+			if filter.Scope != observation.ScopeTypeHost || filter.Hostname != "node" ||
+				filter.TracerTaskID != taskID || filter.TracerID != tc.wantID {
+				t.Fatalf("ParseSelector(%s) returned filter %+v, want task %q and observation %q on host node", expression, filter, taskID, tc.wantID)
+			}
+		})
 	}
 }
 
@@ -1289,7 +1304,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 				t.Fatal(err)
 			}
 			document, err := json.Marshal(map[string]any{
-				"hostname": "node-1", "region": "test", "tracer_id": "job-1",
+				"hostname": "node-1", "region": "test", "tracer_task_id": "d0000000000000000010", "tracer_id": "d0000000000000000010",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z", "started_timestamp": "2026-10-07T23:59:00Z", "observed_timestamp": "2026-10-08T00:00:00Z",
 				"tracer_type":  "profiling",
 				"profile_data": profilingstore.ProfileData{ProfileType: profileType, Profile: profile},
@@ -1303,7 +1318,7 @@ func TestSelectMergeStacktracesIRQRoots(t *testing.T) {
 			}
 			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 				ProfileTypeID: profileType,
-				LabelSelector: `{scope="host",id="job-1"` + tc.selector + `}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"` + tc.selector + `}`,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1487,7 +1502,7 @@ func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
 			}
 			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 				ProfileTypeID: tc.profileType,
-				LabelSelector: `{scope="host",id="job-1"` + tc.filter + `}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"` + tc.filter + `}`,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1525,7 +1540,7 @@ func TestSelectMergeStacktracesCPUGroups(t *testing.T) {
 
 func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 	const profileType = profiling.ProfileTypeDloadSample
-	const selector = `{scope="container",container_id="container-1",id="job-1"`
+	const selector = `{scope="container",container_id="container-1",tracer_id="d0000000000000000010"`
 	const containerGroup = "[stack_scope=container,container=redis-cache-0]"
 	const hostGroup = "[stack_scope=host]"
 	for _, tc := range []struct {
@@ -1710,7 +1725,8 @@ func TestSelectMergeStacktracesDloadScopes(t *testing.T) {
 			document, err := json.Marshal(map[string]any{
 				"hostname":           "node-1",
 				"region":             "test",
-				"tracer_id":          "job-1",
+				"tracer_task_id":     "d0000000000000000010",
+				"tracer_id":          "d0000000000000000010",
 				"container_id":       "container-1",
 				"uploaded_timestamp": "2026-10-08T00:00:00Z",
 				"started_timestamp":  "2026-10-07T23:59:00Z",
@@ -1916,7 +1932,8 @@ func labelQueryDocument(t testing.TB, profileType string, observed int64) json.R
 	data, err := json.Marshal(map[string]any{
 		"hostname":           "node-1",
 		"region":             "test",
-		"tracer_id":          "job-1",
+		"tracer_task_id":     "d0000000000000000010",
+		"tracer_id":          "d0000000000000000010",
 		"uploaded_timestamp": "2026-10-08T00:00:00Z",
 		"started_timestamp":  "2026-10-07T23:59:00Z",
 		"observed_timestamp": "2026-10-08T00:00:00Z",
@@ -2013,7 +2030,7 @@ func TestProfileQuerySampleLabels(t *testing.T) {
 			}
 			response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 				ProfileTypeID: profileType,
-				LabelSelector: `{scope="host",id="job-1"` + tc.selector + `}`,
+				LabelSelector: `{scope="host",tracer_id="d0000000000000000010"` + tc.selector + `}`,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -2032,7 +2049,7 @@ func TestProfileQuerySampleLabelDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := `{__profile_type__="` + profileType + `",id="job-1"`
+	base := `{__profile_type__="` + profileType + `",tracer_id="d0000000000000000010"`
 	for _, tc := range []struct {
 		name, label, selector string
 		want                  []string
@@ -2139,7 +2156,7 @@ func TestProfileQueryOffCPUReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	base := `{__profile_type__="` + profileType + `",scope="host",id="job-1"`
+	base := `{__profile_type__="` + profileType + `",scope="host",tracer_id="d0000000000000000010"`
 	names, err := service.LabelNames(t.Context(), &typesv1.LabelNamesRequest{Matchers: []string{base + `}`}})
 	if err != nil {
 		t.Fatal(err)
@@ -2236,7 +2253,7 @@ func TestProfileQuerySampleLabelsUseLatestSnapshot(t *testing.T) {
 	}
 	response, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 		ProfileTypeID: profileType,
-		LabelSelector: `{scope="host",id="job-1",pid="123"}`,
+		LabelSelector: `{scope="host",tracer_id="d0000000000000000010",pid="123"}`,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2246,7 +2263,7 @@ func TestProfileQuerySampleLabelsUseLatestSnapshot(t *testing.T) {
 	}
 	values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
 		Name:     "pid",
-		Matchers: []string{`{__profile_type__="` + profileType + `",id="job-1"}`},
+		Matchers: []string{`{__profile_type__="` + profileType + `",tracer_id="d0000000000000000010"}`},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2257,7 +2274,7 @@ func TestProfileQuerySampleLabelsUseLatestSnapshot(t *testing.T) {
 }
 
 func TestProfileQueryRejectsInvalidSampleLabels(t *testing.T) {
-	for _, expression := range []string{`{scope="host",id="job-1",__future__="x"}`, `{scope="host",id="job-1",pid!="123"}`} {
+	for _, expression := range []string{`{scope="host",tracer_id="d0000000000000000010",__future__="x"}`, `{scope="host",tracer_id="d0000000000000000010",pid!="123"}`} {
 		if _, err := ParseSelector(expression, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
 			t.Errorf("selector=%s, error=%v, want invalid query", expression, err)
 		}
@@ -2329,7 +2346,7 @@ func TestProfileQueryFiltersNumericLabelsBeforeMerge(t *testing.T) {
 	}
 	result, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
 		ProfileTypeID: profileType,
-		LabelSelector: `{scope="host",id="job-1",size="4096 bytes"}`,
+		LabelSelector: `{scope="host",tracer_id="d0000000000000000010",size="4096 bytes"}`,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2371,7 +2388,7 @@ func TestProfileQueryLabelValueLimit(t *testing.T) {
 	}
 	result, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
 		Name:     "pid",
-		Matchers: []string{`{__profile_type__="` + profileType + `",id="job-1"}`},
+		Matchers: []string{`{__profile_type__="` + profileType + `",tracer_id="d0000000000000000010"}`},
 	})
 	if !errors.Is(err, ErrInvalidQuery) || result != nil {
 		t.Fatalf("result=%v, error=%v; want no partial label value list", result, err)
@@ -2428,13 +2445,13 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 	}
 
 	for _, name := range []string{
-		"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace",
+		"tracer_id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace",
 		"profile_type", "container_type", "container_qos", "tracer_name", "tracer_id", "tracer_type",
 	} {
 		t.Run(name, func(t *testing.T) {
 			response, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
 				Name:     name,
-				Matchers: []string{`{__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds",id="job-1"}`},
+				Matchers: []string{`{__profile_type__="process_cpu:cpu:nanoseconds:cpu:nanoseconds",tracer_id="d0000000000000000010"}`},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -2446,7 +2463,7 @@ func TestProfileQueryDocumentLabelValues(t *testing.T) {
 
 			wantField := name + ".keyword"
 			switch name {
-			case "id":
+			case "tracer_id":
 				wantField = "tracer_id.keyword"
 			case "profile_type":
 				wantField = "profile_data.profile_type.keyword"
@@ -2595,7 +2612,7 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{"id", "task_id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
+	wantNames := []string{"tracer_id", "tracer_task_id", "scope", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"}
 	if !slices.Equal(names.Names, wantNames) {
 		t.Fatalf("legacy empty LabelNames order = %v, want %v", names.Names, wantNames)
 	}
@@ -2662,14 +2679,14 @@ func TestQueryLabelsLevelsAndOperatorContracts(t *testing.T) {
 			}
 		}
 	}
-	selector, err := ParseSelector(`{region="test",hostname="node-a",id="task-a",tracer_id="task-a",offcpu_reason="blocked"}`, "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
+	selector, err := ParseSelector(`{region="test",hostname="node-a",tracer_id="task-a",tracer_id="task-a",offcpu_reason="blocked"}`, "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if selector.DocumentFilter.TracerID != "task-a" || len(selector.SampleMatchers) != 1 {
 		t.Fatalf("incorrect selector split: %+v", selector)
 	}
-	if _, err := ParseSelector(`{id="task-a",tracer_id="task-b"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
+	if _, err := ParseSelector(`{tracer_id="task-a",tracer_id="task-b"}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds"); !errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("conflicting aliases were accepted: %v", err)
 	}
 }
@@ -2804,6 +2821,7 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 					},
 					TracerRunType:     types.TracerRunTypeAutotracing,
 					TracerName:        tc.tracer,
+					TracerTaskID:      "task",
 					TracerID:          "task",
 					StartedTimestamp:  &started,
 					UploadedTimestamp: timeutil.Timestamp{Time: started.Add(10 * time.Microsecond)},
@@ -2839,7 +2857,7 @@ func TestBuildAutotracingViewURLs(t *testing.T) {
 				if params.Get("var-id") != "task" {
 					t.Fatalf("missing perf document ID: %s", view)
 				}
-			} else if params.Get("var-tracer_id") != "task" || params.Get("var-type") != tc.profileType {
+			} else if params.Get("var-tracer_task_id") != "task" || params.Get("var-tracer_id") != "$__all" || params.Get("var-type") != tc.profileType {
 				t.Fatalf("missing profile selection: %s", view)
 			}
 		})
@@ -2853,6 +2871,7 @@ func TestBuildIRQDocumentViewURL(t *testing.T) {
 			Region:   "test",
 			Hostname: "node",
 		},
+		TracerTaskID:      "irq",
 		TracerID:          "irq",
 		StartedTimestamp:  &start,
 		UploadedTimestamp: timeutil.Timestamp{Time: start.Add(5 * time.Second)},
@@ -2873,6 +2892,20 @@ func TestBuildIRQDocumentViewURL(t *testing.T) {
 		t.Fatalf("unexpected delayed upload range: %s", view)
 	}
 
+	document.TracerRunType = types.TracerRunTypeProfiling
+	document.TracerID = "irq-window"
+	viewURL, err = BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = url.Parse(viewURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Query().Get("var-tracer_id") != document.TracerID || view.Query().Get("var-tracer_task_id") != "$__all" {
+		t.Fatalf("window link does not select its own tracer_id: %s", view)
+	}
+
 	document.UploadedTimestamp.Time = start.Add(-time.Nanosecond)
 	if viewURL, err := BuildDocumentViewURL(base, document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample); !errors.Is(err, ErrInvalidQuery) || viewURL != "" {
 		t.Fatalf("reversed range: link=%q error=%v", viewURL, err)
@@ -2884,7 +2917,7 @@ func TestBuildIRQDocumentViewURL(t *testing.T) {
 }
 
 func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
-	selection, err := ParseSelector(`{region="test",hostname="node-a",scope="host",id="task-a",comm="worker,\"one\""}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
+	selection, err := ParseSelector(`{region="test",hostname="node-a",scope="host",tracer_id="task-a",comm="worker,\"one\""}`, "process_cpu:cpu:nanoseconds:cpu:nanoseconds")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2903,12 +2936,12 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
 	selection.SampleMatchers = nil
-	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-task_id=old", ViewPanelContinuousProfiling, selection)
+	raw, err = BuildViewURL("https://profiles.example/d?var-sample_filters=stale&var-tracer_task_id=old", ViewPanelContinuousProfiling, selection)
 	if err != nil {
 		t.Fatal(err)
 	}
 	parsed, err = url.Parse(raw)
-	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-tracer_id") != "task-a" || parsed.Query().Get("var-task_id") != "$__all" {
+	if err != nil || parsed.Query().Has("var-sample_filters") || parsed.Query().Get("var-tracer_id") != "task-a" || parsed.Query().Get("var-tracer_task_id") != "$__all" {
 		t.Fatalf("view URL retained stale selection parameters: %q, %v", raw, err)
 	}
 	selection.DocumentFilter.Window = &observation.TimeRange{
@@ -3031,7 +3064,7 @@ func TestProfileQueryErrorContract(t *testing.T) {
 func TestSelectStacksSeparatesUnresolvedLocationsAcrossWindows(t *testing.T) {
 	const profileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
 	const raw = `{
-  "region":"test", "hostname":"node-1", "tracer_type":"profiling", "tracer_id":"task",
+  "region":"test", "hostname":"node-1", "tracer_type":"profiling", "tracer_task_id":"d0000000000000000020", "tracer_id":"d0000000000000000020",
   "started_timestamp":"2026-10-07T23:59:00Z", "uploaded_timestamp":"2026-10-08T01:00:00Z",
   "observed_timestamp":%q,
   "profile_data":{"profile_type":%q, "profile":{

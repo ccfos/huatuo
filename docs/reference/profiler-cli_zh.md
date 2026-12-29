@@ -27,7 +27,7 @@ weight: 6
 | `--max-concurrent-procs` | `0` | Java、Python | 并发采集子进程上限；`0` 表示不限制 |
 | `--tool-path` | 无 | Java、Python | 外部采集工具统一根目录，必填 |
 | `--binary-match-path` | 无 | Java、Python | 按可执行文件路径匹配容器内目标进程 |
-| `--task-id` | 空；本地输出时内部生成 | 采集（`remote-store` 必填） | toolstream 和远端存储共用的稳定采集任务 ID |
+| `--tracer-task-id` | 省略时每次运行生成一个 | 采集 | toolstream 和远端存储共用的采集任务 ID。显式传入时须为非零的 20 位 XID，使用小写 base32hex 编码，末位为 `0` 或 `g`。省略时自动生成。 |
 | `--enable-pprof` | `false` | 采集 | 在 `127.0.0.1:6000` 暴露工具自身的 Go runtime profile |
 | `--version-format` | `text` | 版本查询 | `--version` 的输出格式：`text`、`json` 或 `short` |
 | `--help`, `-h` | - | 全部 | 显示命令帮助 |

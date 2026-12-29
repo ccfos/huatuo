@@ -39,7 +39,6 @@ const (
 	cliFlagMaxEventsPerSecondPerCPU = "max-events-per-second-per-cpu"
 	cliFlagOutputFormat             = "output-format"
 	cliFlagOutputPath               = "output-path"
-	cliFlagTaskID                   = "task-id"
 	cliFlagEnablePProf              = "enable-pprof"
 	defaultMaxEventsPerSecondPerCPU = uint64(0)
 	maxEventsPerSecondPerCPULimit   = uint64(math.MaxUint32) * 2
@@ -85,10 +84,7 @@ func appFlags() []cli.Flag {
 			Usage: "Output format: collapsed (folded stacks), flamegraph (SVG, alias: svg), tui, json, remote-store",
 		},
 		profcli.TUIOpenFlag(),
-		&cli.StringFlag{
-			Name:  cliFlagTaskID,
-			Usage: "Profiling task ID; required when --output-format=remote-store",
-		},
+		toolcli.TracerTaskIDFlag(),
 		&cli.BoolFlag{
 			Name:  cliFlagEnablePProf,
 			Usage: "serve this process's Go runtime profiles on 127.0.0.1:6000",
@@ -126,9 +122,6 @@ func validateOutputFlags(c *cli.Context) error {
 		profileroutput.FormatJSON, profileroutput.FormatRemoteStore:
 	default:
 		return fmt.Errorf("unsupported output format %q", format)
-	}
-	if format == profileroutput.FormatRemoteStore && c.String(cliFlagTaskID) == "" {
-		return fmt.Errorf("--task-id must not be empty when --output-format=remote-store")
 	}
 
 	return nil

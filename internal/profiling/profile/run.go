@@ -25,7 +25,7 @@ import (
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-	"github.com/ccfos/huatuo/internal/randomid"
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 // Run blocks until cleanup completes so resources are guaranteed released.
@@ -62,13 +62,15 @@ func run(
 	}
 
 	execution := *cfg
-	execution.ID = randomid.NewIfEmpty(cfg.ID)
+	if execution.ID == "" {
+		execution.ID = observation.NewID()
+	}
 
 	formatter, err := factory.NewFormatter(output.Config{
-		Format:      cfg.OutputFormat,
-		Destination: cfg.OutputDestination,
-		TaskID:      execution.ID,
-		ToolName:    p.ToolName,
+		Format:       cfg.OutputFormat,
+		Destination:  cfg.OutputDestination,
+		TracerTaskID: execution.ID,
+		ToolName:     p.ToolName,
 	})
 	if err != nil {
 		return fmt.Errorf("create profiling formatter: %w", err)
@@ -147,7 +149,7 @@ func executeProfiling(
 		AggregationConfig:     p.AggregationConfig,
 		AggregationMode:       p.AggregationMode,
 		AggregationInterval:   cfg.AggregationInterval,
-		TracerID:              cfg.ID,
+		TracerTaskID:          cfg.ID,
 		Formatter:             formatter,
 	}
 	if err := pipelineConfig.Validate(); err != nil {

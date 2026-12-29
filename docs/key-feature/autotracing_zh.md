@@ -41,14 +41,14 @@ AutoTracing 在指标达到条件后自动启动现场采集，用于分析偶�
 
 自动追踪事件按已启用的存储配置写入 Elasticsearch 或本地文件。按主机、容器、时间范围及追踪器筛选后，结合业务请求分析。
 
-CPU 采集使用 `perf` 时，火焰图数据内嵌在事件中；使用 `profiler` 时，事件保留触发指标，profile 独立存入 Elasticsearch，并通过同一 `tracer_id` 关联。存储要求与查看方式见[节点配置](/docs/configuration/huatuo-bamai-configuration_zh.md#7-自动追踪)。
+CPU 采集使用 `perf` 时，火焰图数据内嵌在事件中；使用 `profiler` 时，事件保留触发指标，profile 独立存入 Elasticsearch，并通过同一 `tracer_task_id` 关联。存储要求与查看方式见[节点配置](/docs/configuration/huatuo-bamai-configuration_zh.md#7-自动追踪)。
 
 ### 公共字段
 
 | 字段 | 用途 |
 | --- | --- |
 | `hostname` / `container_id` | 定位节点或容器；容器字段仅在关联成功时提供 |
-| `tracer_name` / `tracer_id` | 区分追踪器与本次追踪 |
+| `tracer_name` / `tracer_task_id` | 区分追踪器与本次追踪 |
 | `started_timestamp` | 对齐异常时间 |
 | `tracer_type` | 自动追踪记录为 `autotracing` |
 | `tracer_data` | 触发指标与采集结果 |

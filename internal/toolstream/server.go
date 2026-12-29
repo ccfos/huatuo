@@ -32,7 +32,7 @@ type Request[T any] struct {
 	ServiceName string
 	ToolName    string
 	Version     string
-	TaskID      string
+	ID          string
 	SyncMode    SyncMode
 	// Metadata is shared by all frames; handlers must not modify it.
 	Metadata []byte
@@ -114,7 +114,7 @@ func Register[T any](srv *Server, serviceName string, handler func(context.Conte
 			ServiceName: session.ServiceName,
 			ToolName:    session.ToolName,
 			Version:     session.Version,
-			TaskID:      session.TaskID,
+			ID:          session.ID,
 			SyncMode:    session.SyncMode,
 			Metadata:    session.Metadata,
 			End:         chunk.End,

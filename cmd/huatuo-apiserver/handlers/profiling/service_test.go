@@ -279,7 +279,7 @@ func TestBuildDashboardURL(t *testing.T) {
 			if got := query.Get(tt.wantScopeKey); got != tt.wantScopeValue {
 				t.Errorf("buildDashboardURL() scope = %q, want %q", got, tt.wantScopeValue)
 			}
-			if got := query.Get("var-task_id"); got != "job-1" {
+			if got := query.Get("var-tracer_task_id"); got != "job-1" {
 				t.Errorf("buildDashboardURL() tracer ID = %q, want %q", got, "job-1")
 			}
 			if got := query.Get("from"); got != "1787572800000" {
@@ -366,7 +366,7 @@ func TestFlamegraphViewURLHidesStorageFailures(t *testing.T) {
 					case r.URL.Path == "/":
 						response = `{"version":{"number":"8.15.5"}}`
 					case strings.Contains(r.URL.Path, "/_doc/"):
-						response = `{"found":true,"_id":"profiling-publication:job-a","_source":{"request_id":"job-a","published_at":"2026-11-01T00:00:00Z"}}`
+						response = `{"found":true,"_id":"profiling-publication:d0000000000000000010","_source":{"tracer_task_id":"d0000000000000000010","published_at":"2026-11-01T00:00:00Z"}}`
 					case strings.HasSuffix(r.URL.Path, "/_search"):
 						body, err := io.ReadAll(r.Body)
 						if err != nil {
@@ -409,7 +409,7 @@ func TestFlamegraphViewURLHidesStorageFailures(t *testing.T) {
 				}
 				now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 				result, err := service.FlamegraphViewURL(t.Context(), &job.Job{
-					ID:        "job-a",
+					ID:        "d0000000000000000010",
 					Status:    job.StatusTerminal,
 					Terminal:  &job.TerminalResult{Outcome: job.OutcomeCompleted},
 					CreatedAt: now,

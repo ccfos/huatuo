@@ -138,6 +138,8 @@ paths:
                 $ref: '#/components/schemas/OperationResponse'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -165,6 +167,8 @@ paths:
                 $ref: '#/components/schemas/OperationResponse'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -273,8 +277,7 @@ components:
       in: path
       required: true
       schema:
-        type: string
-        minLength: 1
+        $ref: '../components.yaml#/components/schemas/XID'
   responses:
     BadRequest:
       description: Invalid request.
@@ -471,8 +474,7 @@ components:
       required: [request_id, kind, status, created_at]
       properties:
         request_id:
-          type: string
-          minLength: 1
+          $ref: '../components.yaml#/components/schemas/XID'
         kind:
           $ref: '#/components/schemas/OperationKind'
         status:
@@ -540,8 +542,7 @@ components:
       required: [request_id, execution_timeout_seconds, scope, kind, spec]
       properties:
         request_id:
-          type: string
-          minLength: 1
+          $ref: '../components.yaml#/components/schemas/XID'
         execution_timeout_seconds:
           type: integer
           format: int64
@@ -618,7 +619,7 @@ components:
     WatchEventData:
       type: object
       additionalProperties: false
-      required: [hostname, region, observed_timestamp]
+      required: [hostname, region, observed_timestamp, tracer_task_id, tracer_id]
       properties:
         hostname:
           type: string
@@ -648,8 +649,10 @@ components:
           type: string
         tracer_name:
           type: string
+        tracer_task_id:
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_id:
-          type: string
+          $ref: '../components.yaml#/components/schemas/XID'
         tracer_run_type:
           type: string
     OperationResponse:

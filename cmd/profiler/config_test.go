@@ -77,7 +77,7 @@ func TestLoadConfig(t *testing.T) {
 	set.String("type", "cpu", "")
 	set.String("language", "c", "")
 	set.String("output-format", "collapsed", "")
-	set.String("task-id", "trace-123", "")
+	set.String("tracer-task-id", "trace-123", "")
 	set.String("tool-path", "/opt/huatuo/tools", "")
 	set.String("pid", "123,456", "")
 	set.String("cpu-list", "0", "")
@@ -92,7 +92,7 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.Provider.Duration != 30*time.Second || cfg.Provider.AggregationInterval != 10*time.Second {
 		t.Fatalf("incorrect time units: %+v", cfg.Provider)
 	}
-	if cfg.Provider.ToolDir != "/opt/huatuo/tools" || cfg.TaskID != "trace-123" || !cfg.Provider.OffCPUStatsEnabled || !cfg.Provider.RequireHardwarePMU {
+	if cfg.Provider.ToolDir != "/opt/huatuo/tools" || cfg.TracerTaskID != "trace-123" || !cfg.Provider.OffCPUStatsEnabled || !cfg.Provider.RequireHardwarePMU {
 		t.Fatalf("lost CLI settings: %+v", cfg)
 	}
 	if cfg.Provider.Mode != profiling.ModeOnCPU || cfg.Provider.OffCPUPhase != profiling.OffCPUPhaseAll {

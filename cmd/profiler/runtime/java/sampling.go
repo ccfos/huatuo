@@ -25,7 +25,7 @@ import (
 	"time"
 
 	profilerexec "github.com/ccfos/huatuo/cmd/profiler/exec"
-	"github.com/ccfos/huatuo/internal/randomid"
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 const (
@@ -63,15 +63,11 @@ func StartAsprofSampling(ctx context.Context, opt *AsprofSamplingOption) (map[in
 		return nil, fmt.Errorf("start async-profiler: duration must be positive")
 	}
 
-	sessionID, err := randomid.New()
-	if err != nil {
-		return nil, fmt.Errorf("start async-profiler: allocate session ID: %w", err)
-	}
-
-	opt.SessionID = sessionID
+	opt.SessionID = observation.NewID()
 	opt.activePIDs = make(map[int]bool, len(opt.Pids))
 	opt.outputFileCount = asprofOutputFileCount(opt.Duration, opt.AggrInterval)
 
+	var err error
 	opt.agentDirectories, err = prepareJavaAgents(opt.Pids, opt.ToolPath)
 	if err != nil {
 		return nil, err

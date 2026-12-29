@@ -67,6 +67,9 @@ func (h *NodeAPIHandler) StartOperation(
 	if kind != nodeapi.OperationKindProfiling && kind != nodeapi.OperationKindTracing {
 		return nil, nodeAPIError(fmt.Errorf("unsupported operation kind %q", kind))
 	}
+	if err := observation.ValidateID(request.Body.RequestID); err != nil {
+		return nil, response.NewAPIError(apiv1.ErrorCodeInvalidRequest, fmt.Sprintf("request_id: %v", err))
+	}
 	duration, err := secondsDuration(request.Body.ExecutionTimeoutSeconds)
 	if err != nil {
 		return nil, nodeAPIError(fmt.Errorf("%w: %w", operation.ErrInvalidRequest, err))

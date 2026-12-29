@@ -83,7 +83,7 @@ assert_dload_logs() {
 	# Toolstream reports failed commits with the service and task ID.
 	# Only the deliberate profile_data mapping rejection is expected.
 	scan_bamai_test_warnings filter "${log_file}" | awk -v expected="$expected" -v reject="$reject_index" '
-		reject != "" && /msg="service=profiling_store_service task_id=[^ ]+:/ &&
+		reject != "" && /msg="service=profiling_store_service id=[^ ]+:/ &&
 			index($0, ": elasticsearch save document " reject ": status 400:") &&
 			/(mapper_parsing_exception|document_parsing_exception)/ && index($0, "field [profile_data]") { next }
 		/level="?warn|"level":"warn"/ && $0 !~ expected {

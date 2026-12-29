@@ -235,7 +235,7 @@ profiling_task_create() {
 	local output_dir=$1 api_base=$2 token=$3 request=$4
 	http_request "$output_dir" create "${api_base}/v1/profiling" -X POST -H "Authorization: Bearer ${token}" \
 		-H 'Content-Type: application/json' --data-binary "@$request" > /dev/null || return 1
-	jq -e '.data | select(.request_id | type == "string" and test("^[A-Za-z0-9_-]+$"))' "${output_dir}/create.response.json"
+	jq -e '.data | select(.request_id | type == "string" and test("^[0-9a-v]{19}[0g]$") and . != "00000000000000000000")' "${output_dir}/create.response.json"
 }
 
 profiling_task_wait_completed() {
@@ -275,7 +275,7 @@ grafana_flamegraph_query() {
  {from:(.time_range.from_ms|tostring),to:(.time_range.to_ms|tostring),queries:[{
  refId:"A",queryType:"profile",datasource:{type:"grafana-pyroscope-datasource",uid:"huatuo-apiserver-pyroscope"},
  profileTypeId:.profile_type,
- labelSelector:(["scope="+(.scope|tojson),"region="+($region|tojson),"hostname="+(.hostname|tojson),"id="+(.request_id|tojson)]
+ labelSelector:(["scope="+(.scope|tojson),"region="+($region|tojson),"hostname="+(.hostname|tojson),"tracer_task_id="+(.request_id|tojson)]
  + (if .scope=="container" then ["container_id="+(.container_id|tojson)] else [] end) | "{"+join(",")+"}")
  }]}' "$profile" > "${output_dir}/flamegraph.request.json" || return 1
 	http_request "$output_dir" flamegraph "${grafana}/api/ds/query" -u "$auth" -H 'Content-Type: application/json' \

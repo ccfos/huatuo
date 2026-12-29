@@ -204,7 +204,9 @@ type Job struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	Hostname    string     `json:"hostname"`
-	RequestID   string     `json:"request_id"`
+
+	// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+	RequestID externalRef0.XID `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -260,7 +262,9 @@ type ProfilingJob struct {
 	Hostname    string             `json:"hostname"`
 	Language    *ProfilingLanguage `json:"language,omitempty"`
 	Mode        ProfilingMode      `json:"mode"`
-	RequestID   string             `json:"request_id"`
+
+	// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+	RequestID externalRef0.XID `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -298,7 +302,7 @@ type ProfilingType string
 // ProtobufPayload defines model for ProtobufPayload.
 type ProtobufPayload = openapi_types.File
 
-// RawProfile defines model for RawProfile.
+// RawProfile A profiling window identified by tracer_id and grouped by tracer_task_id.
 type RawProfile struct {
 	ContainerHostname *string `json:"container_hostname,omitempty"`
 	ContainerID       *string `json:"container_id,omitempty"`
@@ -318,9 +322,13 @@ type RawProfile struct {
 
 	// StartedTimestamp Start of the profiling execution, shared by all its windows.
 	StartedTimestamp timeutil.Timestamp `json:"started_timestamp"`
-	TaskID           *string            `json:"task_id,omitempty"`
-	TracerID         *string            `json:"tracer_id,omitempty"`
-	TracerName       *string            `json:"tracer_name,omitempty"`
+
+	// TracerID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerID   externalRef0.XID `json:"tracer_id"`
+	TracerName *string          `json:"tracer_name,omitempty"`
+
+	// TracerTaskID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerTaskID externalRef0.XID `json:"tracer_task_id"`
 
 	// UploadedTimestamp UTC timestamp emitted with nine fractional digits.
 	UploadedTimestamp timeutil.Timestamp `json:"uploaded_timestamp"`
@@ -339,7 +347,7 @@ type RawProfilePageResponse struct {
 	Data RawProfilePage `json:"data"`
 }
 
-// RawTracingEvent defines model for RawTracingEvent.
+// RawTracingEvent A tracing observation identified by tracer_id and grouped by tracer_task_id.
 type RawTracingEvent struct {
 	ContainerHostname       *string             `json:"container_hostname,omitempty"`
 	ContainerID             *string             `json:"container_id,omitempty"`
@@ -350,11 +358,15 @@ type RawTracingEvent struct {
 	ObservedTimestamp       timeutil.Timestamp  `json:"observed_timestamp"`
 	Region                  string              `json:"region"`
 	StartedTimestamp        timeutil.Timestamp  `json:"started_timestamp"`
-	TaskID                  string              `json:"task_id"`
 	TracerData              json.RawMessage     `json:"tracer_data"`
-	TracerID                string              `json:"tracer_id"`
-	TracerName              string              `json:"tracer_name"`
-	UploadedTimestamp       timeutil.Timestamp  `json:"uploaded_timestamp"`
+
+	// TracerID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerID   externalRef0.XID `json:"tracer_id"`
+	TracerName string           `json:"tracer_name"`
+
+	// TracerTaskID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerTaskID      externalRef0.XID   `json:"tracer_task_id"`
+	UploadedTimestamp timeutil.Timestamp `json:"uploaded_timestamp"`
 }
 
 // RawTracingPage defines model for RawTracingPage.
@@ -379,7 +391,9 @@ type TracingJob struct {
 	EndedAt                 *time.Time `json:"ended_at,omitempty"`
 	ExecutionTimeoutSeconds int64      `json:"execution_timeout_seconds"`
 	Hostname                string     `json:"hostname"`
-	RequestID               string     `json:"request_id"`
+
+	// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+	RequestID externalRef0.XID `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope     externalRef0.ObservationScope `json:"scope"`
@@ -413,8 +427,8 @@ type Offset = int
 // RawProfileLimit defines model for RawProfileLimit.
 type RawProfileLimit = int
 
-// RequestID defines model for RequestID.
-type RequestID = string
+// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+type RequestID = externalRef0.XID
 
 // BadRequest defines model for BadRequest.
 type BadRequest = externalRef0.ErrorResponse

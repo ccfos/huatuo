@@ -92,7 +92,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 		{name: "child and save failure", exitErr: exitErr, saveErr: saveErr},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			taskID := t.Name()
+			taskID := observation.NewID()
 			backend := &blockingIOTracingBackend{
 				started: make(chan driver.Record, 1),
 				release: make(chan struct{}),
@@ -146,7 +146,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				SockPath:    socket,
 				ServiceName: domain.StoreServiceName,
 				ToolName:    iotracingToolName,
-				TaskID:      taskID,
+				ID:          taskID,
 				SyncMode:    mode,
 				Version:     "1",
 				Metadata:    metadata,
@@ -213,7 +213,7 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 				t.Fatal("save did not start")
 			}
 			var document struct {
-				TaskID            string             `json:"task_id"`
+				TracerTaskID      string             `json:"tracer_task_id"`
 				TracerName        string             `json:"tracer_name"`
 				TracerRunType     string             `json:"tracer_type"`
 				StartedTimestamp  timeutil.Timestamp `json:"started_timestamp"`
@@ -223,8 +223,8 @@ func TestHandleIOTracingEventCompletesAfterSave(t *testing.T) {
 			if err := json.Unmarshal(record.Data, &document); err != nil {
 				t.Fatal(err)
 			}
-			if document.TaskID != taskID {
-				t.Fatalf("tool task association was lost: %q", document.TaskID)
+			if record.ID != taskID || document.TracerTaskID != taskID {
+				t.Fatalf("tool task association was lost: %q", document.TracerTaskID)
 			}
 			if document.TracerName != iotracingToolName ||
 				document.TracerRunType != types.TracerRunTypeAutotracing ||
@@ -302,7 +302,7 @@ func TestWaitForSnapshotExitConditions(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			taskID := t.Name()
+			taskID := observation.NewID()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			pending := &pendingIOTracingCondition{
@@ -934,7 +934,7 @@ func TestIOTracingInvalidMetadataRetainsPendingCondition(t *testing.T) {
 	require.NoError(t, server.Start())
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 
-	taskID := t.Name()
+	taskID := observation.NewID()
 	pending := &pendingIOTracingCondition{
 		received: make(chan struct{}),
 		result:   make(chan error, 1),
@@ -947,7 +947,7 @@ func TestIOTracingInvalidMetadataRetainsPendingCondition(t *testing.T) {
 		SockPath:    socket,
 		ServiceName: domain.StoreServiceName,
 		ToolName:    iotracingToolName,
-		TaskID:      taskID,
+		ID:          taskID,
 		Version:     "1",
 		SyncMode:    toolstream.SyncModeSync,
 		Metadata:    metadata,

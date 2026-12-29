@@ -85,7 +85,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	})
 	return profile.Run(ctx, &profile.RunConfig{
 		TracerStartedUnixNano: tracerStartedUnixNano,
-		ID:                    cliCtx.String(cliFlagTaskID),
+		ID:                    cliCtx.String(toolcli.TracerTaskIDFlagName),
 		Duration:              duration,
 		OutputFormat:          cfg.output,
 		OutputDestination:     cliCtx.String(cliFlagOutputPath),

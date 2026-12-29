@@ -47,7 +47,7 @@ CONFIG
 	wait_until 215 1 tracing_status_is "${tracing_job_id}" completed || fatal "sched-blame did not complete: $(< "${TRACING_STATUS}")"
 	tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 	jq -e --arg id "${tracing_job_id}" --arg container "${target_container_id}" 'any(.data.items[];
-		.task_id==$id and .tracer_name=="sched-blame-external" and .container_id==$container
+		.tracer_task_id==$id and .tracer_name=="sched-blame-external" and .container_id==$container
 		and .tracer_data.target_container_id==$container[:13] and .tracer_data.external_contention_ns>0)' \
 		"${TRACING_RESPONSE}" > /dev/null || fatal "missing confirmed scheduler anomaly for ${target_container_id}: $(< "${TRACING_RESPONSE}")"
 )

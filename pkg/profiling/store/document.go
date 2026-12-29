@@ -28,8 +28,6 @@ import (
 type Document struct {
 	types.Document
 
-	ID string `json:"id,omitempty"`
-
 	ProfileData *ProfileData `json:"profile_data,omitempty"`
 }
 
@@ -54,9 +52,6 @@ func (d *Document) validate() error {
 	}
 	if err := d.Document.Validate(); err != nil {
 		return err
-	}
-	if d.TracerID == "" {
-		return errors.New("profiling document tracer id is required")
 	}
 	if d.ProfileData == nil {
 		return errors.New("profiling document profile data is required")

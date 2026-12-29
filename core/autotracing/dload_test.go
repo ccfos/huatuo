@@ -617,8 +617,8 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved := readAutotracingEvent(t, events)
-			if saved.TracerID == "" {
-				t.Fatal("saved event has no task ID")
+			if saved.TracerID == "" || saved.TracerTaskID != saved.TracerID {
+				t.Fatalf("trigger identity = %q, %q", saved.TracerTaskID, saved.TracerID)
 			}
 			data := saved.TracerData.(*DloadTracingData)
 			wantText := "\nstacktrace of D task in cgroup:\nComm: kube-controller-manager\tPid: 7\n" + target[0].raw + "\n"
@@ -631,12 +631,12 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				}
 				sample := <-received
 				commit := <-received
-				if sample.ToolName != types.TracerNameDLoad || sample.TaskID != saved.TracerID ||
-					!commit.Commit || commit.TaskID != saved.TracerID {
+				if sample.ToolName != types.TracerNameDLoad || sample.ID != saved.TracerID ||
+					!commit.Commit || commit.ID != saved.TracerID {
 					t.Fatalf("unexpected Toolstream requests: sample=%+v, commit=%+v", sample, commit)
 				}
 				w := sample.Data
-				if w == nil || w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
+				if w == nil || w.TracerID == "" || w.TracerID == saved.TracerID || w.ContainerID != "container" || len(w.Aggregated.Samples) != 1 {
 					t.Fatalf("unexpected publication: %+v", w)
 				}
 				labels := w.Aggregated.LabelSets[w.Aggregated.Samples[0].LabelSet-1]

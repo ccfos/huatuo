@@ -99,7 +99,7 @@ func handshake(t *testing.T, enc *capnp.Encoder, rawClient net.Conn, serviceName
 	return (&Client{
 		encoder: enc,
 		conn:    rawClient,
-	}).handshake(&ClientOptions{ServiceName: serviceName, Version: version, TaskID: taskID})
+	}).handshake(&ClientOptions{ServiceName: serviceName, Version: version, ID: taskID})
 }
 
 // sendChunk sends a Chunk frame via enc.
@@ -353,7 +353,7 @@ func TestClientRoundTrip(t *testing.T) {
 		ServiceName:  "client-tool",
 		SyncMode:     SyncMode_sync,
 		Version:      "9.9",
-		TaskID:       "task-rt",
+		ID:           "task-rt",
 		SetupTimeout: time.Second,
 	}
 	var c *Client
@@ -400,8 +400,8 @@ func TestClientRoundTrip(t *testing.T) {
 	if got[0].Session.Version != "9.9" {
 		t.Errorf("Version=%q want %q", got[0].Session.Version, "9.9")
 	}
-	if got[0].Session.TaskID != "task-rt" {
-		t.Errorf("TaskID=%q want %q", got[0].Session.TaskID, "task-rt")
+	if got[0].Session.ID != "task-rt" {
+		t.Errorf("ID=%q want %q", got[0].Session.ID, "task-rt")
 	}
 	if string(got[0].Data) != `{"container_id":"abc","k":"v"}` {
 		t.Errorf("Data=%q unexpected", string(got[0].Data))

@@ -76,7 +76,7 @@ func TestCommitAcknowledgesAllWindowsAndPublication(t *testing.T) {
 				SockPath:    path,
 				ServiceName: "test",
 				Version:     "test",
-				TaskID:      "job",
+				ID:          "job",
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -140,7 +140,7 @@ func TestCommitCancellationDoesNotClaimRollback(t *testing.T) {
 		SockPath:    path,
 		ServiceName: "test",
 		Version:     "test",
-		TaskID:      "job",
+		ID:          "job",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestConcurrentServicesAndDuplicateConnection(t *testing.T) {
 					ServiceName: service,
 					ToolName:    tool,
 					Version:     "test",
-					TaskID:      "shared-id",
+					ID:          "shared-id",
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -285,7 +285,7 @@ func TestSendFinalDataAndCommitInOneFrame(t *testing.T) {
 		SockPath:    path,
 		ServiceName: "test",
 		Version:     "test",
-		TaskID:      "final",
+		ID:          "final",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -25,16 +25,13 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 )
 
-const (
-	commitCollection = "profiling_publications"
-	markerIDPrefix   = "profiling-publication:"
-)
+const commitCollection = "profiling_publications"
 
-// commitMarker proves that all profiling windows for a request are query-visible.
-// A marker is also written when a successful profiling run has no samples.
+// commitMarker marks successful completion, including empty runs and skipped
+// duplicate IDs. Newly created windows are query-visible before publication.
 type commitMarker struct {
-	RequestID   string    `json:"request_id"`
-	PublishedAt time.Time `json:"published_at"`
+	TracerTaskID string    `json:"tracer_task_id"`
+	PublishedAt  time.Time `json:"published_at"`
 }
 
 type markerMapper struct{}
@@ -65,29 +62,25 @@ func newCommitStore(ctx context.Context, config *driver.Config) (*commitStore, e
 }
 
 // Commit writes the final commit marker synchronously.
-func (s *commitStore) Commit(ctx context.Context, requestID string) error {
-	marker := &commitMarker{RequestID: requestID, PublishedAt: s.now()}
+func (s *commitStore) Commit(ctx context.Context, tracerTaskID string) error {
+	marker := &commitMarker{TracerTaskID: tracerTaskID, PublishedAt: s.now()}
 	if err := s.store.Save(ctx, marker, driver.SaveOptions{WaitForVisibility: true}); err != nil {
-		return fmt.Errorf("publish profiling result %q: %w", requestID, err)
+		return fmt.Errorf("publish profiling result %q: %w", tracerTaskID, err)
 	}
 	return nil
 }
 
 // IsCommitted reports whether a durable commit marker exists.
-func (s *commitStore) IsCommitted(ctx context.Context, requestID string) (bool, error) {
-	marker, err := s.store.Get(ctx, markerID(requestID))
+func (s *commitStore) IsCommitted(ctx context.Context, tracerTaskID string) (bool, error) {
+	marker, err := s.store.Get(ctx, markerID(tracerTaskID))
 	if errors.Is(err, driver.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read profiling publication %q: %w", requestID, err)
+		return false, fmt.Errorf("read profiling publication %q: %w", tracerTaskID, err)
 	}
-	if marker == nil || marker.RequestID != requestID {
-		return false, fmt.Errorf("profiling publication %q is invalid", requestID)
-	}
-	if marker.PublishedAt.IsZero() {
-		// Older versions used a zero timestamp for an unpublished staging marker.
-		return false, nil
+	if marker == nil || marker.TracerTaskID != tracerTaskID || marker.PublishedAt.IsZero() {
+		return false, fmt.Errorf("profiling publication %q is invalid", tracerTaskID)
 	}
 	return true, nil
 }
@@ -111,15 +104,15 @@ func (s *commitStore) Close(ctx context.Context) error {
 	return s.store.Close(ctx)
 }
 
-func markerID(requestID string) string {
-	return markerIDPrefix + requestID
+func markerID(tracerTaskID string) string {
+	return "profiling-publication:" + tracerTaskID
 }
 
 func (markerMapper) ID(marker *commitMarker) string {
 	if marker == nil {
 		return ""
 	}
-	return markerID(marker.RequestID)
+	return markerID(marker.TracerTaskID)
 }
 
 func (markerMapper) Encode(marker *commitMarker) ([]byte, error) {

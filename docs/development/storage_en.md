@@ -107,7 +107,7 @@ The IRQ CLI uses the shared profiler runner and single-window Pipeline to send a
 
 After remote output succeeds, the tool sends `end + commit` and waits for the daemon's storage and publication ACK. The task succeeds only when the profile is queryable and publication succeeds. Ordinary End, collection failure, and disconnection do not publish a completion marker. If the ACK is lost, results may already be published; callers should query by task ID. See [IRQ Tracing](/docs/best-practice/irqtracing_en.md#invocation-by-huatuo-bamai) for deployment dependencies and upgrade requirements.
 
-New profiling windows store their Elasticsearch document ID in `id`. Task raw pages sort by `uploaded_timestamp` descending and `id.keyword` ascending. Existing windows need this field populated from their document ID for deterministic ordering at equal timestamps.
+Each profiling window uses its `tracer_id` as the Elasticsearch `_id`. Task raw pages sort by `uploaded_timestamp` descending, then by `tracer_id.keyword` ascending. A repeated ID leaves the original window and its upload time intact.
 
 The node counts rejected data frames per connection. Later valid windows are still saved. A clean final frame after earlier data failures returns `incomplete` and the failure count. A failed final frame or publication returns `failed`. A successful empty stream publishes the same task marker as a stream with windows.
 

@@ -42,7 +42,7 @@ type Session struct {
 	ServiceName string
 	ToolName    string
 	Version     string
-	TaskID      string
+	ID          string
 	SyncMode    SyncMode
 	// Own the metadata independently of the Connect frame's buffers.
 	Metadata []byte

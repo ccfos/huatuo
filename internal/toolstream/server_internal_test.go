@@ -44,7 +44,7 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 		Context:     t.Context(),
 		ServiceName: "test",
 		ToolName:    "source",
-		TaskID:      "task",
+		ID:          "task",
 		Version:     "v1",
 		Metadata:    []byte{0, 255, 1},
 	}
@@ -76,7 +76,7 @@ func TestRequestsContinueAfterFrameFailures(t *testing.T) {
 	if last.Data == nil || *last.Data != 2 || !last.Commit || !last.End || last.Err != nil || !last.PriorFailed {
 		t.Fatalf("final frame not delivered with prior error: %+v", last)
 	}
-	if last.ToolName != "source" || last.ServiceName != "test" || last.TaskID != "task" || last.Version != "v1" {
+	if last.ToolName != "source" || last.ServiceName != "test" || last.ID != "task" || last.Version != "v1" {
 		t.Fatalf("metadata=%+v", last)
 	}
 }

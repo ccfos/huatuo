@@ -30,8 +30,8 @@ import (
 
 // OutputMeta identifies the producer's task and capture type.
 type OutputMeta struct {
-	TaskID     string
-	TracerType string
+	TracerTaskID string
+	TracerType   string
 }
 
 // PreparedOutput carries an observation and an optional notification for a waiting producer.
@@ -62,7 +62,7 @@ func Register[T any](name string, prepare func(OutputMeta, *T) (PreparedOutput, 
 	}
 }
 
-func decodeStreamMetadata(data []byte) (domain.StreamMetadata, error) {
+func decodeStreamMetadata(data []byte, taskID string) (domain.StreamMetadata, error) {
 	var metadata domain.StreamMetadata
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return metadata, fmt.Errorf("decode tracing stream metadata: %w", err)
@@ -70,11 +70,17 @@ func decodeStreamMetadata(data []byte) (domain.StreamMetadata, error) {
 	if err := metadata.Validate(); err != nil {
 		return metadata, fmt.Errorf("validate tracing stream metadata: %w", err)
 	}
+	if metadata.TracerType == types.TracerRunTypeEvent && taskID != "" {
+		return metadata, errors.New("event stream cannot carry a task ID")
+	}
+	if metadata.TracerType != types.TracerRunTypeEvent && taskID == "" {
+		return metadata, errors.New("tracing stream requires a task ID")
+	}
 	return metadata, nil
 }
 
 func decodeOutput[T any](req *toolstream.Request[json.RawMessage], prepare func(OutputMeta, *T) (PreparedOutput, error)) (PreparedOutput, error) {
-	metadata, err := decodeStreamMetadata(req.Metadata)
+	metadata, err := decodeStreamMetadata(req.Metadata, req.ID)
 	if err != nil {
 		return PreparedOutput{}, err
 	}
@@ -88,15 +94,12 @@ func decodeOutput[T any](req *toolstream.Request[json.RawMessage], prepare func(
 	if sample == nil {
 		return PreparedOutput{}, errors.New("tracing output requires a native sample")
 	}
-	out, err := prepare(OutputMeta{
-		TaskID:     req.TaskID,
-		TracerType: metadata.TracerType,
-	}, sample)
+	out, err := prepare(OutputMeta{TracerTaskID: req.ID, TracerType: metadata.TracerType}, sample)
 	if err != nil || out.Event == nil {
 		return out, err
 	}
 	event := out.Event
-	event.TaskID = req.TaskID
+	event.TracerTaskID = req.ID
 	event.TracerRunType = metadata.TracerType
 	if event.ObservedTimestamp.IsZero() {
 		return out, fmt.Errorf("%s output requires a sample observation timestamp", req.ToolName)

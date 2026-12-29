@@ -270,6 +270,7 @@ func (c *cpuSysTracing) saveCPUSysTrace(
 		TracerName:        types.TracerNameCPUSys,
 		StartedTimestamp:  traceTime,
 		ObservedTimestamp: timeutil.Timestamp{Time: sampledAt},
+		TracerTaskID:      result.taskID,
 		TracerID:          result.taskID,
 		TracerData:        &tracerData,
 		TracerRunType:     types.TracerRunTypeAutotracing,
@@ -320,7 +321,7 @@ func (c *cpuSysTracing) Start(ctx context.Context) error {
 				WithField("duration_seconds", int64(c.traceDuration/time.Second)).
 				Info("starting system-wide cpu profiling")
 
-			result, err := runProfileCommand(ctx, profileRequest{
+			result, err := runProfileCommand(ctx, &profileRequest{
 				started:  traceTime,
 				tool:     tool,
 				duration: c.traceDuration,

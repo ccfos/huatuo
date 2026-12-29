@@ -42,7 +42,7 @@ weight: 6
 
 `scope` 默认 `host`，当前内置 tracing 工具仅支持该作用域。`container` 请求需要 `container_id`，不支持的工具由节点明确拒绝。host 请求禁止指定 container_id。
 
-请求只接受业务长选项。节点注入 `--tracer-type tracing`、`--output-sync-mode sync`、`--output-storage` 和 `--task-id`。API 调用者不能覆盖这些选项，也不能指定可执行文件、BPF 和配置路径、作用域、交互或诊断服务选项。自定义 CLI 必须将原有 JSON 输出发送到 tracing_store_service，并在最终存储 ACK 失败时非零退出，不回退 stdout。旧 tracing `type`、`duration_seconds` 和 capabilities 接口已移除。
+请求只接受业务长选项。节点注入 `--tracer-type tracing`、`--output-sync-mode sync`、`--output-storage` 和 `--tracer-task-id`。API 调用者不能覆盖这些选项，也不能指定可执行文件、BPF 和配置路径、作用域、交互或诊断服务选项。自定义 CLI 必须将原有 JSON 输出发送到 tracing_store_service，并在最终存储 ACK 失败时非零退出，不回退 stdout。旧 tracing `type`、`duration_seconds` 和 capabilities 接口已移除。
 
 将工具安装在 `bin/` 下，在同级的 `bpf/` 放置对象文件或链接到实际对象目录。每个工具按自身可执行文件的位置查找对象。sched-blame 读取 `conf/huatuo-bamai.conf` 中的 `Pod.KubeletSync` 配置，在本机发现容器。使用远端输出时，sched-blame 和接收端 huatuo-bamai 都需要配置 kubelet 访问权限。接收端会从自己的容器缓存中补全事件信息。启动采集前，可通过接收端的 `GET /v1/containers/{container_id}` 确认它已发现目标容器。请在对象目录中放置 `sched_blame.o`、`cgroup_css_events.o` 和 `cgroup_css_sync.o`。手动执行时可用 `--bpf-path-dir` 指定目录，或用 `--bpf-path` 指定单个对象。
 
@@ -52,17 +52,19 @@ weight: 6
 
 raw 分页使用 `data.items/limit/offset/has_more`，默认 limit=20，最大100。事件和快照保留工具业务格式在 `tracer_data`。公共字段包括主机、区域、时间、容器和任务关联：
 
-- `task_id` 是观测文档可选的关联标识。API 使用任务的 `request_id`，手动 CLI 和 core 采集也可以传入同一标识。
-- `tracer_id` 保留业务观测含义，一个调用可以产生多个独立事件；不能用 task_id 覆盖每条事件的 tracer_id。
+- 创建 Job 返回 `data.request_id`。用这个值查询、停止 Job 或读取 raw。每个 raw 条目（`data.items[]`）都以 `tracer_task_id` 返回该值，并用 `tracer_id` 标识这条观测。
+- Job 的 `request_id`、采集任务的 `tracer_task_id` 和单条观测的 `tracer_id` 均为非零的 20 位 XID，使用小写 base32hex 编码，末位为 `0` 或 `g`。
+- `tracer_task_id` 关联同一次采集的观测。API 使用 Job 的 ID，手动按需 CLI 在连接远端前确定一次 ID。显式传入的 `--tracer-task-id` 和 Node 的 `request_id` 同样须为规范 XID。
+- `tracer_id` 标识一条观测并作为存储键。常驻 dropwatch 每次丢包的两个 ID 相等；用户启动的 dropwatch 任务共用任务 ID，每次丢包有独立的事件 ID。
 - `tracer_name` 是业务来源，可能与 CLI 名称不同。
 
 pending/running/stopping 的 raw 返回 `409 result_not_ready`；failed/stopped 返回 `409 result_unavailable`。completed 和 unknown 均可查询，按上传时间从新到旧返回当前可见事件，无匹配则返回空页。unknown 任务的数据完整性未知。
 
-对于允许查询的 Job，apiserver 从配置的索引中同时筛选 `task_id = request_id` 和 `tracer_type = tracing` 后分页。手动 CLI 使用同一 ID 写入的 tracing 观测也可读。常驻事件、自动快照及 profiling 窗口沿用各自的分类。只有 CLI 数据、没有对应 API Job 时返回 404。
+对于允许查询的 Job，apiserver 从配置的索引中同时筛选 `tracer_task_id = Job.ID` 和 `tracer_type = tracing` 后分页。手动 CLI 使用同一 ID 写入的 tracing 观测也可读。常驻事件、自动快照及 profiling 窗口沿用各自的分类。只有 CLI 数据、没有对应 API Job 时返回 404。
 
-四个 tracing CLI 默认使用 `--tracer-type tracing`。节点为 API 任务固定此值，常驻网络工具使用 `event`，自动 iotracing 使用 `autotracing`。同一次执行的样本共享 `started_timestamp`，每条原生样本必须提供自己的 `observed_timestamp`。手动命令可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的开始时间。API 任务取 CLI 开始时间，传入该参数会被拒绝。常驻事件省略开始时间，显式传入该参数会报错。dropwatch 和 tcpshark 的 JSON、文本及 ES 载荷移除了旧的调用来源字段。升级时配套部署工具、节点和 apiserver，历史文档按已有字段参与查询。
+四个 tracing CLI 默认使用 `--tracer-type tracing`。节点为 API 任务固定此值，常驻网络工具使用 `event`，自动 iotracing 使用 `autotracing`。同一次执行的样本共享 `started_timestamp`，每条原生样本必须提供自己的 `observed_timestamp`。手动命令可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的开始时间。API 任务取 CLI 开始时间，传入该参数会被拒绝。常驻事件省略开始时间，显式传入该参数会报错。dropwatch 和 tcpshark 的 JSON、文本及 ES 载荷移除了旧的调用来源字段。升级时配套部署工具、节点和 apiserver。
 
-CLI 调用动作不另写 ES，任务元数据继续使用 SQLite。apiserver 的 raw 查询需要可查询的 ES 结果存储；节点仅本地保存不提供远程文件读取。Node 和 apiserver 应指向同一业务索引。MCP 通过 `query_traces` 查询按需结果时，传入 `tracer_types: ["tracing"]` 和 `task_ids: ["<request_id>"]`。`query_traces` 默认类型为 `autotracing`，`query_events` 默认为 `event`。
+CLI 调用动作不另写 ES，任务元数据继续使用 SQLite。apiserver 的 raw 查询需要可查询的 ES 结果存储；节点仅本地保存不提供远程文件读取。Node 和 apiserver 应指向同一业务索引。MCP 通过 `query_traces` 查询按需结果时，传入 `tracer_types: ["tracing"]` 和 `tracer_task_ids: ["<tracer_task_id>"]`。`query_traces` 默认类型为 `autotracing`，`query_events` 默认为 `event`。
 
 超出结果或响应预算明确返回失败，不把截断数据当作完整结果。节点白名单、环境或容量拒绝通过异步任务终态返回；执行超时由节点独立执行，apiserver 断开不延长采集。
 
@@ -82,7 +84,7 @@ dropwatch、tcpshark、iotracing 和 sched-blame 的远端输出支持 `--output
 
 列入 `Tracing.Tools` 的自定义 CLI 需要接收节点注入的参数。华佗源码树内的 Go 工具可以将 `tracing.StreamMetadata` 编码为 JSON，通过 `ClientOptions.Metadata` 传给 `toolstream.NewClient`。
 
-独立构建的 CLI 可以使用节点对应版本源码中的 Cap’n Proto 协议定义 `internal/toolstream/transport/event.capnp`。每次执行连接一次 Unix socket，使用标准的非压缩（unpacked）Cap’n Proto 流格式。首帧发送 `Message.connect`，设置 `protoVersion=6`、`serviceName="tracing_store_service"`、工具的 `toolName` 和 `version`、选定的 `syncMode` 以及调用方提供的 `taskID`。`ConnectRequest.metadata` 填写 UTF-8 编码的 JSON。下面是一次按需 tracing 的连接元数据。
+独立构建的 CLI 可以使用节点对应版本源码中的 Cap’n Proto 协议定义 `internal/toolstream/transport/event.capnp`。每次执行连接一次 Unix socket，使用标准的非压缩（unpacked）Cap’n Proto 流格式。首帧发送 `Message.connect`，设置 `protoVersion=6`、`serviceName="tracing_store_service"`、工具的 `toolName` 和 `version`、选定的 `syncMode` 以及填写采集任务 XID 的 `id` 字段。event 流的 `id` 留空。`ConnectRequest.metadata` 填写 UTF-8 编码的 JSON。下面是一次按需 tracing 的连接元数据。
 
 ```json
 {"tracer_type":"tracing","started_unix_nano":1797811200000000000}

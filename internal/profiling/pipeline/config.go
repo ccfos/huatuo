@@ -47,7 +47,7 @@ type PipelineConfig struct {
 	AggregationConfig
 	AggregationMode     AggregationMode
 	AggregationInterval time.Duration
-	TracerID            string
+	TracerTaskID        string
 	Formatter           output.Formatter
 }
 

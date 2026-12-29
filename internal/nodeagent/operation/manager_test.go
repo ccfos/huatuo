@@ -402,7 +402,7 @@ func TestManagerReturnsDetachedSnapshots(t *testing.T) {
 	}
 }
 
-func TestManagerReusesExpiredRequestID(t *testing.T) {
+func TestManagerReusesExpiredID(t *testing.T) {
 	config := testConfig()
 	config.Lifecycle.TerminalRetentionPeriod = 20 * time.Millisecond
 	manager := newTestManager(t, config)

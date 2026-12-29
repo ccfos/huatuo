@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
@@ -29,10 +31,10 @@ import (
 )
 
 type commandConfig struct {
-	Provider provider.Config
-	Language profiling.Language
-	Output   output.Config
-	TaskID   string
+	Provider     provider.Config
+	Language     profiling.Language
+	Output       output.Config
+	TracerTaskID string
 }
 
 func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
@@ -107,9 +109,9 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 			OffCPUStatsEnabled:        cliCtx.Bool("offcpu-stats"),
 			PhysicalMemoryProbability: cliCtx.Uint("physical-memory-probability"),
 		},
-		Language: language,
-		Output:   output.Config{Format: outputFormat, Destination: outputPath},
-		TaskID:   cliCtx.String("task-id"),
+		Language:     language,
+		Output:       output.Config{Format: outputFormat, Destination: outputPath},
+		TracerTaskID: cliCtx.String(toolcli.TracerTaskIDFlagName),
 	}
 	return cfg, nil
 }

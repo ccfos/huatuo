@@ -141,7 +141,7 @@ assert_dload_debug_event() {
 	local events=$1
 	jq -e --argjson threshold "${DLOAD_THRESHOLD}" --arg name "$DLOAD_WORKER" --arg tid "$dload_tid" '
 		.[0] | .tracer_type == "autotracing" and .tracer_name == "dload"
-		and (.tracer_id | type == "string" and length > 0)
+		and (.tracer_id | type == "string" and length > 0) and .tracer_task_id == .tracer_id
 		and (.tracer_data as $data |
 			$data.threshold == $threshold
 			and $data.profile_type == "dload:tasks:count:tasks:count"
@@ -157,7 +157,7 @@ dload_query_thread_profile() {
 	local comm=$dload_comm pid=$dload_pid tid=$dload_tid selector profile_type end_ms request response
 	profile_type=$(jq -er '.[0].tracer_data.profile_type' "${dload_work}/local.json")
 	selector=$(jq -r '.[0] | "{scope=\"container\",container_id=" + (.container_id|tojson) +
-		",id=" + (.tracer_id|tojson) + ",stack_scope=\"container\""' "${dload_work}/local.json")
+		",tracer_task_id=" + (.tracer_task_id|tojson) + ",stack_scope=\"container\""' "${dload_work}/local.json")
 
 	end_ms=$(unix_time_millis)
 	request=$(jq -nc --arg base "$selector" --arg type "$profile_type" --argjson end_ms "$end_ms" '{end:$end_ms,matchers:[($base + ",__profile_type__=" + ($type|tojson) + "}")]}')

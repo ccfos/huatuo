@@ -57,7 +57,7 @@ The command reads the same `Pod`, `Log`, and `AutoTracing.SchedBlame` settings a
     PollIntervalMs = 100
 ```
 
-Provide exactly one of `--output-file` or `--output-storage`. Toolstream output also accepts `--task-id`; `--duration` stops collection after the specified seconds (zero runs until stopped). Events include the target identity, external and
+Provide exactly one of `--output-file` or `--output-storage`. Toolstream output also accepts `--tracer-task-id`; `--duration` stops collection after the specified seconds (zero runs until stopped). Events include the target identity, external and
 internal contention percentages, historical P99, anomaly threshold, runtime,
 contention and throttle durations, and the top external competitors.
 An unavailable internal percentage is `N/A`; a valid zero is `0.0000%`.

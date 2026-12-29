@@ -26,9 +26,6 @@ import (
 const (
 	// Collection is the storage collection for tracing documents.
 	Collection = "tracing_documents"
-
-	// fieldRecordID mirrors tracer_id for compatibility with existing queries.
-	fieldRecordID = "record_id"
 )
 
 type mapper struct{}
@@ -62,14 +59,11 @@ func (mapper) Decode(encoded driver.Record) (*Document, error) {
 
 func (mapper) Fields(document *Document) (map[string]any, error) {
 	fields := map[string]any{
-		fieldRecordID:                        document.TracerID,
 		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
 		types.DocumentFieldTracerName:        document.TracerName,
+		types.DocumentFieldTracerTaskID:      document.TracerTaskID,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
-	}
-	if document.TaskID != "" {
-		fields[types.DocumentFieldTaskID] = document.TaskID
 	}
 	document.Metadata.AddFields(fields)
 	if document.StartedTimestamp != nil {
@@ -86,8 +80,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
-		{Field: types.DocumentFieldTaskID},
-		{Field: fieldRecordID},
+		{Field: types.DocumentFieldTracerTaskID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},
 		{Field: types.DocumentFieldUploadedTimestamp},

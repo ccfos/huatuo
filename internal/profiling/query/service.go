@@ -89,16 +89,16 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, err
 	}
 
-	if filter.Scope == observation.ScopeTypeContainer && filter.ContainerID == "" && filter.ID == "" && filter.TaskID == "" {
+	if filter.Scope == observation.ScopeTypeContainer && filter.ContainerID == "" && filter.TracerID == "" && filter.TracerTaskID == "" {
 		return nil, fmt.Errorf("%w: container scope requires a container id or task id", ErrInvalidQuery)
 	}
 
 	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
-	if latestOnly && filter.ID == "" && filter.TaskID == "" {
+	if latestOnly && filter.TracerID == "" && filter.TracerTaskID == "" {
 		return nil, fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
 
-	if filter.ID == "" && filter.TaskID == "" && filter.Hostname == "" && filter.ContainerID == "" && filter.ContainerHostname == "" {
+	if filter.TracerID == "" && filter.TracerTaskID == "" && filter.Hostname == "" && filter.ContainerID == "" && filter.ContainerHostname == "" {
 		return nil, fmt.Errorf("%w: id, hostname, or container must be specified", ErrInvalidQuery)
 	}
 
@@ -198,10 +198,9 @@ func applyProfileMatcher(filter *profilingstore.Filter, matcher *labels.Matcher)
 			return fmt.Errorf("%w: conflicting scope matchers", ErrInvalidQuery)
 		}
 		filter.Scope = scope
-	case "task_id":
-		filter.TaskID = matcher.Value
-	case "id", "tracer_id":
-		filter.ID = matcher.Value
+	case "tracer_task_id":
+		filter.TracerTaskID = matcher.Value
+	case "tracer_id":
 		filter.TracerID = matcher.Value
 	case observation.FieldRegion:
 		filter.Region = matcher.Value

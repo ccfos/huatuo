@@ -155,7 +155,7 @@ exit 2`,
 				t.Fatal(err)
 			}
 			started := timeutil.Now()
-			result, err := runProfileCommand(t.Context(), profileRequest{
+			result, err := runProfileCommand(t.Context(), &profileRequest{
 				started:     started,
 				tool:        tt.tool,
 				duration:    3 * time.Second,
@@ -193,8 +193,8 @@ exit 2`,
 				if diff := cmp.Diff(wantFrames, result.flameData); diff != "" {
 					t.Fatalf("flame data mismatch (-want +got):\n%s", diff)
 				}
-				if result.taskID != "" {
-					t.Fatalf("perf task id = %q, want empty", result.taskID)
+				if result.taskID == "" {
+					t.Fatal("perf trigger requires a record ID")
 				}
 			} else {
 				if result.taskID == "" || result.flameData != nil {
@@ -204,7 +204,7 @@ exit 2`,
 					"--type", "cpu", "--language", "c", "--cpu-mode", "oncpu",
 					"--duration", "3", "--aggr-interval", "3",
 					"--output-format", "remote-store", "--output-path", toolstream.DefaultSockPath,
-					"--task-id", result.taskID,
+					"--tracer-task-id", result.taskID,
 					"--tracer-started-timestamp", started.FormatUTC(),
 				}
 			}
@@ -238,7 +238,7 @@ func TestRunProfileCommandCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 			defer cancel()
-			_, err := runProfileCommand(ctx, profileRequest{
+			_, err := runProfileCommand(ctx, &profileRequest{
 				started:  timeutil.Now(),
 				tool:     tool,
 				duration: time.Second,

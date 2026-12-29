@@ -316,20 +316,41 @@ func testProfileSpec(input *profiling.Spec) job.Spec {
 	return data
 }
 
-func TestRawResponseSize(t *testing.T) {
+func TestRawResponseEncoding(t *testing.T) {
 	timestamp := timeutil.Now()
 	event, err := rawTracingEvent(&tracingstore.Document{
-		Document:   types.Document{StartedTimestamp: &timestamp, ObservedTimestamp: &timestamp},
+		Document: types.Document{
+			TracerTaskID: "collection", TracerID: "event",
+			StartedTimestamp: &timestamp, ObservedTimestamp: &timestamp,
+		},
 		TracerData: json.RawMessage(`{"value":9007199254740993,"escaped":"<"}`),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	profile, err := rawProfile(&profilinghandler.RawProfile{
+		TracerTaskID: "collection", TracerID: "window",
 		Profile: &profilev1.Profile{StringTable: []string{"<host>", "stack"}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for tracerID, item := range map[string]any{"event": &event, "window": &profile} {
+		body, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var identity struct {
+			TracerTaskID string          `json:"tracer_task_id"`
+			TracerID     string          `json:"tracer_id"`
+			RequestID    json.RawMessage `json:"request_id"`
+		}
+		if err := json.Unmarshal(body, &identity); err != nil {
+			t.Fatal(err)
+		}
+		if identity.TracerTaskID != "collection" || identity.TracerID != tracerID || identity.RequestID != nil {
+			t.Fatalf("unexpected raw identity for %s: %s", tracerID, body)
+		}
 	}
 	for _, hasMore := range []bool{true, false} {
 		for _, count := range []int{0, 1, 2} {

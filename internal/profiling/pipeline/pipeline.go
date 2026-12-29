@@ -22,7 +22,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	output "github.com/ccfos/huatuo/internal/profiling/formatter"
-	"github.com/ccfos/huatuo/internal/randomid"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -45,7 +45,7 @@ type Pipeline struct {
 	formatter             output.Formatter
 	aggregationMode       AggregationMode
 	aggregationInterval   time.Duration
-	tracerID              string
+	tracerTaskID          string
 	containerID           string
 	profileType           string
 
@@ -72,7 +72,7 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		formatter:             config.Formatter,
 		aggregationMode:       config.AggregationMode,
 		aggregationInterval:   interval,
-		tracerID:              randomid.NewIfEmpty(config.TracerID),
+		tracerTaskID:          config.TracerTaskID,
 		containerID:           config.ContainerID,
 		profileType:           config.ProfileType,
 		queue:                 make(chan queuedBatch, pipelineQueueCapacity),
@@ -180,9 +180,10 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 }
 
 func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
+	remote := p.formatter.Name() == output.FormatRemoteStore
 	// Remote storage currently needs live totals; future snapshot destinations
 	// can reuse this state while local summary formats continue receiving deltas.
-	retain := p.profileType == profiling.ProfileTypePhysicalUsage && p.formatter.Name() == output.FormatRemoteStore
+	retain := p.profileType == profiling.ProfileTypePhysicalUsage && remote
 	if !retain && p.aggregator.Empty() && len(p.droppedSamples) == 0 {
 		return nil
 	}
@@ -197,7 +198,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 			return fmt.Errorf("physical usage collection lost samples: %v", p.droppedSamples)
 		}
 
-		log.WithField("tracer_id", p.tracerID).
+		log.WithField("tracer_task_id", p.tracerTaskID).
 			WithField("dropped_samples", p.droppedSamples).
 			Warn("profiling samples dropped; profile is incomplete")
 	}
@@ -215,7 +216,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	if retain {
 		sealed.Aggregated = p.aggregator.CopyProfile()
 		sealed.Aggregated.TimeNanos = end.UnixNano()
-		if err := output.ClampNegativeSamples(ctx, p.tracerID, &sealed.Aggregated); err != nil {
+		if err := output.ClampNegativeSamples(ctx, p.tracerTaskID, &sealed.Aggregated); err != nil {
 			return err
 		}
 	} else {
@@ -229,5 +230,8 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	outputCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
+	if remote {
+		sealed.TracerID = observation.NewID()
+	}
 	return p.formatter.Add(outputCtx, &sealed)
 }

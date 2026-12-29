@@ -15,7 +15,7 @@
 def grafana_profiling_url($grafana; $region):
   $grafana + "/d/continuous-profiling?var-region=" + ($region | @uri)
   + "&var-hostname=" + (.hostname | @uri)
-  + "&var-task_id=" + (.request_id | @uri)
+  + "&var-tracer_task_id=" + (.request_id | @uri)
   + "&var-scope=" + (
     (if .scope == "host" then
       "NOT _exists_:container_id"

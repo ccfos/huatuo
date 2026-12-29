@@ -29,7 +29,7 @@ readonly PROFILE_LABEL_INDEX=$(storage_test_index huatuo_profile_labels)
 readonly PROFILE_LABEL_TOKEN="profile-label-admin"
 readonly PROFILE_LABEL_READER="profile-label-reader"
 readonly PROFILE_LABEL_TYPE="process_cpu:cpu:nanoseconds:cpu:nanoseconds"
-readonly PROFILE_LABEL_DOCUMENT_NAMES='["id","task_id","scope","region","hostname","container_id","container_name","container_hostname","container_namespace","container_type","container_qos"]'
+readonly PROFILE_LABEL_DOCUMENT_NAMES='["tracer_id","tracer_task_id","scope","region","hostname","container_id","container_name","container_hostname","container_namespace","container_type","container_qos"]'
 
 require_commands docker jq curl ss timeout python3
 docker info > /dev/null 2>&1 || skip "docker daemon is unavailable"
@@ -70,22 +70,22 @@ storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json" \
 report_http_response "create label index" "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json" "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json.err"
 assert_storage_index_created "${HUATUO_BAMAI_TEST_TMPDIR}/create-index.json"
 
-jq -c '.[] | {index:{}}, (.task_id=("job-"+.tracer_id))' \
+jq -c '.[] | {index:{_id:.tracer_id}}, .' \
 	"${ROOT_DIR}/integration/testdata/test_apiserver_profile_samples.json" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Distinct task, node, Region, scope, type and time values expose leaked windows.
 jq -c --arg type "$PROFILE_LABEL_TYPE" '
  .[0] as $base | [
-  {tracer_id:"sample-task-a",container_id:"container-a",pid:901,key:"container_a"},
-  {tracer_id:"sample-task-a",container_id:"container-b",pid:902,key:"container_b"},
-  {tracer_id:"sample-task-a",hostname:"host-b",pid:903,key:"other_node"},
-  {tracer_id:"sample-task-a",region:"west",pid:904,key:"other_region"},
-  {tracer_id:"sample-task-a",pid:905,key:"other_type",profile_type:"process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"},
-  {tracer_id:"sample-task-a",pid:906,key:"later_window",observed:"1970-01-01T00:00:01Z",uploaded:"1970-01-01T00:00:02Z"},
-  {tracer_id:"sample-task-a",pid:123,key:"duplicate"}
- ][] | . as $case | {index:{}},
+  {container_id:"container-a",pid:901,key:"container_a"},
+  {container_id:"container-b",pid:902,key:"container_b"},
+  {hostname:"host-b",pid:903,key:"other_node"},
+  {region:"west",pid:904,key:"other_region"},
+  {pid:905,key:"other_type",profile_type:"process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"},
+  {pid:906,key:"later_window",observed:"1970-01-01T00:00:01Z",uploaded:"1970-01-01T00:00:02Z"},
+  {pid:123,key:"duplicate"}
+ ] | to_entries[] | .value as $case | ("d00000000000000060"+(.key|tostring)+"0") as $id | {index:{_id:$id}},
  ($base + ($case | del(.pid,.key,.observed,.uploaded,.profile_type)) |
-  .task_id = ("job-"+.tracer_id) |
+  .tracer_id=$id |
   .observed_timestamp = ($case.observed // $base.observed_timestamp) |
   .uploaded_timestamp = ($case.uploaded // $base.uploaded_timestamp) |
   .profile_data.profile_type = ($case.profile_type // $type) |
@@ -96,9 +96,9 @@ jq -c --arg type "$PROFILE_LABEL_TYPE" '
 	>> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Shared stacks must remain separable by off-CPU reason.
 jq -c '
- .[0] as $base | [{reason:"blocked",weight:7,cpu:"0"},{reason:"runqueue",weight:11,cpu:"3"}][]
- | . as $case | {index:{}},
- ($base | .tracer_id="offcpu-task"
+ .[0] as $base | [{id:"offcpublocked0000000",reason:"blocked",weight:7,cpu:"0"},{id:"offcpurunqueue000000",reason:"runqueue",weight:11,cpu:"3"}][]
+ | . as $case | {index:{_id:$case.id}},
+ ($base | .tracer_task_id="offcputask0000000000" | .tracer_id=$case.id
   | .profile_data.profile_type="process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds"
   | .profile_data.profile |= (
     (.string_table | length) as $key
@@ -110,7 +110,7 @@ jq -c '
 	>> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Metadata values must come from indexed fields even when the profile is empty.
 jq -nc --arg type "$PROFILE_LABEL_TYPE" '
- {index:{}}, {tracer_id:"metadata-task",tracer_type:"profiling",hostname:"host-a",region:"east",
+ {index:{_id:"metadataindo00000000"}}, {tracer_task_id:"metadatatask00000000",tracer_id:"metadataindo00000000",tracer_type:"profiling",hostname:"host-a",region:"east",
  container_id:"metadata-container",container_hostname:"pod-a",container_name:"worker",
  container_namespace:"production",container_type:"normal",container_qos:"burstable",tracer_name:"profiling",
  started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:"1970-01-01T00:00:00Z",uploaded_timestamp:"1970-01-01T00:00:00Z",
@@ -119,10 +119,10 @@ jq -nc --arg type "$PROFILE_LABEL_TYPE" '
 # Physical usage chooses the latest observation before applying sample filters.
 jq -nc '
  [
-  {observed:"1970-01-01T00:00:00.100Z",uploaded:"1970-01-01T00:00:05Z",time:100000000,pid:777},
-  {observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,pid:null},
-  {observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,pid:888}
- ][] | {index:{}}, {tracer_id:"live-task",tracer_type:"profiling",hostname:"host-a",region:"east",
+  {observed:"1970-01-01T00:00:00.100Z",uploaded:"1970-01-01T00:00:05Z",time:100000000,id:"liveold0000000000000",pid:777},
+  {observed:"1970-01-01T00:00:00.200Z",uploaded:"1970-01-01T00:00:06Z",time:200000000,id:"liveero0000000000000",pid:null},
+  {observed:"1970-01-01T00:00:02Z",uploaded:"1970-01-01T00:00:00.300Z",time:2000000000,id:"liveoutside000000000",pid:888}
+ ][] | {index:{_id:.id}}, {tracer_task_id:"livetask000000000000",tracer_id:.id,tracer_type:"profiling",hostname:"host-a",region:"east",
  started_timestamp:"1970-01-01T00:00:00Z",observed_timestamp:.observed,uploaded_timestamp:.uploaded,
  profile_data:{profile_type:"memory:physical_usage:bytes:space:bytes",profile:{time_nanos:.time,
  string_table:["","physical_usage","bytes","pid"],sample_type:[{type:1,unit:2}],
@@ -143,7 +143,7 @@ APISERVER_ADDR="${PROFILE_LABEL_ADDR}" integration_huatuo_apiserver_start :
 assert_profile_labels LabelNames '{}' "$PROFILE_LABEL_DOCUMENT_NAMES"
 assert_eq "$(wc -c < "${HUATUO_BAMAI_TEST_TMPDIR}/labels-LabelNames.request.proto")" 0 "empty LabelNames request" \
 	|| fatal "LabelNames default request must use a zero-byte Protobuf body"
-profile_label_selector="{__profile_type__=\"${PROFILE_LABEL_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"host\",id=\"sample-task-a\"}"
+profile_label_selector="{__profile_type__=\"${PROFILE_LABEL_TYPE}\",region=\"east\",hostname=\"host-a\",scope=\"host\",tracer_task_id=\"sampletaska000000000\"}"
 profile_label_names=$(jq -nc --argjson names "$PROFILE_LABEL_DOCUMENT_NAMES" '$names + ["pid","comm","cpu","future_label","duplicate"] | sort')
 assert_profile_labels LabelNames \
 	"$(jq -nc --arg s "$profile_label_selector" '{matchers:[$s]}')" "$profile_label_names"
@@ -170,7 +170,7 @@ profile_label_dashboard_selector=$(jq -r --arg type "$PROFILE_LABEL_TYPE" '
    elif . == "${region:percentencode}" then "east"
    elif . == "${hostname:percentencode}" then "host-a"
    elif . == "${scope:text}" then "host"
-   elif . == "${task_id:percentencode}" then "job-sample-task-a"
+   elif . == "${tracer_task_id:percentencode}" then "sampletaska000000000"
    else "*" end)) | del(.filters) | .__profile_type__ = .profile_type | del(.profile_type)
  | "{" + (to_entries | map(.key + "=" + (.value | tojson)) | join(",")) + "}"
 ' "${ROOT_DIR}/build/docker/grafana/dashboards/continuous-profiling.json")
@@ -194,15 +194,15 @@ for profile_label_pair in 'container-a|901' 'container-b|902'; do
 	profile_label_container=${profile_label_pair%%|*}
 	assert_profile_labels LabelValues \
 		"$(jq -nc --arg type "$PROFILE_LABEL_TYPE" --arg container "$profile_label_container" \
-			'{name:"pid",matchers:["{__profile_type__="+($type|tojson)+",id=\"sample-task-a\",scope=\"container\",container_id="+($container|tojson)+"}"]}')" \
+			'{name:"pid",matchers:["{__profile_type__="+($type|tojson)+",tracer_task_id=\"sampletaska000000000\",scope=\"container\",container_id="+($container|tojson)+"}"]}')" \
 		"[\"${profile_label_pair#*|}\"]"
 	assert_profile_labels LabelNames \
 		"$(jq -nc --arg type "$PROFILE_LABEL_TYPE" --arg container "$profile_label_container" \
-			'{matchers:["{__profile_type__="+($type|tojson)+",id=\"sample-task-a\",scope=\"container\",container_id="+($container|tojson)+"}"]}')" \
+			'{matchers:["{__profile_type__="+($type|tojson)+",tracer_task_id=\"sampletaska000000000\",scope=\"container\",container_id="+($container|tojson)+"}"]}')" \
 		"$(jq -nc --argjson names "$PROFILE_LABEL_DOCUMENT_NAMES" --arg key "${profile_label_container//-/_}" '$names + ["pid",$key] | sort')"
 done
 
-profile_label_offcpu_selector='{__profile_type__="process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",scope="host",id="offcpu-task"}'
+profile_label_offcpu_selector='{__profile_type__="process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",scope="host",tracer_task_id="offcputask0000000000"}'
 assert_profile_labels LabelNames \
 	"$(jq -nc --arg s "$profile_label_offcpu_selector" '{matchers:[$s]}')" \
 	"$(jq -nc --argjson names "$PROFILE_LABEL_DOCUMENT_NAMES" '$names + ["comm","cpu","offcpu_reason","pid"] | sort')"
@@ -223,7 +223,7 @@ for profile_label_pair in 'blocked|7' 'runqueue|11'; do
 	assert_profile_query "$PROFILE_LABEL_ADDR" "$PROFILE_LABEL_TOKEN" SelectMergeStacktraces \
 		"$(jq -nc --arg reason "$profile_label_reason" \
 			'{profileTypeID:"process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",
-			labelSelector:("{scope=\"host\",id=\"offcpu-task\",offcpu_reason="+($reason|tojson)+"}")}')" \
+			labelSelector:("{scope=\"host\",tracer_task_id=\"offcputask0000000000\",offcpu_reason="+($reason|tojson)+"}")}')" \
 		"$profile_label_result"
 	assert_eq "$(jq -r '.flamegraph.total' "$profile_label_result")" "${profile_label_pair#*|}" \
 		"off-CPU reason nanoseconds" || fatal "incorrect weight for offcpu_reason=$profile_label_reason"
@@ -232,13 +232,13 @@ done
 profile_label_result="${HUATUO_BAMAI_TEST_TMPDIR}/offcpu-combined.json"
 assert_profile_query "$PROFILE_LABEL_ADDR" "$PROFILE_LABEL_TOKEN" SelectMergeStacktraces \
 	"$(jq -nc '{profileTypeID:"process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",
-	  labelSelector:"{scope=\"host\",id=\"offcpu-task\",pid=\"123\",comm=\"worker\",cpu=~\"0|1\",offcpu_reason=\"blocked\"}"}')" \
+	  labelSelector:"{scope=\"host\",tracer_task_id=\"offcputask0000000000\",pid=\"123\",comm=\"worker\",cpu=~\"0|1\",offcpu_reason=\"blocked\"}"}')" \
 	"$profile_label_result"
 assert_eq "$(jq -r '.flamegraph.total' "$profile_label_result")" 7 "off-CPU combined labels" \
 	|| fatal "off-CPU combined labels selected the wrong samples"
 
-profile_label_metadata_selector="{__profile_type__=\"${PROFILE_LABEL_TYPE}\",id=\"metadata-task\"}"
-for profile_label_pair in "profile_type|[\"${PROFILE_LABEL_TYPE}\"]" 'tracer_id|["metadata-task"]' \
+profile_label_metadata_selector="{__profile_type__=\"${PROFILE_LABEL_TYPE}\",tracer_task_id=\"metadatatask00000000\"}"
+for profile_label_pair in "profile_type|[\"${PROFILE_LABEL_TYPE}\"]" 'tracer_id|["metadataindo00000000"]' \
 	'container_name|["worker"]' 'container_hostname|["pod-a"]' 'container_namespace|["production"]' \
 	'container_type|["normal"]' 'container_qos|["burstable"]' 'tracer_name|["profiling"]' 'scope|["host","container"]'; do
 	profile_label_name=${profile_label_pair%%|*}
@@ -246,7 +246,7 @@ for profile_label_pair in "profile_type|[\"${PROFILE_LABEL_TYPE}\"]" 'tracer_id|
 		"$(jq -nc --arg s "$profile_label_metadata_selector" --arg name "$profile_label_name" '{name:$name,matchers:[$s]}')" \
 		"${profile_label_pair#*|}"
 done
-profile_label_live_selector='{__profile_type__="memory:physical_usage:bytes:space:bytes",id="live-task"}'
+profile_label_live_selector='{__profile_type__="memory:physical_usage:bytes:space:bytes",tracer_task_id="livetask000000000000"}'
 assert_profile_labels LabelValues \
 	"$(jq -nc --arg s "$profile_label_live_selector" '{name:"pid",matchers:[$s],end:"150"}')" '["777"]'
 assert_profile_labels LabelValues \
@@ -269,7 +269,7 @@ for profile_label_method in LabelNames LabelValues; do
 		assert_profile_label_error "$profile_label_method" \
 			"$(jq -c "$profile_label_filter" <<< "$profile_label_request")"
 	done
-	for profile_label_conflict in 'id="other-task"' 'container_id="container-a"'; do
+	for profile_label_conflict in 'tracer_task_id="othertask00000000000"' 'container_id="container-a"'; do
 		assert_profile_label_error "$profile_label_method" \
 			"$(jq -c --arg s "${profile_label_selector%\}},${profile_label_conflict}}" '.matchers=[$s]' <<< "$profile_label_request")"
 	done

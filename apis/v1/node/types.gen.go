@@ -220,7 +220,9 @@ type Operation struct {
 	// FinishedAt For a terminal operation, omit or use null if unknown. A supplied timestamp must be nonzero.
 	FinishedAt *time.Time    `json:"finished_at,omitempty"`
 	Kind       OperationKind `json:"kind"`
-	RequestID  string        `json:"request_id"`
+
+	// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+	RequestID externalRef0.XID `json:"request_id"`
 
 	// StartedAt Required and nonzero when the operation is running.
 	StartedAt *time.Time         `json:"started_at,omitempty"`
@@ -275,7 +277,9 @@ type StartOperationRequest struct {
 	ContainerID             *string       `json:"container_id,omitempty"`
 	ExecutionTimeoutSeconds int64         `json:"execution_timeout_seconds"`
 	Kind                    OperationKind `json:"kind"`
-	RequestID               string        `json:"request_id"`
+
+	// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+	RequestID externalRef0.XID `json:"request_id"`
 
 	// Scope Boundary observed by an on-demand operation.
 	Scope externalRef0.ObservationScope `json:"scope"`
@@ -326,9 +330,14 @@ type WatchEventData struct {
 	// ObservedTimestamp UTC time when the event producer observed the event in userspace, emitted with nine fractional digits.
 	ObservedTimestamp time.Time `json:"observed_timestamp"`
 	Region            string    `json:"region"`
-	TracerID          *string   `json:"tracer_id,omitempty"`
-	TracerName        *string   `json:"tracer_name,omitempty"`
-	TracerRunType     *string   `json:"tracer_run_type,omitempty"`
+
+	// TracerID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerID      externalRef0.XID `json:"tracer_id"`
+	TracerName    *string          `json:"tracer_name,omitempty"`
+	TracerRunType *string          `json:"tracer_run_type,omitempty"`
+
+	// TracerTaskID Non-zero XID identifying a job, collection task, or individual observation.
+	TracerTaskID externalRef0.XID `json:"tracer_task_id"`
 }
 
 // WatchEventFilters defines model for WatchEventFilters.
@@ -355,8 +364,8 @@ type WatchEventsRequest struct {
 // ContainerID defines model for ContainerID.
 type ContainerID = string
 
-// RequestID defines model for RequestID.
-type RequestID = string
+// RequestID Non-zero XID identifying a job, collection task, or individual observation.
+type RequestID = externalRef0.XID
 
 // BadRequest defines model for BadRequest.
 type BadRequest = externalRef0.ErrorResponse

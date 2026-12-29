@@ -42,6 +42,7 @@ type WatchEventData struct {
 	ContainerType           string `json:"container_type,omitempty"`
 	ContainerQoS            string `json:"container_qos,omitempty"`
 	TracerName              string `json:"tracer_name,omitempty"`
-	TracerID                string `json:"tracer_id,omitempty"`
+	TracerTaskID            string `json:"tracer_task_id"`
+	TracerID                string `json:"tracer_id"`
 	TracerRunType           string `json:"tracer_run_type,omitempty"`
 }

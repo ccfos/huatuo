@@ -28,6 +28,7 @@ import (
 
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/handlers/jobquery"
+	"github.com/ccfos/huatuo/internal/grafana"
 	"github.com/ccfos/huatuo/internal/httpserver/auth"
 	"github.com/ccfos/huatuo/internal/job"
 	"github.com/ccfos/huatuo/internal/log"
@@ -61,7 +62,7 @@ type CreateInput struct {
 // RawProfile is one stored profiling window without storage implementation fields.
 type RawProfile struct {
 	FlamegraphViewURL *string
-	TaskID            string
+	TracerTaskID      string
 	TracerID          string
 	TracerName        string
 	Hostname          string
@@ -231,21 +232,30 @@ func (s *Service) ReadRaw(
 		)
 	}
 
+	dashboard, err := grafana.ParseDashboardBaseURL(s.cfg.DashboardBaseURL)
+	if err != nil {
+		log.WithError(err).Warn("cannot build profiling window links")
+	}
 	var consumeErr error
 	hasMore, err := s.profileStore.SearchPage(ctx, &profilingstore.Filter{
-		TaskID:    currentJob.ID,
-		Limit:     limit,
-		Offset:    offset,
-		BatchSize: batchSize,
+		TracerTaskID: currentJob.ID,
+		Limit:        limit,
+		Offset:       offset,
+		BatchSize:    batchSize,
 	}, func(batch []*profilingstore.Document) error {
 		for _, document := range batch {
 			var droppedSamples map[string]uint64
 			if document.ProfileData.Metrics != nil {
 				droppedSamples = maps.Clone(document.ProfileData.Metrics.DroppedSamples)
 			}
+			var windowURL *string
+			view, err := profilequery.BuildDocumentViewURL(dashboard, &document.Document, profilequery.ViewPanelContinuousProfiling, document.ProfileData.ProfileType)
+			if err == nil && view != "" {
+				windowURL = &view
+			}
 			consumeErr = consume(&RawProfile{
-				FlamegraphViewURL: buildDashboardURL(s.cfg.DashboardBaseURL, currentJob, document.Region, document.Hostname, document.ProfileData.ProfileType),
-				TaskID:            document.TaskID,
+				FlamegraphViewURL: windowURL,
+				TracerTaskID:      document.TracerTaskID,
 				TracerID:          document.TracerID,
 				TracerName:        document.TracerName,
 				Hostname:          document.Hostname,
@@ -306,8 +316,8 @@ func (s *Service) FlamegraphViewURL(
 		return nil, nil
 	}
 	filter := &profilingstore.Filter{
-		TaskID: resultJob.ID,
-		Limit:  1,
+		TracerTaskID: resultJob.ID,
+		Limit:        1,
 	}
 	regions, err := s.profileStore.Values(ctx, filter, "region")
 	if err != nil {
@@ -360,14 +370,14 @@ func buildDashboardURL(baseURL string, resultJob *job.Job, region, hostname, pro
 		return nil
 	}
 	selection := &profilequery.Selector{DocumentFilter: profilingstore.Filter{
-		Region:      region,
-		Hostname:    hostname,
-		TaskID:      resultJob.ID,
-		Scope:       resultJob.Scope,
-		ContainerID: resultJob.ContainerID,
-		ProfileType: profileType,
-		StartTime:   resultJob.CreatedAt,
-		EndTime:     resultJob.EndedAt.Add(time.Second),
+		Region:       region,
+		Hostname:     hostname,
+		TracerTaskID: resultJob.ID,
+		Scope:        resultJob.Scope,
+		ContainerID:  resultJob.ContainerID,
+		ProfileType:  profileType,
+		StartTime:    resultJob.CreatedAt,
+		EndTime:      resultJob.EndedAt.Add(time.Second),
 	}}
 	viewURL, err := profilequery.BuildViewURL(baseURL, profilequery.ViewPanelContinuousProfiling, selection)
 	if err != nil || viewURL == "" {

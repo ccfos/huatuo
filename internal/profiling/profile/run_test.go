@@ -626,7 +626,7 @@ func TestRunRemoteTaskIdentity(t *testing.T) {
 
 			select {
 			case request := <-received:
-				if request.TaskID == "" || (taskID != "" && request.TaskID != taskID) || request.ToolName != "profiler" {
+				if request.ID == "" || (taskID != "" && request.ID != taskID) || request.ToolName != "profiler" {
 					t.Fatalf("commit identity: %+v", request)
 				}
 			case <-ctx.Done():
@@ -1316,9 +1316,13 @@ func TestRunFinalLossPreventsPhysicalUsagePublication(t *testing.T) {
 
 // Only completion and viewing participate in this runner boundary.
 type viewingFormatter struct {
-	output.Formatter
 	complete func(context.Context) error
 	view     func(context.Context) error
+}
+
+func (viewingFormatter) Name() output.OutputFormat { return output.FormatTUI }
+func (viewingFormatter) Add(context.Context, *types.AggregationWindow) error {
+	return errors.New("viewer lifecycle test received an unexpected window")
 }
 
 func (f viewingFormatter) Complete(ctx context.Context) error { return f.complete(ctx) }

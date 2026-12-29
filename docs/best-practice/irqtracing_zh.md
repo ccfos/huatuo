@@ -66,7 +66,7 @@ sudo ./_output/bin/irqtracing \
   --bpf-path ./_output/bpf/irqtracing.o \
   --duration 5 \
   --output-format remote-store --output-path /var/run/huatuo-toolstream.sock \
-  --task-id irq-demo-1
+  --tracer-task-id d5v5b8m4r3c2f1a0k010
 ```
 
 ### JSON
@@ -120,10 +120,10 @@ sudo ./_output/bin/irqtracing \
 ### 结果与兼容性
 
 自动追踪事件使用 `tracer_name=irqtracing` 和 `tracer_type=autotracing`。
-独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_id`。
+独立 profile 使用 `tracer_type=profiling`，并与事件共用 `tracer_task_id`。
 通过 profiling API 按 `irqtracing:irq:count:irq:count` 查询 profile。
 [宿主机 IRQ 事件字段](../reference/autotracing_zh.md#宿主机-irq)描述事件内容。
-历史 tracing 文档仍可通过 tracing 查询读取。节点与 CLI 的配套升级步骤见[升级远端采集](continuous-profiling_zh.md#升级远端采集)。
+节点与 CLI 的配套升级步骤见[升级远端采集](continuous-profiling_zh.md#升级远端采集)。
 
 ### Grafana
 

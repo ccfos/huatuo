@@ -27,7 +27,7 @@ import (
 
 // Input contains fields supplied by an observation producer.
 type Input struct {
-	TaskID                  string
+	TracerTaskID            string
 	TracerName              string
 	TracerID                string
 	ContainerID             string
@@ -61,7 +61,7 @@ func (b *Builder) Build(input *Input) (types.Document, error) {
 	}
 	metadata := types.Document{
 		Metadata:      b.metadata,
-		TaskID:        input.TaskID,
+		TracerTaskID:  input.TracerTaskID,
 		TracerName:    input.TracerName,
 		TracerID:      input.TracerID,
 		TracerRunType: input.TracerRunType,

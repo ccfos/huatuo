@@ -47,7 +47,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	return &formatter{
 		destination: destination,
 		aggregator:  aggregation.New(),
-		taskID:      cfg.TaskID,
+		taskID:      cfg.TracerTaskID,
 		style:       DefaultStyle,
 	}, nil
 }

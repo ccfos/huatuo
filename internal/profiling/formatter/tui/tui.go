@@ -51,7 +51,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 
 	f := &tuiFormatter{
 		aggregator: aggregation.New(),
-		taskID:     cfg.TaskID,
+		taskID:     cfg.TracerTaskID,
 	}
 	if cfg.Destination != "" {
 		destination, err := output.NewLocalDestination(cfg)

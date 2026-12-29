@@ -153,14 +153,15 @@ continuous_profile_windows_are_stored() {
 		.data.items
         | if (map(.started_timestamp) | unique | length) > 1
           then error("windows have different execution starts") else . end
+        | if (map(.tracer_id) | unique | length) != length then error("duplicate window ID") else . end
         | map(
             has("uploaded_timestamp")
 			and (.started_timestamp | type == "string")
 			and (.observed_timestamp | type == "string")
 			and has("profile_type")
 			and has("profile")
-			and .task_id == $id
- and .tracer_id == $id
+			and .tracer_task_id == $id
+ and (.tracer_id | type == "string" and length > 0) and .tracer_id != $id
  and .tracer_name == "profiler"
 			and (has("profile_data") | not)
 		)
@@ -197,10 +198,10 @@ continuous_profiling_start_stack() {
 }
 
 profiling_publication_ready() {
-	local index_pattern=$1 task_id=$2 profile_type=$3 output_dir=$4
-	jq -nc --arg id "$task_id" '
+	local index_pattern=$1 tracer_task_id=$2 profile_type=$3 output_dir=$4
+	jq -nc --arg id "$tracer_task_id" '
  {}, {query:{bool:{filter:[
-  {term:{"tracer_id.keyword":$id}}, {term:{"tracer_type.keyword":"profiling"}}
+  {term:{"tracer_task_id.keyword":$id}}, {term:{"tracer_type.keyword":"profiling"}}
  ]}}}, {}, {query:{ids:{values:["profiling-publication:"+$id]}}}' \
 		> "${output_dir}/profiling-publication-request.ndjson" || return 1
 	storage_curl --fail -H 'Content-Type: application/x-ndjson' \

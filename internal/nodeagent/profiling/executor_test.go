@@ -151,7 +151,7 @@ func TestExecutorCommitClient(t *testing.T) {
 		SockPath:    socket,
 		ToolName:    "profiler",
 		Version:     "test",
-		TaskID:      "job",
+		ID:          "job",
 	})
 	if err == nil {
 		defer client.Close()

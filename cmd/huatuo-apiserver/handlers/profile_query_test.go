@@ -1101,7 +1101,7 @@ func TestMCPStorageErrorContract(t *testing.T) {
 					w.WriteHeader(tc.status)
 					if tc.partial || tc.paginated {
 						source := map[string]any{
-							"region": "test", "hostname": "node-a", "tracer_id": "event-a",
+							"region": "test", "hostname": "node-a", "tracer_task_id": "d0000000000000000010", "tracer_id": "d0000000000000000010",
 							"tracer_type": "event", "tracer_name": "blk_device_health",
 							"observed_timestamp": "2026-11-01T00:01:00Z",
 							"uploaded_timestamp": "2026-11-01T00:01:00Z",
@@ -1367,7 +1367,7 @@ func newMCPStoredQueries(
 			body = map[string]any{
 				"_scroll_id": "observation-scroll",
 				"hits": map[string]any{"hits": []any{map[string]any{
-					"_id":     "observation-a",
+					"_id":     "d0000000000000000020",
 					"_source": source,
 				}}},
 			}
@@ -1546,7 +1546,8 @@ func TestMCPStoredObservationJSON(t *testing.T) {
 					Region:   "test",
 					Hostname: "node-a",
 				},
-				TracerID:          "observation-a",
+				TracerTaskID:      "d0000000000000000020",
+				TracerID:          "d0000000000000000020",
 				TracerName:        tc.name,
 				TracerRunType:     tc.runType,
 				UploadedTimestamp: timestamp,

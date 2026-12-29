@@ -17,15 +17,15 @@ package mcp
 import tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
 
 type QueryTracingRequest struct {
-	Regions     []string      `json:"regions,omitempty"`
-	Object      ObjectRef     `json:"object"`
-	Window      TimeRange     `json:"window"`
-	TracerTypes []string      `json:"tracer_types,omitempty"`
-	TracerNames []string      `json:"tracer_names,omitempty"`
-	TaskIDs     []string      `json:"task_ids,omitempty"`
-	TracerIDs   []string      `json:"tracer_ids,omitempty"`
-	Filters     []LabelFilter `json:"filters,omitempty"`
-	Page        PageRequest   `json:"page,omitempty"`
+	Regions       []string      `json:"regions,omitempty"`
+	Object        ObjectRef     `json:"object"`
+	Window        TimeRange     `json:"window"`
+	TracerTypes   []string      `json:"tracer_types,omitempty"`
+	TracerNames   []string      `json:"tracer_names,omitempty"`
+	TracerTaskIDs []string      `json:"tracer_task_ids,omitempty"`
+	TracerIDs     []string      `json:"tracer_ids,omitempty"`
+	Filters       []LabelFilter `json:"filters,omitempty"`
+	Page          PageRequest   `json:"page,omitempty"`
 }
 
 type QueryTracingResponse struct {

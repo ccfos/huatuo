@@ -70,7 +70,7 @@ func TestBuildCommandUsesTypedRequestWithoutShellExpansion(t *testing.T) {
 		"--max-concurrent-procs", "4",
 		"--output-format", "remote-store",
 		"--output-path", "/var/run/huatuo-toolstream.sock",
-		"--task-id", "job-1",
+		"--tracer-task-id", "job-1",
 		"--tool-path", "/opt/huatuo/tools",
 		"--cpu-mode", "offcpu",
 		"--binary-match-path", "/usr/bin/service worker",
@@ -160,7 +160,7 @@ func TestBuildIRQCommandUsesCommonPublicationAndFixedCollectionPolicy(t *testing
 		"--max-events-per-second-per-cpu", "1000",
 		"--output-format", "remote-store",
 		"--output-path", config.ToolstreamSocketPath,
-		"--task-id", request.RequestID,
+		"--tracer-task-id", request.RequestID,
 	}
 	if command.Path != "/opt/huatuo/irqtracing" || !slices.Equal(command.Args, expected) {
 		t.Fatalf("IRQ command = %+v, want args %q", command, expected)

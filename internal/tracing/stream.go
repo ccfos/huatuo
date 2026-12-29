@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 type streamReceiver struct {
@@ -33,6 +34,11 @@ type streamReceiver struct {
 func (r *streamReceiver) HandleStream(ctx context.Context, req *toolstream.Request[json.RawMessage]) error {
 	if req.ToolName == "" {
 		return errors.New("tracing output requires a tool name")
+	}
+	if req.ID != "" {
+		if err := observation.ValidateID(req.ID); err != nil {
+			return fmt.Errorf("tracing tracer_task_id: %w", err)
+		}
 	}
 	switch req.SyncMode {
 	case toolstream.SyncModeAsync:
@@ -57,7 +63,7 @@ func (r *streamReceiver) HandleStream(ctx context.Context, req *toolstream.Reque
 	if req.Data != nil {
 		out, err = r.prepare(req)
 	} else {
-		_, err = decodeStreamMetadata(req.Metadata)
+		_, err = decodeStreamMetadata(req.Metadata, req.ID)
 	}
 	if err == nil {
 		switch {

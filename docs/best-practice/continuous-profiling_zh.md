@@ -398,7 +398,7 @@ main;handleRequest;parsePayload 428
 main;handleRequest;writeResponse 172
 ```
 
-需要保留原始数据并支持后续使用不同配色或过滤规则重新渲染时，选择 `collapsed`。只需直接定位热点时，选择 `flamegraph`。`remote-store` 依赖 HUATUO toolstream Unix socket，要求提供非空的 `--task-id`，独立离线使用时不应选择该格式。
+需要保留原始数据并支持后续使用不同配色或过滤规则重新渲染时，选择 `collapsed`。只需直接定位热点时，选择 `flamegraph`。`remote-store` 依赖 HUATUO toolstream Unix socket；省略 `--tracer-task-id` 时自动生成任务 ID，独立离线使用时不应选择该格式。
 
 ### 采集窗口
 
@@ -432,9 +432,9 @@ API 主动停止会中止任务，不发布结果完成标记，结果规则见 
 
 1. 暂停向该节点发起新的远端采集，等待正在运行的采集完成提交。
 2. 将 `huatuo-bamai` 与连接其 toolstream socket 的 CLI（包括 `profiler` 和 `irqtracing`）升级到同一发行版本，再启动新版 `huatuo-bamai`。
-3. 使用新的 `--task-id` 运行一次 `remote-store` 采集，确认命令成功退出后恢复常规采集。
+3. 使用新的 `--tracer-task-id` 运行一次 `remote-store` 采集，确认命令成功退出后恢复常规采集。
 
-`profiler` 和 `irqtracing` 在此连接上传输 v4 聚合窗口载荷。窗口分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。使用 v1 或 v2 完整 pprof 载荷的发送端也须使用 v6 连接，并提供 `started_unix_nano`。
+`profiler` 和 `irqtracing` 在此连接上传输 v5 聚合窗口载荷。每个窗口携带独立的 `tracer_id`，并分别记录执行开始时间和 pprof 窗口时间。工具可通过 `--tracer-started-timestamp <RFC3339Nano>` 继承调用方的执行开始时间。
 
 ### 丢样
 

@@ -36,7 +36,7 @@ import (
 func main() {
 	tracerType := flag.String("tracer-type", "tracing", "document tracer type")
 	socket := flag.String("output-storage", "", "toolstream socket")
-	taskID := flag.String("task-id", "", "task ID to associate with remote observations")
+	taskID := flag.String(toolcli.TracerTaskIDFlagName, "", "task ID to associate with remote observations")
 	mode := flag.String("output-sync-mode", "async", "remote output confirmation: sync or async")
 	metadata := flag.String("stream-metadata", "", "override tracing stream metadata JSON")
 	count := flag.Int("events", 3, "events to emit")
@@ -72,6 +72,10 @@ func run(ctx context.Context, socket, taskID string, count, payloadBytes int, de
 	if count < 0 || count > 1000 || payloadBytes < 0 || payloadBytes > 4<<20 || delay < 0 {
 		return errors.New("invalid fixture event count, padding, or delay")
 	}
+	id, err := toolcli.RemoteTaskID(tracerType, taskID)
+	if err != nil {
+		return err
+	}
 	metadata, err := json.Marshal(tracingdomain.StreamMetadata{
 		TracerType:            tracerType,
 		TracerStartedUnixNano: tracerStartedUnixNano,
@@ -87,7 +91,7 @@ func run(ctx context.Context, socket, taskID string, count, payloadBytes int, de
 		ServiceName: tracingdomain.StoreServiceName,
 		SyncMode:    syncMode,
 		ToolName:    "tracing-fixture",
-		TaskID:      taskID,
+		ID:          id,
 		Version:     "1",
 		SendTimeout: 10 * time.Second,
 		Metadata:    metadata,

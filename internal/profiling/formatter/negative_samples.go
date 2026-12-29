@@ -64,7 +64,7 @@ func ClampNegativeSamples(ctx context.Context, taskID string, profiles ...*types
 	}
 
 	if count > 0 {
-		log.WithField("task_id", taskID).
+		log.WithField("tracer_task_id", taskID).
 			WithField("negative_samples", count).
 			WithField("minimum_value", minimum).
 			WithField("examples", examples).

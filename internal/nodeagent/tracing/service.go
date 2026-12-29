@@ -143,7 +143,7 @@ func (s *Service) buildCommand(request *StartRequest) (executil.Spec, error) {
 		"--tracer-type", types.TracerRunTypeTracing,
 		"--output-sync-mode", "sync",
 		"--output-storage", s.config.ToolstreamSocketPath,
-		"--task-id", request.RequestID,
+		"--tracer-task-id", request.RequestID,
 	}
 	return executil.Spec{
 		Path: path,
@@ -162,7 +162,7 @@ func validateToolArgs(args []string) error {
 		}
 		switch name {
 		case "--output-sync-mode", "--output", "--output-format", "--output-path", "--output-storage", "--output-file",
-			"--task-id", "--tracer-type", "--tracer-started-timestamp", "--container-id", "--highlight-container", "--pid",
+			"--tracer-task-id", "--tracer-type", "--tracer-started-timestamp", "--container-id", "--highlight-container", "--pid",
 			"--bpf-path", "--bpf-dir", "--bpf-path-dir", "--tool-path", "--config", "--config-dir",
 			"--log-file", "--ratio-debug-file", "--pprof-addr", "--enable-pprof", "--tui":
 			return fmt.Errorf("%w: argument %s is managed by the node", ErrInvalidRequest, name)

@@ -69,7 +69,7 @@ func TestClientClearsHandshakeDeadline(t *testing.T) {
 		SockPath:     path,
 		ServiceName:  "test",
 		Version:      "test",
-		TaskID:       "task",
+		ID:           "task",
 		SetupTimeout: setupTimeout,
 	})
 	if err != nil {

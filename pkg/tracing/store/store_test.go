@@ -67,7 +67,7 @@ func TestStoreSaveSyncConfirmsEveryBackendBeforePublishing(t *testing.T) {
 	events, cancel := store.Subscribe()
 	defer cancel()
 	observed := timeutil.Now()
-	doc := &Document{Document: types.Document{TracerID: "one", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &observed}, TracerData: 1}
+	doc := &Document{Document: types.Document{TracerTaskID: "d0000000000000000010", TracerID: "d0000000000000000010", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &observed}, TracerData: 1}
 	if err := store.SaveSync(t.Context(), doc); !errors.Is(err, driver.ErrAccessDenied) {
 		t.Fatalf("SaveSync() error = %v, want access denied", err)
 	}
@@ -109,7 +109,8 @@ func TestStoreSaveSyncDocumentSize(t *testing.T) {
 	store := &Store{backends: []*storage.Store[*Document]{persistence}, hub: watch.NewHub[*Document]()}
 	now := timeutil.Now()
 	doc := &Document{Document: types.Document{
-		TracerID: "sized", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now, UploadedTimestamp: now,
+		TracerTaskID: "d0000000000000000030",
+		TracerID:     "d0000000000000000030", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now, UploadedTimestamp: now,
 	}, TracerData: ""}
 	base, err := json.Marshal(doc)
 	if err != nil {
@@ -151,7 +152,8 @@ func TestStoreSaveContextPropagatesContext(t *testing.T) {
 	document := &Document{
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
-			TracerID:          "trace-1",
+			TracerTaskID:      "d0000000000000000020",
+			TracerID:          "d0000000000000000020",
 			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
@@ -212,7 +214,8 @@ func TestStoreSavesAndPublishesTracingDocument(t *testing.T) {
 	document := &Document{
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
-			TracerID:          "trace-1",
+			TracerTaskID:      "d0000000000000000020",
+			TracerID:          "d0000000000000000020",
 			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			ObservedTimestamp: &timeutil.Timestamp{Time: observedTimestamp},
@@ -268,6 +271,18 @@ func TestStoreRejectsInvalidDocumentBeforePersistence(t *testing.T) {
 		t.Fatalf("invalid document uploaded timestamp = %v, want unchanged %v",
 			document.UploadedTimestamp, sentinel)
 	}
+	document = &Document{Document: types.Document{
+		TracerID:          "profiling-publication:task",
+		TracerTaskID:      "d0000000000000000010",
+		TracerRunType:     types.TracerRunTypeTracing,
+		StartedTimestamp:  &sentinel,
+		ObservedTimestamp: &sentinel,
+	}, TracerData: 1}
+	for _, save := range []func(context.Context, *Document) error{store.SaveContext, store.SaveSync} {
+		if err := save(t.Context(), document); err == nil || !strings.Contains(err.Error(), "tracer_id:") {
+			t.Fatalf("save with reserved tracer_id: %v", err)
+		}
+	}
 	if len(backend.saved) != 0 {
 		t.Fatalf("backend saves = %d, want 0", len(backend.saved))
 	}
@@ -278,7 +293,8 @@ func TestMapperKeepsCommonFieldsFlat(t *testing.T) {
 	document := &Document{
 		Document: types.Document{
 			Metadata:          observation.Metadata{Hostname: "node-1"},
-			TracerID:          "trace-1",
+			TracerTaskID:      "d0000000000000000020",
+			TracerID:          "d0000000000000000020",
 			TracerName:        types.TracerNameDropwatch,
 			TracerRunType:     types.TracerRunTypeEvent,
 			UploadedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)},
@@ -294,7 +310,7 @@ func TestMapperKeepsCommonFieldsFlat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mapper.Decode() error = %v", err)
 	}
-	if decoded.Hostname != "node-1" || decoded.TracerID != "trace-1" {
+	if decoded.Hostname != "node-1" || decoded.TracerID != "d0000000000000000020" {
 		t.Fatalf("decoded document = %+v", decoded)
 	}
 }
@@ -303,13 +319,15 @@ func TestMapperKernelObservationRoundTrip(t *testing.T) {
 	observed := time.Date(2026, 9, 15, 2, 0, 1, 0, time.UTC)
 	kernel := observed.Add(-time.Second)
 	for _, available := range []bool{false, true} {
-		name := "legacy document"
+		name := "without kernel timestamp"
 		if available {
 			name = "kernel observation present"
 		}
 		t.Run(name, func(t *testing.T) {
 			doc := &Document{
 				Document: types.Document{
+					TracerTaskID:      "d0000000000000000050",
+					TracerID:          "d0000000000000000050",
 					TracerName:        types.TracerNameDropwatch,
 					TracerRunType:     types.TracerRunTypeEvent,
 					ObservedTimestamp: &timeutil.Timestamp{Time: observed},
@@ -479,7 +497,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 				},
 				TracerRunType: tc.runType,
 				TracerIDs:     []string{"trace-a"},
-				TaskIDs:       []string{"task-a"},
+				TracerTaskIDs: []string{"task-a"},
 				Limit:         2,
 				Offset:        3,
 			})
@@ -496,7 +514,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 				}
 				predicates[filter.Field] = filter.Op
 			}
-			if predicates[tc.timestamp] != driver.OpLt || predicates[types.DocumentFieldTracerType+".keyword"] != driver.OpEq || predicates[observation.FieldRegion+".keyword"] != driver.OpIn || predicates[types.DocumentFieldTaskID+".keyword"] != driver.OpIn {
+			if predicates[tc.timestamp] != driver.OpLt || predicates[types.DocumentFieldTracerType+".keyword"] != driver.OpEq || predicates[observation.FieldRegion+".keyword"] != driver.OpIn || predicates[types.DocumentFieldTracerTaskID+".keyword"] != driver.OpIn {
 				t.Fatalf("predicates=%v", predicates)
 			}
 		})
@@ -515,7 +533,7 @@ func TestTracingQueryTimeAndTypeIsolation(t *testing.T) {
 }
 
 func TestStoredTracingPayloadPreservesLargeIntegers(t *testing.T) {
-	raw := []byte(`{"uploaded_timestamp":"2026-11-01T00:00:01Z","observed_timestamp":"2026-11-01T00:00:00Z","tracer_type":"event","tracer_id":"a","tracer_name":"blk_device_health","tracer_data":{"type":"block_error","sector":18446744073709551615,"future_field":{"counter":18446744073709551615}}}`)
+	raw := []byte(`{"uploaded_timestamp":"2026-11-01T00:00:01Z","observed_timestamp":"2026-11-01T00:00:00Z","tracer_type":"event","tracer_id":"d0000000000000000010","tracer_task_id":"d0000000000000000010","tracer_name":"blk_device_health","tracer_data":{"type":"block_error","sector":18446744073709551615,"future_field":{"counter":18446744073709551615}}}`)
 	document, err := (mapper{}).Decode(driver.Record{Data: raw})
 	if err != nil {
 		t.Fatal(err)
@@ -610,7 +628,7 @@ func TestStoredTracingPayloadPreservesLargeIntegers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			encoded := `{"uploaded_timestamp":"2026-11-01T00:00:01Z",` +
 				`"observed_timestamp":"2026-11-01T00:00:00Z",` +
-				`"tracer_type":"event","tracer_name":"` + tc.tracer + `"`
+				`"tracer_id":"d0000000000000000020","tracer_task_id":"d0000000000000000020","tracer_type":"event","tracer_name":"` + tc.tracer + `"`
 			if tc.payload != "" {
 				encoded += `,"tracer_data":` + tc.payload
 			}
@@ -640,7 +658,7 @@ func TestStoredObservationDefinitions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			encoded := `{"uploaded_timestamp":"` + timestamp +
+			encoded := `{"tracer_task_id":"d0000000000000000010","tracer_id":"d0000000000000000010","uploaded_timestamp":"` + timestamp +
 				`","` + timeField + `":"` + timestamp +
 				`","tracer_type":"` + definition.RunType +
 				`","tracer_name":"` + definition.Name + `","tracer_data":` + payload + `}`
@@ -677,7 +695,7 @@ func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
 	}
 	want := []driver.Filter{
 		{Field: "tracer_type.keyword", Op: driver.OpEq, Value: "tracing"},
-		{Field: "task_id.keyword", Op: driver.OpEq, Value: "shared"},
+		{Field: "tracer_task_id.keyword", Op: driver.OpEq, Value: "shared"},
 	}
 	sorts := []driver.Sort{
 		{Field: types.DocumentFieldUploadedTimestamp, Desc: true, UnmappedType: "date"},
@@ -729,7 +747,7 @@ func TestTracerDataWriteAndRead(t *testing.T) {
 			{false, "false"},
 			{0, "0"},
 		} {
-			doc := &Document{Document: types.Document{TracerID: "test", TracerName: "test", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now}, TracerData: tc.value}
+			doc := &Document{Document: types.Document{TracerTaskID: "d0000000000000000010", TracerID: "d0000000000000000010", TracerName: "test", TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now}, TracerData: tc.value}
 			before := len(backend.saved)
 			err := save(t.Context(), doc)
 			if tc.want == "" {
@@ -773,7 +791,8 @@ func BenchmarkSaveTracingPayload(b *testing.B) {
 			s := &Store{backends: []*storage.Store[*Document]{persistence}, hub: watch.NewHub[*Document]()}
 			now := timeutil.Now()
 			doc := &Document{Document: types.Document{
-				TracerID: "bench", TracerName: "fixture",
+				TracerTaskID: "d0000000000000000040",
+				TracerID:     "d0000000000000000040", TracerName: "fixture",
 				TracerRunType: types.TracerRunTypeEvent, ObservedTimestamp: &now,
 			}, TracerData: strings.Repeat("x", size)}
 			b.ReportAllocs()

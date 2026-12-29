@@ -148,7 +148,7 @@ func TestValidateFlags(t *testing.T) {
 		},
 		{name: "invalid sync mode", args: []string{"--output-sync-mode", "SYNC"}, want: "expected sync or async"},
 		{name: "empty sync mode", args: []string{"--output-sync-mode="}, want: "expected sync or async"},
-		{name: "task ID without storage", args: []string{"--task-id", "task"}, want: "--task-id requires --output-storage"},
+		{name: "task ID without storage", args: []string{"--tracer-task-id", "d0000000000000000010"}, want: "--tracer-task-id requires --output-storage"},
 		{name: "mutually exclusive devices", args: []string{"--device", "eth0", "--device-excluded", "eth1"}, want: "mutually exclusive"},
 		{name: "invalid tracer type", args: []string{"--tracer-type", "invalid"}, want: "invalid tracer type"},
 		{name: "unexpected argument", args: []string{"extra"}, want: `unexpected positional argument "extra"`},

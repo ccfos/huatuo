@@ -195,18 +195,22 @@ func openToolstream(c *cli.Context, streamMetadata tracingdomain.StreamMetadata)
 		return nil, nil
 	}
 
+	id, err := toolcli.RemoteTaskID(streamMetadata.TracerType, c.String(toolcli.TracerTaskIDFlagName))
+	if err != nil {
+		return nil, err
+	}
+
 	metadata, err := json.Marshal(streamMetadata)
 	if err != nil {
 		return nil, fmt.Errorf("encode tracing stream metadata: %w", err)
 	}
-
 	client, err := toolstream.NewClient(&toolstream.ClientOptions{
 		SockPath:    path,
 		ServiceName: tracingdomain.StoreServiceName,
 		SyncMode:    toolcli.SyncMode(c),
 		ToolName:    iotracingToolName,
 		Version:     versionInfo.Version,
-		TaskID:      c.String(cliFlagTaskID),
+		ID:          id,
 		Metadata:    metadata,
 	})
 	if err != nil {

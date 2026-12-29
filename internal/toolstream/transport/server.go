@@ -143,14 +143,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 
 	// Ownership lasts through handler completion and ACK, including a peer disconnect.
 	var ownershipErr error
-	if sess.TaskID != "" {
-		key := [2]string{sess.ServiceName, sess.TaskID}
+	if sess.ID != "" {
+		key := [2]string{sess.ServiceName, sess.ID}
 		s.mutex.Lock()
 		if s.tasks == nil {
 			s.tasks = make(map[[2]string]*Session)
 		}
 		if s.tasks[key] != nil {
-			ownershipErr = fmt.Errorf("toolstream: session %s/%s already belongs to another connection", sess.ServiceName, sess.TaskID)
+			ownershipErr = fmt.Errorf("toolstream: session %s/%s already belongs to another connection", sess.ServiceName, sess.ID)
 			log.Warn(ownershipErr)
 		} else {
 			s.tasks[key] = sess
@@ -165,10 +165,10 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 	}
 
-	log.Debugf("connected service=%s version=%s task_id=%s",
-		sess.ServiceName, sess.Version, sess.TaskID)
-	defer log.Debugf("disconnected service=%s task_id=%s",
-		sess.ServiceName, sess.TaskID)
+	log.Debugf("connected service=%s version=%s id=%s",
+		sess.ServiceName, sess.Version, sess.ID)
+	defer log.Debugf("disconnected service=%s id=%s",
+		sess.ServiceName, sess.ID)
 
 	ack := CommitAck{Status: CommitStatus_committed}
 
@@ -196,12 +196,12 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		case ownershipErr != nil:
 			ack.Status = CommitStatus_failed
 		case chunk.Commit && (!chunk.End || chunk.Err != ""):
-			log.Warnf("service=%s task_id=%s: commit requires end and no tool error", sess.ServiceName, sess.TaskID)
+			log.Warnf("service=%s id=%s: commit requires end and no tool error", sess.ServiceName, sess.ID)
 			ack.Status = CommitStatus_failed
 		default:
 			sess.PriorFailed = ack.Status != CommitStatus_committed
 			if err := s.handler(sess, chunk); err != nil {
-				log.Warnf("service=%s task_id=%s: %v", sess.ServiceName, sess.TaskID, err)
+				log.Warnf("service=%s id=%s: %v", sess.ServiceName, sess.ID, err)
 				var finalize *FinalizeError
 				if len(chunk.Data) == 0 || errors.As(err, &finalize) {
 					ack.Status = CommitStatus_failed
@@ -252,7 +252,7 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 	serviceName, _ := connect.ServiceName()
 	toolName, _ := connect.ToolName()
 	version, _ := connect.Version()
-	taskID, _ := connect.TaskID()
+	id, _ := connect.ID()
 	metadata, err := connect.Metadata()
 	if err != nil {
 		return nil, fmt.Errorf("transport: decode connect metadata: %w", err)
@@ -262,7 +262,7 @@ func parseSession(msg *capnp.Message) (*Session, error) {
 		ServiceName: serviceName,
 		ToolName:    toolName,
 		Version:     version,
-		TaskID:      taskID,
+		ID:          id,
 		SyncMode:    connect.SyncMode(),
 		Metadata:    bytes.Clone(metadata),
 	}, nil

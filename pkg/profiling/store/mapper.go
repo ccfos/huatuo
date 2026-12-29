@@ -27,14 +27,13 @@ const (
 	// Collection is the storage collection for profiling aggregation windows.
 	Collection = "profiling_metadata"
 
-	fieldID          = "id"
 	fieldProfileType = "profile_data.profile_type"
 )
 
 type mapper struct{}
 
 func (mapper) ID(document *Document) string {
-	return document.ID
+	return document.TracerID
 }
 
 func (mapper) Encode(document *Document) ([]byte, error) {
@@ -64,17 +63,14 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		return nil, err
 	}
 	fields := map[string]any{
-		fieldID:                              document.ID,
 		types.DocumentFieldUploadedTimestamp: document.UploadedTimestamp,
 		types.DocumentFieldStartedTimestamp:  *document.StartedTimestamp,
 		types.DocumentFieldObservedTimestamp: *document.ObservedTimestamp,
 		types.DocumentFieldTracerName:        document.TracerName,
+		types.DocumentFieldTracerTaskID:      document.TracerTaskID,
 		types.DocumentFieldTracerID:          document.TracerID,
 		types.DocumentFieldTracerType:        document.TracerRunType,
 		fieldProfileType:                     document.ProfileData.ProfileType,
-	}
-	if document.TaskID != "" {
-		fields[types.DocumentFieldTaskID] = document.TaskID
 	}
 	document.Metadata.AddFields(fields)
 
@@ -83,8 +79,7 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 
 func (mapper) Indexes() []driver.Index {
 	return []driver.Index{
-		{Field: fieldID},
-		{Field: types.DocumentFieldTaskID},
+		{Field: types.DocumentFieldTracerTaskID},
 		{Field: types.DocumentFieldTracerID},
 		{Field: observation.FieldHostname},
 		{Field: observation.FieldRegion},

@@ -14,7 +14,7 @@ enum SyncMode {
 struct ConnectRequest {
     toolName     @0 :Text;
     version      @1 :Text;
-    taskID       @2 :Text;
+    id           @2 :Text $Go.name("ID");
     protoVersion @3 :UInt32 = 1;
     serviceName  @4 :Text;   # required handler route; toolName is optional source metadata
     syncMode     @5 :SyncMode;

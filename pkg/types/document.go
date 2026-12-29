@@ -49,7 +49,7 @@ const (
 	DocumentFieldKernelObservedTimestamp = "kernel_observed_timestamp"
 	DocumentFieldTracerName              = "tracer_name"
 	DocumentFieldTracerID                = "tracer_id"
-	DocumentFieldTaskID                  = "task_id"
+	DocumentFieldTracerTaskID            = "tracer_task_id"
 	DocumentFieldTracerType              = "tracer_type"
 )
 
@@ -73,16 +73,22 @@ type Document struct {
 	ObservedTimestamp       *timeutil.Timestamp `json:"observed_timestamp,omitempty"`
 	KernelObservedTimestamp *timeutil.Timestamp `json:"kernel_observed_timestamp,omitempty"`
 
-	TaskID        string `json:"task_id,omitempty"`
+	TracerTaskID  string `json:"tracer_task_id"`
 	TracerName    string `json:"tracer_name,omitempty"`
-	TracerID      string `json:"tracer_id,omitempty"`
+	TracerID      string `json:"tracer_id"`
 	TracerRunType string `json:"tracer_type,omitempty"`
 }
 
-// Validate checks the timestamp invariant selected by TracerRunType.
+// Validate checks record identity and the timestamps required by its producer.
 func (d *Document) Validate() error {
 	if d == nil {
 		return errors.New("document is required")
+	}
+	if err := observation.ValidateID(d.TracerTaskID); err != nil {
+		return fmt.Errorf("tracer_task_id: %w", err)
+	}
+	if err := observation.ValidateID(d.TracerID); err != nil {
+		return fmt.Errorf("tracer_id: %w", err)
 	}
 	if d.UploadedTimestamp.IsZero() {
 		return errors.New("document uploaded timestamp is required")
@@ -94,6 +100,9 @@ func (d *Document) Validate() error {
 			return fmt.Errorf("document started timestamp is required for tracer type %q", d.TracerRunType)
 		}
 	case TracerRunTypeEvent:
+		if d.TracerTaskID != d.TracerID {
+			return errors.New("event document requires tracer_task_id to equal tracer_id")
+		}
 		if d.StartedTimestamp != nil {
 			return errors.New("event document cannot carry an execution start timestamp")
 		}

@@ -20,8 +20,6 @@ import (
 	"errors"
 	"sync/atomic"
 
-	"github.com/rs/xid"
-
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -31,7 +29,7 @@ import (
 
 // WriteRequest carries one heterogeneous tracing event.
 type WriteRequest struct {
-	TaskID                  string                `json:"task_id,omitempty"`
+	TracerTaskID            string                `json:"tracer_task_id,omitempty"`
 	TracerName              string                `json:"tracer_name,omitempty"`
 	TracerID                string                `json:"tracer_id,omitempty"`
 	ContainerID             string                `json:"container_id,omitempty"`
@@ -110,15 +108,28 @@ func (current *DocumentWriter) buildDocument(request *WriteRequest) (*tracingsto
 	}
 	tracerID := request.TracerID
 	if tracerID == "" {
-		tracerID = xid.New().String()
+		tracerID = observation.NewID()
 	}
 	runType := request.TracerRunType
 	if runType == "" {
 		runType = types.TracerRunTypeEvent
 	}
+	taskID := request.TracerTaskID
+	switch runType {
+	case types.TracerRunTypeEvent:
+		taskID = tracerID
+	case types.TracerRunTypeAutotracing:
+		if taskID == "" {
+			taskID = tracerID
+		}
+	case types.TracerRunTypeTracing:
+		if taskID == "" {
+			return nil, errors.New("tracing output requires a tracer task ID")
+		}
+	}
 	metadata, err := current.documents.Build(&document.Input{
 		TracerName:              request.TracerName,
-		TaskID:                  request.TaskID,
+		TracerTaskID:            taskID,
 		TracerID:                tracerID,
 		ContainerID:             request.ContainerID,
 		ContainerMetadata:       request.ContainerMetadata,

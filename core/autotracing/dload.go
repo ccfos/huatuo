@@ -29,7 +29,6 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
@@ -293,10 +292,7 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 	profileSocketPath string,
 ) error {
 	containerMetadata := container.ObservationMetadata()
-	taskID, err := randomid.New()
-	if err != nil {
-		return fmt.Errorf("allocate dload task id: %w", err)
-	}
+	taskID := observation.NewID()
 	cgroupStack := formatDloadTaskStacks(observation.ScopeTypeContainer, cgroupTasks)
 	hostStack := formatDloadTaskStacks(observation.ScopeTypeHost, hostTasks)
 
@@ -319,7 +315,7 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 		case err != nil:
 			data.ProfileStatus = dloadProfileFailed
 			data.ProfileError = err.Error()
-			log.WithField("task_id", taskID).
+			log.WithField("tracer_task_id", taskID).
 				WithField("profile_error", data.ProfileError).
 				Warn("dload profile publication failed")
 		case published:
@@ -331,6 +327,7 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 
 	if err := tracing.Save(&tracing.WriteRequest{
 		TracerName:        types.TracerNameDLoad,
+		TracerTaskID:      taskID,
 		TracerID:          taskID,
 		ContainerMetadata: &containerMetadata,
 		StartedTimestamp:  startedTimestamp,

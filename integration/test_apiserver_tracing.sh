@@ -17,18 +17,10 @@ set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib_apiserver_tracing.sh"
 
-post_node_operation() {
-	local expected=$1 body=$2 status
-	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${TRACING_RESPONSE}" -w '%{http_code}' \
-		-H "Authorization: Bearer ${TRACING_NODE_TOKEN}" -H 'Content-Type: application/json' \
-		--data-binary "${body}" "${HUATUO_BAMAI_ADDR}/v1/operations") || fatal "cannot submit node operation"
-	[[ ${status} == "${expected}" ]] || fatal "node operation returned ${status}, expected ${expected}: $(< "${TRACING_RESPONSE}")"
-}
-
 # Read ES directly because unsuccessful jobs cannot serve raw results.
 tracing_visible_sequences_are() {
 	local id=$1 sequences=$2 query result="${HUATUO_BAMAI_TEST_TMPDIR}/tracing-sequences.json"
-	query=$(jq -nc --arg id "${id}" '{query:{term:{"task_id.keyword":$id}},size:10,_source:["tracer_data.sequence"]}')
+	query=$(jq -nc --arg id "${id}" '{query:{term:{"tracer_task_id.keyword":$id}},size:10,_source:["tracer_data.sequence"]}')
 	storage_request "${result}" -H 'Content-Type: application/json' --data-binary "${query}" \
 		"${STORAGE_ADDR}/${TRACING_INDEX}/_search" || return 1
 	jq -e --argjson expected "${sequences}" '([.hits.hits[]._source.tracer_data.sequence]|sort)==$expected' "${result}" > /dev/null
@@ -75,14 +67,14 @@ jq -e '.error.code=="invalid_request" and (.error.message|contains("encoded job 
 tracing_request GET /v1/tracing 200
 jq -e '.data.items==[]' "${TRACING_RESPONSE}" > /dev/null || fatal "rejected request created a Job"
 
-post_node_operation 400 '{"request_id":"help-only","kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"iotracing","args":["help"]}}'
+post_node_operation 400 '{"request_id":"helponl0000000000000","kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"iotracing","args":["help"]}}'
 jq -e '.error.code=="invalid_request"' "${TRACING_RESPONSE}" > /dev/null || fatal "missing node admission error"
 tracing_node_status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${TRACING_RESPONSE}" -w '%{http_code}' \
-	-H "Authorization: Bearer ${TRACING_NODE_TOKEN}" "${HUATUO_BAMAI_ADDR}/v1/operations/help-only") || fatal "cannot query node operation"
+	-H "Authorization: Bearer ${TRACING_NODE_TOKEN}" "${HUATUO_BAMAI_ADDR}/v1/operations/helponl0000000000000") || fatal "cannot query node operation"
 [[ ${tracing_node_status} == 404 ]] && jq -e '.error.code=="operation_not_found"' "${TRACING_RESPONSE}" > /dev/null \
 	|| fatal "rejected node operation returned ${tracing_node_status}: $(< "${TRACING_RESPONSE}")"
 
-tracing_operation='{"request_id":"node-retry","kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"tracing-fixture","args":["--events","0"]}}'
+tracing_operation='{"request_id":"noderetr000000000000","kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"tracing-fixture","args":["--events","0"]}}'
 post_node_operation 202 "${tracing_operation}"
 tracing_created_at=$(jq -er '.data.created_at' "${TRACING_RESPONSE}") || fatal "missing node operation creation time"
 for change in '.spec.args=["--events","1"]' '.kind="profiling" | .spec={duration_seconds:1,type:"cpu",mode:"oncpu",language:"c"}'; do
@@ -91,7 +83,7 @@ for change in '.spec.args=["--events","1"]' '.kind="profiling" | .spec={duration
 		"${TRACING_RESPONSE}" > /dev/null || fatal "incomplete node conflict error: $(< "${TRACING_RESPONSE}")"
 done
 post_node_operation 200 "${tracing_operation}"
-jq -e --arg created "${tracing_created_at}" '.data | .request_id=="node-retry" and .kind=="tracing" and .created_at==$created' \
+jq -e --arg created "${tracing_created_at}" '.data | .request_id=="noderetr000000000000" and .kind=="tracing" and .created_at==$created' \
 	"${TRACING_RESPONSE}" > /dev/null || fatal "retry did not return the original node operation"
 
 # Only the CLI knows that --duration consumes 3 and leaves help as a positional argument.
@@ -101,12 +93,26 @@ jq -e '.data.terminal.reason=="execution_failed"' "${TRACING_STATUS}" > /dev/nul
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 409
 jq -e '.error.code=="result_unavailable"' "${TRACING_RESPONSE}" > /dev/null || fatal "failed capture exposed raw data"
 
+# A taskless event stream self-correlates each record. An on-demand stream allocates one task.
+for run_type in event tracing; do
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
+		--tracer-type "$run_type" --output-sync-mode sync --events 2 --payload-bytes 5 || fatal "standalone $run_type failed"
+	query=$(jq -nc --arg kind "$run_type" '{query:{bool:{filter:[{term:{"tracer_type.keyword":$kind}},{term:{"tracer_name.keyword":"tracing-fixture"}},{term:{"tracer_data.padding.keyword":"xxxxx"}}]}}}')
+	storage_request "${TRACING_RESPONSE}" -H 'Content-Type: application/json' --data-binary "$query" \
+		"${STORAGE_ADDR}/${TRACING_INDEX}/_search" || fatal "cannot read $run_type records"
+	jq -e --arg kind "$run_type" '.hits.hits | length==2 and all(.[]; ._id==._source.tracer_id)
+  and (map(._id)|unique|length)==2 and
+  (if $kind=="event" then all(.[]; ._id==._source.tracer_task_id)
+   else (map(._source.tracer_task_id)|unique|length)==1 and all(.[]; (._source.tracer_task_id | type=="string" and length>0) and ._id!=._source.tracer_task_id) end)' \
+		"${TRACING_RESPONSE}" > /dev/null || fatal "incorrect record or task identities for $run_type"
+done
+
 # A standalone synchronous invocation has no Job, but must confirm its business writes.
 "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
-	--task-id standalone-sync --output-sync-mode sync --events 3 \
+	--tracer-task-id standalonesnc0000000 --output-sync-mode sync --events 3 \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync.err" \
 	|| fatal "standalone synchronous output failed"
-tracing_standalone_query=$(jq -nc '{query:{term:{"task_id.keyword":"standalone-sync"}},size:10}')
+tracing_standalone_query=$(jq -nc '{query:{term:{"tracer_task_id.keyword":"standalonesnc0000000"}},size:10}')
 storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.json" \
 	-H 'Content-Type: application/json' --data-binary "${tracing_standalone_query}" \
 	"${STORAGE_ADDR}/${TRACING_INDEX}/_search" || fatal "cannot read confirmed standalone results"
@@ -114,22 +120,22 @@ jq -e '(.hits.hits|length)==3 and all(.hits.hits[]; ._source.tracer_type=="traci
 	"${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.json" > /dev/null \
 	|| fatal "standalone Commit did not confirm all three event writes"
 if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
-	--task-id standalone-rejected --output-sync-mode sync --mode invalid-storage \
+	--tracer-task-id standalonerejected00 --output-sync-mode sync --mode invalid-storage \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-rejected.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-rejected.err"; then
 	fatal "standalone synchronous output ignored the ES rejection"
 fi
-tracing_visible_sequences_are standalone-rejected '[0,1]' || fatal "failed Commit lost earlier confirmed observations"
-tracing_request GET /v1/tracing/standalone-sync 404
-tracing_request GET /v1/tracing/standalone-sync/raw 404
+tracing_visible_sequences_are standalonerejected00 '[0,1]' || fatal "failed Commit lost earlier confirmed observations"
+tracing_request GET /v1/tracing/standalonesnc0000000 404
+tracing_request GET /v1/tracing/standalonesnc0000000/raw 404
 
 # Invalid connection metadata must fail both sample and empty-stream commits.
 tracing_metadata_id=0
 for tracing_events in 0 1; do
 	for tracing_metadata in 'null' '{"tracer_type":"tracing"}' '{"tracer_type":"event","started_unix_nano":1}'; do
 		tracing_metadata_id=$((tracing_metadata_id + 1))
-		tracing_invalid_id="invalid-metadata-${tracing_metadata_id}"
+		tracing_invalid_id="d00000000000000053${tracing_metadata_id}0"
 		if "${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
-			--task-id "${tracing_invalid_id}" --output-sync-mode sync --events "${tracing_events}" \
+			--tracer-task-id "${tracing_invalid_id}" --output-sync-mode sync --events "${tracing_events}" \
 			--stream-metadata "${tracing_metadata}" \
 			> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.out" 2> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-metadata.err"; then
 			fatal "invalid metadata was committed with ${tracing_events} samples"
@@ -149,8 +155,8 @@ jq -e '.data | has("flamegraph_view_url") | not' "${TRACING_RESPONSE}" > /dev/nu
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw?limit=2" 200
 jq -e --arg id "${tracing_job_id}" '
  .data.limit==2 and .data.has_more and (.data.items|length)==2
- and all(.data.items[]; .task_id==$id and .tracer_name=="tracing-fixture" and .tracer_data.value==9007199254740993
-   and (has("flamegraph_view_url")|not) and (has("profile")|not))
+ and all(.data.items[]; .tracer_task_id==$id and .tracer_name=="tracing-fixture" and .tracer_data.value==9007199254740993
+   and (has("request_id")|not) and (has("flamegraph_view_url")|not) and (has("profile")|not))
  and ([.data.items[].started_timestamp]|unique|length)==1
  and ([.data.items[].observed_timestamp]|unique|length)==2
  and ([.data.items[].tracer_id]|unique|length)==2
@@ -175,13 +181,13 @@ jq -e --slurpfile manual "${HUATUO_BAMAI_TEST_TMPDIR}/standalone-sync-search.jso
 # The completed Job and later CLI runs can share a correlation ID.
 for tracing_mode in sync async; do
 	"${TRACING_TOOLS_DIR}/tracing-fixture" --output-storage /var/run/huatuo-toolstream.sock \
-		--task-id "${tracing_completed_id}" --output-sync-mode "${tracing_mode}" --events 1 --payload-bytes 17 \
+		--tracer-task-id "${tracing_completed_id}" --output-sync-mode "${tracing_mode}" --events 1 --payload-bytes 17 \
 		|| fatal "manual ${tracing_mode} output failed for the shared task ID"
 done
 tracing_shared_results_visible() {
 	tracing_request GET "/v1/tracing/${tracing_completed_id}/raw" 200
 	jq -e --arg id "${tracing_completed_id}" '
-		(.data.items|length)==5 and all(.data.items[]; .task_id==$id)
+		(.data.items|length)==5 and all(.data.items[]; .tracer_task_id==$id)
 		and ([.data.items[].tracer_id]|unique|length)==5
 		and ([.data.items[]|select((.tracer_data.padding|length)==17)]|length)==2
 	' "${TRACING_RESPONSE}" > /dev/null
@@ -223,7 +229,7 @@ jq -e '.data.items==[] and (.data.has_more|not)' "${TRACING_RESPONSE}" > /dev/nu
 for tracing_lang in en zh; do
 	tracing_metadata=$(rg '^\{"tracer_type":"tracing","started_unix_nano":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
 	tracing_frame=$(rg '^\{"sequence":1,"observed_timestamp":' "${ROOT_DIR}/docs/reference/tracing-api_${tracing_lang}.md")
-	"${TRACING_TOOLS_DIR}/tracing-fixture" --mode stdin --output-sync-mode sync --task-id "${tracing_job_id}" \
+	"${TRACING_TOOLS_DIR}/tracing-fixture" --mode stdin --output-sync-mode sync --tracer-task-id "${tracing_job_id}" \
 		--output-storage /var/run/huatuo-toolstream.sock --stream-metadata "${tracing_metadata}" <<< "${tracing_frame}" || fatal "cannot commit ${tracing_lang} reference frame"
 done
 tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
@@ -241,7 +247,7 @@ tracing_io_count_is() {
 	tracing_request GET "/v1/tracing/${tracing_io_id}/raw" 200
 	jq -e --arg id "${tracing_io_id}" --argjson n "${expected}" '
 		(.data.items|length)==$n and all(.data.items[];
-			.task_id==$id and .tracer_name=="iotracing" and (.started_timestamp|type)=="string"
+			.tracer_task_id==$id and .tracer_name=="iotracing" and (.started_timestamp|type)=="string"
 			and (.tracer_data|has("process_file_io_stats") and has("io_schedule_timeout_stacks"))
 			and .tracer_data.reason_snapshot==null)
 	' "${TRACING_RESPONSE}" > /dev/null
@@ -249,7 +255,7 @@ tracing_io_count_is() {
 tracing_io_count_is 1 || fatal "API iotracing did not persist its native snapshot"
 for tracing_mode in sync async; do
 	"${TRACING_TOOLS_DIR}/iotracing" --duration 1 \
-		--output-storage /var/run/huatuo-toolstream.sock --task-id "${tracing_io_id}" --output-sync-mode "${tracing_mode}" \
+		--output-storage /var/run/huatuo-toolstream.sock --tracer-task-id "${tracing_io_id}" --output-sync-mode "${tracing_mode}" \
 		|| fatal "manual iotracing ${tracing_mode} failed"
 	if [[ ${tracing_mode} == sync ]]; then
 		tracing_io_count_is 2 || fatal "manual synchronous snapshot was not visible after ACK"
@@ -293,7 +299,7 @@ jq -e '.error.code=="invalid_request" and (.error.message|contains("Tracing.Tool
 	"${TRACING_RESPONSE}" > /dev/null || fatal "empty API list allowed a new Job"
 tracing_request GET "/v1/tracing/${tracing_completed_id}" 200
 tracing_request GET "/v1/tracing/${tracing_completed_id}/raw" 200
-jq -e --arg id "${tracing_completed_id}" '(.data.items | length)==5 and all(.data.items[]; .task_id==$id)' \
+jq -e --arg id "${tracing_completed_id}" '(.data.items | length)==5 and all(.data.items[]; .tracer_task_id==$id)' \
 	"${TRACING_RESPONSE}" > /dev/null || fatal "old Job results unavailable after changing admission"
 
 log_info 'Tracing API, toolstream, business storage, lifecycle, and admission checks passed'

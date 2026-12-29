@@ -43,23 +43,23 @@ verify_mcp_cpu_views() {
 ')" \
 		|| fatal "Cannot construct MCP cpu request"
 	for mcp_cpu_id in \
-		trace-cpuidle-perf trace-cpuidle-profiler trace-cpuidle-empty-perf; do
+		tracecpuidleperf0000 tracecpuidleprofile0 tracecpuidleemptper0; do
 		assert_mcp_tool query_traces "${mcp_cpu_request}" "${MCP_RESPONSE}" \
 			|| fatal "MCP CPU trace query failed"
 		jq -e --arg id "${mcp_cpu_id}" '
   .result.structuredContent
   | (.documents | length) == 1
     and .query_status.status == "ok"
-    and ((.next_cursor != null) == ($id != "trace-cpuidle-empty-perf"))
+    and ((.next_cursor != null) == ($id != "tracecpuidleemptper0"))
     and (.documents[0] | .tracer_id == $id
       and .tracer_name == "cpuidle"
       and .tracer_type == "autotracing"
-      and (has("flamegraph_view_url") == ($id != "trace-cpuidle-empty-perf"))
-      and (.tracer_data | (has("flamedata") | not) and .future_field == {value: true} and .profile_tool == (if $id == "trace-cpuidle-profiler" then "profiler" else "perf" end))
+      and (has("flamegraph_view_url") == ($id != "tracecpuidleemptper0"))
+      and (.tracer_data | (has("flamedata") | not) and .future_field == {value: true} and .profile_tool == (if $id == "tracecpuidleprofile0" then "profiler" else "perf" end))
     )
 ' "${MCP_RESPONSE}" > /dev/null \
 			|| fatal "MCP CPU trace or cursor is incorrect for ${mcp_cpu_id}"
-		if [[ ${mcp_cpu_id} == trace-cpuidle-empty-perf ]]; then
+		if [[ ${mcp_cpu_id} == tracecpuidleemptper0 ]]; then
 			break
 		fi
 		mcp_cpu_view="$(mcp_read_cpu_view "${MCP_RESPONSE}")" \
@@ -67,13 +67,13 @@ verify_mcp_cpu_views() {
 		jq -e --arg id "${mcp_cpu_id}" '
   .base == "https://profiles.example"
     and .counter == "9007199254740993"
-    and if $id == "trace-cpuidle-profiler"
+    and if $id == "tracecpuidleprofile0"
     then .path == "/d/continuous-profiling" and .query == {
       orgId: ["1"],
       from: ["1735691461123"],
       to: ["1735691465223"],
-      "var-tracer_id": [$id],
-      "var-task_id": ["$__all"],
+      "var-tracer_task_id": [$id],
+      "var-tracer_id": ["$__all"],
       "var-region": ["test"],
       "var-hostname": ["node-a"],
       "var-container_id": ["container-cpu"],
@@ -88,7 +88,7 @@ verify_mcp_cpu_views() {
     end
 ' <<< "${mcp_cpu_view}" > /dev/null \
 			|| fatal "MCP CPU trace URL or integer is incorrect for ${mcp_cpu_id}"
-		if [[ ${mcp_cpu_id} == trace-cpuidle-profiler ]]; then
+		if [[ ${mcp_cpu_id} == tracecpuidleprofile0 ]]; then
 			local mcp_grafana_view="${HUATUO_BAMAI_TEST_TMPDIR}/grafana-cpu-view.json"
 			fetch_autotracing_views "${APISERVER_ADDR}" "${API_TOKEN}" cpuidle test "$mcp_grafana_view" \
 				|| fatal "Grafana CPU trace lookup failed for ${mcp_cpu_id}"
@@ -109,7 +109,7 @@ verify_mcp_cpu_views() {
   {
     object: $object,
     tracer_names: ["cpusys"],
-    tracer_ids: ["trace-cpusys-profiler"],
+    tracer_ids: ["tracecpussprofiler00"],
     window: {start: "2025-01-01T00:33:00Z", end: "2025-01-01T00:34:00Z"}
   }
 ')" \
@@ -120,7 +120,7 @@ verify_mcp_cpu_views() {
   .result.structuredContent
   | .query_status.status == "ok"
     and (.documents | length) == 1
-    and (.documents[0] | .tracer_id == "trace-cpusys-profiler"
+    and (.documents[0] | .tracer_id == "tracecpussprofiler00"
       and .tracer_name == "cpusys"
       and .tracer_type == "autotracing"
       and .container_id == null
@@ -138,8 +138,8 @@ verify_mcp_cpu_views() {
       orgId: ["1"],
       from: ["1735691583444"],
       to: ["1735691588778"],
-      "var-tracer_id": ["trace-cpusys-profiler"],
-      "var-task_id": ["$__all"],
+      "var-tracer_task_id": ["tracecpussprofiler00"],
+      "var-tracer_id": ["$__all"],
       "var-region": ["test"],
       "var-hostname": ["node-a"],
       "var-container_id": ["$__all"],
@@ -149,9 +149,9 @@ verify_mcp_cpu_views() {
 ' <<< "${mcp_cpu_view}" > /dev/null \
 		|| fatal "MCP host CPU trace URL or integer is incorrect"
 
-	mcp_perf_request="$(jq -c '.tracer_ids = ["trace-cpuidle-perf"] | del(.page.cursor)' <<< "${mcp_cpu_request}")" \
+	mcp_perf_request="$(jq -c '.tracer_ids = ["tracecpuidleperf0000"] | del(.page.cursor)' <<< "${mcp_cpu_request}")" \
 		|| fatal "Cannot construct MCP perf request"
-	mcp_invalid_time_request="$(jq -c '.tracer_ids = ["trace-cpuidle-invalid-time"] | .window.end = "2025-01-01T00:33:00Z"' <<< "${mcp_perf_request}")" \
+	mcp_invalid_time_request="$(jq -c '.tracer_ids = ["tracecpuidleinvalid0"] | .window.end = "2025-01-01T00:33:00Z"' <<< "${mcp_perf_request}")" \
 		|| fatal "Cannot construct MCP invalid time request"
 	assert_mcp_tool query_traces "${mcp_invalid_time_request}" "${MCP_RESPONSE}" \
 		|| fatal "MCP rejected a trace with invalid link timestamps"
@@ -160,7 +160,7 @@ verify_mcp_cpu_views() {
   | .query_status.status == "partial"
     and (.documents | length) == 1
     and any(.query_status.issues[]; .path == "/documents/0/flamegraph_view_url" and .reason == "execution_failed")
-    and (.documents[0] | .tracer_id == "trace-cpuidle-invalid-time"
+    and (.documents[0] | .tracer_id == "tracecpuidleinvalid0"
       and (has("flamegraph_view_url") | not)
       and (.tracer_data | (has("flamedata") | not) and .profile_tool == "profiler" and .future_field == {value: true})
     )
@@ -182,7 +182,7 @@ verify_mcp_cpu_views() {
   .result.structuredContent
   | .query_status.status == "ok"
     and (.documents | length) == 1
-    and (.documents[0] | .tracer_id == "trace-cpuidle-perf"
+    and (.documents[0] | .tracer_id == "tracecpuidleperf0000"
       and (has("flamegraph_view_url") | not)
       and (.tracer_data | (has("flamedata") | not) and .profile_tool == "perf" and .future_field == {value: true})
     )
@@ -194,29 +194,29 @@ verify_mcp_dload_views() {
 	local dload_view_request dload_view_window
 	dload_view_request=$(jq -nc --argjson object "${MCP_NODE_REF}" --argjson window "${MCP_WINDOW}" '
 	  {regions: ["test"], object: $object, window: $window, tracer_names: ["dload"],
-	   tracer_ids: ["dload-ready", "dload-disabled", "dload-empty", "dload-failed"]}
+	   tracer_ids: ["dloadread00000000000", "dloaddisabled0000000", "dloadempt00000000000", "dloadfailed000000000"]}
 	')
 	assert_mcp_tool query_traces "${dload_view_request}" "${MCP_RESPONSE}" || fatal "Dload query_traces failed"
 	jq -e '
 	  .result.structuredContent.documents as $documents
 	  | ($documents | length == 4)
-	    and any($documents[]; .tracer_id == "dload-ready" and (.flamegraph_view_url | type == "string"))
-	    and ([ $documents[] | select(.tracer_id != "dload-ready" and (has("flamegraph_view_url") | not))
+	    and any($documents[]; .tracer_id == "dloadread00000000000" and (.flamegraph_view_url | type == "string"))
+	    and ([ $documents[] | select(.tracer_id != "dloadread00000000000" and (has("flamegraph_view_url") | not))
 	       | .tracer_data.profile_status ] | sort == ["disabled", "empty", "failed"])
 	' "${MCP_RESPONSE}" > /dev/null || fatal "unexpected Dload links in ${MCP_RESPONSE}"
 
 	fetch_autotracing_views "${APISERVER_ADDR}" "${API_TOKEN}" dload test "${DLOAD_VIEW_RESPONSE}"
-	dload_view_window=$(profile_view_window "$(< "${DLOAD_VIEW_RESPONSE}")" dload-ready "${DLOAD_VIEW_PROFILE_TYPE}") \
+	dload_view_window=$(profile_view_window "$(< "${DLOAD_VIEW_RESPONSE}")" dloadread00000000000 "${DLOAD_VIEW_PROFILE_TYPE}") \
 		|| fatal "Dload view has the wrong dashboard, task or profile type. Inspect ${DLOAD_VIEW_RESPONSE}"
 	jq -e '. == {from:"1735689601123", to:"1735689605223"}' <<< "${dload_view_window}" > /dev/null \
 		|| fatal "Dload view did not use the event timestamps. Inspect ${DLOAD_VIEW_RESPONSE}"
 	jq -e --slurpfile view "${DLOAD_VIEW_RESPONSE}" '
 	  .result.structuredContent.documents[]
-	  | select(.tracer_id == "dload-ready")
+	  | select(.tracer_id == "dloadread00000000000")
 	  | .flamegraph_view_url == ("https://profiles.example/" + $view[0].rows[0].view_url)
 	' "${MCP_RESPONSE}" > /dev/null || fatal "MCP and Grafana Dload views disagree"
 
-	jq -e '(.rows | map(._id)) == ["dload-ready"]' "${DLOAD_VIEW_RESPONSE}" > /dev/null \
+	jq -e '(.rows | map(._id)) == ["dloadread00000000000"]' "${DLOAD_VIEW_RESPONSE}" > /dev/null \
 		|| fatal "Dload results must contain only the valid ready event. Inspect ${DLOAD_VIEW_RESPONSE}"
 }
 
@@ -226,7 +226,7 @@ verify_grafana_perf_views() {
 		query=$(jq -ce --argjson panel "$panel" '
 			.. | objects | select(.id? == $panel and has("targets"))
 			| .targets[] | select(.refId == "C") | .url_options.data | fromjson
-			| .query = {ids:{values:["trace-cpuidle-perf","trace-cpuidle-empty-perf","trace-cpuidle-legacy-perf"]}}
+			| .query = {ids:{values:["tracecpuidleperf0000","tracecpuidleemptper0","tracecpuidlelegacpe0"]}}
 		' "${ROOT_DIR}/build/docker/grafana/dashboards/autotracing-event.json") \
 			|| fatal "cannot read Grafana perf link query for panel ${panel}"
 		storage_request "$response" -X POST "${STORAGE_ADDR}/${MCP_INDEX}/_search" \
@@ -235,7 +235,7 @@ verify_grafana_perf_views() {
 		jq -e '
 			(.hits.hits | length) == 3 and
 			([.hits.hits[] | select(.fields.view_url[0] != null) | {id:._id, url:.fields.view_url[0]}]
-			 == [{id:"trace-cpuidle-perf",url:"d/autotracing-flame-redirect?var-id=trace-cpuidle-perf&from=1735691460000&to=1735691465223"}])
+			 == [{id:"tracecpuidleperf0000",url:"d/autotracing-flame-redirect?var-id=tracecpuidleperf0000&from=1735691460000&to=1735691465223"}])
 		' "$response" > /dev/null \
 			|| fatal "Grafana perf links are incorrect for panel ${panel}. Inspect ${response}"
 	done
@@ -245,22 +245,22 @@ verify_mcp_irq_views() {
 	local request response="${HUATUO_BAMAI_TEST_TMPDIR}/grafana-irq-view.json"
 	request=$(jq -nc --argjson object "${MCP_NODE_REF}" --argjson window "${MCP_WINDOW}" '
 		{regions:["test"], object:$object, window:$window, tracer_names:["irqtracing"],
-		 tracer_ids:["irq-ready","irq-failed"]}')
+		 tracer_ids:["irqread0000000000000","irqfailed00000000000"]}')
 	assert_mcp_tool query_traces "$request" "${MCP_RESPONSE}" || fatal "IRQ query_traces failed"
 	fetch_autotracing_views "${APISERVER_ADDR}" "${API_TOKEN}" irqtracing test "$response"
-	profile_view_window "$(< "$response")" irq-ready 'irqtracing:irq:count:irq:count' > /dev/null \
+	profile_view_window "$(< "$response")" irqread0000000000000 'irqtracing:irq:count:irq:count' > /dev/null \
 		|| fatal "IRQ view is missing its task, profile type or time bounds. Inspect $response"
 	jq -e --slurpfile view "$response" '
-		($view[0].rows | map(._id)) == ["irq-ready"] and
+		($view[0].rows | map(._id)) == ["irqread0000000000000"] and
 		(.result.structuredContent.documents as $documents |
 		 ($documents | length) == 2 and
-		 any($documents[]; .tracer_id == "irq-ready" and .tracer_data.irq_percent == 65 and
+		 any($documents[]; .tracer_id == "irqread0000000000000" and .tracer_data.irq_percent == 65 and
 		     .tracer_data.mode == "spike" and
 		     .tracer_data.profile_cpu == 0 and
 		     .tracer_data.profile_should_cpus == [{cpu:0, previous_usage:10, current_usage:65, delta_usage:55}] and
 		     .tracer_data.irq_cpus_threshold == 1 and
 		     .flamegraph_view_url == ("https://profiles.example/" + $view[0].rows[0].view_url)) and
-		 any($documents[]; .tracer_id == "irq-failed" and .tracer_data.irq_percent == 95 and
+		 any($documents[]; .tracer_id == "irqfailed00000000000" and .tracer_data.irq_percent == 95 and
 		     .tracer_data.mode == "sustained" and
 		     .tracer_data.profile_should_cpus == [{cpu:0, previous_usage:85, current_usage:95, delta_usage:10}] and
 		     .tracer_data.irq_sample_threshold == 10 and (has("flamegraph_view_url") | not)))

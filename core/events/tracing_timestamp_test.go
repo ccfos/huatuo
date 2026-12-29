@@ -72,7 +72,6 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			SockPath:    socket,
 			ServiceName: domain.StoreServiceName,
 			ToolName:    tool,
-			TaskID:      "tool-call-" + tool,
 			Version:     "1",
 			SyncMode:    toolstream.SyncModeAsync,
 			Metadata:    metadata,
@@ -81,6 +80,9 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			return err
 		}
 		defer client.Close()
+		if err := client.Send(t.Context(), event, toolstream.SendOptions{}); err != nil {
+			return err
+		}
 		return client.Send(t.Context(), event, toolstream.SendOptions{End: true})
 	}
 	events, cancel := store.Subscribe()
@@ -88,13 +90,11 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 	const observed = "2026-09-15T02:00:01Z"
 	const kernel = "2026-09-15T02:00:00Z"
 	tests := []struct {
-		name   string
-		taskID string
-		send   func(string) error
+		name string
+		send func(string) error
 	}{
 		{
-			name:   "tcp retransmit",
-			taskID: "tool-call-" + tcpSharkToolName,
+			name: "tcp retransmit",
 			send: func(timestamp string) error {
 				var event types.TCPRetransmitTracing
 				if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
@@ -105,8 +105,7 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			},
 		},
 		{
-			name:   "dropwatch",
-			taskID: "tool-call-" + types.TracerNameDropwatch,
+			name: "dropwatch",
 			send: func(timestamp string) error {
 				var event types.DropWatchTracing
 				if err := json.Unmarshal([]byte(`{"observed_timestamp":"`+observed+`","kernel_observed_timestamp":"`+timestamp+`"}`), &event); err != nil {
@@ -121,10 +120,12 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 			if err := tt.send(kernel); err != nil {
 				t.Fatal(err)
 			}
+			var firstTaskID string
 			select {
 			case doc := <-events:
-				if doc.TaskID != tt.taskID || doc.TracerID == "" || doc.TracerID == doc.TaskID {
-					t.Fatalf("tool invocation association was lost or replaced the event identity: %+v", doc)
+				firstTaskID = doc.TracerTaskID
+				if doc.TracerTaskID == "" || doc.TracerID != doc.TracerTaskID {
+					t.Fatalf("independent event identity: %+v", doc)
 				}
 				if doc.KernelObservedTimestamp == nil || doc.KernelObservedTimestamp.Format(time.RFC3339Nano) != kernel {
 					t.Fatalf("kernel timestamp = %v", doc.KernelObservedTimestamp)
@@ -147,6 +148,14 @@ func TestToolEventsPersistSeparateObservationTimes(t *testing.T) {
 				}
 			case <-time.After(time.Second):
 				t.Fatal("document was not published")
+			}
+			select {
+			case doc := <-events:
+				if doc.TracerTaskID == "" || doc.TracerTaskID == firstTaskID || doc.TracerTaskID != doc.TracerID {
+					t.Fatalf("second event on the same stream: task=%q tracer=%q first task=%q", doc.TracerTaskID, doc.TracerID, firstTaskID)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("second event was not published")
 			}
 			if err := tt.send("invalid"); err == nil {
 				t.Fatal("malformed kernel UTC timestamp accepted")

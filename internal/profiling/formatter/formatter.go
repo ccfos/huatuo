@@ -61,8 +61,8 @@ type Viewer interface {
 // Existing paths retain their type. A missing path denotes a file unless it
 // ends in a separator, which requests a directory. "stdout" or "-" denotes standard output.
 type Config struct {
-	Format      OutputFormat
-	Destination string
-	TaskID      string
-	ToolName    string
+	Format       OutputFormat
+	Destination  string
+	TracerTaskID string
+	ToolName     string
 }

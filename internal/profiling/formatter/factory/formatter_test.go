@@ -212,9 +212,9 @@ func TestSubpackageConstructors(t *testing.T) {
 			}
 
 			f, err := tc.newFormatter(output.Config{
-				Destination: path,
-				TaskID:      "test",
-				ToolName:    "profiler",
+				Destination:  path,
+				TracerTaskID: "test",
+				ToolName:     "profiler",
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -361,10 +361,10 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 
 	defer listener.Close()
 	f, err := factory.NewFormatter(output.Config{
-		Format:      output.FormatRemoteStore,
-		Destination: path,
-		TaskID:      "test",
-		ToolName:    "profiler",
+		Format:       output.FormatRemoteStore,
+		Destination:  path,
+		TracerTaskID: "test",
+		ToolName:     "profiler",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -27,10 +27,10 @@ import (
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
-	"github.com/ccfos/huatuo/internal/randomid"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -148,10 +148,7 @@ func (c *irqTracing) Start(ctx context.Context) error {
 }
 
 func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMatch, sampledAt time.Time) error {
-	tracerID, err := randomid.New()
-	if err != nil {
-		return fmt.Errorf("allocate IRQ tracer ID: %w", err)
-	}
+	tracerID := observation.NewID()
 
 	// Keep the event thresholds independent of future config loads.
 	config := c.config
@@ -182,6 +179,7 @@ func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMa
 
 	if err := tracing.Save(&tracing.WriteRequest{
 		TracerName:        types.TracerNameIRQTracing,
+		TracerTaskID:      tracerID,
 		TracerID:          tracerID,
 		StartedTimestamp:  started,
 		ObservedTimestamp: timeutil.Timestamp{Time: sampledAt},
@@ -211,7 +209,7 @@ func runIRQTracing(
 		"--max-events-per-second-per-cpu", strconv.FormatUint(maxEventsPerSecond, 10),
 		"--output-format", "remote-store",
 		"--output-path", toolstream.DefaultSockPath,
-		"--task-id", tracerID,
+		"--tracer-task-id", tracerID,
 		"--tracer-started-timestamp", started.FormatUTC(),
 	}
 

@@ -80,8 +80,8 @@ func rawProfile(profile *profilinghandler.RawProfile) (serverapi.RawProfile, err
 	result := serverapi.RawProfile{
 		FlamegraphViewURL: profile.FlamegraphViewURL,
 		Hostname:          profile.Hostname,
-		TaskID:            optionalString(profile.TaskID),
-		TracerID:          optionalString(profile.TracerID),
+		TracerTaskID:      profile.TracerTaskID,
+		TracerID:          profile.TracerID,
 		TracerName:        optionalString(profile.TracerName),
 		Region:            profile.Region,
 		UploadedTimestamp: timeutil.Timestamp{Time: profile.UploadedTimestamp},
@@ -104,7 +104,7 @@ func rawTracingEvent(event *tracingstore.Document) (serverapi.RawTracingEvent, e
 		return serverapi.RawTracingEvent{}, err
 	}
 	return serverapi.RawTracingEvent{
-		TaskID:                  event.TaskID,
+		TracerTaskID:            event.TracerTaskID,
 		TracerID:                event.TracerID,
 		TracerName:              event.TracerName,
 		Hostname:                event.Hostname,

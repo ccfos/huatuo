@@ -15,6 +15,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,11 +64,13 @@ func TestStoreSaveSyncRejectsIncompleteDocument(t *testing.T) {
 func TestProfilingWindowValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
+		tracerID     string
 		tracerType   string
 		omitStarted  bool
 		omitObserved bool
 		wantError    string
 	}{
+		{name: "publication marker ID", tracerType: types.TracerRunTypeProfiling, tracerID: markerID("task"), wantError: "tracer_id:"},
 		{name: "autotracing without observation", tracerType: types.TracerRunTypeAutotracing, omitObserved: true, wantError: "tracer_type"},
 		{name: "event without start", tracerType: types.TracerRunTypeEvent, omitStarted: true, wantError: "tracer_type"},
 		{name: "tracing with both timestamps", tracerType: types.TracerRunTypeTracing, wantError: "tracer_type"},
@@ -77,7 +80,11 @@ func TestProfilingWindowValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, backend := newTestStore(t)
 			doc := validDocument()
+			doc.UploadedTimestamp = timeutil.Now()
 			doc.TracerRunType = tc.tracerType
+			if tc.tracerID != "" {
+				doc.TracerID = tc.tracerID
+			}
 			if tc.omitStarted {
 				doc.StartedTimestamp = nil
 			}
@@ -101,53 +108,45 @@ func TestProfilingWindowValidation(t *testing.T) {
 	}
 }
 
-func TestMapperIDIsUniquePerWindow(t *testing.T) {
-	document := validDocument()
-	s, _ := newTestStore(t)
-	if err := s.SaveSync(t.Context(), document); err != nil {
-		t.Fatal(err)
-	}
-	first := (mapper{}).ID(document)
-	other := validDocument()
-	if err := s.SaveSync(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
-	second := (mapper{}).ID(other)
-	if first == "" || second == "" || first == second {
-		t.Fatalf("mapper IDs = (%q, %q), want distinct non-empty IDs", first, second)
-	}
-
-	if err := s.SaveSync(t.Context(), document); err != nil {
-		t.Fatal(err)
-	}
-	if document.ID != first {
-		t.Fatalf("saved document ID = %q, want %q", document.ID, first)
-	}
-
-	other.ID = "existing-window"
-	if err := s.SaveSync(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
-	if other.ID != "existing-window" {
-		t.Fatalf("supplied document ID changed to %q", other.ID)
-	}
-
-	encoded, err := (mapper{}).Encode(document)
+func TestStoreSaveSyncKeepsFirstWindow(t *testing.T) {
+	backend := &memoryBackend{}
+	persistence, err := storage.NewStore[*Document](t.Context(), "memory", backend, Collection, mapper{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := (mapper{}).Decode(driver.Record{
-		ID:   first,
-		Data: encoded,
-	})
-	if err != nil {
+	store := &Store{store: persistence}
+	first := validDocument()
+	if err := store.SaveSync(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.ID != first {
-		t.Fatalf("decoded document ID = %q, want %q", decoded.ID, first)
+	original := backend.records[first.TracerID]
+	uploaded := first.UploadedTimestamp
+	if len(original.Data) == 0 || uploaded.IsZero() {
+		t.Fatal("first save did not persist the window and assign its upload time")
 	}
-	if document.TracerID != "profile-task-1" {
-		t.Fatalf("document tracer ID = %q", document.TracerID)
+
+	changed, foreign, next := validDocument(), validDocument(), validDocument()
+	changed.ProfileData.Profile.Sample = []*profilev1.Sample{{Value: []int64{9}}}
+	foreign.TracerTaskID = "d0000000000000000030"
+	next.TracerID = "d0000000000000000040"
+	for _, window := range []*Document{first, changed, foreign, next} {
+		if err := store.SaveSync(t.Context(), window); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !bytes.Equal(backend.records[first.TracerID].Data, original.Data) || first.UploadedTimestamp != uploaded {
+		t.Fatal("duplicate save changed the original window or its upload time")
+	}
+	if _, ok := backend.records[next.TracerID]; !ok || len(backend.records) != 2 {
+		t.Fatalf("expected both distinct windows, got %v", backend.records)
+	}
+	backend.visibilitySaveErr = errors.New("write unavailable")
+	if err := store.SaveSync(t.Context(), next); !errors.Is(err, backend.visibilitySaveErr) {
+		t.Fatalf("SaveSync() error = %v, want write failure", err)
+	}
+	if backend.visibilitySaves != 6 || backend.reads != 0 {
+		t.Fatalf("got %d visibility writes and %d reads, want 6 writes and 0 reads", backend.visibilitySaves, backend.reads)
 	}
 }
 
@@ -157,7 +156,8 @@ func TestMapperDecodeRejectsIncompleteDocument(t *testing.T) {
 		UploadedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)},
 		StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
 		ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
-		TracerID:          "profile-task-1",
+		TracerTaskID:      "d0000000000000000010",
+		TracerID:          "d0000000000000000020",
 		TracerRunType:     types.TracerRunTypeProfiling,
 	}})
 	if err != nil {
@@ -343,7 +343,8 @@ func validDocument() *Document {
 		Document: types.Document{
 			StartedTimestamp:  &timeutil.Timestamp{Time: startedTimestamp},
 			ObservedTimestamp: &timeutil.Timestamp{Time: startedTimestamp},
-			TracerID:          "profile-task-1",
+			TracerTaskID:      "d0000000000000000010",
+			TracerID:          "d0000000000000000020",
 			TracerRunType:     types.TracerRunTypeProfiling,
 		},
 		ProfileData: &ProfileData{
@@ -389,10 +390,10 @@ func TestBuildProfileHostQueryUsesMissingContainer(t *testing.T) {
 func TestPhysicalUsageQueryUsesObservationTime(t *testing.T) {
 	start := time.Unix(100, 0)
 	query := buildSearchQuery(&Filter{
-		ProfileType: "memory:physical_usage:bytes:space:bytes",
-		ID:          "task",
-		StartTime:   start,
-		EndTime:     start.Add(time.Second),
+		ProfileType:  "memory:physical_usage:bytes:space:bytes",
+		TracerTaskID: "task",
+		StartTime:    start,
+		EndTime:      start.Add(time.Second),
 	})
 	if len(query.Sorts) != 1 || query.Sorts[0].Field != types.DocumentFieldObservedTimestamp || !query.Sorts[0].Desc {
 		t.Fatalf("sorts=%+v", query.Sorts)
@@ -464,7 +465,8 @@ func TestProfileValuesUseKeywordFields(t *testing.T) {
 		"container_type":      "container_type.keyword",
 		"container_qos":       "container_qos.keyword",
 		"profile_type":        "profile_data.profile_type.keyword",
-		"id":                  "tracer_id.keyword",
+		"tracer_id":           "tracer_id.keyword",
+		"tracer_task_id":      "tracer_task_id.keyword",
 	} {
 		t.Run(field, func(t *testing.T) {
 			store, backend := newTestStore(t)
@@ -480,7 +482,7 @@ func TestProfileValuesUseKeywordFields(t *testing.T) {
 
 func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	document := validDocument()
-	document.ID = "window-1"
+	document.TracerID = "d0000000000000000050"
 	document.UploadedTimestamp = timeutil.Timestamp{Time: time.Date(2026, 8, 28, 2, 0, 1, 0, time.UTC)}
 	document.Metadata = observation.Metadata{
 		Region:             "region-a",
@@ -508,7 +510,7 @@ func TestMapperPublicMetadataMatchesJSON(t *testing.T) {
 	for _, index := range (mapper{}).Indexes() {
 		indexes[index.Field] = true
 	}
-	for _, key := range []string{"id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
+	for _, key := range []string{"tracer_task_id", "tracer_id", "region", "hostname", "container_id", "container_name", "container_hostname", "container_namespace", "container_type", "container_qos"} {
 		var value string
 		if err := json.Unmarshal(jsonFields[key], &value); err != nil {
 			t.Fatalf("JSON field %q: %v", key, err)
@@ -641,21 +643,21 @@ func TestProfileObservationWindow(t *testing.T) {
 func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
 	store, backend := newTestStore(t)
 	more, err := store.SearchPage(t.Context(), &Filter{
-		TaskID:    "shared",
-		Limit:     2,
-		Offset:    1,
-		BatchSize: 2,
+		TracerTaskID: "shared",
+		Limit:        2,
+		Offset:       1,
+		BatchSize:    2,
 	}, func([]*Document) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []driver.Filter{
 		{Field: "tracer_type.keyword", Op: driver.OpEq, Value: "profiling"},
-		{Field: "task_id.keyword", Op: driver.OpEq, Value: "shared"},
+		{Field: "tracer_task_id.keyword", Op: driver.OpEq, Value: "shared"},
 	}
 	sorts := []driver.Sort{
 		{Field: types.DocumentFieldUploadedTimestamp, Desc: true, UnmappedType: "date"},
-		{Field: "id.keyword", UnmappedType: "keyword"},
+		{Field: "tracer_id.keyword", UnmappedType: "keyword"},
 	}
 	if more || !reflect.DeepEqual(backend.query.Filters, want) || !reflect.DeepEqual(backend.query.Sorts, sorts) ||
 		backend.query.Offset != 1 || backend.query.Limit != 3 || backend.query.BatchSize != 2 {

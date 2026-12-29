@@ -38,7 +38,7 @@ run_tcpshark_output_cancellation() (
 	readonly TOOLSTREAM_SOCKET="/var/run/huatuo-toolstream.sock"
 	readonly TOOLSTREAM_EVENTS="${HUATUO_BAMAI_TEST_TMPDIR}/events/tcp_retransmit"
 	readonly TOOLSTREAM_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log"
-	readonly TOOLSTREAM_TASK="output-${TOOLSTREAM_SCENARIO}"
+	readonly TOOLSTREAM_TASK="d0000000000000000010"
 	readonly TOOLSTREAM_STATE="${TOOL_WORK_DIR}/receiver-state.txt"
 	readonly TOOLSTREAM_QUEUES="${TOOL_WORK_DIR}/socket-queues.txt"
 	readonly TOOLSTREAM_ADDRESS="127.0.0.99"
@@ -96,7 +96,7 @@ run_tcpshark_output_cancellation() (
 
 	toolstream_connection_logged() {
 		local state=$1
-		grep -Eq "(^|[[:space:]\"])${state} service=tracing_store_service .*task_id=${TOOLSTREAM_TASK}(\"|[[:space:]]|$)" "${TOOLSTREAM_LOG}"
+		grep -Eq "(^|[[:space:]\"])${state} service=tracing_store_service ([^[:space:]]+ )*id=${TOOLSTREAM_TASK}(\"|[[:space:]]|$)" "${TOOLSTREAM_LOG}"
 	}
 
 	toolstream_receiver_stopped() {
@@ -146,7 +146,7 @@ run_tcpshark_output_cancellation() (
 	tc qdisc add dev lo root netem loss 100%
 	"${TOOL_BIN}" --mode retransmit --with-dropwatch --device-excluded lo \
 		--bpf-path-dir "${ROOT_DIR}/_output/bpf" --duration 60 \
-		--max-events-per-second 0 --output-storage "${TOOLSTREAM_SOCKET}" --task-id "${TOOLSTREAM_TASK}" \
+		--max-events-per-second 0 --output-storage "${TOOLSTREAM_SOCKET}" --tracer-task-id "${TOOLSTREAM_TASK}" \
 		> "${TOOL_OUT}" 2> "${TOOL_ERR}" &
 	toolstream_pid=$!
 	wait_until 10 0.1 toolstream_connection_logged connected || fatal "bamai did not accept tcpshark session ${TOOLSTREAM_TASK}"

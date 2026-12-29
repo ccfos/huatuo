@@ -93,13 +93,14 @@ assert_dload_profile_documents() {
 		all(.[1:][];
 			.timed_out == false and ._shards.failed == 0 and .hits.total.relation == "eq" and
 			.hits.total.value == (.hits.hits | length)) and
+		all($profiles[]; ._id == ._source.tracer_id) and
 		all($events[]; . as $event |
-			[ $profiles[]._source | select(.tracer_id == $event.tracer_id) ] as $matching |
-			[ $publications[] | select(._id == ("profiling-publication:" + $event.tracer_id)) ] as $markers |
+			[ $profiles[]._source | select(.tracer_task_id == $event.tracer_task_id) ] as $matching |
+			[ $publications[] | select(._id == ("profiling-publication:" + $event.tracer_task_id)) ] as $markers |
 			if $event.tracer_data.profile_status == "ready" then
 				($matching | length) == 1 and ($markers | length) == 1 and
 				($matching[0] | . as $profile |
-					.tracer_name == "dload" and .tracer_type == "profiling" and
+					.tracer_name == "dload" and .tracer_type == "profiling" and .tracer_id != $event.tracer_id and
 					.profile_data.profile_type == $event.tracer_data.profile_type and
 					all(["container_id", "container_hostname", "hostname", "region", "started_timestamp"][];
 						. as $field | $profile[$field] == $event[$field]))
@@ -129,12 +130,12 @@ dload_verify_profile_storage() {
 	else
 		query=$(jq '{size:1000,query:{bool:{filter:[
 			{term:{"tracer_type.keyword":"profiling"}},
-			{terms:{"tracer_id.keyword":map(.tracer_id)}}]}}}' "$events")
+			{terms:{"tracer_task_id.keyword":map(.tracer_task_id)}}]}}}' "$events")
 		storage_request "${dload_work}/profiles.json" -X POST "${STORAGE_ADDR}/${dload_index}/_search" \
 			-H 'Content-Type: application/json' --data "$query"
 	fi
 
-	query=$(jq '{size:1000,query:{ids:{values:map("profiling-publication:" + .tracer_id)}}}' "$events")
+	query=$(jq '{size:1000,query:{ids:{values:map("profiling-publication:" + .tracer_task_id)}}}' "$events")
 	storage_request "${dload_work}/publications.json" -X POST "${STORAGE_ADDR}/${dload_index}/_search" \
 		-H 'Content-Type: application/json' --data "$query"
 	assert_dload_profile_documents "$events" "${dload_work}/profiles.json" "${dload_work}/publications.json" \

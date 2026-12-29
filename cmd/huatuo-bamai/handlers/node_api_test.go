@@ -17,8 +17,10 @@ package handlers
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,10 +171,18 @@ func TestNewNodeAPIHandlerRequiresDependencies(t *testing.T) {
 	}
 }
 
-func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
+func TestNodeOperationRequestIDRoundTrip(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
-	body := &nodeapi.StartOperationJSONRequestBody{
-		RequestID:               "job-1",
+	client, err := nodeapi.NewClientWithResponses(startNodeAPIServer(t, handler),
+		nodeapi.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+			req.Header.Set("Authorization", "Bearer node-secret")
+			return nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := nodeapi.StartOperationJSONRequestBody{
 		ExecutionTimeoutSeconds: 60,
 		Scope:                   apiv1.ObservationScopeHost,
 		Kind:                    nodeapi.OperationKindProfiling,
@@ -188,32 +198,64 @@ func TestStartOperationReturnsAcceptedOnlyForNewOperation(t *testing.T) {
 		t.Fatalf("set profiling spec: %v", err)
 	}
 
-	got, err := handler.StartOperation(
-		t.Context(),
-		nodeapi.StartOperationRequestObject{Body: body},
-	)
+	for _, id := range []string{"nightly/12", "d00000000/0000000010"} {
+		body.RequestID = id
+		rejected, err := client.StartOperationWithResponse(t.Context(), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rejected.JSON400 == nil || rejected.JSON400.Error.Code != apiv1.ErrorCodeInvalidRequest {
+			t.Fatalf("start %q: HTTP %d %s, want 400 invalid_request", id, rejected.StatusCode(), rejected.Body)
+		}
+		if _, err := handler.operationManager.GetByID(id); !errors.Is(err, operation.ErrNotFound) {
+			t.Fatalf("lookup of rejected ID %q: got %v, want ErrNotFound", id, err)
+		}
+	}
+
+	const id = "0000000000000000000g"
+	body.RequestID = id
+	created, err := client.StartOperationWithResponse(t.Context(), body)
 	if err != nil {
-		t.Fatalf("StartOperation() error = %v", err)
+		t.Fatal(err)
 	}
-	if _, ok := got.(nodeapi.StartOperation202JSONResponse); !ok {
-		t.Fatalf("StartOperation() response type = %T, want HTTP 202", got)
+	if created.JSON202 == nil || created.JSON202.Data.RequestID != id {
+		t.Fatalf("start %q: HTTP %d %s, want 202 with the same ID", id, created.StatusCode(), created.Body)
 	}
-	got, err = handler.StartOperation(
-		t.Context(),
-		nodeapi.StartOperationRequestObject{Body: body},
-	)
+
+	replayed, err := client.StartOperationWithResponse(t.Context(), body)
 	if err != nil {
-		t.Fatalf("idempotent StartOperation() error = %v", err)
+		t.Fatal(err)
 	}
-	if _, ok := got.(nodeapi.StartOperation200JSONResponse); !ok {
-		t.Fatalf("idempotent StartOperation() response type = %T, want HTTP 200", got)
+	if replayed.JSON200 == nil || replayed.JSON200.Data.RequestID != id {
+		t.Fatalf("repeat start %q: HTTP %d %s, want 200 with the same ID", id, replayed.StatusCode(), replayed.Body)
+	}
+
+	found, err := client.GetOperationWithResponse(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found.JSON200 == nil || found.JSON200.Data.RequestID != id {
+		t.Fatalf("get %q: HTTP %d %s, want 200 with the same ID", id, found.StatusCode(), found.Body)
+	}
+
+	stopped, err := client.StopOperationWithResponse(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture process may have already exited when the stop arrives.
+	snapshot := stopped.JSON202
+	if snapshot == nil {
+		snapshot = stopped.JSON200
+	}
+	if snapshot == nil || snapshot.Data.RequestID != id {
+		t.Fatalf("stop %q: HTTP %d %s, want 200 or 202 with the same ID", id, stopped.StatusCode(), stopped.Body)
 	}
 }
 
 func TestStartOperationTracingRejectsDisabledCLI(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	body := &nodeapi.StartOperationJSONRequestBody{
-		RequestID:               "job-1",
+		RequestID:               "d0000000000000000010",
 		ExecutionTimeoutSeconds: 60,
 		Scope:                   apiv1.ObservationScopeHost,
 		Kind:                    nodeapi.OperationKindTracing,
@@ -231,10 +273,27 @@ func TestStartOperationTracingRejectsDisabledCLI(t *testing.T) {
 	}
 }
 
+func TestStartOperationRejectsReservedRequestID(t *testing.T) {
+	handler := newTestNodeAPIHandler(t, time.Second)
+	for _, kind := range []nodeapi.OperationKind{nodeapi.OperationKindProfiling, nodeapi.OperationKindTracing} {
+		_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{
+			Body: &nodeapi.StartOperationJSONRequestBody{Kind: kind, RequestID: "all", ExecutionTimeoutSeconds: 60},
+		})
+		var apiErr *response.APIError
+		if !errors.As(err, &apiErr) || apiErr.Code != apiv1.ErrorCodeInvalidRequest || !strings.Contains(apiErr.Message, "request_id") {
+			t.Fatalf("StartOperation(%s) error = %v", kind, err)
+		}
+	}
+	if _, err := handler.operationManager.GetByID("all"); !errors.Is(err, operation.ErrNotFound) {
+		t.Fatalf("GetByID after rejection: %v", err)
+	}
+}
+
 func TestStartOperationRejectsDurationOverflow(t *testing.T) {
 	handler := newTestNodeAPIHandler(t, time.Second)
 	_, err := handler.StartOperation(t.Context(), nodeapi.StartOperationRequestObject{
 		Body: &nodeapi.StartOperationJSONRequestBody{
+			RequestID:               "d0000000000000000010",
 			Kind:                    nodeapi.OperationKindProfiling,
 			ExecutionTimeoutSeconds: int64(^uint64(0) >> 1),
 		},
@@ -247,7 +306,7 @@ func TestStartOperationRejectsDurationOverflow(t *testing.T) {
 
 func TestOperationResponseMapsFailureReason(t *testing.T) {
 	payload := operationResponse(&operation.Operation{
-		RequestID: "job-1",
+		RequestID: "d0000000000000000010",
 		Kind:      operation.KindProfiling,
 		Status:    operation.StatusTerminal,
 		Terminal: &operation.TerminalResult{

@@ -41,7 +41,7 @@ type ClientOptions struct {
 	ServiceName string // Required handler route.
 	ToolName    string // Optional business source; never used for routing.
 	Version     string
-	TaskID      string
+	ID          string
 	SyncMode    SyncMode
 	// Metadata is sent once during setup; its format belongs to the service.
 	Metadata []byte
@@ -89,7 +89,7 @@ func NewClient(opts *ClientOptions) (*Client, error) {
 		ServiceName:  opts.ServiceName,
 		ToolName:     opts.ToolName,
 		Version:      opts.Version,
-		TaskID:       opts.TaskID,
+		ID:           opts.ID,
 		SyncMode:     opts.SyncMode,
 		Metadata:     opts.Metadata,
 		SetupTimeout: sendTimeout,

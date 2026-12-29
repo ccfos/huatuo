@@ -44,13 +44,15 @@ func TestValidateFlags(t *testing.T) {
 		{name: "flamegraph", args: []string{"--output-format", "flamegraph", "--output-path", "profile.svg"}},
 		{name: "svg", args: []string{"--output-format", "svg", "--output-path", "profile.svg"}},
 		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile"}},
-		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
-		{name: "remote missing task", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock"}, wantErr: "--task-id must not be empty"},
-		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--task-id", "task"}},
+		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
+		{name: "reserved All", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "All"}, wantErr: "non-zero 20-character XID"},
+		{name: "remote missing task", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock"}},
+		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--tracer-task-id", "d0000000000000000010"}},
 		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateFlags(newOutputFlagContext(t, tc.args...))
+			app := &cli.App{Flags: appFlags(), Action: validateFlags, Writer: io.Discard, ErrWriter: io.Discard}
+			err := app.Run(append([]string{"irqtracing"}, tc.args...))
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)

@@ -45,8 +45,8 @@ func NewHandler(queries *Queries) http.Handler {
 		addQueryTool(
 			server,
 			toolNames[4],
-			"Read stored event/autotracing documents, including actual event data in tracer_data. "+
-				"Default tracer_types is event. "+
+			"Read stored observations with their event data in tracer_data. Default tracer_types is event. "+
+				"Select on-demand results with tracer_types=[\"tracing\"]. Filter collections by tracer_task_ids or records by tracer_ids. "+
 				"tracer_data preserves non-null stored JSON, including unknown tracer names. "+
 				"Windows are half-open; TracerID identifies a stored record, not a distributed trace.",
 			queries.QueryEvents,
@@ -54,8 +54,8 @@ func NewHandler(queries *Queries) http.Handler {
 		addQueryTool(
 			server,
 			toolNames[5],
-			"Read stored event/autotracing documents, including actual tracing data in tracer_data. "+
-				"Default tracer_types is autotracing. "+
+			"Read stored observations with their tracing data in tracer_data. Default tracer_types is autotracing. "+
+				"Select on-demand results with tracer_types=[\"tracing\"]. Filter collections by tracer_task_ids or records by tracer_ids. "+
 				"CPU autotracing records and published Dload snapshots can include a flamegraph_view_url. "+
 				"This does not collect new data or query distributed request traces. "+
 				"search_observations lists declared tracer names; valid stored JSON from other names can also be read.",

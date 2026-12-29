@@ -62,8 +62,8 @@ func BuildDocumentViewURL(base *url.URL, document *types.Document, panel ViewPan
 	if base == nil {
 		return "", nil
 	}
-	if document.TracerID == "" {
-		return "", fmt.Errorf("%w: flame graph document requires tracer_id", ErrInvalidQuery)
+	if document.TracerID == "" || document.TracerTaskID == "" {
+		return "", fmt.Errorf("%w: flame graph document requires tracer_id and tracer_task_id", ErrInvalidQuery)
 	}
 	if document.StartedTimestamp == nil || document.StartedTimestamp.IsZero() || document.UploadedTimestamp.IsZero() {
 		return "", fmt.Errorf("%w: flame graph document requires started_timestamp and uploaded_timestamp", ErrInvalidQuery)
@@ -84,18 +84,23 @@ func BuildDocumentViewURL(base *url.URL, document *types.Document, panel ViewPan
 	if document.ContainerID != "" {
 		scope = observation.ScopeTypeContainer
 	}
-	return buildViewURL(base, panel, &Selector{
+	selector := &Selector{
 		DocumentFilter: profilingstore.Filter{
 			Scope:       scope,
 			Region:      document.Region,
 			Hostname:    document.Hostname,
 			ContainerID: document.ContainerID,
-			TracerID:    document.TracerID,
 			StartTime:   from,
 			EndTime:     to,
 			ProfileType: profileType,
 		},
-	})
+	}
+	if panel == ViewPanelPerf || document.TracerRunType == types.TracerRunTypeProfiling {
+		selector.DocumentFilter.TracerID = document.TracerID
+	} else {
+		selector.DocumentFilter.TracerTaskID = document.TracerTaskID
+	}
+	return buildViewURL(base, panel, selector)
 }
 
 func buildViewURL(base *url.URL, panel ViewPanel, selector *Selector) (string, error) {
@@ -141,17 +146,14 @@ func setContinuousProfilingViewParams(values url.Values, selector *Selector) boo
 	values.Set("var-type", filter.ProfileType)
 	id := filter.TracerID
 	if id == "" {
-		id = filter.ID
-	}
-	if id == "" {
 		id = "$__all"
 	}
 	values.Set("var-tracer_id", id)
-	taskID := filter.TaskID
+	taskID := filter.TracerTaskID
 	if taskID == "" {
 		taskID = "$__all"
 	}
-	values.Set("var-task_id", taskID)
+	values.Set("var-tracer_task_id", taskID)
 	switch filter.Scope {
 	case observation.ScopeTypeHost:
 		values.Set("var-scope", "NOT _exists_:container_id")

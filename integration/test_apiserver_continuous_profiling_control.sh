@@ -93,7 +93,7 @@ exercise_disabled_tracing() {
 		-H 'Authorization: Bearer integration-node-token' \
 		-H 'Content-Type: application/json' \
 		"${HUATUO_BAMAI_ADDR}/v1/operations" \
-		-d '{"request_id":"tracing-disabled","execution_timeout_seconds":30,"scope":"host","kind":"tracing","spec":{"cli":"tcpshark","args":[]}}')
+		-d '{"request_id":"tracingdisabled00000","execution_timeout_seconds":30,"scope":"host","kind":"tracing","spec":{"cli":"tcpshark","args":[]}}')
 	assert_eq "${status}" "422" "Node Tracing disabled by policy" \
 		|| fatal "Node Tracing status ${status}, want 422"
 	jq -e '.error.code == "execution_environment_unsupported"' "${response_file}" \
@@ -102,7 +102,7 @@ exercise_disabled_tracing() {
 	status=$(curl -sS "${CURL_TIMEOUT[@]}" -o "${response_file}" \
 		-w '%{http_code}' \
 		-H 'Authorization: Bearer integration-node-token' \
-		"${HUATUO_BAMAI_ADDR}/v1/operations/tracing-disabled")
+		"${HUATUO_BAMAI_ADDR}/v1/operations/tracingdisabled00000")
 	assert_eq "${status}" "404" "disabled Tracing Operation lookup" \
 		|| fatal "disabled Tracing created an Operation"
 	jq -e '.error.code == "operation_not_found"' "${response_file}" \
@@ -146,7 +146,7 @@ exercise_profile_publication() {
 			|| fatal "expected absent completion marker, got $(cat "${response}")"
 	else
 		jq -e --arg id "${profile_id}" \
-			'.found == true and ._source.request_id == $id and (._source.published_at | length > 0)' \
+			'.found == true and ._source.tracer_task_id == $id and (._source.published_at | length > 0)' \
 			"${response}" > /dev/null || fatal "invalid completion marker: $(cat "${response}")"
 	fi
 }

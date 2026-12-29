@@ -62,11 +62,11 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 				"--type", "cpu",
 				"--language", "c",
 				"--pid", strconv.Itoa(os.Getpid()),
-				"--task-id", "trace-123",
+				"--tracer-task-id", "d0000000000000000010",
 			},
 		},
 		{
-			name: "remote output requires task ID",
+			name: "remote output can allocate its task ID",
 			args: []string{
 				"--type", "cpu",
 				"--language", "c",
@@ -74,7 +74,6 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 				"--output-format", "remote-store",
 				"--output-path", "/var/run/huatuo-toolstream.sock",
 			},
-			wantError: "--task-id must not be empty when --output-format=remote-store",
 		},
 		{
 			name:      "legacy mem type",
@@ -703,7 +702,9 @@ func TestCLIOutputOptions(t *testing.T) {
 		{name: "stdout alias", args: []string{"--output-format", "collapsed", "--output-path", "-"}},
 		{name: "collapsed", args: []string{"--output-format", "collapsed", "--output-path", "profile"}},
 		{name: "json", args: []string{"--output-format", "json", "--output-path", "profile.json"}},
-		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--task-id", "task"}},
+		{name: "remote-store", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "d0000000000000000010"}},
+		{name: "reserved all", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "all"}, wantError: "non-zero 20-character XID"},
+		{name: "reserved *", args: []string{"--output-format", "remote-store", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "*"}, wantError: "non-zero 20-character XID"},
 		{
 			name:      "tui blank path",
 			args:      []string{"--output-format", "tui", "--output-path", " "},

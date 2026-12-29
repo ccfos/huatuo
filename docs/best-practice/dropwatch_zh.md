@@ -143,7 +143,7 @@ dropwatch [flags]
 | `--duration <n>`              | 0      | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）                 |
 | `--output <json\|text>`       | `text` | 输出格式；设置 `--output-storage` 时会被忽略                 |
 | `--output-storage <path>`     | （无） | 通过 Unix socket 将事件发送给 huatuo-bamai                   |
-| `--task-id <id>`              | （无） | 关联本次会话的任务 ID；通常与 `--output-storage` 一起使用    |
+| `--tracer-task-id <id>` | （无） | 需同时指定 `--output-storage`，用于关联一次按需采集中的所有丢包。常驻 `event` 模式为每次丢包独立分配 ID，禁止指定此参数。 |
 | `--max-events-per-second <n>` | 0      | 全局上报限速，0 表示不限速；在 `--device` / `--filter` 后生效 |
 | `--enable-pprof` | `false` | 在 `127.0.0.1:6000` 暴露工具自身的 Go runtime profile。 |
 

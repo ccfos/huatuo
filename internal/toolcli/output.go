@@ -23,12 +23,45 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // TracerTypeFlagName is reserved by the node when launching a tracing API job.
 const TracerTypeFlagName = "tracer-type"
+
+const TracerTaskIDFlagName = "tracer-task-id"
+
+func TracerTaskIDFlag() *cli.StringFlag {
+	return &cli.StringFlag{
+		Name:  TracerTaskIDFlagName,
+		Usage: "collection task XID for remote storage; generated for on-demand runs when omitted",
+		Action: func(_ *cli.Context, id string) error {
+			if err := observation.ValidateID(id); err != nil {
+				return fmt.Errorf("--%s: %w", TracerTaskIDFlagName, err)
+			}
+			return nil
+		},
+	}
+}
+
+// RemoteTaskID resolves the connection identity once, before opening the stream.
+func RemoteTaskID(tracerType, id string) (string, error) {
+	if tracerType == types.TracerRunTypeEvent {
+		if id != "" {
+			return "", fmt.Errorf("--%s cannot be used with tracer type event", TracerTaskIDFlagName)
+		}
+		return "", nil
+	}
+	if id != "" {
+		return id, nil
+	}
+	if tracerType == types.TracerRunTypeAutotracing {
+		return "", fmt.Errorf("--%s is required for a triggered collection", TracerTaskIDFlagName)
+	}
+	return observation.NewID(), nil
+}
 
 const TracerStartedTimestampFlagName = "tracer-started-timestamp"
 

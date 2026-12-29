@@ -49,8 +49,6 @@ func ParseSelector(expression, profileType string) (*Selector, error) {
 	var documentMatchers []*labels.Matcher
 	for _, matcher := range matchers {
 		switch matcher.Name {
-		case "id":
-			matcher.Name = "tracer_id"
 		case "__profile_type__":
 			matcher.Name = "profile_type"
 		case "tracer_name", "tracer_type":

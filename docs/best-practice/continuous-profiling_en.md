@@ -401,7 +401,7 @@ main;handleRequest;parsePayload 428
 main;handleRequest;writeResponse 172
 ```
 
-`remote-store` requires the HUATUO toolstream Unix socket and a nonempty `--task-id`.
+`remote-store` requires the HUATUO toolstream Unix socket. Omit `--tracer-task-id` to generate a fresh task ID.
 
 ### Collection Windows
 
@@ -435,9 +435,9 @@ The node's toolstream receiver accepts only transport protocol v6. It rejects ot
 
 1. Pause new remote captures on the node and wait for active captures to finish committing their data.
 2. Upgrade `huatuo-bamai` and the CLIs that use its toolstream socket, including `profiler` and `irqtracing`, to the same release. Then start the updated `huatuo-bamai`.
-3. Run a `remote-store` capture with a new `--task-id`. Resume regular captures once the command exits successfully.
+3. Run a `remote-store` capture with a new `--tracer-task-id`. Resume regular captures once the command exits successfully.
 
-Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 4. Each window carries the execution start time and the pprof window time separately. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time. Senders using complete pprof payloads (v1 or v2) also need a v6 connection and must supply `started_unix_nano`.
+Over this connection, `profiler` and `irqtracing` send aggregation windows using payload version 5. Each window carries its own `tracer_id`, the execution start time, and the pprof window time. Both tools accept `--tracer-started-timestamp <RFC3339Nano>` to inherit the caller's execution start time.
 
 ### Sample Loss
 

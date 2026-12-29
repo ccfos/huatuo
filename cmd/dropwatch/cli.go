@@ -32,7 +32,6 @@ const (
 	cliFlagDuration           = "duration"
 	cliFlagOutput             = "output"
 	cliFlagOutputStorage      = "output-storage"
-	cliFlagTaskID             = "task-id"
 	cliFlagMaxEventsPerSecond = "max-events-per-second"
 
 	cliFlagEnablePProf = "enable-pprof"
@@ -78,10 +77,7 @@ func appFlags() []cli.Flag {
 			Name:  cliFlagOutputStorage,
 			Usage: "unix socket path for event sink; overrides --output",
 		},
-		&cli.StringFlag{
-			Name:  cliFlagTaskID,
-			Usage: "task ID associated with this session (requires --output-storage)",
-		},
+		toolcli.TracerTaskIDFlag(),
 		&cli.Uint64Flag{
 			Name:  cliFlagMaxEventsPerSecond,
 			Usage: "rate limit to N events/sec (0 = unlimited)",
@@ -114,8 +110,8 @@ func validateFlags(c *cli.Context) error {
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
 	}
-	if c.String(cliFlagTaskID) != "" && c.String(cliFlagOutputStorage) == "" {
-		return errors.New("--task-id requires --output-storage")
+	if c.String(toolcli.TracerTaskIDFlagName) != "" && c.String(cliFlagOutputStorage) == "" {
+		return errors.New("--tracer-task-id requires --output-storage")
 	}
 	if c.IsSet(cliFlagOutput) && c.String(cliFlagOutputStorage) != "" {
 		if _, err := fmt.Fprintln(c.App.ErrWriter, "warning: --output is ignored because --output-storage is set"); err != nil {

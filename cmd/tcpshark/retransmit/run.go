@@ -43,7 +43,7 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 		socketPath:            cfg.OutputStorage,
 		toolName:              cfg.ToolName,
 		version:               cfg.Version,
-		taskID:                cfg.TaskID,
+		taskID:                cfg.TracerTaskID,
 		syncMode:              cfg.SyncMode,
 		tracerType:            cfg.TracerType,
 		tracerStartedUnixNano: cfg.TracerStartedUnixNano,

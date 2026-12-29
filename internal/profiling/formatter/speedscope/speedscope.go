@@ -58,7 +58,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 
 	return &formatter{
 		destination:  destination,
-		taskID:       cfg.TaskID,
+		taskID:       cfg.TracerTaskID,
 		pendingIndex: make(map[[2]string]int),
 	}, nil
 }

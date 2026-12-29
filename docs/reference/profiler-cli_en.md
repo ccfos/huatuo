@@ -27,7 +27,7 @@ Specify `--output-format` explicitly when collecting samples. You can omit `--ou
 | `--max-concurrent-procs` | `0` | Java, Python | Maximum concurrent collection child processes; `0` is unlimited |
 | `--tool-path` | None | Java, Python | Shared root directory for external tools; required |
 | `--binary-match-path` | None | Java, Python | Match target container processes by executable path |
-| `--task-id` | Empty; generated internally for local output | Collection (required for `remote-store`) | Stable collection task ID shared by toolstream and remote storage |
+| `--tracer-task-id` | Generated once per run | Collection | Collection task ID shared by toolstream and remote storage. Supply a non-zero, 20-character XID (lowercase base32hex, ending in `0` or `g`), or omit the flag to generate one. |
 | `--enable-pprof` | `false` | Collection | Serve this process's Go runtime profiles on `127.0.0.1:6000` |
 | `--version-format` | `text` | Version queries | Format for `--version`: `text`, `json`, or `short` |
 | `--help`, `-h` | - | All | Show command help |
