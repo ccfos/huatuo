@@ -453,6 +453,7 @@ type fakeBlkIOTraceQueueBPF struct {
 	keys        [][]byte
 	readErr     error
 	writeErr    error
+	hostErr     error
 	deleteErr   error
 	resultKey   []byte
 	resultArmed bool
@@ -471,6 +472,9 @@ func (b *fakeBlkIOTraceQueueBPF) MapIDByName(name string) uint32 {
 
 func (b *fakeBlkIOTraceQueueBPF) WriteMapItems(id uint32, items []bpf.MapItem) error {
 	if id == 3 {
+		if b.hostErr != nil {
+			return b.hostErr
+		}
 		if b.host == nil {
 			b.host = make(map[uint64]blkIOTraceDiskCounters)
 		}

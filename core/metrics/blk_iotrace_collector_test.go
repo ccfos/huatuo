@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
@@ -169,6 +170,10 @@ func TestBlkIOTraceCollectionHealth(t *testing.T) {
 			}
 		})
 	}
+	full := -int32(unix.E2BIG)
+	groupFull := ioControlTestStatus(uint32(abi.BlkIotraceGroupInsertFailed), full)
+	releaseFull := ioControlTestStatus(uint32(abi.BlkIotraceGroupReleaseFailed), full)
+	seriesFull := ioControlTestStatus(uint32(abi.BlkIotraceSeriesInsertFailed), full)
 	for _, test := range []struct {
 		name            string
 		status          uint64
@@ -181,6 +186,9 @@ func TestBlkIOTraceCollectionHealth(t *testing.T) {
 		{name: "request chain exceeds budget", status: 1 << 32, want: "512"},
 		{name: "identity cache insertion", status: 3<<32 | 0xfffffff4, want: "identity cache insertion failed"},
 		{name: "CSS release publication", status: 4<<32 | 0xfffffff4, want: "release record publication failed"},
+		{name: "cgroup table full", status: groupFull.Failure, want: "identity cache"},
+		{name: "table full at release", status: releaseFull.Failure, want: "release record"},
+		{name: "histogram table full", status: seriesFull.Failure, afterCapture: true, want: "histogram"},
 		{name: "failure during capture", status: 1 << 32, afterCapture: true, want: "512"},
 		{name: "missing status map", missingMap: true, want: "map io_control_status_map is unavailable"},
 		{name: "invalid status value", value: []byte{0}, want: "decode io_control_status_map"},
@@ -936,7 +944,7 @@ func TestBlkIOTraceSessionWaitsForCollectionBeforeWithdrawal(t *testing.T) {
 }
 
 func TestBlkIOTraceDiskEnrollmentFailure(t *testing.T) {
-	for _, failure := range []string{"sysfs", "write", "read", "disarm"} {
+	for _, failure := range []string{"sysfs", "write", "read", "disarm", "disk table full"} {
 		t.Run(failure, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "block", "sda", "queue")
@@ -952,11 +960,16 @@ func TestBlkIOTraceDiskEnrollmentFailure(t *testing.T) {
 				object.readErr = unix.EIO
 			case "disarm":
 				object.deleteErr = unix.EIO
+			case "disk table full":
+				object.hostErr = unix.E2BIG
 			}
 			session := &blkIOTraceSession{object: object}
 			err := session.discoverDisks(root)
 			require.Error(t, err)
-			if failure != "sysfs" {
+			if failure == "disk table full" {
+				require.ErrorIs(t, err, types.ErrTracingStopped)
+				require.ErrorContains(t, err, "BLK_IOTRACE_DISKS")
+			} else if failure != "sysfs" {
 				require.ErrorIs(t, err, unix.EIO)
 			}
 			if failure != "disarm" {

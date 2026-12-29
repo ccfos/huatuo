@@ -42,6 +42,7 @@ enum blk_iotrace_failure {
 	BLK_IOTRACE_CHAIN_OVERFLOW = 1,
 	BLK_IOTRACE_GROUP_INSERT_FAILED = 3,
 	BLK_IOTRACE_GROUP_RELEASE_FAILED,
+	BLK_IOTRACE_SERIES_INSERT_FAILED,
 };
 
 enum blk_iotrace_queue_probe_status {

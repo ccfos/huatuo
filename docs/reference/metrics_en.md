@@ -492,6 +492,14 @@ to disable it. `blk_iostat` provides disk metrics. `iotracing` runs automatic di
 NVMe, and virtio disks and containers. Only disks with `iostats` and
 request-time accounting enabled at startup are included. Disabling these settings
 during operation is unsupported.
+
+The collector supports up to 64 disks and 1,024 blkio cgroups.
+Container histograms are keyed by cgroup, disk, and operation.
+They share 66,560 entries with cgroup release records.
+
+If an insertion fails because a table is full, `blk_iotrace` logs a warning
+and stops collecting. Raising a limit requires rebuilding and redeploying Huatuo.
+
 `blk_iotrace` does not support software blk-crypto fallback. Disable the collector on systems that use it.
 
 SCSI issued sizes use the kernel's 16-bit sector count and wrap at 32 MiB.

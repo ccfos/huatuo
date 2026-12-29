@@ -30,6 +30,8 @@ import (
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/pkg/metric"
 	"github.com/ccfos/huatuo/pkg/types"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -174,8 +176,17 @@ func (s *blkIOTraceSession) checkHealth() (err error) {
 		reason = "kernel cgroup identity cache insertion failed"
 	case abi.BlkIotraceGroupReleaseFailed:
 		reason = "cgroup release record publication failed"
+	case abi.BlkIotraceSeriesInsertFailed:
+		reason = "container histogram insertion failed"
 	default:
 		reason = fmt.Sprintf("unknown BPF failure %d", code)
+	}
+	if errno == -int32(unix.E2BIG) {
+		limit := "BLK_IOTRACE_CONTAINER_SERIES"
+		if code == abi.BlkIotraceGroupInsertFailed {
+			limit = "BLK_IOTRACE_CONTAINER_CSS"
+		}
+		log.WithField("limit", limit).Warn("blk_iotrace: map full, stopping collection. Rebuild with a higher limit")
 	}
 	err = fmt.Errorf("%w: blk_iotrace: %s; helper errno=%d",
 		types.ErrTracingStopped, reason, errno)
