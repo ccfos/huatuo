@@ -66,11 +66,11 @@ for mcp_shape in trend pulse fall fluctuation; do
     | .labels == {region: "test", hostname: "node-a", shape: $shape}
       and (.statistic_changes[0].description.patterns | index($pattern) != null)
       and (.statistics | map({key: .function, value: .value}) | from_entries
-        | if $shape == "trend" then
-            .avg == 45 and (.stddev > 22.912878 and .stddev < 22.912879)
-          else
-            .avg != null and .stddev != null
-          end))
+	| if $shape == "trend" then
+	    .avg == 45 and (.stddev > 22.912878 and .stddev < 22.912879)
+	  else
+	    .avg != null and .stddev != null
+	  end))
 ' "${MCP_RESPONSE}" > /dev/null \
 		|| fatal "MCP returned incorrect statistics or pattern for ${mcp_shape}"
 done
