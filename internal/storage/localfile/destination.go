@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 type WriteMode uint8
@@ -160,10 +161,13 @@ func NewDestination(path, prefix, extension string, mode WriteMode, stdout io.Wr
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("--output-path must not be empty")
 	}
+	if output.IsStderr(path) {
+		return nil, fmt.Errorf("--output-path %q is reserved for diagnostics", path)
+	}
 	if mode != Append && mode != AppendLines && mode != Replace && mode != Atomic {
 		return nil, fmt.Errorf("invalid file write mode %d", mode)
 	}
-	d := &Destination{path: path, prefix: prefix, extension: extension, mode: mode, stdout: stdout, isStdout: IsStdoutPath(path)}
+	d := &Destination{path: path, prefix: prefix, extension: extension, mode: mode, stdout: stdout, isStdout: output.IsStdout(path)}
 	if d.isStdout {
 		if stdout == nil {
 			return nil, errors.New("stdout writer is nil")
@@ -464,12 +468,4 @@ func prepareAtomicFile(ctx context.Context, file *os.File, path string, isDirect
 		return fmt.Errorf("inspect output %q: %w", path, err)
 	}
 	return nil
-}
-
-func IsStdoutPath(path string) bool {
-	switch path {
-	case "-", "stdout", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1":
-		return true
-	}
-	return false
 }

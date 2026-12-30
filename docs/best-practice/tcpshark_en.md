@@ -57,6 +57,8 @@ tcpshark --mode retransmit [flags]
 | `--output-sync-mode` | `sync` | Stream accepts sync or async. |
 | `--tracer-task-id <id>` | None | Task ID for the toolstream session; must be used with `--output-format stream`. |
 
+See the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths) for standard stream aliases and filenames such as `./stderr`.
+
 
 pprof is disabled by default. Passing `--enable-pprof` enables it on `127.0.0.1:6000`; an occupied port fails startup. It profiles this tool process, not huatuo-bamai or the traced target.
 

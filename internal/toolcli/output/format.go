@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package output defines observation formats for diagnostic tools.
+// Package output defines observation formats and standard stream aliases for diagnostic tools.
 package output
 
 type Format string

@@ -19,6 +19,7 @@ import (
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 var appFlags = append(
@@ -113,7 +114,7 @@ var appFlags = append(
 	&cli.StringFlag{
 		Name:  "log-file",
 		Usage: "Log output destination: file path for rotating logs, or \"stderr\" for diagnostics",
-		Value: "stderr",
+		Value: output.Stderr,
 	},
 	&cli.IntFlag{
 		Name:  "log-size",

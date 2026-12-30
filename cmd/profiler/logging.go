@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 const (
@@ -88,12 +89,12 @@ func setupLogging(opts loggingOptions) (io.Closer, error) {
 		return nil, fmt.Errorf("--log-size must be at least 0 MB")
 	}
 
-	if opts.file == "stderr" {
+	if output.IsStderr(opts.file) {
 		log.SetOutput(os.Stderr)
 		return nil, nil
 	}
 
-	if opts.file == "" || localfile.IsStdoutPath(opts.file) {
+	if opts.file == "" || output.IsStdout(opts.file) {
 		return nil, fmt.Errorf("--log-file must be a file path or stderr")
 	}
 

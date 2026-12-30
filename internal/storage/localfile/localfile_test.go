@@ -689,3 +689,57 @@ func TestMissingAncestorBeforeDirectorySymlink(t *testing.T) {
 		})
 	}
 }
+
+func TestDestinationStandardStreams(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, path := range []string{"stdout", "-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"} {
+		t.Run(path, func(t *testing.T) {
+			var buf bytes.Buffer
+			d, err := NewDestination(path, "event", ".txt", Replace, &buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.WriteAndClose(func(w io.Writer) error { _, err := io.WriteString(w, "event"); return err }); err != nil {
+				t.Fatal(err)
+			}
+			if buf.String() != "event" {
+				t.Fatalf("stdout contains %q", buf.String())
+			}
+		})
+	}
+	for _, path := range []string{"stderr", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "", "  "} {
+		if _, err := NewDestination(path, "event", ".txt", Replace, io.Discard); err == nil {
+			t.Errorf("accepted output path %q", path)
+		}
+	}
+	if _, err := os.Stat("stderr"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reserved stderr path: %v", err)
+	}
+}
+
+func TestDestinationLiteralPaths(t *testing.T) {
+	for _, path := range []string{"./stdout", "./stderr", "stdout/", "stderr/", " stdout ", "file", "localfile", "socket"} {
+		t.Run(path, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			d, err := NewDestination(path, "event", ".txt", Replace, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.WriteAndClose(func(w io.Writer) error { _, err := io.WriteString(w, "sample"); return err }); err != nil {
+				t.Fatal(err)
+			}
+			result := path
+			if strings.HasSuffix(path, "/") {
+				matches, err := filepath.Glob(filepath.Join(path, "event_*.txt"))
+				if err != nil || len(matches) != 1 {
+					t.Fatalf("generated results: %v, error %v", matches, err)
+				}
+				result = matches[0]
+			}
+			data, err := os.ReadFile(result)
+			if err != nil || string(data) != "sample" {
+				t.Fatalf("result %q: %q, error %v", result, data, err)
+			}
+		})
+	}
+}

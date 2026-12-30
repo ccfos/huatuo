@@ -90,6 +90,8 @@ and file writes.
 | `--log-debug` | Enables debug logs and the configured highlight's diagnostics. |
 | `--pprof-addr ADDRESS` | Optional HTTP listener for Go runtime profiles; disabled by default. |
 
+See the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths) for standard stream aliases and filenames such as `./stderr`.
+
 Highlighting is optional. When configured, it must resolve at startup to one
 container with a usable CPU cgroup. It reserves dense target slot zero and
 bypasses the candidate scope and QoS filters. The remaining slots are selected

@@ -10,6 +10,19 @@ weight: 6
 
 本地采集默认以 collapsed 格式写入 stdout。stream 需要显式指定 Unix socket。
 
+## 观测输出路径
+
+profiler、irqtracing、iotracing、dropwatch、tcpshark retransmit 和 sched-blame 共用以下路径规则。
+
+| `--output-path` 取值 | 写入位置 |
+| --- | --- |
+| `stdout`、`-`、`/dev/stdout`、`/dev/fd/1`、`/proc/self/fd/1` | 本地格式写到标准输出。使用 `tui` 时，这些别名只打开[终端查看器](#终端火焰图和回看)，不保存 gob 报告。 |
+| `stderr`、`/dev/stderr`、`/dev/fd/2`、`/proc/self/fd/2` | 标准错误保留给诊断日志，采集命令会拒绝这些值。 |
+| `./stdout`、`./stderr` 或其他文件名 | 将本地结果写到指定文件。 |
+| `stdout/` 或其他目录 | 工具在目录中生成文件名。路径以 `/` 结尾时可创建新目录。 |
+
+路径按原样匹配，包含空格的文件名可用引号传入。stream 必须显式指定 Unix socket，例如 `--output-format stream --output-path /var/run/huatuo-toolstream.sock`。
+
 ## 通用参数
 
 | 参数 | 默认值 | 适用范围 | 说明 |
@@ -80,6 +93,6 @@ profiler --tui-open p.gob
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--log-level` | `error` | `trace`、`debug`、`info`、`warn` 或 `error` |
-| `--log-file` | `stderr` | 日志文件路径，或 `stderr` |
+| `--log-file` | `stderr` | 日志文件路径或上表中的任一 stderr 别名。写入名为 `stderr` 的文件用 `./stderr` |
 | `--log-size` | `100` | 日志轮转大小，单位 MB；`0` 表示不轮转，仅用于文件输出 |
 | `--verbose` | `false` | 将日志级别设为 debug，写入指定日志目的地。 |

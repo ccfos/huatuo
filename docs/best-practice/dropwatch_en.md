@@ -149,6 +149,8 @@ dropwatch [flags]
 | `--max-events-per-second <n>` | 0 | Global reporting rate limit; 0 is unlimited. Applied after `--device` / `--filter` |
 | `--enable-pprof` | `false` | Expose the tool process's Go runtime profiles on `127.0.0.1:6000`. |
 
+See the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths) for standard stream aliases and filenames such as `./stderr`.
+
 `--filter` and device filters are independent and both apply when specified (AND semantics). Without `--device` or `--device-excluded`, all devices are collected. These two flags are mutually exclusive. Allowlists reject SKBs without a `net_device`; denylists allow them.
 
 At startup, dropwatch detects `devlink:devlink_trap_report`. If available, it loads both software and hardware drop probes; otherwise it logs a warning and loads only the software probe. Hardware collection also requires the NIC driver to register devlink drop traps and the target trap action to be `trap`. With action `drop`, hardware does not provide a packet copy to the CPU, so dropwatch cannot capture it.

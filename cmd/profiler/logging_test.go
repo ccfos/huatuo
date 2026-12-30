@@ -338,3 +338,22 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 		})
 	}
 }
+
+func TestLoggingStandardStreams(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Cleanup(func() { log.SetOutput(io.Discard) })
+	for _, path := range []string{"stderr", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"} {
+		ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path)
+		require.NoError(t, prepareTestOutput(ctx))
+		require.Empty(t, ctx.App.Metadata[loggingCloserKey], path)
+		ctx = newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "0")
+		require.ErrorContains(t, prepareTestOutput(ctx), "--log-size applies only")
+	}
+	for _, path := range []string{"stdout", "-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"} {
+		require.ErrorContains(t, validateLoggingOptions(loggingOptions{level: "info", file: path}, false), "file path or stderr")
+	}
+	ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", "./stderr", "--log-size", "0")
+	require.NoError(t, prepareTestOutput(ctx))
+	require.NoError(t, closeLogging(ctx))
+	require.FileExists(t, "stderr")
+}

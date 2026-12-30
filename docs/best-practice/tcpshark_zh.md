@@ -57,6 +57,8 @@ tcpshark --mode retransmit [flags]
 | `--output-sync-mode` | `sync` | stream 支持 sync 或 async。 |
 | `--tracer-task-id <id>` | （无） | toolstream 会话关联的任务 ID；必须与 `--output-format stream` 一起使用。 |
 
+标准流别名及 `./stderr` 等同名文件的写法见[观测输出路径](/docs/reference/profiler-cli_zh.md#观测输出路径)。
+
 
 pprof 默认关闭；传入 `--enable-pprof` 后监听 `127.0.0.1:6000`，端口被占用时启动失败。采集的是本工具进程，不是 huatuo-bamai 或被追踪的目标进程。
 

@@ -79,14 +79,14 @@ func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
 	}
 
 	var checkOutput localfile.FileCheck
-	if loggingOpts.file != "stderr" {
+	if !output.IsStderr(loggingOpts.file) {
 		if err := toolcli.CheckOutputPaths(out.Path, loggingOpts.file); err != nil {
 			return err
 		}
 		var files toolcli.OutputFiles
 		result := &toolcli.OutputFile{Path: out.Path}
 		diagnostic := &toolcli.OutputFile{Path: loggingOpts.file}
-		stdout := &toolcli.OutputFile{Path: "stdout"}
+		stdout := &toolcli.OutputFile{Path: output.Stdout}
 		loggingOpts.checkFile = files.Check(diagnostic, result, stdout)
 		loggingOpts.checkArchive = files.Check(nil, result, stdout)
 		checkOutput = files.Check(result, diagnostic)
@@ -114,13 +114,13 @@ func validateLoggingOptions(opts loggingOptions, logSizeSet bool) error {
 	default:
 		return fmt.Errorf("invalid --log-level %q; allowed: trace, debug, info, warn, error", opts.level)
 	}
-	if opts.file == "" || localfile.IsStdoutPath(opts.file) {
+	if opts.file == "" || output.IsStdout(opts.file) {
 		return fmt.Errorf("--log-file must be a file path or stderr")
 	}
 	if opts.size < 0 {
 		return fmt.Errorf("--log-size must be at least 0 MB")
 	}
-	if logSizeSet && opts.file == "stderr" {
+	if logSizeSet && output.IsStderr(opts.file) {
 		return fmt.Errorf("--log-size applies only when --log-file is a file path")
 	}
 	return nil

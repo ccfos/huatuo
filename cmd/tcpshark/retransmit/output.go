@@ -242,7 +242,7 @@ func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions)
 			outputCtx: outputCtx,
 		}, cleanup, nil
 	}
-	if localfile.IsStdoutPath(options.outputPath) && stdout == nil {
+	if output.IsStdout(options.outputPath) && stdout == nil {
 		return nil, nil, fmt.Errorf("output is nil")
 	}
 

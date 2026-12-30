@@ -316,3 +316,13 @@ func TestRemoteStoreCommitCanExceedDefaultTimeout(t *testing.T) {
 		t.Fatalf("profiling Commit was limited by the default timeout: %v", err)
 	}
 }
+
+func TestRemoteStoreFormatterRejectsStandardStreams(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, path := range []string{"stdout", "-", "stderr", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"} {
+		_, err := remotestore.NewFormatter(profilefmt.Config{Destination: path})
+		if err == nil || !strings.Contains(err.Error(), "must be a Unix socket") {
+			t.Errorf("destination %q: expected a socket validation error, got %v", path, err)
+		}
+	}
+}

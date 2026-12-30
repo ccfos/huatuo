@@ -39,6 +39,8 @@ sudo ./_output/bin/irqtracing \
 `--output-format` 支持 `collapsed`（默认）、`flamegraph`、`svg`、`tui`、`json`、`stream`。本地输出默认写 stdout；stream 需要 Unix socket 并等待存储确认。本地结果写入指定文件、目录或 `stdout`。使用 `stdout` 时，终端、重定向或日志系统可能保留采集数据。不存在的路径默认作为新文件，以 `/` 结尾则创建目录。`collapsed`
 输出可供火焰图工具使用的 folded stack：
 
+标准流别名及 `./stderr` 等同名文件的写法见[观测输出路径](/docs/reference/profiler-cli_zh.md#观测输出路径)。
+
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
 victim;victim[worker(123),NET_RX];work 4

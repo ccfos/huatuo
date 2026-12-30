@@ -32,6 +32,12 @@ for tracing_tool in dropwatch tcpshark iotracing sched-blame; do
 		fatal "${tracing_tool} accepted a positional argument after --duration 3"
 	fi
 	grep -Eq 'unexpected positional argument .*help' "${TOOL_ERR}" || fatal "${tracing_tool}: $(< "${TOOL_ERR}")"
+	for format in json stream; do
+		if timeout 5 "${TOOL_BIN}" --output-format "${format}" --output-path stderr > "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
+			fatal "${tracing_tool} accepted stderr for ${format} output"
+		fi
+		[[ ! -s ${TOOL_OUT} ]] && grep -Fq 'reserved for diagnostics' "${TOOL_ERR}" || fatal "${tracing_tool}: $(< "${TOOL_ERR}")"
+	done
 	if [[ ${tracing_tool} == iotracing ]]; then
 		for format in text json; do
 			if timeout 5 "${TOOL_BIN}" --output-format "${format}" --tracer-task-id d0000000000000000010 > "${TOOL_OUT}" 2> "${TOOL_ERR}"; then

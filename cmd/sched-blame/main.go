@@ -148,7 +148,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	resultFile := &toolcli.OutputFile{Path: out.Path}
 	logFile := &toolcli.OutputFile{Path: config.Log.File}
 	ratioFile := &toolcli.OutputFile{Path: config.AutoTracing.SchedBlame.ExternalRatioDebugFile}
-	stdout := &toolcli.OutputFile{Path: "stdout"}
+	stdout := &toolcli.OutputFile{Path: output.Stdout}
 	if err := toolcli.CheckOutputPaths(resultFile.Path, logFile.Path, ratioFile.Path); err != nil {
 		return err
 	}

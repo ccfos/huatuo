@@ -18,10 +18,104 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
+
+// CheckOutputPaths prevents diagnostics from corrupting a result, including via existing aliases.
+func CheckOutputPaths(outputPath string, diagnostics ...string) error {
+	type entry struct {
+		name     string
+		absolute string
+		info     os.FileInfo
+	}
+	stdout, _ := os.Stdout.Stat()
+	var seen []entry
+	for i, p := range append([]string{outputPath}, diagnostics...) {
+		if p == "" {
+			continue
+		}
+		if i > 0 && output.IsStdout(p) {
+			return fmt.Errorf("diagnostic path %q refers to stdout", p)
+		}
+		path := p
+		if output.IsStdout(p) {
+			path = "/dev/stdout"
+		}
+		absolute := path
+		if !filepath.IsAbs(path) {
+			dir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			absolute = dir + string(os.PathSeparator) + path //nolint:gocritic // Join collapses ".." before following a symlink.
+		}
+		// An inaccessible path has no observable identity. Its owner handles
+		// the open error (standalone logging can fall back to stderr).
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			// Resolve existing parents so two names for a new file cannot mix logs and results.
+			absolute, err = newFilePath(absolute)
+			if err != nil {
+				return err
+			}
+			// Creating an intermediate directory can make "new/../existing" reachable.
+			info, _ = os.Stat(absolute)
+		}
+		if i > 0 && stdout != nil && info != nil && os.SameFile(stdout, info) {
+			return fmt.Errorf("diagnostic path %q refers to stdout", p)
+		}
+		for _, prev := range seen {
+			if absolute == prev.absolute || (info != nil && prev.info != nil && os.SameFile(info, prev.info)) {
+				return fmt.Errorf("output paths %q and %q refer to the same destination", prev.name, p)
+			}
+		}
+		seen = append(seen, entry{name: p, absolute: absolute, info: info})
+	}
+	return nil
+}
+
+func newFilePath(path string) (string, error) {
+	if trimmed := strings.TrimRight(path, string(os.PathSeparator)); trimmed != "" {
+		path = trimmed
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return resolved, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", fmt.Errorf("output path %q contains a broken symlink", path)
+	}
+	dir, name := filepath.Split(path)
+	parent, err := newFilePath(dir)
+	if err != nil {
+		return "", err
+	}
+	candidate := filepath.Join(parent, name)
+	// A missing prefix followed by ".." may expose a link that the original lookup missed.
+	info, err := os.Lstat(candidate)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return candidate, nil
+	case err != nil:
+		return "", err
+	case info.Mode()&os.ModeSymlink != 0:
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("output path %q contains a broken symlink", path)
+		}
+		return resolved, err
+	default:
+		return candidate, nil
+	}
+}
 
 // OutputFiles serializes identity checks for outputs opened by a single command.
 type OutputFiles struct{ mu sync.Mutex }
@@ -43,7 +137,7 @@ func (files *OutputFiles) Check(f *OutputFile, others ...*OutputFile) localfile.
 				continue
 			}
 			otherPath := other.Path
-			if localfile.IsStdoutPath(otherPath) {
+			if output.IsStdout(otherPath) {
 				otherPath = "/dev/stdout"
 			}
 			current, err := os.Stat(otherPath)

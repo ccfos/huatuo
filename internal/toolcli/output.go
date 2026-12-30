@@ -20,8 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -88,7 +86,7 @@ func OutputFlags(spec OutputSpec) []cli.Flag {
 	}
 	return []cli.Flag{
 		&cli.StringFlag{Name: FormatFlag, Value: string(spec.DefaultFormat), Usage: "Observation output format: " + spec.formatNames()},
-		&cli.StringFlag{Name: PathFlag, Value: "stdout", Usage: "Observation destination: stdout, file, directory, or Unix socket for stream"},
+		&cli.StringFlag{Name: PathFlag, Value: output.Stdout, Usage: "Observation destination: stdout, file, directory, or Unix socket for stream"},
 		&cli.StringFlag{Name: SyncModeFlagName, Value: "sync", Usage: "Stream storage acknowledgement: " + modes},
 	}
 }
@@ -101,13 +99,16 @@ func ParseOutput(c *cli.Context, spec OutputSpec) (OutputOptions, error) {
 	if strings.TrimSpace(o.Path) == "" {
 		return o, errors.New("--output-path must not be empty")
 	}
+	if output.IsStderr(o.Path) {
+		return o, fmt.Errorf("--output-path %q is reserved for diagnostics", o.Path)
+	}
 	if o.Format != output.Stream {
 		if c.IsSet(SyncModeFlagName) {
 			return o, errors.New("--output-sync-mode requires --output-format stream")
 		}
 		return o, nil
 	}
-	if !c.IsSet(PathFlag) || localfile.IsStdoutPath(o.Path) {
+	if !c.IsSet(PathFlag) || output.IsStdout(o.Path) {
 		return o, errors.New("--output-format stream requires --output-path to a Unix socket")
 	}
 	switch mode := c.String(SyncModeFlagName); mode {
@@ -140,97 +141,6 @@ func (o OutputOptions) OpenLocal(stdout io.Writer, tool string, mode localfile.W
 	d.CheckFile = o.CheckFile
 	w, err := d.Open()
 	return w, d.Close, err
-}
-
-// CheckOutputPaths prevents diagnostics from corrupting a result, including via existing aliases.
-func CheckOutputPaths(output string, diagnostics ...string) error {
-	type entry struct {
-		name     string
-		absolute string
-		info     os.FileInfo
-	}
-	stdout, _ := os.Stdout.Stat()
-	var seen []entry
-	for i, p := range append([]string{output}, diagnostics...) {
-		if p == "" {
-			continue
-		}
-		if i > 0 && localfile.IsStdoutPath(p) {
-			return fmt.Errorf("diagnostic path %q refers to stdout", p)
-		}
-		path := p
-		if localfile.IsStdoutPath(p) {
-			path = "/dev/stdout"
-		}
-		absolute := path
-		if !filepath.IsAbs(path) {
-			dir, err := os.Getwd()
-			if err != nil {
-				return err
-			}
-			absolute = dir + string(os.PathSeparator) + path //nolint:gocritic // Join collapses ".." before following a symlink.
-		}
-		// An inaccessible path has no observable identity. Its owner handles
-		// the open error (standalone logging can fall back to stderr).
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			// Resolve existing parents so two names for a new file cannot mix logs and results.
-			absolute, err = newFilePath(absolute)
-			if err != nil {
-				return err
-			}
-			// Creating an intermediate directory can make "new/../existing" reachable.
-			info, _ = os.Stat(absolute)
-		}
-		if i > 0 && stdout != nil && info != nil && os.SameFile(stdout, info) {
-			return fmt.Errorf("diagnostic path %q refers to stdout", p)
-		}
-		for _, prev := range seen {
-			if absolute == prev.absolute || (info != nil && prev.info != nil && os.SameFile(info, prev.info)) {
-				return fmt.Errorf("output paths %q and %q refer to the same destination", prev.name, p)
-			}
-		}
-		seen = append(seen, entry{name: p, absolute: absolute, info: info})
-	}
-	return nil
-}
-
-func newFilePath(path string) (string, error) {
-	if trimmed := strings.TrimRight(path, string(os.PathSeparator)); trimmed != "" {
-		path = trimmed
-	}
-	resolved, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		return resolved, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if _, err := os.Lstat(path); err == nil {
-		return "", fmt.Errorf("output path %q contains a broken symlink", path)
-	}
-	dir, name := filepath.Split(path)
-	parent, err := newFilePath(dir)
-	if err != nil {
-		return "", err
-	}
-	candidate := filepath.Join(parent, name)
-	// A missing prefix followed by ".." may expose a link that the original lookup missed.
-	info, err := os.Lstat(candidate)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return candidate, nil
-	case err != nil:
-		return "", err
-	case info.Mode()&os.ModeSymlink != 0:
-		resolved, err := filepath.EvalSymlinks(candidate)
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("output path %q contains a broken symlink", path)
-		}
-		return resolved, err
-	default:
-		return candidate, nil
-	}
 }
 
 // EndOutput finishes a successful capture. Async producers also send their legacy

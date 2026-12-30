@@ -41,7 +41,7 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 	// Establish output before attaching probes; deferred cleanup ends it last.
 	outputPath := cfg.OutputPath
 	if outputPath == "" && cfg.OutputFormat != output.Stream {
-		outputPath = "stdout"
+		outputPath = output.Stdout
 	}
 	sink, sinkCleanup, err := newWriter(groupCtx, cfg.Output, &writerOptions{
 		outputFormat:          cfg.OutputFormat,

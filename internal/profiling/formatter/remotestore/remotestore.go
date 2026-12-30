@@ -67,6 +67,9 @@ func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
 	}
 
 	path := cfg.Destination
+	if output.IsStdout(path) || output.IsStderr(path) {
+		return nil, fmt.Errorf("remote profiling destination %q must be a Unix socket", path)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("inspect remote profiling destination %q: %w", path, err)

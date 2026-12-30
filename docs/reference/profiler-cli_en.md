@@ -10,6 +10,19 @@ This reference lists `profiler` parameters, defaults, and applicability. See [CL
 
 Local collection defaults to collapsed stacks on stdout. Stream requires an explicit Unix socket.
 
+## Observation output paths
+
+The same path rules apply to profiler, irqtracing, iotracing, dropwatch, tcpshark retransmit, and sched-blame.
+
+| `--output-path` value | Destination |
+| --- | --- |
+| `stdout`, `-`, `/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1` | Local formats write to stdout. With `tui`, these aliases open the [terminal viewer](#terminal-flame-graph-and-replay) without saving a gob report. |
+| `stderr`, `/dev/stderr`, `/dev/fd/2`, `/proc/self/fd/2` | Reserved for diagnostics. Collection rejects these values. |
+| `./stdout`, `./stderr`, other filenames | Write the local result to the named file. |
+| `stdout/` or another directory | The tool generates a filename in the directory. A trailing slash also creates a missing directory. |
+
+Paths are matched literally. Quote filenames containing spaces. For streaming, pass the Unix socket explicitly, for example `--output-format stream --output-path /var/run/huatuo-toolstream.sock`.
+
 ## General
 
 | Parameter | Default | Applies To | Description |
@@ -80,6 +93,6 @@ When the hardware PMU event or sampling is unsupported, the command exits with c
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `--log-level` | `error` | `trace`, `debug`, `info`, `warn`, or `error` |
-| `--log-file` | `stderr` | Log file path or `stderr` |
+| `--log-file` | `stderr` | Log file path or any stderr alias listed above. Use `./stderr` for a file named `stderr` |
 | `--log-size` | `100` | Log rotation size in MB; `0` disables rotation. File output only |
 | `--verbose` | `false` | Set the log level to debug and use the configured log destination. |

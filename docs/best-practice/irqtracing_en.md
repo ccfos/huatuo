@@ -38,6 +38,8 @@ The optional `--max-events-per-second-per-cpu N` limits the total source and vic
 
 Supported formats are `collapsed` (default), `flamegraph`, `svg`, `tui`, `json`, and `stream`. Local output defaults to stdout. Stream requires a Unix socket and uses synchronous storage acknowledgement. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:
 
+See the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths) for standard stream aliases and filenames such as `./stderr`.
+
 ```text
 source;source[raiser,NET_RX];raise_softirq_[k] 12
 victim;victim[worker(123),NET_RX];work 4

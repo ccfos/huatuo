@@ -241,3 +241,20 @@ func checkCaptureFlags(c *cli.Context) error {
 	}
 	return validateFlags(c, out)
 }
+
+func TestOutputPathPreservesFilename(t *testing.T) {
+	for _, format := range []string{"text", "stream"} {
+		for _, path := range []string{"./stdout", "./stderr", "stdout/", "stderr/", " stdout ", "file", "localfile", "socket"} {
+			app := &cli.App{Flags: appFlags(), Action: func(c *cli.Context) error {
+				out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+				if out.Path != path {
+					t.Errorf("parsed path = %q, want %q", out.Path, path)
+				}
+				return err
+			}}
+			if err := app.Run([]string{"dropwatch", "--output-format", format, "--output-path", path}); err != nil {
+				t.Errorf("%s %q: %v", format, path, err)
+			}
+		}
+	}
+}
