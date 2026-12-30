@@ -424,8 +424,8 @@
 	},
 	"timepicker": {},
 	"timezone": "browser",
-	"title": "Continuous Profiling",
-	"uid": "continuous-profiling",
+	"title": "v2.4.0 HuaTuo Continuous Profiling",
+	"uid": "huatuo-continuous-profiling",
 	"description": "Host and container profiling by Region, node and task. Node is the Agent hostname; container IDs identify workloads.",
 	"version": 1,
 	"refresh": "10s"

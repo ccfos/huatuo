@@ -13,7 +13,7 @@
 # limitations under the License.
 
 def grafana_profiling_url($grafana; $region):
-  $grafana + "/d/continuous-profiling?var-region=" + ($region | @uri)
+  $grafana + "/d/huatuo-continuous-profiling?var-region=" + ($region | @uri)
   + "&var-hostname=" + (.hostname | @uri)
   + "&var-tracer_task_id=" + (.request_id | @uri)
   + "&var-scope=" + (

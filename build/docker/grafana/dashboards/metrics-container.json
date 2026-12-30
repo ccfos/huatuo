@@ -4685,8 +4685,8 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "v2.3.0 Metric Dashboard - Container View",
-  "uid": "huatuo-metrics-ctr-v2-3-0",
+  "title": "v2.4.0 HuaTuo Container Metrics",
+  "uid": "huatuo-metrics-for-containers",
   "version": 3,
   "weekStart": ""
 }

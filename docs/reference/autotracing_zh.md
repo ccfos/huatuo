@@ -176,7 +176,7 @@ cgroup v1 事件示例（省略部分公共字段）：
 
 dload 文本事件和火焰图使用同一次采集的调用栈，并共享事件的 `tracer_task_id`。分组中的 `container` 使用容器主机名，依次回退到容器名和容器 ID。名为 `host` 的容器显示为 `host (container)`。
 
-设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → loadavg → details**，点击第一列 **Flame graph** 的链接可打开 **Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
+设置 `AutoTracing.Dload.EnableProfiling = true` 并配置 Elasticsearch 后，dload 可以发布火焰图快照。在 **HuaTuo AutoTracing Event** 大盘中，找到 **CPU → loadavg → details**，点击第一列 **Flame graph** 的链接可打开 **HuaTuo Continuous Profiling**。只有成功发布快照的事件才有链接。Grafana 通过 huatuo-apiserver 使用事件的 `started_timestamp` 和 `uploaded_timestamp` 生成链接，链接使用 `huatuo-apiserver` 数据源，火焰图使用 Pyroscope 数据源。
 
 | 字段 | 说明 |
 | --- | --- |

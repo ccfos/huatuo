@@ -540,8 +540,8 @@ The 17 latency bounds in seconds are `0.00005`, `0.0001`, `0.00025`, `0.0005`,
 
 #### Grafana
 
-**blk_iotrace Intervals** in **Metric Dashboard - Host View** and
-**Container blk_iotrace Intervals** in **Metric Dashboard - Container View**
+**blk_iotrace Intervals** in **HuaTuo Host Metrics** and
+**Container blk_iotrace Intervals** in **HuaTuo Container Metrics**
 show latency distributions and I/O counts by collection interval. In the host
 view, selecting multiple hosts groups their samples into shared time windows
 of at least one minute.
@@ -590,7 +590,7 @@ huatuo_bamai_blk_device_health_freeze_total{disk="sda",hostname="hostname",regio
 |---|---|---|---|---|
 | blk_device_health_freeze_total | cumulative block-device freeze events; resets when the device is replaced. | count | Host | host, region, disk |
 
-View this metric under **Overview → Selected Metric** in **Metric Dashboard - Host View**.
+View this metric under **Overview → Selected Metric** in **HuaTuo Host Metrics**.
 
 ### blk-throttle waits
 

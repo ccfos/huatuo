@@ -12,17 +12,17 @@ Choose one of three paths: [view the demo](#view-the-demo), [run containers](#ru
 
 Log in to the [demo site](http://console.huatuo.tech) to view kernel metrics, abnormal events, and flame graphs. The demo username is `huatuo` and the password is `huatuo1024`.
 
-- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/autotracing-event)
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/huatuo-autotracing-and-events)
 
   ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [Metric Dashboard - Host View](http://console.huatuo.tech/d/metrics-host)
+- [HuaTuo Host Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-hosts)
 
-  ![Metric Dashboard - Host View](/docs/img/quickstart-metrics-host.png)
+  ![HuaTuo Host Metrics](/docs/img/quickstart-metrics-host.png)
 
-- [Metric Dashboard - Container View](http://console.huatuo.tech/d/metrics-container)
+- [HuaTuo Container Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-containers)
 
-  ![Metric Dashboard - Container View](/docs/img/quickstart-metrics-container.png)
+  ![HuaTuo Container Metrics](/docs/img/quickstart-metrics-container.png)
 
 ## Run Containers
 

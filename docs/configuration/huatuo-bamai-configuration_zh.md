@@ -332,7 +332,7 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 两种工具均使用 `RunTracingToolTimeout` 指定采集秒数。工具失败时不自动切换。
 
 点击 Grafana CPU 事件列表的火焰图入口，打开所选事件对应的图。两种工具的展示时间都取自事件的 `started_timestamp` 和 `uploaded_timestamp`。
-也可在 Continuous Profiling 的宿主机或容器面板查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_task_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
+也可在 **HuaTuo Continuous Profiling** 面板中按宿主机或容器查询 `profiler` 结果。将 Task ID 设为事件的 `tracer_task_id`，将 `type` 设为 `process_cpu:cpu:nanoseconds:cpu:nanoseconds`，并选择覆盖采样时段的时间范围。 [查看火焰图](/docs/best-practice/continuous-profiling_zh.md#5-查看火焰图)
 
 #### 7.1 容器 CPU 突增
 

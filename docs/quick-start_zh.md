@@ -12,17 +12,17 @@ weight: 1
 
 登录[示例网站](http://console.huatuo.tech)查看内核指标、异常事件和火焰图。示例账户为 `huatuo`，密码为 `huatuo1024`。
 
-- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/autotracing-event)
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/huatuo-autotracing-and-events)
 
   ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [Metric Dashboard - Host View](http://console.huatuo.tech/d/metrics-host)
+- [HuaTuo Host Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-hosts)
 
-  ![Metric Dashboard - Host View](/docs/img/quickstart-metrics-host.png)
+  ![HuaTuo Host Metrics](/docs/img/quickstart-metrics-host.png)
 
-- [Metric Dashboard - Container View](http://console.huatuo.tech/d/metrics-container)
+- [HuaTuo Container Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-containers)
 
-  ![Metric Dashboard - Container View](/docs/img/quickstart-metrics-container.png)
+  ![HuaTuo Container Metrics](/docs/img/quickstart-metrics-container.png)
 
 ## 运行容器
 

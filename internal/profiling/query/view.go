@@ -40,7 +40,7 @@ type ViewPanel string
 
 const (
 	ViewPanelPerf                ViewPanel = "autotracing-flame-redirect"
-	ViewPanelContinuousProfiling ViewPanel = "continuous-profiling"
+	ViewPanelContinuousProfiling ViewPanel = "huatuo-continuous-profiling"
 )
 
 // BuildViewURL encodes a selection for the given Grafana dashboard.

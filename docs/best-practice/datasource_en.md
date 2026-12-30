@@ -47,21 +47,24 @@ Data sources are loaded automatically from `build/docker/grafana/datasources/`:
 
 Dashboards are loaded automatically from `build/docker/grafana/dashboards/`:
 
-- **v2.3.0 Metric Dashboard - Host View**, with continuous disk I/O monitoring in the **IO** section
-- **v2.3.0 Metric Dashboard - Container View**
-- **v2.3.0 HuaTuo AutoTracing Event**
-- Continuous Profiling (host)
-- Continuous Profiling (container)
+- **HuaTuo Host Metrics**, with continuous disk I/O monitoring in the **IO** section
+- **HuaTuo Container Metrics**
+- **HuaTuo AutoTracing Event**
+- **HuaTuo Continuous Profiling** (hosts and containers)
 - AutoTracing Flame Redirect
 
+If your Grafana database still contains the old UIDs for the four HuaTuo dashboards above, back it up first.
+Move those four JSON files out of the provisioning directory and wait for Grafana to remove the old dashboards
+before adding the new files. Upgrade huatuo-apiserver at the same time and update existing bookmarks.
+
 In a standard deployment, the event, host metrics, and continuous profiling dashboards select
-the first available region and node in alphabetical order. Container View selects the
+the first available region and node in alphabetical order. HuaTuo Container Metrics selects the
 first available `region`, `container_namespace`, and `container_hostname` in sequence.
 Valid URL parameters take precedence.
 
-In **Metric Dashboard - Host View**, disk trends and `blk_iotrace` use the **region** and **hostname** selectors. The **blk_iotrace** section groups the interval, latency, and size charts with their shared filters. The disk list follows the selected regions, hosts, and time range.
+In **HuaTuo Host Metrics**, disk trends and `blk_iotrace` use the **region** and **hostname** selectors. The **blk_iotrace** section groups the interval, latency, and size charts with their shared filters. The disk list follows the selected regions, hosts, and time range.
 
-In **Metric Dashboard - Container View**, general metrics show matching series across
+In **HuaTuo Container Metrics**, general metrics show matching series across
 nodes for the selected regions, namespaces, and container hostnames. The IO filters
 narrow that selection to one target. Use **IO Node** and **IO Disk** to choose the node and disk.
 If a bookmarked IO target falls outside the top-level selection, the IO charts show no data.

@@ -68,7 +68,7 @@ verify_mcp_cpu_views() {
   .base == "https://profiles.example"
     and .counter == "9007199254740993"
     and if $id == "tracecpuidleprofile0"
-    then .path == "/d/continuous-profiling" and .query == {
+    then .path == "/d/huatuo-continuous-profiling" and .query == {
       orgId: ["1"],
       from: ["1735691461123"],
       to: ["1735691465223"],
@@ -132,7 +132,7 @@ verify_mcp_cpu_views() {
 		|| fatal "MCP returned an invalid host CPU trace URL"
 	jq -e '
   .base == "https://profiles.example"
-    and .path == "/d/continuous-profiling"
+    and .path == "/d/huatuo-continuous-profiling"
     and .counter == "9007199254740993"
     and .query == {
       orgId: ["1"],

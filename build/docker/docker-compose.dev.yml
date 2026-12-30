@@ -37,7 +37,7 @@ services:
   grafana:
     logging: *dev-logging
     environment:
-      GF_USERS_HOME_PAGE: "/d/autotracing-event-v2-3-0?var-region=pre-test&var-hostname=huatuo-dev-node"
+      GF_USERS_HOME_PAGE: "/d/huatuo-autotracing-and-events?var-region=pre-test&var-hostname=huatuo-dev-node"
       # Match the grafana-mcp user in devconf/huatuo-apiserver.conf.
       HUATUO_GRAFANA_MCP_TOKEN: huatuo-dev-grafana-mcp-token
     volumes:

@@ -145,9 +145,9 @@ A successful response means the result is published. `items` may be empty, for e
 
 ### 5. View the Flame Graph
 
-This example profiles the local host. Open **Continuous Profiling**, shared by host and container scopes:
+This example profiles the local host. Open **HuaTuo Continuous Profiling**, shared by host and container scopes:
 
-- URL: [http://localhost:3000/d/continuous-profiling](http://localhost:3000/d/continuous-profiling). Replace `localhost:3000` for your environment.
+- URL: [http://localhost:3000/d/huatuo-continuous-profiling](http://localhost:3000/d/huatuo-continuous-profiling). Replace `localhost:3000` for your environment.
 - Username/password: `admin / admin`. Change the password when prompted on first login.
 
 Steps:

@@ -49,20 +49,23 @@ Grafana 默认账号为 `admin/admin`。首次登录后应立即修改密码。
 
 仪表盘由 `build/docker/grafana/dashboards/` 自动加载：
 
-- **v2.3.0 Metric Dashboard - Host View**，**IO** 分组包含磁盘 I/O 持续监控
-- **v2.3.0 Metric Dashboard - Container View**
-- **v2.3.0 HuaTuo AutoTracing Event**
-- Continuous Profiling（宿主机）
-- Continuous Profiling（容器）
+- **HuaTuo Host Metrics**，**IO** 分组包含磁盘 I/O 持续监控
+- **HuaTuo Container Metrics**
+- **HuaTuo AutoTracing Event**
+- **HuaTuo Continuous Profiling**（宿主机和容器共用）
 - AutoTracing Flame Redirect
+
+如果复用的 Grafana 数据库中仍有上述四个 HuaTuo 仪表盘的旧 UID，请先备份数据库。
+将这四个 JSON 文件暂时移出预配置目录，等 Grafana 移除旧仪表盘后再放入新版文件。
+同时升级 huatuo-apiserver，并更新旧书签。
 
 普通部署中，事件、宿主机指标和持续剖析仪表盘的地域和节点筛选器默认选择按名称升序排列的第一项。
 容器视图依次选择 `region`、`container_namespace` 和 `container_hostname` 的首个可用值。
 链接中指定的有效变量值优先。
 
-在 **Metric Dashboard - Host View** 中，磁盘趋势和 `blk_iotrace` 共用顶部的 **region** 和 **hostname** 筛选项。**blk_iotrace** 分组将区间、延时、大小三张图及其共用筛选栏放在一起。磁盘列表随区域、主机和时间范围更新。
+在 **HuaTuo Host Metrics** 中，磁盘趋势和 `blk_iotrace` 共用顶部的 **region** 和 **hostname** 筛选项。**blk_iotrace** 分组将区间、延时、大小三张图及其共用筛选栏放在一起。磁盘列表随区域、主机和时间范围更新。
 
-在 **Metric Dashboard - Container View** 中，普通指标显示所选地域、命名空间和容器主机名在各节点上的匹配序列。
+在 **HuaTuo Container Metrics** 中，普通指标显示所选地域、命名空间和容器主机名在各节点上的匹配序列。
 IO 筛选器在此范围内单选目标，使用 **IO Node** 和 **IO Disk** 定位节点和磁盘。
 如果书签中的 IO 目标超出顶部筛选范围，IO 图表会显示无数据。请重新选择范围内的 IO 目标。
 

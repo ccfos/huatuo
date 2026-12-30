@@ -7934,8 +7934,8 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "v2.3.0 Metric Dashboard - Host View",
-  "uid": "huatuo-metrics-host-v2-3-0",
+  "title": "v2.4.0 HuaTuo Host Metrics",
+  "uid": "huatuo-metrics-for-hosts",
   "version": 3,
   "weekStart": ""
 }

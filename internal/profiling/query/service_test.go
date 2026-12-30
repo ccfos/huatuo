@@ -2932,7 +2932,7 @@ func TestViewURLPreservesSelectionAndOmitsUnsupportedConditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parameters := parsed.Query()
-	if parsed.Path != "/d/continuous-profiling" || parameters.Get("var-tracer_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
+	if parsed.Path != "/d/huatuo-continuous-profiling" || parameters.Get("var-tracer_id") != "task-a" || parameters.Get("from") != "1000" || parameters.Get("to") != "2000" || parameters.Get("var-sample_filters") != `,comm="worker,\"one\""` {
 		t.Fatalf("view URL changed selection or escaped label incorrectly: %s", raw)
 	}
 	selection.SampleMatchers = nil
@@ -2973,7 +2973,7 @@ func TestBuildViewURLDashboardBases(t *testing.T) {
 		idParam string
 	}{
 		{ViewPanelPerf, "/autotracing-flame-redirect", "var-id"},
-		{ViewPanelContinuousProfiling, "/continuous-profiling", "var-tracer_id"},
+		{ViewPanelContinuousProfiling, "/huatuo-continuous-profiling", "var-tracer_id"},
 	} {
 		t.Run(string(panel.kind), func(t *testing.T) {
 			for _, base := range []struct {

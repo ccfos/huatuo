@@ -145,9 +145,9 @@ curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
 
 ### 5. 查看火焰图
 
-示例是对本机进行剖析，打开统一的 **Continuous Profiling** 面板：
+示例是对本机进行剖析，打开统一的 **HuaTuo Continuous Profiling** 面板：
 
-- 地址：[http://localhost:3000/d/continuous-profiling](http://localhost:3000/d/continuous-profiling) （根据实际环境地址替换 `localhost:3000`）
+- 地址：[http://localhost:3000/d/huatuo-continuous-profiling](http://localhost:3000/d/huatuo-continuous-profiling) （根据实际环境地址替换 `localhost:3000`）
 - 账号/密码：`admin / admin` （首次登录按提示修改密码）
 
 操作步骤：
