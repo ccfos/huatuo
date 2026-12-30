@@ -17,7 +17,15 @@ The development Compose setup builds an image from the current workspace and sta
 sudo make compose-dev-up
 ```
 
-Compose aggregates component logs in the foreground. After changing source code, stop the environment with `Ctrl+C` and rerun the command. Docker reuses the toolchain and Go build caches.
+The stack runs in the background. Use this command to follow the logs.
+
+```bash
+sudo docker compose -f build/docker/docker-compose.yml -f build/docker/docker-compose.dev.yml logs --tail 100 -f
+```
+
+Press `Ctrl+C` to stop following the logs. To stop the services and keep the containers,
+replace `logs --tail 100 -f` with `stop` in the command above.
+After changing the source, rerun `sudo make compose-dev-up`.
 
 After debugging, remove the containers, data volumes, and development image:
 

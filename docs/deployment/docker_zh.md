@@ -58,6 +58,8 @@ Compose 自动安装 IO 周期总览和性能剖析标签过滤使用的 Busines
 
 ### 开发栈持续性能剖析
 
+升级已有开发栈前，请备份需要保留的 Elasticsearch 索引，以免容器重建时丢失。
+
 在仓库根目录启动已配置 ES 存储、API 鉴权和 Grafana 数据源的开发栈：
 
 ```bash
@@ -75,7 +77,7 @@ make compose-dev-up
 
 采集脚本需要 Bash、`curl`、`jq`、`kubectl`、`ip`、`crictl` 以及本机 Kubernetes 节点。
 容器模式需要 `gcc:14` 镜像，每次采集 20 秒。IRQ 模式使用下文的 PostgreSQL 和 pgbench 镜像，采集 60 秒。
-启动后，在另一个终端从仓库根目录选择模式。
+启动成功后，在仓库根目录选择采集模式。
 
 ```bash
 # 默认采集临时容器的 on-CPU

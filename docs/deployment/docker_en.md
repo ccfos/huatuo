@@ -56,6 +56,9 @@ interval overview and profiling label filters. Install this plugin when using an
 
 ### Continuous profiling in the development stack
 
+Before upgrading an existing development stack, back up any Elasticsearch indices
+you need to keep. Recreating the container can erase them.
+
 From the repository root, start the development stack with ES storage, API authentication,
 and Grafana data sources configured:
 
@@ -76,7 +79,7 @@ update both service configurations under `build/docker/devconf/` and the Grafana
 The collection script requires Bash, `curl`, `jq`, `kubectl`, `ip`, `crictl`, and a local Kubernetes node.
 Container modes require the `gcc:14` image and profile for 20 seconds per task. IRQ mode uses the
 PostgreSQL and pgbench images listed below and profiles for 60 seconds.
-After startup, select modes from another terminal at the repository root.
+After startup, select modes from the repository root.
 
 ```bash
 # Default: profile on-CPU execution in a temporary container

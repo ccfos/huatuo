@@ -9,13 +9,13 @@ weight: 6
 
 ## 测试命令
 
-1. 在仓库根目录启动开发栈，并保持终端运行。
+1. 在仓库根目录启动开发栈。
 
    ```bash
    make compose-dev-up
    ```
 
-2. 服务就绪后，等待 Prometheus 完成一次采集（默认间隔 15 秒），再另开终端运行测试。
+2. 服务就绪后，等待 Prometheus 完成一次采集（默认间隔 15 秒），再运行测试。
 
    ```bash
    bash build/docker/run_test_mcp_cpuidle.sh

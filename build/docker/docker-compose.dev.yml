@@ -1,6 +1,19 @@
+x-logging: &dev-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
+  elasticsearch:
+    logging: *dev-logging
+
+  prometheus:
+    logging: *dev-logging
+
   huatuo-apiserver:
     image: huatuo/huatuo-bamai:dev
+    logging: *dev-logging
     pull_policy: never
     build:
       context: ../..
@@ -13,6 +26,7 @@ services:
 
   huatuo-bamai:
     image: huatuo/huatuo-bamai:dev
+    logging: *dev-logging
     pull_policy: never
     hostname: huatuo-dev-node
     command: ["./bin/huatuo-bamai", "--region", "pre-test", "--config", "huatuo-bamai.conf"]
@@ -21,6 +35,7 @@ services:
       - ../../_output/tools:/opt/huatuo/tools:ro
 
   grafana:
+    logging: *dev-logging
     environment:
       GF_USERS_HOME_PAGE: "/d/autotracing-event-v2-3-0?var-region=pre-test&var-hostname=huatuo-dev-node"
       # Match the grafana-mcp user in devconf/huatuo-apiserver.conf.

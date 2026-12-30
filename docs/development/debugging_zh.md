@@ -19,8 +19,14 @@ Elasticsearch、Prometheus 和 Grafana。采集器需要访问宿主机内核和
 sudo make compose-dev-up
 ```
 
-Compose 在前台聚合所有组件日志。修改源码后，按 `Ctrl+C` 停止环境并重新执行
-命令；Docker 会复用工具链和 Go 编译缓存。
+开发栈在后台运行。用以下命令跟踪日志。
+
+```bash
+sudo docker compose -f build/docker/docker-compose.yml -f build/docker/docker-compose.dev.yml logs --tail 100 -f
+```
+
+按 `Ctrl+C` 仅退出日志跟踪。要停止服务并保留容器，将上条命令中的 `logs --tail 100 -f` 换成 `stop`。
+修改源码后，重新运行 `sudo make compose-dev-up`。
 
 调试结束后删除容器、数据卷和开发镜像：
 

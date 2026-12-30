@@ -189,7 +189,7 @@ docker-clean:
 
 compose-dev-up:
 	@$(COMPOSE_DEV) build huatuo-apiserver
-	@$(COMPOSE_DEV) up
+	@$(COMPOSE_DEV) up -d --wait
 
 compose-dev-down:
 	@$(COMPOSE_DEV) down --remove-orphans --volumes
