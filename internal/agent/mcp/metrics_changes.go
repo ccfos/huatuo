@@ -246,7 +246,7 @@ func computeMetricChangeDescription(changed *changedMetricSeries, supplement *me
 func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.PrometheusBackend, request *QueryMetricsRequest, limits metricQueryLimits) ([]MetricSeries, []QueryIssue, error) {
 	used := 0
 	screenedPoints := 0
-	screened, issues, err := s.fetchMetricStatistics(ctx, backend, request, metricStatisticFunctions[:3], "/series", limits, &used, &screenedPoints)
+	screened, issues, err := s.fetchMetricStatistics(ctx, backend, request, metricStatisticFunctions[:3], "/series", limits, &used, &screenedPoints, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -335,13 +335,13 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 			side.Names = []string{changed[i].Name}
 			side.Filters = exactLabels(changed[i].Statistics.Labels)
 			statisticPath := fmt.Sprintf("/series/%d/statistics", i)
-			stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, metricStatisticFunctions[3:], statisticPath, descriptionLimits, &used, &usedPoints)
+			stats, statuses, err := s.fetchMetricStatistics(ctx, backend, &side, metricStatisticFunctions[3:], statisticPath, descriptionLimits, &used, &usedPoints, changed[i].SeriesKey)
 			statisticReadIssues[i] = statuses
 			if err != nil {
 				statisticReadIssues[i] = append(statisticReadIssues[i], queryIssueForError(statisticPath, err))
 				continue
 			}
-			if len(stats) != 1 || metricSeriesKey(stats[0].Name, stats[0].Labels) != changed[i].SeriesKey {
+			if len(stats) != 1 {
 				continue
 			}
 			supplements[i] = stats[0]
@@ -354,13 +354,13 @@ func (s *Queries) queryMetricChanges(ctx context.Context, backend *mcpstorage.Pr
 					Start: request.Window.Start.Add(duration * time.Duration(segmentIndex) / time.Duration(s.changePolicy.SegmentCount)),
 					End:   request.Window.Start.Add(duration * time.Duration(segmentIndex+1) / time.Duration(s.changePolicy.SegmentCount)),
 				}
-				parts, statuses, err := s.fetchMetricStatistics(ctx, backend, &segment, []string{"count", "avg", "min", "max"}, path, descriptionLimits, &used, &usedPoints)
+				parts, statuses, err := s.fetchMetricStatistics(ctx, backend, &segment, []string{"count", "avg", "min", "max"}, path, descriptionLimits, &used, &usedPoints, changed[i].SeriesKey)
 				descriptionIssues[i] = append(descriptionIssues[i], statuses...)
 				if err != nil {
 					descriptionIssues[i] = append(descriptionIssues[i], queryIssueForError(path, err))
 					break
 				}
-				if len(parts) != 1 || metricSeriesKey(parts[0].Name, parts[0].Labels) != changed[i].SeriesKey {
+				if len(parts) != 1 {
 					break
 				}
 				supplements[i].Segments = append(supplements[i].Segments, parts[0].FullWindow)
