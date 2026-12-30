@@ -195,7 +195,11 @@ compose-dev-down:
 	@$(COMPOSE_DEV) down --remove-orphans --volumes
 	@docker image rm huatuo/huatuo-bamai:dev || true
 
+prepare-release:
+	@bash build/prepare-release.sh "$$VERSION"
+
 check: vendor $(BPF_BUILD_STAMP)
+	@bash build/prepare-release.sh --check $(APP_VERSION)
 	@bash build/docker/grafana/generate_mcp_metrics_dashboards.sh --check
 	@$(check-openapi)
 	@set -eu; $(generate-non-openapi)
@@ -262,4 +266,4 @@ integration: build test-build
 e2e: build test-build
 	@bash e2e/run.sh
 
-.PHONY: build install-tools gen-build list-portable-generated-files check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down
+.PHONY: build install-tools gen-build list-portable-generated-files check vendor clean test test-build unit integration e2e docker-build docker-clean compose-dev-up compose-dev-down prepare-release
