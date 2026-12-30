@@ -19,22 +19,8 @@ import (
 	"context"
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
-)
-
-// OutputFormat enumerates the supported profiling output formats.
-// The zero value "" is treated as FormatCollapsed.
-type OutputFormat string
-
-const (
-	FormatCollapsed   OutputFormat = "collapsed"
-	FormatFlameGraph  OutputFormat = "flamegraph"
-	FormatSVG         OutputFormat = "svg"
-	FormatTUI         OutputFormat = "tui"
-	FormatJSON        OutputFormat = "json"
-	FormatSpeedscope  OutputFormat = "speedscope"
-	FormatChromeTrace OutputFormat = "chrometrace"
-	FormatStream      OutputFormat = "stream" // upload to a remote storage backend
 )
 
 // Formatter borrows immutable windows until Add returns. Add errors are not
@@ -46,7 +32,7 @@ const (
 // failures must remain visible, including when joined with cancellation.
 type Formatter interface {
 	// Name returns the canonical format, independent of constructor aliases.
-	Name() OutputFormat
+	Name() output.Format
 	Add(ctx context.Context, window *types.AggregationWindow) error
 	Complete(ctx context.Context) error
 	Close() error
@@ -63,7 +49,7 @@ type Viewer interface {
 // ends in a separator, which requests a directory. "stdout" or "-" denotes standard output.
 type Config struct {
 	CheckOutputFile localfile.FileCheck
-	Format          OutputFormat
+	Format          output.Format
 	Destination     string
 	TracerTaskID    string
 	ToolName        string

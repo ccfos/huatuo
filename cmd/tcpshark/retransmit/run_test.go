@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 func TestRunValidation(t *testing.T) {
@@ -34,7 +36,7 @@ func TestRunValidation(t *testing.T) {
 		{name: "canceled before setup", config: &RunConfig{}, canceled: true, want: "context canceled"},
 		{name: "missing output", config: &RunConfig{}, want: "output is nil"},
 		{name: "invalid output", config: &RunConfig{Output: io.Discard, OutputFormat: "invalid"}, want: "unsupported output"},
-		{name: "missing bpf path", config: &RunConfig{Output: io.Discard, OutputFormat: OutputJSON}, want: "BPF path is required"},
+		{name: "missing bpf path", config: &RunConfig{Output: io.Discard, OutputFormat: output.JSON}, want: "BPF path is required"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -55,16 +57,16 @@ func TestRunValidation(t *testing.T) {
 }
 
 func TestRunPreservesLoadErrorAndBorrowedOutput(t *testing.T) {
-	output := &borrowedOutput{Writer: io.Discard}
+	stdout := &borrowedOutput{Writer: io.Discard}
 	err := Run(t.Context(), &RunConfig{
 		Tracing:      Config{BPFPath: filepath.Join(t.TempDir(), "missing.o")},
-		Output:       output,
-		OutputFormat: OutputText,
+		Output:       stdout,
+		OutputFormat: output.Text,
 	})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Run() = %v, want missing object error", err)
 	}
-	if output.closed {
+	if stdout.closed {
 		t.Fatal("Run closed caller-owned output")
 	}
 }

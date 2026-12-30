@@ -28,6 +28,7 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
@@ -35,20 +36,46 @@ const (
 	FormatFlag       = "output-format"
 	PathFlag         = "output-path"
 	SyncModeFlagName = "output-sync-mode"
-	Stream           = "stream"
 )
 
 type OutputSpec struct {
-	Formats       []string
-	DefaultFormat string
+	Formats       []output.Format
+	DefaultFormat output.Format
 	AllowAsync    bool
 }
 
-var EventOutput = OutputSpec{Formats: []string{"text", "json", Stream}, DefaultFormat: "text", AllowAsync: true}
+func (s OutputSpec) formatNames() string {
+	names := make([]string, len(s.Formats))
+	for i, format := range s.Formats {
+		names[i] = string(format)
+	}
+	return strings.Join(names, ", ")
+}
+
+var (
+	EventOutput = OutputSpec{
+		Formats:       []output.Format{output.Text, output.JSON, output.Stream},
+		DefaultFormat: output.Text,
+		AllowAsync:    true,
+	}
+	ProfileOutput = OutputSpec{
+		Formats: []output.Format{
+			output.Collapsed, output.SVG, output.FlameGraph, output.TUI,
+			output.JSON, output.Speedscope, output.ChromeTrace, output.Stream,
+		},
+		DefaultFormat: output.Collapsed,
+	}
+	IRQOutput = OutputSpec{
+		Formats: []output.Format{
+			output.Collapsed, output.SVG, output.FlameGraph, output.TUI, output.JSON, output.Stream,
+		},
+		DefaultFormat: output.Collapsed,
+	}
+)
 
 type OutputOptions struct {
 	CheckFile localfile.FileCheck
-	Format    string
+	Format    output.Format
 	Path      string
 	SyncMode  toolstream.SyncMode
 }
@@ -60,21 +87,21 @@ func OutputFlags(spec OutputSpec) []cli.Flag {
 		modes = "sync or async"
 	}
 	return []cli.Flag{
-		&cli.StringFlag{Name: FormatFlag, Value: spec.DefaultFormat, Usage: "Observation output format: " + strings.Join(spec.Formats, ", ")},
+		&cli.StringFlag{Name: FormatFlag, Value: string(spec.DefaultFormat), Usage: "Observation output format: " + spec.formatNames()},
 		&cli.StringFlag{Name: PathFlag, Value: "stdout", Usage: "Observation destination: stdout, file, directory, or Unix socket for stream"},
 		&cli.StringFlag{Name: SyncModeFlagName, Value: "sync", Usage: "Stream storage acknowledgement: " + modes},
 	}
 }
 
 func ParseOutput(c *cli.Context, spec OutputSpec) (OutputOptions, error) {
-	o := OutputOptions{Format: c.String(FormatFlag), Path: c.String(PathFlag)}
+	o := OutputOptions{Format: output.Format(c.String(FormatFlag)), Path: c.String(PathFlag)}
 	if !slices.Contains(spec.Formats, o.Format) {
-		return o, fmt.Errorf("unsupported output format %q; expected %s", o.Format, strings.Join(spec.Formats, ", "))
+		return o, fmt.Errorf("unsupported output format %q; expected %s", o.Format, spec.formatNames())
 	}
 	if strings.TrimSpace(o.Path) == "" {
 		return o, errors.New("--output-path must not be empty")
 	}
-	if o.Format != Stream {
+	if o.Format != output.Stream {
 		if c.IsSet(SyncModeFlagName) {
 			return o, errors.New("--output-sync-mode requires --output-format stream")
 		}
@@ -100,7 +127,7 @@ func ParseOutput(c *cli.Context, spec OutputSpec) (OutputOptions, error) {
 // OpenLocal binds the tool's naming and append policy to the selected destination.
 func (o OutputOptions) OpenLocal(stdout io.Writer, tool string, mode localfile.WriteMode) (io.Writer, func() error, error) {
 	ext := ".txt"
-	if o.Format == "json" {
+	if o.Format == output.JSON {
 		ext = ".jsonl"
 		if mode == localfile.Append {
 			mode = localfile.AppendLines

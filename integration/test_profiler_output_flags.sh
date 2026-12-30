@@ -50,9 +50,14 @@ for output_flags_tool in profiler irqtracing; do
 		[[ $(< "${HUATUO_BAMAI_TEST_TMPDIR}/real/capture") == 'existing diagnostic' ]] || fatal "validation overwrote the log"
 	else
 		output_flags_command+=(--bpf-path unused.o)
+		for format in speedscope chrometrace; do
+			assert_output_flags_rejected 'unsupported output format' --output-format "${format}"
+		done
 	fi
 	assert_output_flags_rejected 'requires --output-path' --output-format stream
 	assert_output_flags_rejected 'requires --output-format stream' --output-sync-mode async
+	assert_output_flags_rejected 'profiling stream requires --output-sync-mode sync' \
+		--output-format stream --output-path unused.sock --output-sync-mode async
 	assert_output_flags_rejected 'must not be empty' --output-format collapsed --output-path ''
 	assert_output_flags_rejected 'must not be empty' --output-format tui --output-path ''
 	assert_output_flags_rejected 'tui output requires terminal' --output-format tui

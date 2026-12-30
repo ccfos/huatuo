@@ -25,7 +25,7 @@ import (
 	"syscall"
 
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -80,7 +80,7 @@ func (w contextWriter) Write(p []byte) (int, error) {
 
 // RunTerminalViewer loads a saved report and runs the viewer until it exits.
 func RunTerminalViewer(ctx context.Context, path string) error {
-	if err := output.ValidateTUITerminal(); err != nil {
+	if err := profilefmt.ValidateTUITerminal(); err != nil {
 		return err
 	}
 	decoded, err := readTUIGob(ctx, path)

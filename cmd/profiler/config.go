@@ -21,23 +21,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
 type commandConfig struct {
 	Provider     provider.Config
 	Language     profiling.Language
-	Output       output.Config
+	Output       profilefmt.Config
 	TracerTaskID string
 }
 
-func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
+func loadConfig(cliCtx *cli.Context, out toolcli.OutputOptions) (*commandConfig, error) {
 	duration, err := parseSeconds("duration", cliCtx.Int("duration"))
 	if err != nil {
 		return nil, err
@@ -46,9 +45,6 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	outputFormat := output.OutputFormat(cliCtx.String("output-format"))
-
-	outputPath := cliCtx.String("output-path")
 	var cpuIDs []int
 	if cpuidStr := cliCtx.String("cpu-list"); cpuidStr != "" {
 		cpuIDs, err = parseCPUIDs(cpuidStr)
@@ -110,7 +106,7 @@ func loadConfig(cliCtx *cli.Context) (*commandConfig, error) {
 			PhysicalMemoryProbability: cliCtx.Uint("physical-memory-probability"),
 		},
 		Language:     language,
-		Output:       output.Config{Format: outputFormat, Destination: outputPath},
+		Output:       profilefmt.Config{Format: out.Format, Destination: out.Path},
 		TracerTaskID: cliCtx.String(toolcli.TracerTaskIDFlagName),
 	}
 	return cfg, nil

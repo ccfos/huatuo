@@ -26,18 +26,13 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const textEventBufferSize = 512
-
-// Supported local output formats.
-const (
-	OutputText = "text"
-	OutputJSON = "json"
-)
 
 // writer is the single write destination for a tcpshark session.
 type writer interface {
@@ -194,7 +189,7 @@ func (s *socketWriter) Write(ev *types.TCPRetransmitTracing) error {
 type writerOptions struct {
 	tracerType            string
 	tracerStartedUnixNano int64
-	outputFormat          string
+	outputFormat          output.Format
 	outputPath            string
 	toolName              string
 	version               string
@@ -202,8 +197,8 @@ type writerOptions struct {
 	syncMode              toolstream.SyncMode
 }
 
-func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
-	if options.outputFormat == toolcli.Stream {
+func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions) (writer, func(error) error, error) {
+	if options.outputFormat == output.Stream {
 		id, err := toolcli.TaskIDForStream(options.tracerType, options.taskID)
 		if err != nil {
 			return nil, nil, err
@@ -247,20 +242,20 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 			outputCtx: outputCtx,
 		}, cleanup, nil
 	}
-	if localfile.IsStdoutPath(options.outputPath) && output == nil {
+	if localfile.IsStdoutPath(options.outputPath) && stdout == nil {
 		return nil, nil, fmt.Errorf("output is nil")
 	}
 
-	if options.outputFormat != "text" && options.outputFormat != "json" {
+	if options.outputFormat != output.Text && options.outputFormat != output.JSON {
 		return nil, nil, fmt.Errorf("unsupported output %q", options.outputFormat)
 	}
 	dest := toolcli.OutputOptions{Format: options.outputFormat, Path: options.outputPath}
-	w, closeOutput, err := dest.OpenLocal(output, "tcpshark", localfile.Append)
+	w, closeOutput, err := dest.OpenLocal(stdout, "tcpshark", localfile.Append)
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanup := func(error) error { return closeOutput() }
-	if options.outputFormat == "json" {
+	if options.outputFormat == output.JSON {
 		return &jsonWriter{w: w}, cleanup, nil
 	}
 	return &textWriter{w: w}, cleanup, nil

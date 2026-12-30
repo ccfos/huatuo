@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -116,7 +117,7 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			app := &cli.App{
 				Flags:         appFlags,
-				Before:        runBefore,
+				Before:        prepareTestOutput,
 				AllowExtFlags: true,
 				Writer:        io.Discard,
 				ErrWriter:     io.Discard,
@@ -319,7 +320,7 @@ func TestOffCPUStatsFlag(t *testing.T) {
 func TestValidateOutputFormat(t *testing.T) {
 	for _, format := range []string{"collapsed", "flamegraph", "svg", "json", "speedscope", "chrometrace", "stream"} {
 		ctx := newValidationCLIContext(t, "--output-format", format, "--output-path", "/run/huatuo.sock", "--tracer-task-id", "d0000000000000000010", "--pid", strconv.Itoa(os.Getpid()), "--type", "cpu")
-		require.NoError(t, validateCommonOptions(ctx))
+		require.NoError(t, validateCommonOptions(ctx, testProfileOutput(t, ctx)))
 	}
 }
 
@@ -331,13 +332,13 @@ func TestValidateCommonOptionsOutputFormat(t *testing.T) {
 	// time-based one.
 	ctx := newValidationCLIContext(t, "--pid", pid, "--type", "cpu",
 		"--output-path", outputPath, "--output-format", "chrometrace")
-	require.NoError(t, validateCommonOptions(ctx))
+	require.NoError(t, validateCommonOptions(ctx, testProfileOutput(t, ctx)))
 
 	ctx = newValidationCLIContext(t, "--pid", pid, "--type", "memory",
 		"--output-path", outputPath, "--output-format", "chrometrace")
 	require.EqualError(
 		t,
-		validateCommonOptions(ctx),
+		validateCommonOptions(ctx, testProfileOutput(t, ctx)),
 		"--output-format=chrometrace needs a time-based profile and is not supported by --type=memory",
 	)
 }
@@ -360,7 +361,7 @@ func newValidationCLIContext(t *testing.T, args ...string) *cli.Context {
 		require.NoError(t, appFlag.Apply(set))
 	}
 	require.NoError(t, set.Parse(args))
-	return cli.NewContext(nil, set, nil)
+	return cli.NewContext(cli.NewApp(), set, nil)
 }
 
 func TestParseCPUIDs(t *testing.T) {
@@ -631,7 +632,7 @@ func TestCLITargetFilters(t *testing.T) {
 			actionCalled := false
 			app := &cli.App{
 				Flags:     appFlags,
-				Before:    runBefore,
+				Before:    prepareTestOutput,
 				Writer:    io.Discard,
 				ErrWriter: io.Discard,
 				Action: func(*cli.Context) error {
@@ -709,7 +710,7 @@ func TestCLIOutputOptions(t *testing.T) {
 			actionCalled := false
 			app := &cli.App{
 				Flags:     appFlags,
-				Before:    runBefore,
+				Before:    prepareTestOutput,
 				Writer:    io.Discard,
 				ErrWriter: io.Discard,
 				Action: func(*cli.Context) error {
@@ -727,4 +728,19 @@ func TestCLIOutputOptions(t *testing.T) {
 			require.Equal(t, tc.wantError == "", actionCalled, "CLI action must run only after successful validation")
 		})
 	}
+}
+
+func prepareTestOutput(ctx *cli.Context) error {
+	out, err := toolcli.ParseOutput(ctx, toolcli.ProfileOutput)
+	if err != nil {
+		return err
+	}
+	return runBefore(ctx, out)
+}
+
+func testProfileOutput(t *testing.T, ctx *cli.Context) toolcli.OutputOptions {
+	t.Helper()
+	out, err := toolcli.ParseOutput(ctx, toolcli.ProfileOutput)
+	require.NoError(t, err)
+	return out
 }

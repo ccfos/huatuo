@@ -18,9 +18,10 @@ import (
 	"context"
 	stdjson "encoding/json"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -28,7 +29,7 @@ type formatter struct {
 	destination *localfile.Destination
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatJSON }
+func (*formatter) Name() output.Format { return output.JSON }
 
 func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -65,9 +66,9 @@ func (f *formatter) Complete(ctx context.Context) error {
 }
 
 // NewFormatter initializes window JSON output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	cfg.Format = output.FormatJSON
-	destination, err := output.NewLocalDestination(cfg)
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	cfg.Format = output.JSON
+	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/version"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -94,7 +95,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if c.String(toolcli.TracerTaskIDFlagName) != "" && out.Format != toolcli.Stream {
+	if c.String(toolcli.TracerTaskIDFlagName) != "" && out.Format != output.Stream {
 		return errors.New("--tracer-task-id requires --output-format stream")
 	}
 	tracerType := c.String(toolcli.TracerTypeFlagName)
@@ -157,7 +158,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 		return errors.Join(err, openErr)
 	}
 	var sink writer = &textWriter{w: w}
-	if out.Format == outputJSON {
+	if out.Format == output.JSON {
 		sink = &jsonWriter{w: w}
 	}
 	return errors.Join(writeReport(sink, result, err), closeOutput())
@@ -204,7 +205,7 @@ func writeReport(sink writer, result *types.IOTracingSnapshot, traceErr error) e
 // openToolstream returns a connected client when stream output is set.
 // The caller owns the connection and sends End during report finalization.
 func openToolstream(c *cli.Context, out toolcli.OutputOptions, streamMetadata tracingdomain.StreamMetadata) (*toolstream.Client, error) {
-	if out.Format != toolcli.Stream {
+	if out.Format != output.Stream {
 		return nil, nil
 	}
 

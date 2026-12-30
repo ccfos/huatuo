@@ -19,19 +19,20 @@ import (
 	"path/filepath"
 	"testing"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // Measure the whole task, including deferred rendering and filesystem output.
 // Positive CPU weights keep this workload comparable with the pre-live baseline.
 func BenchmarkSummaryFormatter(b *testing.B) {
-	for _, format := range []output.OutputFormat{output.FormatCollapsed, output.FormatSVG, output.FormatSpeedscope} {
+	for _, format := range []output.Format{output.Collapsed, output.SVG, output.Speedscope} {
 		for _, workload := range []string{"repeated", "unique"} {
 			b.Run(string(format)+"/"+workload, func(b *testing.B) {
 				windows := summaryBenchmarkWindows(workload)
-				cfg := output.Config{
+				cfg := profilefmt.Config{
 					Format:      format,
 					Destination: filepath.Join(b.TempDir(), "profile"),
 				}

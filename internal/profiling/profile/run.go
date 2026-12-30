@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -66,7 +66,7 @@ func run(
 		execution.ID = observation.NewID()
 	}
 
-	formatter, err := factory.NewFormatter(output.Config{
+	formatter, err := factory.NewFormatter(profilefmt.Config{
 		CheckOutputFile: cfg.CheckOutputFile,
 		Format:          cfg.OutputFormat,
 		Destination:     cfg.OutputDestination,
@@ -85,7 +85,7 @@ func executeProfiling(
 	cfg *RunConfig,
 	p *ProfilerMeta,
 	finalizationTimeout time.Duration,
-	formatter output.Formatter,
+	formatter profilefmt.Formatter,
 ) (returnErr error) {
 	defer func() { returnErr = errors.Join(returnErr, formatter.Close()) }()
 
@@ -246,12 +246,12 @@ func executeProfiling(
 
 // completeOutput keeps cancellation active through output preparation and stops
 // the finalization timer before viewing. Failed preparation prevents viewing.
-func completeOutput(ctx context.Context, formatter output.Formatter, endFinalization func() error) error {
+func completeOutput(ctx context.Context, formatter profilefmt.Formatter, endFinalization func() error) error {
 	if err := formatter.Complete(ctx); err != nil {
 		return errors.Join(context.Cause(ctx), err)
 	}
 
-	if viewer, ok := formatter.(output.Viewer); ok {
+	if viewer, ok := formatter.(profilefmt.Viewer); ok {
 		if err := endFinalization(); err != nil {
 			return err
 		}

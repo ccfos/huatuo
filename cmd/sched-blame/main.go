@@ -36,6 +36,7 @@ import (
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/version"
@@ -139,7 +140,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if config.Pod.KubeletSync.Mode == pod.KubeletSyncDisabled {
 		return errors.New("sched-blame requires container discovery: enable Pod.KubeletSync.Mode in the configuration")
 	}
-	if out.Format == toolcli.Stream {
+	if out.Format == output.Stream {
 		config.Log.File = ""
 		config.AutoTracing.SchedBlame.ExternalRatioDebugFile = ""
 	}
@@ -200,7 +201,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 
 	var write func(context.Context, *tracing.WriteRequest) error
 	var checkRatioFile localfile.FileCheck
-	if out.Format == toolcli.Stream {
+	if out.Format == output.Stream {
 		id, err := toolcli.TaskIDForStream(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
 		if err != nil {
 			return err

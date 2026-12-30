@@ -18,6 +18,7 @@ import (
 	"io"
 
 	"github.com/ccfos/huatuo/internal/dropwatch"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 )
 
@@ -38,7 +39,7 @@ type RunConfig struct {
 	TracerType            string
 	TracerStartedUnixNano int64
 	Output                io.Writer
-	OutputFormat          string
+	OutputFormat          output.Format
 	OutputPath            string
 	SyncMode              toolstream.SyncMode
 	ToolName              string

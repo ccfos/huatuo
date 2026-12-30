@@ -19,24 +19,23 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer) error {
+func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer, out toolcli.OutputOptions) error {
 	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(cliCtx, types.TracerRunTypeProfiling)
 	if err != nil {
 		return err
 	}
-	cfg, err := loadConfig(cliCtx)
+	cfg, err := loadConfig(cliCtx, out)
 	if err != nil {
 		return err
 	}

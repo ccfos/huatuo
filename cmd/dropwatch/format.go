@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
@@ -114,7 +115,7 @@ func (s *socketWriter) Write(ev *types.DropWatchTracing) error {
 type writerOptions struct {
 	tracerType            string
 	tracerStartedUnixNano int64
-	outputFormat          string
+	outputFormat          output.Format
 	outputPath            string
 	toolName              string
 	version               string
@@ -122,8 +123,8 @@ type writerOptions struct {
 	syncMode              toolstream.SyncMode
 }
 
-func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
-	if options.outputFormat == toolcli.Stream {
+func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions) (writer, func(error) error, error) {
+	if options.outputFormat == output.Stream {
 		id, err := toolcli.TaskIDForStream(options.tracerType, options.taskID)
 		if err != nil {
 			return nil, nil, err
@@ -164,16 +165,16 @@ func newWriter(runCtx context.Context, output io.Writer, options *writerOptions)
 		}, cleanup, nil
 	}
 
-	if options.outputFormat != "text" && options.outputFormat != "json" {
+	if options.outputFormat != output.Text && options.outputFormat != output.JSON {
 		return nil, nil, fmt.Errorf("unsupported output %q", options.outputFormat)
 	}
 	dest := toolcli.OutputOptions{Format: options.outputFormat, Path: options.outputPath}
-	w, closeOutput, err := dest.OpenLocal(output, "dropwatch", localfile.Append)
+	w, closeOutput, err := dest.OpenLocal(stdout, "dropwatch", localfile.Append)
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanup := func(error) error { return closeOutput() }
-	if options.outputFormat == "json" {
+	if options.outputFormat == output.JSON {
 		return &jsonWriter{w: w}, cleanup, nil
 	}
 	return &textWriter{w: w}, cleanup, nil

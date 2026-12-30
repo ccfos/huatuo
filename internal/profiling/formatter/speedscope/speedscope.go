@@ -21,9 +21,10 @@ import (
 	"io"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -46,12 +47,12 @@ type pendingProfile struct {
 	aggregator  *aggregation.Aggregator
 }
 
-var _ output.Formatter = (*formatter)(nil)
+var _ profilefmt.Formatter = (*formatter)(nil)
 
 // NewFormatter initializes speedscope output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	cfg.Format = output.FormatSpeedscope
-	destination, err := output.NewLocalDestination(cfg)
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	cfg.Format = output.Speedscope
+	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +64,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	}, nil
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatSpeedscope }
+func (*formatter) Name() output.Format { return output.Speedscope }
 
 func (f *formatter) Complete(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -87,7 +88,7 @@ func (f *formatter) Complete(ctx context.Context) error {
 		profiles = append(profiles, &windows[len(windows)-1].Aggregated)
 	}
 
-	if err := output.ClampNegativeSamples(ctx, f.taskID, profiles...); err != nil {
+	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, profiles...); err != nil {
 		return err
 	}
 	result := encoder{

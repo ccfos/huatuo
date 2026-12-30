@@ -25,6 +25,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/log"
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -52,10 +53,14 @@ func main() {
 				return profcli.RunTUIOpen(cliCtx)
 			}
 
-			if err := runBefore(cliCtx); err != nil {
+			out, err := toolcli.ParseOutput(cliCtx, toolcli.ProfileOutput)
+			if err != nil {
 				return err
 			}
-			return runAction(cliCtx, signalLog)
+			if err := runBefore(cliCtx, out); err != nil {
+				return err
+			}
+			return runAction(cliCtx, signalLog, out)
 		},
 	}
 

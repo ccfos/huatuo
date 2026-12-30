@@ -22,8 +22,9 @@ import (
 	"github.com/urfave/cli/v2"
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
-	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -36,8 +37,6 @@ const (
 	cliFlagCPUList                  = "cpu-list"
 	cliFlagDuration                 = "duration"
 	cliFlagMaxEventsPerSecondPerCPU = "max-events-per-second-per-cpu"
-	cliFlagOutputFormat             = "output-format"
-	cliFlagOutputPath               = "output-path"
 	cliFlagEnablePProf              = "enable-pprof"
 	defaultMaxEventsPerSecondPerCPU = uint64(0)
 	maxEventsPerSecondPerCPULimit   = uint64(math.MaxUint32) * 2
@@ -49,14 +48,12 @@ type irqTracingConfig struct {
 	cpuID                    int32
 	duration                 int
 	maxEventsPerSecondPerCPU uint64
-	output                   profileroutput.OutputFormat
+	output                   toolcli.OutputOptions
 }
-
-var irqOutput = toolcli.OutputSpec{DefaultFormat: "collapsed", Formats: []string{"collapsed", "svg", "flamegraph", "json", "tui", toolcli.Stream}}
 
 func appFlags() []cli.Flag {
 	return append(
-		toolcli.OutputFlags(irqOutput),
+		toolcli.OutputFlags(toolcli.IRQOutput),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagBPFPath,
@@ -85,28 +82,19 @@ func appFlags() []cli.Flag {
 	)
 }
 
-func validateFlags(c *cli.Context) error {
+func validateFlags(c *cli.Context, out toolcli.OutputOptions) error {
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}
 
-	return validateOutputFlags(c)
-}
-
-func validateOutputFlags(c *cli.Context) error {
-	out, err := toolcli.ParseOutput(c, irqOutput)
-	if err != nil {
-		return err
-	}
-	format := profileroutput.OutputFormat(out.Format)
-	if format == profileroutput.FormatTUI {
-		return profileroutput.ValidateTUITerminal()
+	if out.Format == output.TUI {
+		return profilefmt.ValidateTUITerminal()
 	}
 
 	return nil
 }
 
-func loadConfig(c *cli.Context) (irqTracingConfig, error) {
+func loadConfig(c *cli.Context, out toolcli.OutputOptions) (irqTracingConfig, error) {
 	cpuID, err := parseCPUListID(c.String(cliFlagCPUList))
 	if err != nil {
 		return irqTracingConfig{}, err
@@ -127,7 +115,7 @@ func loadConfig(c *cli.Context) (irqTracingConfig, error) {
 		cpuID:                    cpuID,
 		duration:                 duration,
 		maxEventsPerSecondPerCPU: limit,
-		output:                   profileroutput.OutputFormat(c.String(cliFlagOutputFormat)),
+		output:                   out,
 	}, nil
 }
 

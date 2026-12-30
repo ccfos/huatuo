@@ -22,12 +22,14 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 func TestLocalDestinationCreatesDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested", "profiles")
 
-	destination, err := NewLocalDestination(Config{Format: FormatSVG, Destination: dir + "/"})
+	destination, err := NewLocalDestination(Config{Format: output.SVG, Destination: dir + "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestLocalDestinationResolvesPaths(t *testing.T) {
 			} else if tc.directory {
 				path += "/"
 			}
-			destination, err := NewLocalDestination(Config{Format: FormatCollapsed, Destination: path})
+			destination, err := NewLocalDestination(Config{Format: output.Collapsed, Destination: path})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +126,7 @@ func TestLocalDestinationRejectsChangedFile(t *testing.T) {
 }
 
 func TestLocalDestinationReportsCloseFailureOnce(t *testing.T) {
-	destination, err := NewLocalDestination(Config{Format: FormatJSON, Destination: filepath.Join(t.TempDir(), "profile")})
+	destination, err := NewLocalDestination(Config{Format: output.JSON, Destination: filepath.Join(t.TempDir(), "profile")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -49,7 +49,7 @@ var (
 func mainAction(ctx *cli.Context) error {
 	showTUI := ctx.Bool("tui")
 	if showTUI {
-		if err := output.ValidateTUITerminal(); err != nil {
+		if err := profilefmt.ValidateTUITerminal(); err != nil {
 			return err
 		}
 	}

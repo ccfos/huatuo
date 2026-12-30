@@ -23,12 +23,13 @@ import (
 
 	"github.com/ccfos/huatuo/core/autotracing"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/tracing"
 )
 
-func localEventWriter(w io.Writer, format string) func(context.Context, *tracing.WriteRequest) error {
+func localEventWriter(w io.Writer, format output.Format) func(context.Context, *tracing.WriteRequest) error {
 	encode := func(event *tracing.WriteRequest) error { return writeEventText(w, event) }
-	if format == "json" {
+	if format == output.JSON {
 		enc := json.NewEncoder(w)
 		encode = func(event *tracing.WriteRequest) error {
 			return enc.Encode(struct {

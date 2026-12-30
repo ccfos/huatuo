@@ -26,9 +26,10 @@ import (
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -42,11 +43,11 @@ type tuiFormatter struct {
 	model       *flamegraphtui.Model
 }
 
-var _ output.Formatter = (*tuiFormatter)(nil)
+var _ profilefmt.Formatter = (*tuiFormatter)(nil)
 
 // NewFormatter validates the terminal before collection starts.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	if err := output.ValidateTUITerminal(); err != nil {
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	if err := profilefmt.ValidateTUITerminal(); err != nil {
 		return nil, err
 	}
 
@@ -55,7 +56,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 		taskID:     cfg.TracerTaskID,
 	}
 	if cfg.Destination != "" {
-		destination, err := output.NewLocalDestination(cfg)
+		destination, err := profilefmt.NewLocalDestination(cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -66,7 +67,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	return f, nil
 }
 
-func (*tuiFormatter) Name() output.OutputFormat { return output.FormatTUI }
+func (*tuiFormatter) Name() output.Format { return output.TUI }
 
 func (f *tuiFormatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -94,7 +95,7 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	aggregated := f.aggregator.Drain()
 	f.aggregator = nil
 
-	if err := output.ClampNegativeSamples(ctx, f.taskID, &aggregated); err != nil {
+	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &aggregated); err != nil {
 		return err
 	}
 	var unit string
@@ -169,7 +170,7 @@ func buildProfileTree(
 ) (*flamegraphtui.StackTree, error) {
 	tree := flamegraphtui.NewStackTree(ctx)
 	var path []string
-	err := output.WalkSamples(ctx, aggregated, func(frames []string, labels []types.ProfileLabel, weight int64) error {
+	err := profilefmt.WalkSamples(ctx, aggregated, func(frames []string, labels []types.ProfileLabel, weight int64) error {
 		if weight == 0 {
 			return nil
 		}
@@ -200,7 +201,7 @@ func appendGroupLabels(path []string, labels []types.ProfileLabel, groupLabelNam
 		case groupLabel == "cpu":
 			path = append(path, groupLabel+labels[index].StringValue)
 		default:
-			path = append(path, output.DisplayLabel(&labels[index], labels))
+			path = append(path, profilefmt.DisplayLabel(&labels[index], labels))
 		}
 	}
 	return path

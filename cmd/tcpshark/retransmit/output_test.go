@@ -30,6 +30,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
@@ -333,17 +334,17 @@ func TestNewWriterUsesInjectedOutput(t *testing.T) {
 
 	tests := []struct {
 		name         string
-		outputFormat string
+		outputFormat output.Format
 		wantType     string
 	}{
 		{
 			name:         "text",
-			outputFormat: OutputText,
+			outputFormat: output.Text,
 			wantType:     "text",
 		},
 		{
 			name:         "json",
-			outputFormat: OutputJSON,
+			outputFormat: output.JSON,
 			wantType:     "json",
 		},
 	}
@@ -386,7 +387,7 @@ func TestNewWriterRejectsInvalidOutput(t *testing.T) {
 	}{
 		{
 			name:    "nil output",
-			options: writerOptions{outputPath: "stdout", outputFormat: OutputText},
+			options: writerOptions{outputPath: "stdout", outputFormat: output.Text},
 			wantErr: "output is nil",
 		},
 		{

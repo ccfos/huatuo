@@ -25,10 +25,10 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/ccfos/huatuo/cmd/tcpshark/retransmit"
 	"github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -433,10 +433,11 @@ func newTestApp(action cli.ActionFunc) *cli.App {
 		Flags:  appFlags(),
 		Before: toolcli.ValidateRootArgs,
 		Action: func(c *cli.Context) error {
-			if err := validateFlags(c); err != nil {
+			out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+			if err != nil {
 				return err
 			}
-			if _, err := toolcli.ParseOutput(c, toolcli.EventOutput); err != nil {
+			if err := validateFlags(c, out); err != nil {
 				return err
 			}
 			return action(c)
@@ -479,7 +480,7 @@ func TestResolveRunOptions(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var options runOptions
-			var output bytes.Buffer
+			var stdout bytes.Buffer
 			app := newTestApp(func(c *cli.Context) error {
 				out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
 				if err != nil {
@@ -488,7 +489,7 @@ func TestResolveRunOptions(t *testing.T) {
 				options = resolveRunOptions(c, "test-version", out)
 				return nil
 			})
-			app.Writer = &output
+			app.Writer = &stdout
 			args := []string{
 				"tcpshark", "--mode", "retransmit", "--enable-tlp",
 				"--duration", "8", "--max-events-per-second", "12", "--output-format", "json",
@@ -505,7 +506,7 @@ func TestResolveRunOptions(t *testing.T) {
 				cfg.Tracing.MaxEventsPerSecond != 12 || !cfg.Tracing.TLPEnabled {
 				t.Fatalf("tracing config = %+v", cfg.Tracing)
 			}
-			if cfg.Output != &output || cfg.OutputFormat != retransmit.OutputJSON ||
+			if cfg.Output != &stdout || cfg.OutputFormat != output.JSON ||
 				cfg.ToolName != tcpSharkToolName || cfg.Version != "test-version" ||
 				cfg.TracerType != types.TracerRunTypeTracing {
 				t.Fatalf("session config = %+v", cfg)

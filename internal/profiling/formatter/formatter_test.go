@@ -24,8 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -43,7 +44,7 @@ func TestFormatterCollapsedOutput(t *testing.T) {
 		},
 	}
 	destination := filepath.Join(t.TempDir(), "profile")
-	formatter := createFormatter(t, output.FormatCollapsed, destination)
+	formatter := createFormatter(t, output.Collapsed, destination)
 	if err := formatter.Add(t.Context(), window); err != nil {
 		t.Fatalf("Formatter.Add() error = %v", err)
 	}
@@ -58,7 +59,7 @@ func TestFormatterCollapsedOutput(t *testing.T) {
 }
 
 func TestFormatterFlameGraphOutput(t *testing.T) {
-	for _, format := range []output.OutputFormat{output.FormatFlameGraph, output.FormatSVG} {
+	for _, format := range []output.Format{output.FlameGraph, output.SVG} {
 		t.Run(string(format), func(t *testing.T) {
 			destination := filepath.Join(t.TempDir(), "profile")
 			window := sampleWindow(3, "source", "raise_softirq_[k]")
@@ -85,7 +86,7 @@ func TestFormatterJSONOutput(t *testing.T) {
 		DroppedSamples: map[string]uint64{types.DropReasonCollection: 3},
 	}
 	destination := filepath.Join(t.TempDir(), "profile")
-	formatter := createFormatter(t, output.FormatJSON, destination)
+	formatter := createFormatter(t, output.JSON, destination)
 	if err := formatter.Add(t.Context(), window); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestFormatterJSONOutput(t *testing.T) {
 
 func TestFormatterCombinesWindows(t *testing.T) {
 	destination := filepath.Join(t.TempDir(), "profile")
-	formatter := createFormatter(t, output.FormatCollapsed, destination)
+	formatter := createFormatter(t, output.Collapsed, destination)
 	window := sampleWindow(7, "work")
 	for range 2 {
 		if err := formatter.Add(t.Context(), window); err != nil {
@@ -140,7 +141,7 @@ func TestFormatterJSONConversionFailurePreservesOutput(t *testing.T) {
 				path = dir
 			}
 
-			formatter := createFormatter(t, output.FormatJSON, path)
+			formatter := createFormatter(t, output.JSON, path)
 			if err := formatter.Add(t.Context(), invalid); err == nil {
 				t.Fatal("Add() error = nil, want conversion failure")
 			}
@@ -168,12 +169,12 @@ func TestFormatterJSONConversionFailurePreservesOutput(t *testing.T) {
 }
 
 func TestFormatterCancellationDoesNotCreateFile(t *testing.T) {
-	for _, format := range []output.OutputFormat{
-		output.FormatCollapsed,
-		output.FormatSVG,
-		output.FormatJSON,
-		output.FormatSpeedscope,
-		output.FormatChromeTrace,
+	for _, format := range []output.Format{
+		output.Collapsed,
+		output.SVG,
+		output.JSON,
+		output.Speedscope,
+		output.ChromeTrace,
 	} {
 		t.Run(string(format), func(t *testing.T) {
 			for _, operation := range []string{"add", "complete"} {
@@ -203,9 +204,9 @@ func TestFormatterCancellationDoesNotCreateFile(t *testing.T) {
 	}
 }
 
-func createFormatter(t *testing.T, format output.OutputFormat, destination string) output.Formatter {
+func createFormatter(t *testing.T, format output.Format, destination string) profilefmt.Formatter {
 	t.Helper()
-	formatter, err := factory.NewFormatter(output.Config{
+	formatter, err := factory.NewFormatter(profilefmt.Config{
 		Format:      format,
 		Destination: destination,
 	})
@@ -233,7 +234,7 @@ func readDestination(t *testing.T, path string) []byte {
 }
 
 func TestFormatterEmptyCollectionDoesNotCreateFile(t *testing.T) {
-	for _, format := range []output.OutputFormat{output.FormatCollapsed, output.FormatSVG, output.FormatJSON} {
+	for _, format := range []output.Format{output.Collapsed, output.SVG, output.JSON} {
 		t.Run(string(format), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
 			formatter := createFormatter(t, format, path)
@@ -258,8 +259,8 @@ func TestFormatterStandardOutputIsNotClosed(t *testing.T) {
 	previous := os.Stdout
 	os.Stdout = file
 	defer func() { os.Stdout = previous }()
-	formatter, err := factory.NewFormatter(output.Config{
-		Format:      output.FormatJSON,
+	formatter, err := factory.NewFormatter(profilefmt.Config{
+		Format:      output.JSON,
 		Destination: "stdout",
 	})
 	if err != nil {
@@ -284,7 +285,7 @@ func TestFormatterStandardOutputIsNotClosed(t *testing.T) {
 }
 
 func TestFormatterOwnsAccumulatedValues(t *testing.T) {
-	for _, format := range []output.OutputFormat{"", output.FormatSVG} {
+	for _, format := range []output.Format{"", output.SVG} {
 		t.Run(string(format), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
 			f := createFormatter(t, format, path)
@@ -330,7 +331,7 @@ func sampleWindow(value int64, names ...string) *types.AggregationWindow {
 }
 
 func TestSummaryFormattersAccumulateSignedFullIdentities(t *testing.T) {
-	for _, format := range []output.OutputFormat{output.FormatCollapsed, output.FormatSVG, output.FormatSpeedscope} {
+	for _, format := range []output.Format{output.Collapsed, output.SVG, output.Speedscope} {
 		t.Run(string(format), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
 			f := createFormatter(t, format, path)
@@ -364,15 +365,15 @@ func TestSummaryFormattersAccumulateSignedFullIdentities(t *testing.T) {
 
 			data := string(readDestination(t, path))
 			switch format {
-			case output.FormatCollapsed:
+			case output.Collapsed:
 				if data != "other 8192\n" {
 					t.Fatalf("weights: %q", data)
 				}
-			case output.FormatSVG:
+			case output.SVG:
 				if !strings.Contains(data, "8192") {
 					t.Fatal("live weight missing")
 				}
-			case output.FormatSpeedscope:
+			case output.Speedscope:
 				var result struct {
 					Profiles []struct {
 						EndValue int64 `json:"endValue"`
@@ -392,7 +393,7 @@ func TestSummaryFormattersAccumulateSignedFullIdentities(t *testing.T) {
 }
 
 func TestSummaryFormattersPublishCanceledSamples(t *testing.T) {
-	for _, format := range []output.OutputFormat{output.FormatCollapsed, output.FormatSVG, output.FormatSpeedscope} {
+	for _, format := range []output.Format{output.Collapsed, output.SVG, output.Speedscope} {
 		t.Run(string(format), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
 			f := createFormatter(t, format, path)
@@ -417,7 +418,7 @@ func TestSVGCancelingDeepStacksDoesNotIncreaseHeight(t *testing.T) {
 	var heights []int
 	for _, canceled := range []bool{false, true} {
 		path := filepath.Join(t.TempDir(), "profile.svg")
-		f := createFormatter(t, output.FormatSVG, path)
+		f := createFormatter(t, output.SVG, path)
 		if canceled {
 			for _, value := range []int64{7, -7} {
 				if err := f.Add(t.Context(), sampleWindow(value, "root", "deep", "leaf")); err != nil {

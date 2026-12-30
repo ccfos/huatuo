@@ -31,8 +31,8 @@ import (
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -73,7 +73,7 @@ func TestRunLogsDataReadingLoopLifecycleOnce(t *testing.T) {
 	defer cancel()
 	cfg := RunConfig{
 		Duration:          0,
-		OutputFormat:      output.FormatJSON,
+		OutputFormat:      output.JSON,
 		OutputDestination: t.TempDir(),
 	}
 	if err := Run(ctx, &cfg, newMeta(profiling.ImplementationNative, profiling.TypeCPU)); err != nil {
@@ -202,7 +202,7 @@ func newRunOutput(t *testing.T) (RunConfig, *runOutput) {
 		}
 	})
 	return RunConfig{
-		OutputFormat:      output.FormatStream,
+		OutputFormat:      output.Stream,
 		OutputDestination: path,
 	}, received
 }
@@ -217,7 +217,7 @@ func TestRunPropagatesOutputFailure(t *testing.T) {
 		return enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: 1}}})
 	}}
 	err := Run(t.Context(), &RunConfig{
-		OutputFormat:      output.FormatJSON,
+		OutputFormat:      output.JSON,
 		OutputDestination: path,
 	}, &ProfilerMeta{
 		Impl:              collector,
@@ -466,7 +466,7 @@ func TestRunRejectsInvalidFormatterBeforeCollection(t *testing.T) {
 	startErr := errors.New("collector must not start")
 	cfg := RunConfig{
 		Duration:          0,
-		OutputFormat:      output.FormatStream,
+		OutputFormat:      output.Stream,
 		OutputDestination: "",
 	}
 	err := Run(ctx, &cfg, &ProfilerMeta{
@@ -508,7 +508,7 @@ func TestRunClosesRemoteOutputOnCollectionFailure(t *testing.T) {
 
 			cfg := RunConfig{
 				Duration:          0,
-				OutputFormat:      output.FormatStream,
+				OutputFormat:      output.Stream,
 				OutputDestination: path,
 			}
 			cfg.ID = "task-1"
@@ -617,7 +617,7 @@ func TestRunRemoteTaskIdentity(t *testing.T) {
 			defer cancel()
 			if err := Run(t.Context(), &RunConfig{
 				ID:                taskID,
-				OutputFormat:      output.FormatStream,
+				OutputFormat:      output.Stream,
 				OutputDestination: path,
 			}, task); err != nil {
 				t.Fatal(err)
@@ -685,7 +685,7 @@ func TestRunFinalFormatFailurePreventsPublication(t *testing.T) {
 		},
 	}
 	err := Run(t.Context(), &RunConfig{
-		OutputFormat:      output.FormatSVG,
+		OutputFormat:      output.SVG,
 		OutputDestination: path,
 	}, &ProfilerMeta{
 		Impl:              collector,
@@ -817,7 +817,7 @@ func TestRunRejectsCallerDeadline(t *testing.T) {
 			}}
 			err := Run(ctx, &RunConfig{
 				Duration:          time.Second,
-				OutputFormat:      output.FormatJSON,
+				OutputFormat:      output.JSON,
 				OutputDestination: destination,
 			}, &ProfilerMeta{
 				Impl:              collector,
@@ -850,7 +850,7 @@ func TestRunSkipsStartupAfterCancellation(t *testing.T) {
 	}}
 	path := filepath.Join(t.TempDir(), "reports")
 	err := Run(ctx, &RunConfig{
-		OutputFormat:      output.FormatJSON,
+		OutputFormat:      output.JSON,
 		OutputDestination: path + string(os.PathSeparator),
 	}, &ProfilerMeta{
 		Impl:              collector,
@@ -1007,7 +1007,7 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 		return waitForValue(0)
 	}}
 	err = Run(t.Context(), &RunConfig{
-		OutputFormat:        output.FormatStream,
+		OutputFormat:        output.Stream,
 		OutputDestination:   path,
 		AggregationInterval: time.Millisecond,
 	}, &ProfilerMeta{
@@ -1198,7 +1198,7 @@ func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
 	err = run(
 		t.Context(),
 		&RunConfig{
-			OutputFormat:      output.FormatStream,
+			OutputFormat:      output.Stream,
 			OutputDestination: path,
 
 			AggregationInterval: time.Millisecond,
@@ -1319,7 +1319,7 @@ type viewingFormatter struct {
 	view     func(context.Context) error
 }
 
-func (viewingFormatter) Name() output.OutputFormat { return output.FormatTUI }
+func (viewingFormatter) Name() output.Format { return output.TUI }
 func (viewingFormatter) Add(context.Context, *types.AggregationWindow) error {
 	return errors.New("viewer lifecycle test received an unexpected window")
 }

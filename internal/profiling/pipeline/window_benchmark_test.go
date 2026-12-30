@@ -26,14 +26,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/ccfos/huatuo/internal/log"
-
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func benchmarkWindowAggregator(b *testing.B, size, depth int) *Pipeline {
@@ -79,12 +77,12 @@ func BenchmarkPipelineSnapshotCycle(b *testing.B) {
 }
 
 func BenchmarkProfilingFormatter(b *testing.B) {
-	for _, format := range []output.OutputFormat{
-		output.FormatCollapsed,
-		output.FormatSVG,
-		output.FormatSpeedscope,
-		output.FormatChromeTrace,
-		output.FormatJSON,
+	for _, format := range []output.Format{
+		output.Collapsed,
+		output.SVG,
+		output.Speedscope,
+		output.ChromeTrace,
+		output.JSON,
 	} {
 		b.Run(string(format), func(b *testing.B) {
 			destination := filepath.Join(b.TempDir(), "profile.out")
@@ -98,7 +96,7 @@ func BenchmarkProfilingFormatter(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				f, err := factory.NewFormatter(output.Config{
+				f, err := factory.NewFormatter(profilefmt.Config{
 					Format:      format,
 					Destination: destination,
 				})
@@ -144,7 +142,7 @@ func BenchmarkProfilingRemoteEncode(b *testing.B) {
 // boundary cannot hide a more expensive aggregation phase.
 func BenchmarkProfilingCycle(b *testing.B) {
 	for _, shared := range []bool{true, false} {
-		for _, format := range []output.OutputFormat{output.FormatCollapsed, output.FormatJSON} {
+		for _, format := range []output.Format{output.Collapsed, output.JSON} {
 			b.Run(fmt.Sprintf("shared=%t/%s", shared, format), func(b *testing.B) {
 				destination := filepath.Join(b.TempDir(), "profile.out")
 				level := log.GetLevel()
@@ -180,7 +178,7 @@ func BenchmarkProfilingCycle(b *testing.B) {
 						ProfileType: a.profileType,
 						Aggregated:  a.aggregator.Drain(),
 					}
-					f, err := factory.NewFormatter(output.Config{
+					f, err := factory.NewFormatter(profilefmt.Config{
 						Format:      format,
 						Destination: destination,
 					})
@@ -315,7 +313,7 @@ func BenchmarkPipelineBatchCycle(b *testing.B) {
 
 type benchmarkSink struct{ total int64 }
 
-func (*benchmarkSink) Name() output.OutputFormat { return output.FormatJSON }
+func (*benchmarkSink) Name() output.Format { return output.JSON }
 
 func (s *benchmarkSink) Add(_ context.Context, w *types.AggregationWindow) error {
 	for i := range w.Aggregated.Samples {
@@ -348,8 +346,8 @@ func BenchmarkProfilingMultiWindow(b *testing.B) {
 			var delivery time.Duration
 			b.ReportAllocs()
 			for b.Loop() {
-				f, err := factory.NewFormatter(output.Config{
-					Format:      output.FormatCollapsed,
+				f, err := factory.NewFormatter(profilefmt.Config{
+					Format:      output.Collapsed,
 					Destination: destination,
 				})
 				if err != nil {
@@ -394,7 +392,7 @@ func BenchmarkProfilingMultiWindow(b *testing.B) {
 }
 
 type benchmarkDelayedFormatter struct {
-	output.Formatter
+	profilefmt.Formatter
 	delay time.Duration
 }
 

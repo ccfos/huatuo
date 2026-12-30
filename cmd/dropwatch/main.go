@@ -45,7 +45,7 @@ func main() {
 		Name:      dropwatchToolName,
 		Usage:     "eBPF tracer for Linux kernel packet drops",
 		Flags:     appFlags(),
-		Before:    validateFlags,
+		Before:    toolcli.ValidateRootArgs,
 		Writer:    os.Stdout,
 		ErrWriter: os.Stderr,
 	}
@@ -58,6 +58,9 @@ func main() {
 	app.Action = func(c *cli.Context) (returnErr error) {
 		output, err := toolcli.ParseOutput(c, toolcli.EventOutput)
 		if err != nil {
+			return err
+		}
+		if err := validateFlags(c, output); err != nil {
 			return err
 		}
 		tracerType := c.String(toolcli.TracerTypeFlagName)

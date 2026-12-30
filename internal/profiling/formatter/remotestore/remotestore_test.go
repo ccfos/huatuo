@@ -28,8 +28,9 @@ import (
 
 	capnp "capnproto.org/go/capnp/v3"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	profilingapi "github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -86,8 +87,8 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 		}
 	})
 
-	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatStream,
+	formatter, err := remotestore.NewFormatter(profilefmt.Config{
+		Format:       output.Stream,
 		Destination:  sockPath,
 		TracerTaskID: "d0000000000000000100",
 		ToolName:     "irqtracing",
@@ -156,8 +157,8 @@ func TestRemoteStoreFormatterCloseDoesNotCommit(t *testing.T) {
 	}
 
 	defer listener.Close()
-	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatStream,
+	formatter, err := remotestore.NewFormatter(profilefmt.Config{
+		Format:       output.Stream,
 		Destination:  path,
 		TracerTaskID: "task",
 		ToolName:     "profiler",
@@ -211,8 +212,8 @@ func TestRemoteStoreFormatterRejectsNonSocket(t *testing.T) {
 				}
 			}
 
-			if _, err := remotestore.NewFormatter(output.Config{
-				Format:      output.FormatStream,
+			if _, err := remotestore.NewFormatter(profilefmt.Config{
+				Format:      output.Stream,
 				Destination: path,
 			}); err == nil {
 				t.Fatal("accepted non-socket remote destination")
@@ -249,8 +250,8 @@ func TestRemoteStoreFormatterReturnsCommitFailure(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	f, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatStream,
+	f, err := remotestore.NewFormatter(profilefmt.Config{
+		Format:       output.Stream,
 		Destination:  path,
 		TracerTaskID: "failed-commit",
 		ToolName:     "profiler",
@@ -300,8 +301,8 @@ func TestRemoteStoreCommitCanExceedDefaultTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:      output.FormatStream,
+	formatter, err := remotestore.NewFormatter(profilefmt.Config{
+		Format:      output.Stream,
 		Destination: path,
 		ToolName:    "profiler",
 	})

@@ -21,10 +21,8 @@ import (
 	"github.com/ccfos/huatuo/internal/toolcli"
 )
 
-var profileOutput = toolcli.OutputSpec{DefaultFormat: "collapsed", Formats: []string{"collapsed", "svg", "flamegraph", "json", "tui", toolcli.Stream, "speedscope", "chrometrace"}}
-
 var appFlags = append(
-	toolcli.OutputFlags(profileOutput),
+	toolcli.OutputFlags(toolcli.ProfileOutput),
 	toolcli.TracerStartedTimestampFlag(),
 	&cli.StringFlag{
 		Name:    "type",

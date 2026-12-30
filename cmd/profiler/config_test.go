@@ -23,6 +23,8 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
@@ -76,7 +78,7 @@ func TestLoadConfig(t *testing.T) {
 	set := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
 	set.String("type", "cpu", "")
 	set.String("language", "c", "")
-	set.String("output-format", "collapsed", "")
+	out := toolcli.OutputOptions{Format: output.Collapsed, Path: "profile.txt"}
 	set.String("tracer-task-id", "trace-123", "")
 	set.String("tool-path", "/opt/huatuo/tools", "")
 	set.String("pid", "123,456", "")
@@ -85,9 +87,12 @@ func TestLoadConfig(t *testing.T) {
 	set.Int("aggr-interval", 10, "")
 	set.Bool("offcpu-stats", true, "")
 	set.Bool("with-hardware-pmu", true, "")
-	cfg, err := loadConfig(cli.NewContext(nil, set, nil))
+	cfg, err := loadConfig(cli.NewContext(nil, set, nil), out)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Output.Format != out.Format || cfg.Output.Destination != out.Path {
+		t.Fatalf("incorrect output: %+v", cfg.Output)
 	}
 	if cfg.Provider.Duration != 30*time.Second || cfg.Provider.AggregationInterval != 10*time.Second {
 		t.Fatalf("incorrect time units: %+v", cfg.Provider)

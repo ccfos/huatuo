@@ -21,7 +21,8 @@ import (
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -42,7 +43,7 @@ type queuedBatch struct {
 // The caller stops and waits for the producer before closing input.
 type Pipeline struct {
 	tracerStartedUnixNano int64
-	formatter             output.Formatter
+	formatter             profilefmt.Formatter
 	aggregationMode       AggregationMode
 	aggregationInterval   time.Duration
 	tracerTaskID          string
@@ -180,7 +181,7 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 }
 
 func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
-	remote := p.formatter.Name() == output.FormatStream
+	remote := p.formatter.Name() == output.Stream
 	// Remote storage currently needs live totals; future snapshot destinations
 	// can reuse this state while local summary formats continue receiving deltas.
 	retain := p.profileType == profiling.ProfileTypePhysicalUsage && remote
@@ -216,7 +217,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	if retain {
 		sealed.Aggregated = p.aggregator.CopyProfile()
 		sealed.Aggregated.TimeNanos = end.UnixNano()
-		if err := output.ClampNegativeSamples(ctx, p.tracerTaskID, &sealed.Aggregated); err != nil {
+		if err := profilefmt.ClampNegativeSamples(ctx, p.tracerTaskID, &sealed.Aggregated); err != nil {
 			return err
 		}
 	} else {

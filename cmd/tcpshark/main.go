@@ -58,11 +58,11 @@ func main() {
 		BuildTime: AppBuildTime,
 	})
 	app.Action = func(c *cli.Context) (returnErr error) {
-		if err := validateFlags(c); err != nil {
-			return err
-		}
 		output, err := toolcli.ParseOutput(c, toolcli.EventOutput)
 		if err != nil {
+			return err
+		}
+		if err := validateFlags(c, output); err != nil {
 			return err
 		}
 		options := resolveRunOptions(c, versionInfo.Version, output)

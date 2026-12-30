@@ -24,11 +24,11 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
-	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/log"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 func TestValidateLoggingOptions(t *testing.T) {
@@ -203,17 +203,16 @@ func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
 			}
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 				"--log-file", diagnostic, "--log-size", size, "--output-path", path)
-			ctx.App = cli.NewApp()
-			require.NoError(t, runBefore(ctx))
+			require.NoError(t, prepareTestOutput(ctx))
 			t.Cleanup(func() {
 				log.SetOutput(io.Discard)
 				require.NoError(t, closeLogging(ctx))
 			})
-			format := output.FormatJSON
+			format := output.JSON
 			if tt.atomic {
-				format = output.FormatTUI
+				format = output.TUI
 			}
-			dst, err := output.NewLocalDestination(output.Config{
+			dst, err := profilefmt.NewLocalDestination(profilefmt.Config{
 				Destination: path, Format: format, CheckOutputFile: ctx.App.Metadata[loggingCloserKey].(profilerLog).checkOutput,
 			})
 			require.NoError(t, err)
@@ -260,8 +259,7 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	require.NoError(t, err)
 	ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 		"--log-file", diagnostic, "--log-size", "1", "--log-level", "info", "--output-path", result)
-	ctx.App = cli.NewApp()
-	require.NoError(t, runBefore(ctx))
+	require.NoError(t, prepareTestOutput(ctx))
 	t.Cleanup(func() {
 		log.SetOutput(io.Discard)
 		require.NoError(t, closeLogging(ctx))
@@ -276,8 +274,8 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(before), "first diagnostic after size rotation")
 
-	dest, err := output.NewLocalDestination(output.Config{
-		Destination: result, Format: output.FormatJSON,
+	dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
+		Destination: result, Format: output.JSON,
 		CheckOutputFile: ctx.App.Metadata[loggingCloserKey].(profilerLog).checkOutput,
 	})
 	require.NoError(t, err)
@@ -306,11 +304,10 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 			const sample = "{\"sample\":1}\n"
 			require.NoError(t, os.WriteFile(result, []byte(sample), 0o600))
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "1", "--output-path", result)
-			ctx.App = cli.NewApp()
-			require.NoError(t, runBefore(ctx))
+			require.NoError(t, prepareTestOutput(ctx))
 			t.Cleanup(func() { log.SetOutput(io.Discard); require.NoError(t, closeLogging(ctx)) })
 			sink := ctx.App.Metadata[loggingCloserKey].(profilerLog)
-			dest, err := output.NewLocalDestination(output.Config{Destination: result, Format: output.FormatJSON, CheckOutputFile: sink.checkOutput})
+			dest, err := profilefmt.NewLocalDestination(profilefmt.Config{Destination: result, Format: output.JSON, CheckOutputFile: sink.checkOutput})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, dest.Close()) })
 			w, err := dest.Open()

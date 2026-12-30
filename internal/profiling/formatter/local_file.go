@@ -18,6 +18,7 @@ import (
 	"os"
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 // NewLocalDestination selects the file naming and publication policy for a profile.
@@ -25,15 +26,15 @@ func NewLocalDestination(cfg Config) (*localfile.Destination, error) {
 	prefix, extension := "perf", ".folded"
 	mode := localfile.Replace
 	switch cfg.Format {
-	case FormatFlameGraph, FormatSVG:
+	case output.FlameGraph, output.SVG:
 		prefix, extension = "flamegraph", ".svg"
-	case FormatSpeedscope:
+	case output.Speedscope:
 		prefix, extension = "profile", ".speedscope.json"
-	case FormatChromeTrace:
+	case output.ChromeTrace:
 		prefix, extension = "profile", ".chrometrace.json"
-	case FormatJSON:
+	case output.JSON:
 		prefix, extension = "profile", ".json"
-	case FormatTUI:
+	case output.TUI:
 		prefix, extension = "profile", ".gob"
 		mode = localfile.Atomic
 	}

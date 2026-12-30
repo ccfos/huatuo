@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -36,7 +37,7 @@ type dropwatchOptions struct {
 	device                string
 	deviceExcluded        string
 	durationSeconds       int
-	outputFormat          string
+	outputFormat          output.Format
 	outputPath            string
 	syncMode              toolstream.SyncMode
 	taskID                string

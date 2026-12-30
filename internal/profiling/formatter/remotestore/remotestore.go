@@ -20,7 +20,8 @@ import (
 	"os"
 	"time"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -31,7 +32,7 @@ type formatter struct {
 	client *toolstream.Client
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatStream }
+func (*formatter) Name() output.Format { return output.Stream }
 
 func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -60,8 +61,8 @@ func (f *formatter) Complete(ctx context.Context) error {
 }
 
 // NewFormatter connects remote output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	if err := output.ValidateDestination(cfg.Destination); err != nil {
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	if err := profilefmt.ValidateDestination(cfg.Destination); err != nil {
 		return nil, err
 	}
 

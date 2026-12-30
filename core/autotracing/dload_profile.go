@@ -24,10 +24,11 @@ import (
 
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -65,8 +66,8 @@ func publishDloadSnapshot(
 	// Finish the collected snapshot before stopping the sampler. The remote
 	// formatter bounds each send, including the publication ACK.
 	sendCtx := context.WithoutCancel(ctx)
-	formatter, err := remotestore.NewFormatter(output.Config{
-		Format:       output.FormatStream,
+	formatter, err := remotestore.NewFormatter(profilefmt.Config{
+		Format:       output.Stream,
 		Destination:  socketPath,
 		TracerTaskID: taskID,
 		ToolName:     types.TracerNameDLoad,

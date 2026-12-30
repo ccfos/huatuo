@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 func TestValidateDestination(t *testing.T) {
@@ -55,7 +57,7 @@ func TestSaveAtomicallyReplacesFileOnlyAfterWriteSucceeds(t *testing.T) {
 				require.NoError(t, os.Symlink(relativePath, outputPath))
 			}
 
-			destination, err := NewLocalDestination(Config{Destination: outputPath, Format: FormatTUI})
+			destination, err := NewLocalDestination(Config{Destination: outputPath, Format: output.TUI})
 			require.NoError(t, err)
 			writeErr := errors.New("injected write failure")
 			_, err = destination.SaveAtomically(t.Context(), func(w io.Writer) error {
@@ -97,7 +99,7 @@ func TestSaveAtomicallyCancelsWhileWriting(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("previous"), 0o600))
 	destination, err := NewLocalDestination(Config{
 		Destination: path,
-		Format:      FormatTUI,
+		Format:      output.TUI,
 	})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -143,7 +145,7 @@ func TestTUIDestinationRejectsLinksToDirectoriesAndMissingFiles(t *testing.T) {
 	for _, linkedPath := range []string{dir, filepath.Join(dir, "missing.gob")} {
 		path := filepath.Join(t.TempDir(), "alias.gob")
 		require.NoError(t, os.Symlink(linkedPath, path))
-		_, err := NewLocalDestination(Config{Destination: path, Format: FormatTUI})
+		_, err := NewLocalDestination(Config{Destination: path, Format: output.TUI})
 		require.Error(t, err)
 	}
 }

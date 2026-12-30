@@ -21,9 +21,10 @@ import (
 	"fmt"
 	"io"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -47,12 +48,12 @@ type event struct {
 
 const maxExactInteger int64 = 1<<53 - 1
 
-var _ output.Formatter = (*formatter)(nil)
+var _ profilefmt.Formatter = (*formatter)(nil)
 
 // NewFormatter initializes chrometrace output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	cfg.Format = output.FormatChromeTrace
-	destination, err := output.NewLocalDestination(cfg)
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	cfg.Format = output.ChromeTrace
+	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +61,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	return &formatter{destination: destination}, nil
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatChromeTrace }
+func (*formatter) Name() output.Format { return output.ChromeTrace }
 
 func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -91,7 +92,7 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 		return fmt.Errorf("chrometrace: cannot estimate duration from unit %q", unit)
 	}
 
-	return output.WalkWindow(ctx, window, func(frames []string, value int64) error {
+	return profilefmt.WalkWindow(ctx, window, func(frames []string, value int64) error {
 		if value < 0 {
 			return fmt.Errorf("chrometrace: negative sample weight %d", value)
 		}

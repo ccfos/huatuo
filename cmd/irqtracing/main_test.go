@@ -24,7 +24,8 @@ import (
 	"github.com/urfave/cli/v2"
 
 	bpfabi "github.com/ccfos/huatuo/internal/bpf/abi"
-	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 func TestValidateFlags(t *testing.T) {
@@ -51,7 +52,13 @@ func TestValidateFlags(t *testing.T) {
 		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			app := &cli.App{Flags: appFlags(), Action: validateFlags, Writer: io.Discard, ErrWriter: io.Discard}
+			app := &cli.App{Flags: appFlags(), Action: func(c *cli.Context) error {
+				out, err := toolcli.ParseOutput(c, toolcli.IRQOutput)
+				if err != nil {
+					return err
+				}
+				return validateFlags(c, out)
+			}, Writer: io.Discard, ErrWriter: io.Discard}
 			err := app.Run(append([]string{"irqtracing"}, tc.args...))
 			if tc.wantErr == "" {
 				if err != nil {
@@ -88,24 +95,33 @@ func TestLoadConfig(t *testing.T) {
 		"--output-format", "svg",
 	)
 
-	cfg, err := loadConfig(ctx)
+	out, err := toolcli.ParseOutput(ctx, toolcli.IRQOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(ctx, out)
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
 	}
 	if cfg.bpfPath != "/tmp/irqtracing.o" || cfg.cpuID != 0 ||
 		cfg.duration != 5 || cfg.maxEventsPerSecondPerCPU != 1000 ||
-		cfg.output != profileroutput.FormatSVG {
+		cfg.output.Format != output.SVG {
 		t.Fatalf("loadConfig() = %+v", cfg)
 	}
 }
 
 func TestDefaultOutputIsCollapsed(t *testing.T) {
-	cfg, err := loadConfig(newOutputFlagContext(t))
+	ctx := newOutputFlagContext(t)
+	out, err := toolcli.ParseOutput(ctx, toolcli.IRQOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.output != profileroutput.FormatCollapsed {
-		t.Fatalf("default output = %q, want collapsed", cfg.output)
+	cfg, err := loadConfig(ctx, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.output.Format != output.Collapsed {
+		t.Fatalf("default output = %q, want collapsed", cfg.output.Format)
 	}
 }
 

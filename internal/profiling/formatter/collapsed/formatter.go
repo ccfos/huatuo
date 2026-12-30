@@ -18,8 +18,9 @@ import (
 	"context"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -30,12 +31,12 @@ type formatter struct {
 	destination *localfile.Destination
 }
 
-var _ output.Formatter = (*formatter)(nil)
+var _ profilefmt.Formatter = (*formatter)(nil)
 
 // NewFormatter initializes collapsed output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	cfg.Format = output.FormatCollapsed
-	destination, err := output.NewLocalDestination(cfg)
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	cfg.Format = output.Collapsed
+	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +48,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	}, nil
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatCollapsed }
+func (*formatter) Name() output.Format { return output.Collapsed }
 
 func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -67,11 +68,11 @@ func (f *formatter) Complete(ctx context.Context) error {
 	}
 
 	w := types.AggregationWindow{Aggregated: f.aggregator.Drain()}
-	if err := output.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
+	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
 		return err
 	}
 	var stacks Stacks
-	if err := output.WalkWindow(ctx, &w, stacks.Add); err != nil {
+	if err := profilefmt.WalkWindow(ctx, &w, stacks.Add); err != nil {
 		return err
 	}
 

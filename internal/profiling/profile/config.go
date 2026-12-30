@@ -17,8 +17,8 @@ package profile
 import (
 	"time"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 // RunConfig identifies the task and configures collection, window scheduling, and output.
@@ -30,7 +30,7 @@ type RunConfig struct {
 	// Duration limits collection, allowing final samples to be processed afterward.
 	Duration            time.Duration
 	AggregationInterval time.Duration
-	OutputFormat        output.OutputFormat
+	OutputFormat        output.Format
 	OutputDestination   string
 	// Signals is the command-owned signal subscription for this capture.
 	Signals *RunSignals

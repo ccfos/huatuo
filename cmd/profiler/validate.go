@@ -22,14 +22,15 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/pod"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
-func runBefore(ctx *cli.Context) error {
+func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
 	if ctx.Args().Len() > 0 {
 		return fmt.Errorf("invalid config: cannot specify two or more values(e.g., --pid pid1 instead of: --pid pid1 pid2)")
 	}
@@ -73,17 +74,17 @@ func runBefore(ctx *cli.Context) error {
 		return err
 	}
 
-	if err := validateCommonOptions(ctx); err != nil {
+	if err := validateCommonOptions(ctx, out); err != nil {
 		return err
 	}
 
 	var checkOutput localfile.FileCheck
 	if loggingOpts.file != "stderr" {
-		if err := toolcli.CheckOutputPaths(ctx.String(toolcli.PathFlag), loggingOpts.file); err != nil {
+		if err := toolcli.CheckOutputPaths(out.Path, loggingOpts.file); err != nil {
 			return err
 		}
 		var files toolcli.OutputFiles
-		result := &toolcli.OutputFile{Path: ctx.String(toolcli.PathFlag)}
+		result := &toolcli.OutputFile{Path: out.Path}
 		diagnostic := &toolcli.OutputFile{Path: loggingOpts.file}
 		stdout := &toolcli.OutputFile{Path: "stdout"}
 		loggingOpts.checkFile = files.Check(diagnostic, result, stdout)
@@ -204,7 +205,7 @@ func validateSinglePID(ctx *cli.Context, profilerName string) error {
 	return nil
 }
 
-func validateCommonOptions(ctx *cli.Context) error {
+func validateCommonOptions(ctx *cli.Context, out toolcli.OutputOptions) error {
 	if err := validateNumericOptions(
 		profiling.Type(ctx.String("type")),
 		ctx.Int("freq"),
@@ -240,15 +241,10 @@ func validateCommonOptions(ctx *cli.Context) error {
 		return err
 	}
 
-	out, err := toolcli.ParseOutput(ctx, profileOutput)
-	if err != nil {
-		return err
+	if out.Format == output.TUI {
+		return profilefmt.ValidateTUITerminal()
 	}
-	format := out.Format
-	if format == string(output.FormatTUI) {
-		return output.ValidateTUITerminal()
-	}
-	if format == string(output.FormatChromeTrace) && profiling.Type(ctx.String("type")) == profiling.TypeMemory {
+	if out.Format == output.ChromeTrace && profiling.Type(ctx.String("type")) == profiling.TypeMemory {
 		return fmt.Errorf("--output-format=chrometrace needs a time-based profile and is not supported by --type=memory")
 	}
 	return nil

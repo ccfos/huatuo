@@ -27,7 +27,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -56,7 +57,7 @@ func TestTUICombinesSignedWindows(t *testing.T) {
 
 func TestTUIWithOnlyDroppedSamplesSucceeds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile.gob")
-	destination, err := output.NewLocalDestination(output.Config{Destination: path, Format: output.FormatTUI})
+	destination, err := profilefmt.NewLocalDestination(profilefmt.Config{Destination: path, Format: output.TUI})
 	require.NoError(t, err)
 	f := &tuiFormatter{aggregator: aggregation.New(), destination: destination}
 	require.NoError(t, f.Add(t.Context(), &types.AggregationWindow{
@@ -208,7 +209,7 @@ func TestTUIGobRejectsUnknownDropReason(t *testing.T) {
 
 func TestTUIGobRetainsIRQLabelsAndDroppedSamples(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "irq.gob")
-	destination, err := output.NewLocalDestination(output.Config{Destination: path, Format: output.FormatTUI})
+	destination, err := profilefmt.NewLocalDestination(profilefmt.Config{Destination: path, Format: output.TUI})
 	require.NoError(t, err)
 	f := &tuiFormatter{aggregator: aggregation.New(), destination: destination}
 	for i, role := range []string{"source", "victim"} {

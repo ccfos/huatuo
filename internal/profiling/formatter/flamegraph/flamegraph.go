@@ -22,8 +22,9 @@ import (
 	"math"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -35,12 +36,12 @@ type formatter struct {
 	style       Style
 }
 
-var _ output.Formatter = (*formatter)(nil)
+var _ profilefmt.Formatter = (*formatter)(nil)
 
 // NewFormatter initializes SVG output.
-func NewFormatter(cfg output.Config) (output.Formatter, error) {
-	cfg.Format = output.FormatSVG
-	destination, err := output.NewLocalDestination(cfg)
+func NewFormatter(cfg profilefmt.Config) (profilefmt.Formatter, error) {
+	cfg.Format = output.SVG
+	destination, err := profilefmt.NewLocalDestination(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +54,7 @@ func NewFormatter(cfg output.Config) (output.Formatter, error) {
 	}, nil
 }
 
-func (*formatter) Name() output.OutputFormat { return output.FormatSVG }
+func (*formatter) Name() output.Format { return output.SVG }
 
 func (f *formatter) Add(ctx context.Context, w *types.AggregationWindow) error {
 	if err := ctx.Err(); err != nil {
@@ -73,12 +74,12 @@ func (f *formatter) Complete(ctx context.Context) error {
 	}
 
 	w := types.AggregationWindow{Aggregated: f.aggregator.Drain()}
-	if err := output.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
+	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
 		return err
 	}
 	var tree processor
 	var total int64
-	if err := output.WalkWindow(ctx, &w, func(frames []string, value int64) error {
+	if err := profilefmt.WalkWindow(ctx, &w, func(frames []string, value int64) error {
 		// Zero identities remain in the aggregate but must not affect graph height.
 		if value == 0 {
 			return nil

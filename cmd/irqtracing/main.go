@@ -26,9 +26,9 @@ import (
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
-	profileroutput "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -45,12 +45,12 @@ var (
 	AppBuildTime string
 )
 
-func mainAction(cliCtx *cli.Context) (returnErr error) {
+func mainAction(cliCtx *cli.Context, out toolcli.OutputOptions) (returnErr error) {
 	tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(cliCtx, types.TracerRunTypeProfiling)
 	if err != nil {
 		return err
 	}
-	cfg, err := loadConfig(cliCtx)
+	cfg, err := loadConfig(cliCtx, out)
 	if err != nil {
 		return err
 	}
@@ -80,14 +80,14 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		bpfPath:                  cfg.bpfPath,
 		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
-		requireProfile:           cfg.output == profileroutput.FormatStream,
+		requireProfile:           cfg.output.Format == output.Stream,
 	})
 	return profile.Run(ctx, &profile.RunConfig{
 		TracerStartedUnixNano: tracerStartedUnixNano,
 		ID:                    cliCtx.String(toolcli.TracerTaskIDFlagName),
 		Duration:              duration,
-		OutputFormat:          cfg.output,
-		OutputDestination:     cliCtx.String(cliFlagOutputPath),
+		OutputFormat:          cfg.output.Format,
+		OutputDestination:     cfg.output.Path,
 		Signals:               signals,
 	}, task)
 }
@@ -105,12 +105,16 @@ func main() {
 		if ctx.String(cliFlagBPFPath) == "" {
 			return fmt.Errorf("--bpf-path is required for collection")
 		}
-		if err := validateFlags(ctx); err != nil {
+		out, err := toolcli.ParseOutput(ctx, toolcli.IRQOutput)
+		if err != nil {
+			return err
+		}
+		if err := validateFlags(ctx, out); err != nil {
 			return err
 		}
 		log.SetOutput(ctx.App.ErrWriter)
 		log.SetLevel("warn")
-		return mainAction(ctx)
+		return mainAction(ctx, out)
 	}
 
 	version.Wire(app, version.Seed{

@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/chrometrace"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/collapsed"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
@@ -31,54 +31,55 @@ import (
 	jsonoutput "github.com/ccfos/huatuo/internal/profiling/formatter/json"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/remotestore"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/speedscope"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestNewFormatterFormats(t *testing.T) {
 	for _, tc := range []struct {
-		format output.OutputFormat
-		name   output.OutputFormat
+		format output.Format
+		name   output.Format
 		suffix string
 	}{
 		{
 			format: "",
-			name:   output.FormatCollapsed,
+			name:   output.Collapsed,
 			suffix: ".folded",
 		},
 		{
-			format: output.FormatCollapsed,
-			name:   output.FormatCollapsed,
+			format: output.Collapsed,
+			name:   output.Collapsed,
 			suffix: ".folded",
 		},
 		{
-			format: output.FormatFlameGraph,
-			name:   output.FormatSVG,
+			format: output.FlameGraph,
+			name:   output.SVG,
 			suffix: ".svg",
 		},
 		{
-			format: output.FormatSVG,
-			name:   output.FormatSVG,
+			format: output.SVG,
+			name:   output.SVG,
 			suffix: ".svg",
 		},
 		{
-			format: output.FormatJSON,
-			name:   output.FormatJSON,
+			format: output.JSON,
+			name:   output.JSON,
 			suffix: ".json",
 		},
 		{
-			format: output.FormatSpeedscope,
-			name:   output.FormatSpeedscope,
+			format: output.Speedscope,
+			name:   output.Speedscope,
 			suffix: ".speedscope.json",
 		},
 		{
-			format: output.FormatChromeTrace,
-			name:   output.FormatChromeTrace,
+			format: output.ChromeTrace,
+			name:   output.ChromeTrace,
 			suffix: ".chrometrace.json",
 		},
 	} {
 		t.Run(string(tc.format), func(t *testing.T) {
 			dir := t.TempDir()
-			f, err := factory.NewFormatter(output.Config{
+			f, err := factory.NewFormatter(profilefmt.Config{
 				Format:      tc.format,
 				Destination: dir,
 			})
@@ -130,7 +131,7 @@ func TestNewFormatterFormats(t *testing.T) {
 func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 	symbol := `');alert(1);//<script>alert(2)</script>`
 	path := filepath.Join(t.TempDir(), "profile.svg")
-	f, err := factory.NewFormatter(output.Config{Format: output.FormatSVG, Destination: path})
+	f, err := factory.NewFormatter(profilefmt.Config{Format: output.SVG, Destination: path})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 func TestSubpackageConstructors(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		newFormatter func(output.Config) (output.Formatter, error)
+		newFormatter func(profilefmt.Config) (profilefmt.Formatter, error)
 	}{
 		{
 			name:         "collapsed",
@@ -197,7 +198,7 @@ func TestSubpackageConstructors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if f, err := tc.newFormatter(output.Config{}); err == nil || f != nil {
+			if f, err := tc.newFormatter(profilefmt.Config{}); err == nil || f != nil {
 				t.Fatal("empty destination accepted")
 			}
 
@@ -211,7 +212,7 @@ func TestSubpackageConstructors(t *testing.T) {
 				defer listener.Close()
 			}
 
-			f, err := tc.newFormatter(output.Config{
+			f, err := tc.newFormatter(profilefmt.Config{
 				Destination:  path,
 				TracerTaskID: "test",
 				ToolName:     "profiler",
@@ -229,8 +230,8 @@ func TestSubpackageConstructors(t *testing.T) {
 
 func TestChromeTraceTimelineAcrossWindows(t *testing.T) {
 	dir := t.TempDir()
-	f, err := factory.NewFormatter(output.Config{
-		Format:      output.FormatChromeTrace,
+	f, err := factory.NewFormatter(profilefmt.Config{
+		Format:      output.ChromeTrace,
 		Destination: dir,
 	})
 	if err != nil {
@@ -307,8 +308,8 @@ func TestChromeTraceTimelineAcrossWindows(t *testing.T) {
 
 func TestChromeTraceRejectsNegativeWindow(t *testing.T) {
 	dir := t.TempDir()
-	f, err := factory.NewFormatter(output.Config{
-		Format:      output.FormatChromeTrace,
+	f, err := factory.NewFormatter(profilefmt.Config{
+		Format:      output.ChromeTrace,
 		Destination: dir,
 	})
 	if err != nil {
@@ -343,7 +344,7 @@ func TestChromeTraceRejectsNegativeWindow(t *testing.T) {
 }
 
 func TestNewFormatterRejectsUnknownFormat(t *testing.T) {
-	f, err := factory.NewFormatter(output.Config{
+	f, err := factory.NewFormatter(profilefmt.Config{
 		Format:      "unknown",
 		Destination: "stdout",
 	})
@@ -360,8 +361,8 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 	}
 
 	defer listener.Close()
-	f, err := factory.NewFormatter(output.Config{
-		Format:       output.FormatStream,
+	f, err := factory.NewFormatter(profilefmt.Config{
+		Format:       output.Stream,
 		Destination:  path,
 		TracerTaskID: "test",
 		ToolName:     "profiler",
@@ -370,7 +371,7 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if f.Name() != output.FormatStream {
+	if f.Name() != output.Stream {
 		t.Fatalf("remote formatter name = %q", f.Name())
 	}
 
@@ -391,12 +392,12 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 			}},
 		},
 	}
-	for _, format := range []output.OutputFormat{
-		output.FormatCollapsed, output.FormatSVG, output.FormatSpeedscope, output.FormatChromeTrace,
+	for _, format := range []output.Format{
+		output.Collapsed, output.SVG, output.Speedscope, output.ChromeTrace,
 	} {
 		t.Run(string(format), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "profile")
-			formatter, err := factory.NewFormatter(output.Config{
+			formatter, err := factory.NewFormatter(profilefmt.Config{
 				Format:      format,
 				Destination: path,
 			})
@@ -426,7 +427,7 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 				t.Fatalf("address frame lost: %s", data)
 			}
 
-			if format == output.FormatCollapsed && string(data) != "0x1234 7\n" {
+			if format == output.Collapsed && string(data) != "0x1234 7\n" {
 				t.Fatalf("weight changed: %s", data)
 			}
 		})

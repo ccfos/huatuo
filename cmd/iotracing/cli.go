@@ -37,10 +37,6 @@ const (
 )
 
 const (
-	outputJSON = "json"
-)
-
-const (
 	devMajorMax = 0xfff
 	devMinorMax = 0xfffff
 )

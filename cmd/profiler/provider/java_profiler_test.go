@@ -24,9 +24,9 @@ import (
 	"time"
 
 	javaruntime "github.com/ccfos/huatuo/cmd/profiler/runtime/java"
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -212,7 +212,7 @@ type javaWindowOutput struct {
 	windows chan *types.AggregationWindow
 }
 
-func (*javaWindowOutput) Name() output.OutputFormat { return output.FormatJSON }
+func (*javaWindowOutput) Name() output.Format { return output.JSON }
 
 func (f *javaWindowOutput) Add(ctx context.Context, w *types.AggregationWindow) error {
 	select {

@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"time"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/window"
 )
 
@@ -48,7 +48,7 @@ type PipelineConfig struct {
 	AggregationMode     AggregationMode
 	AggregationInterval time.Duration
 	TracerTaskID        string
-	Formatter           output.Formatter
+	Formatter           profilefmt.Formatter
 }
 
 // Validate establishes fixed configuration before any collector starts.

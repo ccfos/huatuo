@@ -23,8 +23,8 @@ import (
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/log"
-
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -50,11 +50,11 @@ func testWindow(unit string, weight int64) *types.AggregationWindow {
 	}
 }
 
-func testFormatter(t *testing.T) (output.Formatter, string) {
+func testFormatter(t *testing.T) (profilefmt.Formatter, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "profile.json")
-	f, err := NewFormatter(output.Config{
-		Format:      output.FormatSpeedscope,
+	f, err := NewFormatter(profilefmt.Config{
+		Format:      output.Speedscope,
 		Destination: path,
 	})
 	if err != nil {
@@ -236,8 +236,8 @@ func TestFormatterEmptyAndDirectory(t *testing.T) {
 	for _, weight := range []int64{0, 3} {
 		t.Run(string(rune('0'+weight)), func(t *testing.T) {
 			dir := t.TempDir()
-			f, err := NewFormatter(output.Config{
-				Format:      output.FormatSpeedscope,
+			f, err := NewFormatter(profilefmt.Config{
+				Format:      output.Speedscope,
 				Destination: dir,
 			})
 			if err != nil {

@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	output "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -31,7 +31,7 @@ type blockingOutput struct {
 	completed bool
 }
 
-func (*blockingOutput) Name() output.OutputFormat { return output.FormatJSON }
+func (*blockingOutput) Name() output.Format { return output.JSON }
 
 func (f *blockingOutput) Add(ctx context.Context, w *types.AggregationWindow) error {
 	if f.total == 0 {

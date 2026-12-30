@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/pcapfilter"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
 const (
@@ -99,7 +100,7 @@ func appFlags() []cli.Flag {
 	)
 }
 
-func validateFlags(c *cli.Context) error {
+func validateFlags(c *cli.Context, out toolcli.OutputOptions) error {
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
 	}
@@ -110,7 +111,7 @@ func validateFlags(c *cli.Context) error {
 	if duration := c.Int(cliFlagDuration); duration < 0 || int64(duration) > maxDurationSeconds {
 		return fmt.Errorf("invalid --duration %d; want 0..%d seconds", duration, maxDurationSeconds)
 	}
-	if taskID := c.String(toolcli.TracerTaskIDFlagName); taskID != "" && c.String(toolcli.FormatFlag) != toolcli.Stream {
+	if taskID := c.String(toolcli.TracerTaskIDFlagName); taskID != "" && out.Format != output.Stream {
 		return errors.New("--tracer-task-id requires --output-format stream")
 	}
 	device := c.String(cliFlagDevice)

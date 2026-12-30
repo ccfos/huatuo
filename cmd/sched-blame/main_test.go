@@ -40,7 +40,7 @@ func TestStandaloneCLIDefaultsToTextStdout(t *testing.T) {
 	app.Writer, app.ErrWriter = io.Discard, io.Discard
 	app.Action = func(c *cli.Context) error {
 		out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
-		require.Equal(t, "text", out.Format)
+		require.Equal(t, "text", string(out.Format))
 		require.Equal(t, "stdout", out.Path)
 		return err
 	}

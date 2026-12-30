@@ -51,7 +51,7 @@ func TestAppTracerType(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var tracerType string
 			app := &cli.App{
-				Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
+				Name: dropwatchToolName, Flags: appFlags(), Before: checkCaptureFlags,
 				Writer: io.Discard, ErrWriter: io.Discard,
 				Action: func(c *cli.Context) error {
 					tracerType = c.String(toolcli.TracerTypeFlagName)
@@ -119,7 +119,7 @@ func TestStreamDropwatchEventsCancellation(t *testing.T) {
 func TestAppHelpHidesTracerType(t *testing.T) {
 	var output bytes.Buffer
 	app := &cli.App{
-		Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
+		Name: dropwatchToolName, Flags: appFlags(), Before: checkCaptureFlags,
 		Action: func(_ *cli.Context) error { return nil },
 		Writer: io.Discard, ErrWriter: io.Discard,
 	}
@@ -157,8 +157,8 @@ func TestValidateFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			app := &cli.App{
-				Name: dropwatchToolName, Flags: appFlags(), Before: validateFlags,
-				Action: func(c *cli.Context) error { _, err := toolcli.ParseOutput(c, toolcli.EventOutput); return err },
+				Name: dropwatchToolName, Flags: appFlags(),
+				Action: checkCaptureFlags,
 				Writer: io.Discard, ErrWriter: io.Discard,
 			}
 			err := app.Run(append([]string{"dropwatch", "--bpf-path", "unused.o"}, tt.args...))
@@ -178,7 +178,7 @@ func TestSyncModes(t *testing.T) {
 		{[]string{"--output-format", "stream", "--output-path", "/unused", "--output-sync-mode", "async"}, toolstream.SyncModeAsync},
 		{[]string{"--output-format", "stream", "--output-path", "/unused"}, toolstream.SyncModeSync},
 	} {
-		app := &cli.App{Flags: appFlags(), Before: validateFlags, Action: func(ctx *cli.Context) error {
+		app := &cli.App{Flags: appFlags(), Before: toolcli.ValidateRootArgs, Action: func(ctx *cli.Context) error {
 			out, err := toolcli.ParseOutput(ctx, toolcli.EventOutput)
 			if err != nil {
 				return err
@@ -229,4 +229,15 @@ func TestTracerStartedTimestamp(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkCaptureFlags(c *cli.Context) error {
+	if err := toolcli.ValidateRootArgs(c); err != nil {
+		return err
+	}
+	out, err := toolcli.ParseOutput(c, toolcli.EventOutput)
+	if err != nil {
+		return err
+	}
+	return validateFlags(c, out)
 }
