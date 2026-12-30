@@ -3,7 +3,7 @@
 # Copyright 2026 The HuaTuo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-# Check provisioned filters without starting Grafana or its data sources.
+# Check provisioned filters and Compose defaults without starting Grafana or its data sources.
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
@@ -92,3 +92,25 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 		end
 	' "$GRAFANA_SOURCE/$grafana_name.json" > /dev/null || fatal "unexpected dashboard filters in $grafana_name.json"
 done
+
+if ! docker compose version > /dev/null 2>&1; then
+	skip "Dashboard checks passed, but Docker Compose is required to verify mounts and the home URL"
+fi
+
+grafana_compose=(docker compose --project-directory "$GRAFANA_DOCKER_DIR" -f "$GRAFANA_DOCKER_DIR/docker-compose.yml")
+{
+	"${grafana_compose[@]}" config --format json
+	"${grafana_compose[@]}" -f "$GRAFANA_DOCKER_DIR/docker-compose.dev.yml" config --format json
+} | jq -es --arg source "$GRAFANA_SOURCE" --slurpfile events "$GRAFANA_SOURCE/autotracing-event.json" '
+	def shared_dashboards:
+		"/etc/grafana/provisioning/dashboards" as $target
+		| [.services.grafana.volumes[] | select(.target | startswith($target)) | {source, target, read_only}]
+			== [{source: $source, target: $target, read_only: true}];
+	.[1].services["huatuo-bamai"] as $agent
+	| length == 2 and all(.[]; shared_dashboards)
+	and .[0].services.grafana.environment.GF_USERS_HOME_PAGE == null
+	and $agent.hostname == "huatuo-dev-node"
+	and ($agent.command | index(["--region", "pre-test"]) != null)
+	and .[1].services.grafana.environment.GF_USERS_HOME_PAGE ==
+		"/d/\($events[0].uid)?var-region=pre-test&var-hostname=\($agent.hostname)"
+' > /dev/null || fatal "expected shared read-only dashboards and a development-only home URL matching the collector"

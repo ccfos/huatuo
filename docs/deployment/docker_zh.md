@@ -64,6 +64,10 @@ Compose 自动安装 IO 周期总览和性能剖析标签过滤使用的 Busines
 make compose-dev-up
 ```
 
+开发栈通过 `GF_USERS_HOME_PAGE` 在 Grafana 首页打开自动追踪事件仪表盘，预选地域
+`pre-test` 和采集器容器的主机名 `huatuo-dev-node`。从仪表盘列表直接打开时，
+筛选器按名称升序选择首个可用值。
+
 开发栈的 `cpuidle` 和 `cpusys` 自动追踪默认使用 `profiler` 采集 CPU 剖析数据。
 
 固定凭据仅用于开发环境；修改 `build/docker/.env` 的 ES 密码时，同步修改

@@ -63,6 +63,11 @@ and Grafana data sources configured:
 make compose-dev-up
 ```
 
+The development stack uses `GF_USERS_HOME_PAGE` to open the AutoTracing Event dashboard
+from Grafana Home with region `pre-test` and the collector container's hostname
+`huatuo-dev-node` selected. Opening a dashboard directly from the dashboard list selects
+the first available region and node in alphabetical order.
+
 In the development stack, `cpuidle` and `cpusys` autotracing use `profiler` for CPU captures.
 
 Fixed credentials are for development only. When changing the ES password in `build/docker/.env`,
