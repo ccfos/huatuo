@@ -416,6 +416,32 @@ func TestPageBounds(t *testing.T) {
 	}
 }
 
+func TestGetRawProfilesRejectsInvalidPagination(t *testing.T) {
+	// Validation must finish before the service needs a job manager or storage.
+	h := &APIHandler{profiling: &profilinghandler.Service{}}
+	for _, tc := range []struct {
+		name   string
+		limit  int
+		offset int
+	}{
+		{name: "zero limit", limit: 0},
+		{name: "negative limit", limit: -1},
+		{name: "excessive limit", limit: 101},
+		{name: "negative offset", limit: 1, offset: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := serverapi.GetRawProfilesRequestObject{RequestID: "job"}
+			request.Params.Limit = &tc.limit
+			request.Params.Offset = &tc.offset
+			_, err := h.GetRawProfiles(t.Context(), request)
+			var apiErr *response.APIError
+			if !errors.As(err, &apiErr) || apiErr.Code != apiv1.ErrorCodeInvalidRequest {
+				t.Fatalf("GetRawProfiles() error = %v, want invalid request", err)
+			}
+		})
+	}
+}
+
 func TestJobRawState(t *testing.T) {
 	for _, tc := range []struct {
 		status   job.Status
