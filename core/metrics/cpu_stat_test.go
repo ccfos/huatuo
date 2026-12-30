@@ -17,7 +17,10 @@ package collector
 import (
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/ccfos/huatuo/internal/pod"
 )
 
 func TestDurationNanoseconds(t *testing.T) {
@@ -184,4 +187,56 @@ func TestNewCPUStatSample(t *testing.T) {
 			}
 		})
 	}
+}
+
+type cpuStatCgroup struct {
+	cpuUsageCgroup
+	raw   map[string]uint64
+	reads int
+}
+
+func (c *cpuStatCgroup) CpuStatRaw(string) (map[string]uint64, error) {
+	c.reads++
+	return c.raw, nil
+}
+
+func TestCPUStatUpdateDataCacheRetainsAvailabilityOnSubSecondScrape(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cg := &cpuStatCgroup{raw: map[string]uint64{
+			"wait_sum": 100, "nr_throttled": 0, "throttled_usec": 10,
+		}}
+		collector := cpuStatCollector{cgroup: cg}
+		var cache cpuStatCache
+		check := func(want cpuStatAvailability, reads int) {
+			t.Helper()
+			got, err := collector.updateDataCache(&cache, &pod.Container{})
+			if err != nil || got != want || cg.reads != reads {
+				t.Fatalf("got (%+v, %v), %d reads, want %+v, %d reads", got, err, cg.reads, want, reads)
+			}
+		}
+
+		// Counter metrics are available even before the first wait delta.
+		first := cpuStatAvailability{nrThrottled: true, throttledTime: true}
+		check(first, 1)
+		time.Sleep(900 * time.Millisecond)
+		check(first, 1)
+
+		// A cache hit must not postpone the next refresh.
+		time.Sleep(100 * time.Millisecond)
+		cg.raw = map[string]uint64{"wait_sum": 1100, "nr_bursts": 2, "burst_usec": 5}
+		cg.usage.Usage = 3
+		second := cpuStatAvailability{waitPercent: true, nrBursts: true, burstTime: true}
+		check(second, 2)
+		check(second, 2)
+		if cache.waitPercent != 25 || cache.burstTime != 5000 {
+			t.Fatalf("unexpected cached sample: %+v", cache)
+		}
+
+		// A counter reset suppresses the percentage on both reads.
+		time.Sleep(time.Second)
+		cg.raw["wait_sum"] = 1
+		second.waitPercent = false
+		check(second, 3)
+		check(second, 3)
+	})
 }

@@ -49,6 +49,11 @@ type cpuStatAvailability struct {
 	burstTime     bool
 }
 
+type cpuStatCache struct {
+	cpuStat
+	available cpuStatAvailability
+}
+
 type cpuStatCollector struct {
 	cgroup cgroups.Cgroup
 	mutex  sync.Mutex
@@ -56,7 +61,7 @@ type cpuStatCollector struct {
 
 func init() {
 	tracing.RegisterEventTracing("cpu_stat", newCPUStat)
-	_ = pod.RegisterContainerLifeResources("collector_cpu_stat", reflect.TypeOf(&cpuStat{}))
+	_ = pod.RegisterContainerLifeResources("collector_cpu_stat", reflect.TypeOf(&cpuStatCache{}))
 }
 
 func newCPUStat() (*tracing.EventTracingAttr, error) {
@@ -127,15 +132,15 @@ func newCPUStatSample(raw map[string]uint64, cpuTotal uint64, now time.Time) (cp
 		}
 }
 
-func (c *cpuStatCollector) updateDataCache(cpu *cpuStat, container *pod.Container) (cpuStatAvailability, error) {
+func (c *cpuStatCollector) updateDataCache(cache *cpuStatCache, container *pod.Container) (cpuStatAvailability, error) {
 	var availability cpuStatAvailability
 
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
 	now := time.Now()
-	if now.Sub(cpu.lastUpdate) < time.Second {
-		return availability, nil
+	if now.Sub(cache.lastUpdate) < time.Second {
+		return cache.available, nil
 	}
 
 	raw, err := c.cgroup.CpuStatRaw(container.CgroupPath)
@@ -151,19 +156,14 @@ func (c *cpuStatCollector) updateDataCache(cpu *cpuStat, container *pod.Containe
 	stat, availability := newCPUStatSample(raw, usage.Usage*1000, now)
 	if !availability.waitPercent {
 		stat.lastUpdate = time.Time{}
-		*cpu = stat
-		return availability, nil
-	}
-
-	if cpu.lastUpdate.IsZero() {
+	} else if cache.lastUpdate.IsZero() {
 		availability.waitPercent = false
-		*cpu = stat
-		return availability, nil
+	} else {
+		stat.waitPercent, availability.waitPercent = calculateWaitPercent(&stat, &cache.cpuStat)
 	}
 
-	stat.waitPercent, availability.waitPercent = calculateWaitPercent(&stat, cpu)
-
-	*cpu = stat
+	// A zero value cannot distinguish a missing metric from a reported zero.
+	*cache = cpuStatCache{cpuStat: stat, available: availability}
 	return availability, nil
 }
 
@@ -176,7 +176,7 @@ func (c *cpuStatCollector) Update() ([]*metric.Data, error) {
 	}
 
 	for _, container := range containers {
-		dataCache, ok := container.LifeResources("collector_cpu_stat").(*cpuStat)
+		dataCache, ok := container.LifeResources("collector_cpu_stat").(*cpuStatCache)
 		if !ok || dataCache == nil {
 			log.Warnf("cpu_stat: LifeResources for container %s returned unexpected type or nil", container)
 			continue
