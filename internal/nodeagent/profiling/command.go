@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/executil"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	profilingdomain "github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -51,9 +53,9 @@ func buildIRQTracingCommand(request *StartRequest, config *Config) executil.Spec
 			"--bpf-path", filepath.Join(config.BPFObjDir, "irqtracing.o"),
 			"--duration", strconv.FormatInt(int64(request.Duration/time.Second), 10),
 			"--max-events-per-second-per-cpu", strconv.FormatUint(irqMaxEventsPerSecondPerCPU, 10),
-			"--output-format", "stream",
-			"--output-sync-mode", "sync",
-			"--output-path", config.ToolstreamSocketPath,
+			"--" + toolcli.FormatFlag, string(output.Stream),
+			"--" + toolcli.SyncModeFlagName, "sync",
+			"--" + toolcli.PathFlag, config.ToolstreamSocketPath,
 			"--tracer-task-id", request.RequestID,
 		},
 		MaxStdoutBytes: config.CommandOutputLimitBytes,
@@ -73,9 +75,9 @@ func buildProfilerCommand(request *StartRequest, config *Config) executil.Spec {
 		"--duration", strconv.FormatInt(durationSeconds, 10),
 		"--aggr-interval", strconv.FormatInt(int64(aggregationInterval/time.Second), 10),
 		"--max-concurrent-procs", strconv.Itoa(config.MaxConcurrentProcesses),
-		"--output-format", "stream",
-		"--output-sync-mode", "sync",
-		"--output-path", config.ToolstreamSocketPath,
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.SyncModeFlagName, "sync",
+		"--" + toolcli.PathFlag, config.ToolstreamSocketPath,
 		"--tracer-task-id", request.RequestID,
 		"--tool-path", config.ToolDir,
 	}

@@ -26,6 +26,8 @@ import (
 	"github.com/ccfos/huatuo/internal/matcher"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
@@ -53,7 +55,9 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 	cfg := configSnapshot()
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "net_dropwatch.o"),
-		"--output-format", "stream", "--output-path", toolstream.DefaultSockPath, "--output-sync-mode", "async",
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.PathFlag, toolstream.DefaultSockPath,
+		"--" + toolcli.SyncModeFlagName, "async",
 		"--filter", cfg.Dropwatch.Filter,
 		"--max-events-per-second", strconv.FormatUint(cfg.Dropwatch.MaxEventsPerSecond, 10),
 		"--tracer-type", types.TracerRunTypeEvent,

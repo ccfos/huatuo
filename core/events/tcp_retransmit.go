@@ -25,6 +25,8 @@ import (
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/utils/kernaddr"
@@ -73,7 +75,9 @@ func (c *tcpRetransmitTracing) Start(ctx context.Context) error {
 func tcpRetransmitArgs(config TCPRetransmitConfig) []string {
 	args := []string{
 		"--mode", "retransmit",
-		"--output-format", "stream", "--output-path", toolstream.DefaultSockPath, "--output-sync-mode", "async",
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.PathFlag, toolstream.DefaultSockPath,
+		"--" + toolcli.SyncModeFlagName, "async",
 		"--max-events-per-second", strconv.FormatUint(config.MaxEventsPerSecond, 10),
 		"--tracer-type", types.TracerRunTypeEvent,
 	}

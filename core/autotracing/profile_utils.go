@@ -24,13 +24,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/timeutil"
-	"github.com/ccfos/huatuo/pkg/observation"
-
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/profiling/flamegraph"
+	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -120,9 +121,9 @@ func runProfilerCommand(parent context.Context, request *profileRequest) (profil
 		"--cpu-mode", "oncpu",
 		"--duration", duration,
 		"--aggr-interval", duration,
-		"--output-format", "stream",
-		"--output-sync-mode", "sync",
-		"--output-path", toolstream.DefaultSockPath,
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.SyncModeFlagName, "sync",
+		"--" + toolcli.PathFlag, toolstream.DefaultSockPath,
 		"--tracer-task-id", request.taskID,
 		"--tracer-started-timestamp", request.started.FormatUTC(),
 	}

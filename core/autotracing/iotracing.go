@@ -33,6 +33,8 @@ import (
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/pkg/observation"
@@ -524,9 +526,9 @@ func (i *ioTracing) Start(ctx context.Context) error {
 
 	args := []string{
 		"--bpf-path", path.Join(internalconfig.CoreBpfDir, "iotracing.o"),
-		"--output-format", "stream",
-		"--output-sync-mode", "sync",
-		"--output-path", toolstream.DefaultSockPath,
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.SyncModeFlagName, "sync",
+		"--" + toolcli.PathFlag, toolstream.DefaultSockPath,
 		"--tracer-task-id", taskID,
 		"--tracer-type", types.TracerRunTypeAutotracing,
 		"--tracer-started-timestamp", timeutil.Now().FormatUTC(),

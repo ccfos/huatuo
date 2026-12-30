@@ -29,6 +29,8 @@ import (
 	"github.com/ccfos/huatuo/internal/executil"
 	"github.com/ccfos/huatuo/internal/nodeagent"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -141,8 +143,9 @@ func (s *Service) buildCommand(request *StartRequest) (executil.Spec, error) {
 	}
 	args := []string{
 		"--tracer-type", types.TracerRunTypeTracing,
-		"--output-sync-mode", "sync",
-		"--output-format", "stream", "--output-path", s.config.ToolstreamSocketPath,
+		"--" + toolcli.SyncModeFlagName, "sync",
+		"--" + toolcli.FormatFlag, string(output.Stream),
+		"--" + toolcli.PathFlag, s.config.ToolstreamSocketPath,
 		"--tracer-task-id", request.RequestID,
 	}
 	return executil.Spec{
@@ -161,7 +164,7 @@ func validateToolArgs(args []string) error {
 			return fmt.Errorf("%w: short flags are not accepted in managed CLI arguments", ErrInvalidRequest)
 		}
 		switch name {
-		case "--output-sync-mode", "--output", "--output-format", "--output-path", "--output-storage", "--output-file",
+		case "--" + toolcli.SyncModeFlagName, "--output", "--" + toolcli.FormatFlag, "--" + toolcli.PathFlag, "--output-storage", "--output-file",
 			"--tracer-task-id", "--tracer-type", "--tracer-started-timestamp", "--container-id", "--highlight-container", "--pid",
 			"--bpf-path", "--bpf-dir", "--bpf-path-dir", "--tool-path", "--config", "--config-dir",
 			"--log-file", "--ratio-debug-file", "--pprof-addr", "--enable-pprof", "--tui":
