@@ -17,6 +17,17 @@
 # Profiler scenarios load lib.sh before this library.
 set -euo pipefail
 
+profiler_start_java_sampler_fixture() {
+	local tools=$1 log="${HUATUO_BAMAI_TEST_TMPDIR}/target.log"
+	mkdir -p "${tools}/bin" "${tools}/lib" "${tools}/classes"
+	install -m 755 "${ROOT_DIR}/integration/testdata/tools/test_asprof.sh" "${tools}/bin/asprof"
+	printf 'fixture agent\n' > "${tools}/lib/libasyncProfiler.so"
+	timeout 30 javac -d "${tools}/classes" "${ROOT_DIR}/integration/testdata/TestProfilerJavaMultiPID.java"
+	java -cp "${tools}/classes" TestProfilerJavaMultiPID alpha > "${log}" 2>&1 &
+	profiler_java_pid=$!
+	wait_until 30 1 grep -qx ready "${log}" || fatal "JVM fixture did not become ready: $(< "${log}")"
+}
+
 # Local fixture PIDs may differ from kernel PIDs in filters and sampled labels.
 require_native_pid_profiling() {
 	if is_container; then

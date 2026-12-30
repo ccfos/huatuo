@@ -68,6 +68,7 @@ declare -A runner_test_groups=(
 	["integration/test_profiler_native_memory_physical_usage.sh"]=exclusive
 	["integration/test_profiler_native_memory_virtual_alloc.sh"]=nodeps
 	["integration/test_profiler_output_flags.sh"]=nodeps
+	["integration/test_profiler_output_paths.sh"]=nodeps
 	["integration/test_profiler_python_cpu_multi_pid.sh"]=profiler
 	["integration/test_profiler_user_kernel_frames.sh"]=nodeps
 	["integration/test_tcp_retransmit_ratelimit.sh"]=network

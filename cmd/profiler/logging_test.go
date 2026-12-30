@@ -203,7 +203,8 @@ func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
 			}
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 				"--log-file", diagnostic, "--log-size", size, "--output-path", path)
-			require.NoError(t, prepareTestOutput(ctx))
+			out := testProfileOutput(t, ctx)
+			require.NoError(t, runBefore(ctx, &out))
 			t.Cleanup(func() {
 				log.SetOutput(io.Discard)
 				require.NoError(t, closeLogging(ctx))
@@ -213,7 +214,9 @@ func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
 				format = output.TUI
 			}
 			dst, err := profilefmt.NewLocalDestination(profilefmt.Config{
-				Destination: path, Format: format, CheckOutputFile: ctx.App.Metadata[loggingCloserKey].(profilerLog).checkOutput,
+				Destination:     path,
+				Format:          format,
+				CheckOutputFile: out.CheckFile,
 			})
 			require.NoError(t, err)
 			old := diagnostic + ".previous"
@@ -259,7 +262,8 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	require.NoError(t, err)
 	ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 		"--log-file", diagnostic, "--log-size", "1", "--log-level", "info", "--output-path", result)
-	require.NoError(t, prepareTestOutput(ctx))
+	out := testProfileOutput(t, ctx)
+	require.NoError(t, runBefore(ctx, &out))
 	t.Cleanup(func() {
 		log.SetOutput(io.Discard)
 		require.NoError(t, closeLogging(ctx))
@@ -275,8 +279,9 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	require.Contains(t, string(before), "first diagnostic after size rotation")
 
 	dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
-		Destination: result, Format: output.JSON,
-		CheckOutputFile: ctx.App.Metadata[loggingCloserKey].(profilerLog).checkOutput,
+		Destination:     result,
+		Format:          output.JSON,
+		CheckOutputFile: out.CheckFile,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dest.Close()) })
@@ -304,17 +309,21 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 			const sample = "{\"sample\":1}\n"
 			require.NoError(t, os.WriteFile(result, []byte(sample), 0o600))
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "1", "--output-path", result)
-			require.NoError(t, prepareTestOutput(ctx))
+			out := testProfileOutput(t, ctx)
+			require.NoError(t, runBefore(ctx, &out))
 			t.Cleanup(func() { log.SetOutput(io.Discard); require.NoError(t, closeLogging(ctx)) })
-			sink := ctx.App.Metadata[loggingCloserKey].(profilerLog)
-			dest, err := profilefmt.NewLocalDestination(profilefmt.Config{Destination: result, Format: output.JSON, CheckOutputFile: sink.checkOutput})
+			dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
+				Destination:     result,
+				Format:          output.JSON,
+				CheckOutputFile: out.CheckFile,
+			})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, dest.Close()) })
 			w, err := dest.Open()
 			require.NoError(t, err)
 			_, err = io.WriteString(w, sample)
 			require.NoError(t, err)
-			logger := sink.Closer.(io.Writer)
+			logger := ctx.App.Metadata[loggingCloserKey].(io.Writer)
 			if tc.rebind {
 				require.NoError(t, os.Rename(path, path+".old"))
 				require.NoError(t, os.Rename(result, path))
@@ -345,7 +354,9 @@ func TestLoggingStandardStreams(t *testing.T) {
 	for _, path := range []string{"stderr", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"} {
 		ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path)
 		require.NoError(t, prepareTestOutput(ctx))
-		require.Empty(t, ctx.App.Metadata[loggingCloserKey], path)
+		require.NoError(t, closeLogging(ctx))
+		_, err := os.Stderr.Stat()
+		require.NoError(t, err, "closing profiler logs must leave stderr open")
 		ctx = newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "0")
 		require.ErrorContains(t, prepareTestOutput(ctx), "--log-size applies only")
 	}

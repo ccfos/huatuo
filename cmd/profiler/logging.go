@@ -15,9 +15,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 
 	"github.com/sirupsen/logrus"
 	"github.com/urfave/cli/v2"
@@ -46,11 +48,6 @@ func (f *prefixFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 	return f.formatter.Format(entry)
 }
 
-type profilerLog struct {
-	io.Closer
-	checkOutput localfile.FileCheck
-}
-
 type loggingOptions struct {
 	checkFile    localfile.FileCheck
 	checkArchive localfile.FileCheck
@@ -58,6 +55,45 @@ type loggingOptions struct {
 	level        string
 	file         string
 	size         int
+}
+
+// Compare the opened stderr descriptor so renames and hard links cannot hide a conflict.
+func stderrOutputCheck(path string) (localfile.FileCheck, error) {
+	diagnostic, err := os.Stderr.Stat()
+	if errors.Is(err, syscall.EBADF) || errors.Is(err, os.ErrClosed) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect stderr: %w", err)
+	}
+	if !diagnostic.Mode().IsRegular() {
+		return nil, nil
+	}
+
+	check := func(name string, info os.FileInfo) error {
+		if os.SameFile(info, diagnostic) {
+			return fmt.Errorf("output path %q and stderr refer to the same destination", name)
+		}
+		return nil
+	}
+
+	var info os.FileInfo
+	if output.IsStdout(path) {
+		info, err = os.Stdout.Stat()
+	} else {
+		info, err = os.Stat(path)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return check, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect output path %q: %w", path, err)
+	}
+	if err := check(path, info); err != nil {
+		return nil, err
+	}
+
+	return check, nil
 }
 
 // setupLogging configures the logger for the profiler CLI and returns the file

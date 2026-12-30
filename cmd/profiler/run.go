@@ -76,9 +76,8 @@ func runAction(cliCtx *cli.Context, signalLog *bytes.Buffer, out toolcli.OutputO
 
 	log.Infof("using profiler: %s-%s (%s)", meta.Implementation, meta.Type, meta.Description)
 
-	logOutput, _ := cliCtx.App.Metadata[loggingCloserKey].(profilerLog)
 	return profile.Run(ctx, &profile.RunConfig{
-		CheckOutputFile:       logOutput.checkOutput,
+		CheckOutputFile:       out.CheckFile,
 		TracerStartedUnixNano: tracerStartedUnixNano,
 		ID:                    cfg.TracerTaskID,
 		Duration:              cfg.Provider.Duration,

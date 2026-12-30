@@ -23,14 +23,13 @@ import (
 
 	"github.com/ccfos/huatuo/internal/pod"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
-	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
-func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
+func runBefore(ctx *cli.Context, out *toolcli.OutputOptions) error {
 	if ctx.Args().Len() > 0 {
 		return fmt.Errorf("invalid config: cannot specify two or more values(e.g., --pid pid1 instead of: --pid pid1 pid2)")
 	}
@@ -74,11 +73,10 @@ func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
 		return err
 	}
 
-	if err := validateCommonOptions(ctx, out); err != nil {
+	if err := validateCommonOptions(ctx, *out); err != nil {
 		return err
 	}
 
-	var checkOutput localfile.FileCheck
 	if !output.IsStderr(loggingOpts.file) {
 		if err := toolcli.CheckOutputPaths(out.Path, loggingOpts.file); err != nil {
 			return err
@@ -89,8 +87,14 @@ func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
 		stdout := &toolcli.OutputFile{Path: output.Stdout}
 		loggingOpts.checkFile = files.Check(diagnostic, result, stdout)
 		loggingOpts.checkArchive = files.Check(nil, result, stdout)
-		checkOutput = files.Check(result, diagnostic)
+		out.CheckFile = files.Check(result, diagnostic)
+	} else if out.Format != output.Stream {
+		out.CheckFile, err = stderrOutputCheck(out.Path)
+		if err != nil {
+			return err
+		}
 	}
+
 	closer, err := setupLogging(loggingOpts)
 	if err != nil {
 		return err
@@ -99,7 +103,7 @@ func runBefore(ctx *cli.Context, out toolcli.OutputOptions) error {
 		if ctx.App.Metadata == nil {
 			ctx.App.Metadata = make(map[string]any)
 		}
-		ctx.App.Metadata[loggingCloserKey] = profilerLog{Closer: closer, checkOutput: checkOutput}
+		ctx.App.Metadata[loggingCloserKey] = closer
 	}
 	return nil
 }

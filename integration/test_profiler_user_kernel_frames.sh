@@ -19,17 +19,17 @@
 # actual JVM sampling and symbolization are outside this test's boundary.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 
 readonly PPROF_TOOL_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/tools"
-readonly PPROF_CLASSES_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/classes"
 readonly PPROF_OUTPUT="${HUATUO_BAMAI_TEST_TMPDIR}/profile.json"
 readonly PPROF_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/profiler.log"
 
-require_commands "${PROFILER_TOOL_DIR}/bin/asprof" java javac jq timeout
+require_commands java javac jq timeout
 
-pprof_target_pid=""
+profiler_java_pid=""
 cleanup() {
-	[[ -n ${pprof_target_pid} ]] && stop_by_pid "${pprof_target_pid}" 5 || true
+	[[ -n ${profiler_java_pid} ]] && stop_by_pid "${profiler_java_pid}" 5 || true
 }
 trap cleanup EXIT
 
@@ -59,19 +59,10 @@ def frame($p; $id):
 		|| fatal "expected distinct user/kernel frames and weights 20/30/50ms: $(cat "${PPROF_OUTPUT}")"
 }
 
-mkdir -p "${PPROF_TOOL_DIR}/bin" "${PPROF_TOOL_DIR}/lib" "${PPROF_CLASSES_DIR}"
-install -m 755 "${ROOT_DIR}/integration/testdata/test_profiler_pprof_asprof.sh" "${PPROF_TOOL_DIR}/bin/asprof"
-# The sampler fixture does not load an agent, but the provider requires its file.
-printf 'fixture agent\n' > "${PPROF_TOOL_DIR}/lib/libasyncProfiler.so"
-javac -d "${PPROF_CLASSES_DIR}" "${ROOT_DIR}/integration/testdata/TestProfilerJavaMultiPID.java"
-
-java -cp "${PPROF_CLASSES_DIR}" TestProfilerJavaMultiPID alpha \
-	> "${HUATUO_BAMAI_TEST_TMPDIR}/target.log" 2>&1 &
-pprof_target_pid=$!
-wait_until 30 1 grep -qx ready "${HUATUO_BAMAI_TEST_TMPDIR}/target.log" || fatal "JVM fixture did not become ready: $(cat "${HUATUO_BAMAI_TEST_TMPDIR}/target.log")"
+profiler_start_java_sampler_fixture "${PPROF_TOOL_DIR}"
 
 if ! timeout 30 "${ROOT_DIR}/_output/bin/profiler" \
-	--type cpu --language java --pid "${pprof_target_pid}" \
+	--type cpu --language java --pid "${profiler_java_pid}" \
 	--tool-path "${PPROF_TOOL_DIR}" --duration 1 --freq 100 --aggr-interval 1 \
 	--output-format json --output-path "${PPROF_OUTPUT}" > "${PPROF_LOG}" 2>&1; then
 	fatal "profiler failed: $(cat "${PPROF_LOG}")"

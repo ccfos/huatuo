@@ -735,7 +735,7 @@ func prepareTestOutput(ctx *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	return runBefore(ctx, out)
+	return runBefore(ctx, &out)
 }
 
 func testProfileOutput(t *testing.T, ctx *cli.Context) toolcli.OutputOptions {

@@ -96,3 +96,5 @@ profiler --tui-open p.gob
 | `--log-file` | `stderr` | 日志文件路径或上表中的任一 stderr 别名。写入名为 `stderr` 的文件用 `./stderr` |
 | `--log-size` | `100` | 日志轮转大小，单位 MB；`0` 表示不轮转，仅用于文件输出 |
 | `--verbose` | `false` | 将日志级别设为 debug，写入指定日志目的地。 |
+
+采集结果和诊断日志要写入不同的文件。例如，`--output-path profile.json 2>>profile.json` 会报错，因为两者指向同一个文件。

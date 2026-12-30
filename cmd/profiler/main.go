@@ -57,7 +57,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			if err := runBefore(cliCtx, out); err != nil {
+			if err := runBefore(cliCtx, &out); err != nil {
 				return err
 			}
 			return runAction(cliCtx, signalLog, out)

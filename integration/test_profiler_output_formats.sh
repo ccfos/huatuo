@@ -22,19 +22,17 @@ source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_profiler.sh"
 
 readonly OUTPUT_FORMATS_TOOL_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/tools"
-readonly OUTPUT_FORMATS_CLASSES_DIR="${HUATUO_BAMAI_TEST_TMPDIR}/classes"
-readonly OUTPUT_FORMATS_TARGET_LOG="${HUATUO_BAMAI_TEST_TMPDIR}/target.log"
 readonly OUTPUT_FORMATS_TUI_REPORT="${HUATUO_BAMAI_TEST_TMPDIR}/profile.gob"
 readonly OUTPUT_FORMATS_TUI_REPORT_LINK="${HUATUO_BAMAI_TEST_TMPDIR}/report-link.gob"
 
-require_commands java javac jq python3 timeout script stty mkfifo truncate
+require_commands java javac jq python3 timeout script stty mkfifo
 
-target_pid=""
+profiler_java_pid=""
 output_formats_stop_pid=""
 cleanup() {
 	profiler_pty_cleanup
 	stop_by_pid "${output_formats_stop_pid}" 2 || true
-	[[ -n ${target_pid} ]] && stop_by_pid "${target_pid}" 5 || true
+	[[ -n ${profiler_java_pid} ]] && stop_by_pid "${profiler_java_pid}" 5 || true
 }
 trap cleanup EXIT
 
@@ -117,23 +115,13 @@ assert_flamegraph_tui_samples() {
 		&& grep -Fq 'value: 100000000 ' "${profiler_pty_prefix}.log"
 }
 
-mkdir -p "${OUTPUT_FORMATS_TOOL_DIR}/bin" "${OUTPUT_FORMATS_TOOL_DIR}/lib" "${OUTPUT_FORMATS_CLASSES_DIR}"
-install -m 755 "${ROOT_DIR}/integration/testdata/test_profiler_pprof_asprof.sh" "${OUTPUT_FORMATS_TOOL_DIR}/bin/asprof"
-# The sampler fixture does not load an agent, but the provider requires its file.
-printf 'fixture agent\n' > "${OUTPUT_FORMATS_TOOL_DIR}/lib/libasyncProfiler.so"
-javac -d "${OUTPUT_FORMATS_CLASSES_DIR}" "${ROOT_DIR}/integration/testdata/TestProfilerJavaMultiPID.java"
-
-java -cp "${OUTPUT_FORMATS_CLASSES_DIR}" TestProfilerJavaMultiPID alpha \
-	> "${OUTPUT_FORMATS_TARGET_LOG}" 2>&1 &
-target_pid=$!
-wait_until 30 1 grep -qx ready "${OUTPUT_FORMATS_TARGET_LOG}" \
-	|| fatal "JVM fixture did not become ready: $(cat "${OUTPUT_FORMATS_TARGET_LOG}")"
+profiler_start_java_sampler_fixture "${OUTPUT_FORMATS_TOOL_DIR}"
 
 for flamegraph_format in svg flamegraph; do
 	flamegraph_output="${HUATUO_BAMAI_TEST_TMPDIR}/${flamegraph_format}.svg"
 	flamegraph_log="${HUATUO_BAMAI_TEST_TMPDIR}/${flamegraph_format}.log"
 	if ! timeout 30 "${ROOT_DIR}/_output/bin/profiler" \
-		--type cpu --language java --pid "${target_pid}" \
+		--type cpu --language java --pid "${profiler_java_pid}" \
 		--tool-path "${OUTPUT_FORMATS_TOOL_DIR}" --duration 1 --freq 100 --aggr-interval 1 \
 		--output-format "${flamegraph_format}" --output-path "${flamegraph_output}" \
 		> "${flamegraph_log}" 2>&1; then
@@ -148,7 +136,7 @@ for output_format in speedscope chrometrace; do
 	output="${HUATUO_BAMAI_TEST_TMPDIR}/${output_format}.${extension}"
 	output_log="${HUATUO_BAMAI_TEST_TMPDIR}/${output_format}.log"
 	if ! timeout 30 "${ROOT_DIR}/_output/bin/profiler" \
-		--type cpu --language java --pid "${target_pid}" \
+		--type cpu --language java --pid "${profiler_java_pid}" \
 		--tool-path "${OUTPUT_FORMATS_TOOL_DIR}" --duration 1 --freq 100 --aggr-interval 1 \
 		--output-format "${output_format}" --output-path "${output}" \
 		> "${output_log}" 2>&1; then
@@ -172,34 +160,10 @@ grep -Fq -- "--output-format=chrometrace needs a time-based profile" "${rejected
 	|| fatal "rejected memory/chrometrace run created ${rejected_output}"
 
 capture_args=(
-	--type cpu --language java --pid "${target_pid}"
+	--type cpu --language java --pid "${profiler_java_pid}"
 	--tool-path "${OUTPUT_FORMATS_TOOL_DIR}"
 	--freq 100 --aggr-interval 1 --log-level info
 )
-# Pause the sampler after logger rotation and before the JSON formatter opens its file.
-rotation_log="${HUATUO_BAMAI_TEST_TMPDIR}/rotating.log"
-rotation_result="${HUATUO_BAMAI_TEST_TMPDIR}/rotating.json"
-rotation_gate="${HUATUO_BAMAI_TEST_TMPDIR}/rotate-stop"
-rotation_err="${HUATUO_BAMAI_TEST_TMPDIR}/rotate.stderr"
-truncate -s 1M "${rotation_log}"
-mkfifo "${rotation_gate}"
-exec {rotation_fd}<> "${rotation_gate}"
-PPROF_FIXTURE_STOP_GATE="${rotation_gate}" timeout 20 "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" \
-	--duration 1 --log-file "${rotation_log}" --log-size 1 --output-format json --output-path "${rotation_result}" \
-	> /dev/null 2> "${rotation_err}" &
-output_formats_stop_pid=$!
-wait_until 10 0.1 test -s "${rotation_gate}.ready" || fatal "sampler did not reach the rotation fixture: $(< "${rotation_err}")"
-mv "${rotation_log}" "${rotation_result}"
-: > "${rotation_log}"
-printf 'resume\n' >&"${rotation_fd}"
-if wait "${output_formats_stop_pid}"; then
-	fatal "profiler wrote JSON to its active diagnostic log"
-fi
-output_formats_stop_pid=""
-exec {rotation_fd}>&-
-grep -Fq 'same destination' "${rotation_err}" || fatal "unexpected rotation error: $(< "${rotation_err}")"
-grep -Fq 'using profiler:' "${rotation_result}" || fatal "opening JSON output truncated the diagnostic log"
-
 : > "${OUTPUT_FORMATS_TUI_REPORT}"
 ln -s profile.gob "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
 profiler_pty_start "${HUATUO_BAMAI_TEST_TMPDIR}/tui" "${ROOT_DIR}/_output/bin/profiler" "${capture_args[@]}" --output-format tui --duration 1 --output-path "${OUTPUT_FORMATS_TUI_REPORT_LINK}"
