@@ -42,13 +42,13 @@ if [[ ${pprof_action} == stop && -n ${pprof_output} ]]; then
 		exit
 	fi
 	if [[ ${PPROF_FIXTURE_DEEP:-0} == 1 ]]; then
-		stack=root
+		pprof_stack=root
 		{
-			for ((i = 0; i < 10; i++)); do
-				printf '%s;tail 1\n' "${stack}"
-				stack+=';hot'
+			for ((pprof_index = 0; pprof_index < 10; pprof_index++)); do
+				printf '%s;tail 1\n' "${pprof_stack}"
+				pprof_stack+=';hot'
 			done
-			printf '%s;hot_leaf 1140\n%s;peer 50\n' "${stack}" "${stack}"
+			printf '%s;hot_leaf 1140\n%s;peer 50\n' "${pprof_stack}" "${pprof_stack}"
 		} > "${pprof_output}"
 		exit
 	fi

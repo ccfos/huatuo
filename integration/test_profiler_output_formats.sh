@@ -207,8 +207,8 @@ wait_until 10 0.1 grep -q 'hot_leaf' "${profiler_pty_prefix}.raw" \
 	|| fatal "profiler TUI did not display the deep hot leaf: $(cat "${profiler_pty_prefix}.raw")"
 printf q >&"${profiler_pty_input_fd}"
 finish_flamegraph_tui
-printf -v expected_leaf '%-114speer' hot_leaf
-grep -Fq "${expected_leaf}" "${profiler_pty_prefix}.log" \
+printf -v output_formats_expected_leaf '%-114speer' hot_leaf
+grep -Fq "${output_formats_expected_leaf}" "${profiler_pty_prefix}.log" \
 	|| fatal "expected a 114-column hot leaf: $(grep -F hot_leaf "${profiler_pty_prefix}.log")"
 
 # A sampling stop must preserve final samples and later permit external TUI exit.
