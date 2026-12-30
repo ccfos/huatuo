@@ -201,7 +201,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	var write func(context.Context, *tracing.WriteRequest) error
 	var checkRatioFile localfile.FileCheck
 	if out.Format == toolcli.Stream {
-		id, err := toolcli.RemoteTaskID(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
+		id, err := toolcli.TaskIDForStream(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
 		if err != nil {
 			return err
 		}

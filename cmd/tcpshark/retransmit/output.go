@@ -204,7 +204,7 @@ type writerOptions struct {
 
 func newWriter(runCtx context.Context, output io.Writer, options *writerOptions) (writer, func(error) error, error) {
 	if options.outputFormat == toolcli.Stream {
-		id, err := toolcli.RemoteTaskID(options.tracerType, options.taskID)
+		id, err := toolcli.TaskIDForStream(options.tracerType, options.taskID)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -77,7 +77,7 @@ func run(ctx context.Context, socket, taskID string, count, payloadBytes int, de
 	if count < 0 || count > 1000 || payloadBytes < 0 || payloadBytes > 4<<20 || delay < 0 {
 		return errors.New("invalid fixture event count, padding, or delay")
 	}
-	id, err := toolcli.RemoteTaskID(tracerType, taskID)
+	id, err := toolcli.TaskIDForStream(tracerType, taskID)
 	if err != nil {
 		return err
 	}

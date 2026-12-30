@@ -208,7 +208,7 @@ func openToolstream(c *cli.Context, out toolcli.OutputOptions, streamMetadata tr
 		return nil, nil
 	}
 
-	id, err := toolcli.RemoteTaskID(streamMetadata.TracerType, c.String(toolcli.TracerTaskIDFlagName))
+	id, err := toolcli.TaskIDForStream(streamMetadata.TracerType, c.String(toolcli.TracerTaskIDFlagName))
 	if err != nil {
 		return nil, err
 	}
