@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+# Copyright 2026 The HuaTuo Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Check provisioned filters without starting Grafana or its data sources.
+set -euo pipefail
+
+source "${ROOT_DIR}/integration/lib.sh"
+
+readonly GRAFANA_DOCKER_DIR="$(realpath "${ROOT_DIR}/build/docker")"
+readonly GRAFANA_SOURCE="$GRAFANA_DOCKER_DIR/grafana/dashboards"
+
+require_commands jq
+
+for grafana_name in autotracing-event continuous-profiling metrics-host metrics-container; do
+	jq -e --arg dashboard "$grafana_name" '
+		INDEX(.templating.list[]; .name) as $vars
+		| def query($name): $vars[$name].query | .query? // .;
+		def first_option($name; $multi):
+			($vars[$name] | .type == "query" and .multi == $multi and .includeAll == false
+				and .sort == 1 and .current == {} and .skipUrlSync != true and (.refresh == 1 or .refresh == 2))
+			or error("\($name) must select the first option in ascending order with multi=\($multi)");
+		def metric($expected):
+			($vars.metric | .multi == false and .includeAll == false and .current.value == $expected)
+			or error("expected single metric \($expected)");
+		def metric_region($source):
+			(query("region") | gsub("\\s+"; "") == "label_values(\($source),region)")
+			or error("expected regions from \($source)");
+		# A filter on one operand cannot constrain a different selector in the same expression.
+		def matches_labels($multi; $io_labels):
+			. as $expr
+			| (($multi | map("\(.)=~\"$\(.)\"")) + ($io_labels | map("\(.)=\"$blk_iotrace_\(.)\""))) as $expected
+			| [scan("\\{([^{}]*=[^{}]*)\\}") | .[0] | gsub("\\s+"; "") | split(",")] as $selectors
+			| ($selectors != [] or error("missing label selector in \($expr)"))
+			and all($selectors[]; ($expected - .) as $missing
+				| $missing == [] or error("missing \($missing) in \($expr)"));
+		def label_values($name; $multi; $io_labels):
+			($name | ltrimstr("blk_iotrace_")) as $key
+			| query($name)
+			| (test("^label_values\\(.*,\\s*\($key)\\s*\\)$") or error("expected label \($key) in \(.)"))
+			and matches_labels($multi; $io_labels);
+		def es_hostname($region):
+			((query("region") | fromjson | .field) == "region.keyword" or error("expected region.keyword"))
+			and (query("hostname") | fromjson
+				| (.field == "hostname.keyword" and (.query | split(" AND ") | index("region.keyword:" + $region) != null))
+				or error("hostname must filter on region.keyword:\($region)"));
+		def expressions:
+			[.panels | .. | objects | .expr? // empty]
+			| if length == 0 then error("missing PromQL queries") else . end;
+		def container_io: contains("huatuo_bamai_blk_iotrace_container_");
+
+		($dashboard == "continuous-profiling") as $profiling
+		| all("host", "ns", "blk_iotrace_namespace", "blk_iotrace_container_host", "blk_iotrace_node";
+			. as $old | ($vars | has($old) | not) or error("obsolete variable \($old)"))
+		# IO type and QoS are derived from the selected container.
+		and all($vars[] | select(.type == "query" or .type == "custom" or .type == "adhoc");
+			.hide != 2 or .name == "blk_iotrace_container_type" or .name == "blk_iotrace_container_qos"
+			or error("\(.name) must be visible"))
+		and first_option("region"; $profiling | not)
+		and if $dashboard == "metrics-container" then
+			["region", "container_namespace", "container_hostname"] as $top
+			| ($top + ["container_name", "container_type", "container_qos", "hostname", "disk"]) as $io
+			| expressions as $queries
+			| metric_region("huatuo_bamai_cpu_util_container_usr")
+			and first_option("container_namespace"; true) and label_values("container_namespace"; ["region"]; [])
+			and first_option("container_hostname"; true) and label_values("container_hostname"; $top[:2]; [])
+			and metric("huatuo_bamai_sockstat_container_TCP_tw")
+			# IO narrows the top-level selection one label at a time.
+			and all(range($io | length); . as $i
+				| ("blk_iotrace_" + $io[$i]) as $name
+				| first_option($name; false)
+				and label_values($name; $top[$i:]; $io[:$i]))
+			# A bookmarked IO target can fall outside the current top-level selection.
+			and (any($queries[]; container_io | not) or error("missing general container metrics"))
+			and ([$queries[] | select(container_io)] | length >= 3 or error("expected all three container IO queries"))
+			and all($queries[]; matches_labels($top; if container_io then $io + ["operation"] else [] end))
+		else
+			first_option("hostname"; $profiling | not)
+			and if $profiling then
+				es_hostname("${region:lucene}")
+				and all("container_id", "tracer_task_id", "tracer_id"; . as $id
+						| ($vars[$id] | .type == "query" and .multi == false and .includeAll == true
+						and .allValue == "*" and .current.value == "$__all")
+					or error("\($id) must default to All and allow one ID"))
+			elif $dashboard == "metrics-host" then
+				metric_region("huatuo_bamai_cpu_util_usr")
+				and label_values("hostname"; ["region"]; [])
+				and metric("huatuo_bamai_sockstat_TCP_tw")
+				and all(expressions[]; matches_labels(["region", "hostname"]; []))
+			else es_hostname("$region") end
+		end
+	' "$GRAFANA_SOURCE/$grafana_name.json" > /dev/null || fatal "unexpected dashboard filters in $grafana_name.json"
+done

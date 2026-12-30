@@ -54,7 +54,31 @@ Dashboards are loaded automatically from `build/docker/grafana/dashboards/`:
 - Continuous Profiling (container)
 - AutoTracing Flame Redirect
 
+In a standard deployment, the event, host metrics, and continuous profiling dashboards select
+the first available region and node in alphabetical order. Container View selects the
+first available `region`, `container_namespace`, and `container_hostname` in sequence.
+Valid URL parameters take precedence.
+
 In **Metric Dashboard - Host View**, disk trends and `blk_iotrace` use the **region** and **hostname** selectors. The **blk_iotrace** section groups the interval, latency, and size charts with their shared filters. The disk list follows the selected regions, hosts, and time range.
+
+In **Metric Dashboard - Container View**, general metrics show matching series across
+nodes for the selected regions, namespaces, and container hostnames. The IO filters
+narrow that selection to one target. Use **IO Node** and **IO Disk** to choose the node and disk.
+If a bookmarked IO target falls outside the top-level selection, the IO charts show no data.
+Choose an IO target within the selected range.
+
+Update the URL parameters in existing bookmarks using the table below. To select the first
+available value again, remove any region, node, container namespace, or container hostname
+parameter set to `$__all` (for example, `var-region=$__all`). Keeping these parameters
+still queries all available values.
+
+| Old parameter | New parameter |
+| --- | --- |
+| `var-host` | `var-hostname` |
+| `var-ns` | `var-container_namespace` |
+| `var-blk_iotrace_namespace` | `var-blk_iotrace_container_namespace` |
+| `var-blk_iotrace_container_host` | `var-blk_iotrace_container_hostname` |
+| `var-blk_iotrace_node` | `var-blk_iotrace_hostname` |
 
 Docker Compose requires no manual data source configuration or dashboard import.
 

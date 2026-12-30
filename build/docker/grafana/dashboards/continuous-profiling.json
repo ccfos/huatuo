@@ -268,10 +268,6 @@
 				"name": "region",
 				"label": "Region",
 				"type": "query",
-				"current": {
-					"text": "pre-test",
-					"value": "pre-test"
-				},
 				"datasource": {
 					"type": "elasticsearch",
 					"uid": "huatuo-bamai-es"
@@ -281,7 +277,10 @@
 				"refresh": 2,
 				"options": [],
 				"allowCustomValue": false,
-				"multi": false
+				"multi": false,
+				"current": {},
+				"includeAll": false,
+				"sort": 1
 			},
 			{
 				"name": "hostname",
@@ -296,7 +295,10 @@
 				"refresh": 2,
 				"options": [],
 				"allowCustomValue": false,
-				"multi": false
+				"multi": false,
+				"current": {},
+				"includeAll": false,
+				"sort": 1
 			},
 			{
 				"name": "scope",

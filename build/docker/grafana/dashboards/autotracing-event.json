@@ -12846,19 +12846,14 @@
   "templating": {
     "list": [
       {
-        "allValue": "*",
-        "current": {
-          "selected": true,
-          "text": "All",
-          "value": "$__all"
-        },
+        "current": {},
         "datasource": {
           "type": "elasticsearch",
           "uid": "huatuo-bamai-es"
         },
         "definition": "{\"find\": \"terms\", \"field\": \"region.keyword\", \"size\": 100}",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "multi": true,
         "name": "region",
         "options": [],
@@ -12866,22 +12861,18 @@
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "sort": 0,
+        "sort": 1,
         "type": "query"
       },
       {
-        "current": {
-          "selected": true,
-          "text": "All",
-          "value": "$__all"
-        },
+        "current": {},
         "datasource": {
           "type": "elasticsearch",
           "uid": "huatuo-bamai-es"
         },
         "definition": "{\"find\": \"terms\", \"field\": \"hostname.keyword\", \"query\": \"region.keyword:$region\", \"size\":20000}",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "multi": true,
         "name": "hostname",
         "options": [],
@@ -12889,9 +12880,8 @@
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "sort": 0,
-        "type": "query",
-        "allValue": "*"
+        "sort": 1,
+        "type": "query"
       },
       {
         "datasource": {

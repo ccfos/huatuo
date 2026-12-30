@@ -56,7 +56,25 @@ Grafana 默认账号为 `admin/admin`。首次登录后应立即修改密码。
 - Continuous Profiling（容器）
 - AutoTracing Flame Redirect
 
+普通部署中，事件、宿主机指标和持续剖析仪表盘的地域和节点筛选器默认选择按名称升序排列的第一项。
+容器视图依次选择 `region`、`container_namespace` 和 `container_hostname` 的首个可用值。
+链接中指定的有效变量值优先。
+
 在 **Metric Dashboard - Host View** 中，磁盘趋势和 `blk_iotrace` 共用顶部的 **region** 和 **hostname** 筛选项。**blk_iotrace** 分组将区间、延时、大小三张图及其共用筛选栏放在一起。磁盘列表随区域、主机和时间范围更新。
+
+在 **Metric Dashboard - Container View** 中，普通指标显示所选地域、命名空间和容器主机名在各节点上的匹配序列。
+IO 筛选器在此范围内单选目标，使用 **IO Node** 和 **IO Disk** 定位节点和磁盘。
+如果书签中的 IO 目标超出顶部筛选范围，IO 图表会显示无数据。请重新选择范围内的 IO 目标。
+
+更新已有书签时，按下表替换 URL 参数名。要恢复首项预选，请删除地域、节点、容器命名空间或容器主机名中值为 `$__all` 的参数（如 `var-region=$__all`）。保留这些参数仍会查询全部候选值。
+
+| 原参数 | 新参数 |
+| --- | --- |
+| `var-host` | `var-hostname` |
+| `var-ns` | `var-container_namespace` |
+| `var-blk_iotrace_namespace` | `var-blk_iotrace_container_namespace` |
+| `var-blk_iotrace_container_host` | `var-blk_iotrace_container_hostname` |
+| `var-blk_iotrace_node` | `var-blk_iotrace_hostname` |
 
 使用 Docker Compose 时不需要手动配置数据源或导入仪表盘。
 

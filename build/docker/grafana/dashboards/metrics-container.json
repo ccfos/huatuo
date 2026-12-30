@@ -89,7 +89,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_stage}{region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_node\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\",le=~\"0[.]0001|0[.]0005|0[.]002|0[.]016|0[.]128|[+]Inf\"}[${__range_s}s]",
+          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_stage}{region=~\"$region\",region=\"$blk_iotrace_region\",container_namespace=~\"$container_namespace\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=~\"$container_hostname\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_hostname\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\",le=~\"0[.]0001|0[.]0005|0[.]002|0[.]016|0[.]128|[+]Inf\"}[${__range_s}s]",
           "format": "time_series",
           "instant": true,
           "interval": "",
@@ -229,7 +229,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_stage}{region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_node\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\"}[${blk_iotrace_window:raw}] @ ${blk_iotrace_sample_time:raw}",
+          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_stage}{region=~\"$region\",region=\"$blk_iotrace_region\",container_namespace=~\"$container_namespace\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=~\"$container_hostname\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_hostname\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\"}[${blk_iotrace_window:raw}] @ ${blk_iotrace_sample_time:raw}",
           "format": "heatmap",
           "instant": true,
           "interval": "",
@@ -397,7 +397,7 @@
           },
           "editorMode": "code",
           "exemplar": false,
-          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_size_point}{region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_node\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\"}[${blk_iotrace_window:raw}] @ ${blk_iotrace_sample_time:raw}",
+          "expr": "huatuo_bamai_blk_iotrace_container_${blk_iotrace_size_point}{region=~\"$region\",region=\"$blk_iotrace_region\",container_namespace=~\"$container_namespace\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=~\"$container_hostname\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_hostname\",disk=\"$blk_iotrace_disk\",operation=\"$blk_iotrace_operation\"}[${blk_iotrace_window:raw}] @ ${blk_iotrace_sample_time:raw}",
           "format": "heatmap",
           "instant": true,
           "interval": "",
@@ -563,7 +563,7 @@
           },
           "editorMode": "code",
           "exemplar": true,
-          "expr": "$metric{container_hostname=~\"$container_hostname\",region=~\"$region\",container_type!=\"Sidecar\"}",
+          "expr": "$metric{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\",container_type!=\"Sidecar\"}",
           "interval": "",
           "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
           "range": true,
@@ -680,7 +680,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_cpu_util_container_usr{container_hostname=~\"$container_hostname\",region=~\"$region\", container_type != \"sidecar\"}",
+              "expr": "huatuo_bamai_cpu_util_container_usr{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\", container_type != \"sidecar\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}：{{container_type}}",
               "refId": "A"
@@ -782,7 +782,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_cpu_util_container_sys{container_hostname=~\"$container_hostname\",region=~\"$region\", container_type != \"sidecar\"}",
+              "expr": "huatuo_bamai_cpu_util_container_sys{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\", container_type != \"sidecar\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}：{{container_type}}",
               "refId": "A"
@@ -884,7 +884,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_cpu_stat_container_inner_wait_rate{container_hostname=~\"$container_hostname\",region=~\"$region\", container_type != \"sidecar\"}",
+              "expr": "huatuo_bamai_cpu_stat_container_inner_wait_rate{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\", container_type != \"sidecar\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}：{{container_type}}",
               "refId": "A"
@@ -986,7 +986,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_cpu_stat_container_exter_wait_rate{container_hostname=~\"$container_hostname\",region=~\"$region\", container_type != \"sidecar\"}",
+              "expr": "huatuo_bamai_cpu_stat_container_exter_wait_rate{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\", container_type != \"sidecar\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}：{{container_type}}",
               "refId": "A"
@@ -1088,7 +1088,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_cpu_stat_container_throttle_wait_rate{container_hostname=~\"$container_hostname\",region=~\"$region\", container_type != \"sidecar\"}",
+              "expr": "huatuo_bamai_cpu_stat_container_throttle_wait_rate{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\", container_type != \"sidecar\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}：{{container_type}}",
               "refId": "A"
@@ -1132,7 +1132,7 @@
                 "type": "prometheus",
                 "uid": "huatuo-bamai-prom"
               },
-              "expr": "rate(huatuo_bamai_hungtask_container_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$ns\",region=~\"$region\"}[5m])",
+              "expr": "rate(huatuo_bamai_hungtask_container_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[5m])",
               "legendFormat": "Events/s {{hostname}} / {{container_namespace}} / {{container_hostname}} / {{container_name}}",
               "refId": "A",
               "range": true
@@ -1265,7 +1265,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_others_container_asyncreclaim_time{container_hostname=~\"$container_hostname\",region=~\"$region\"}/1000000",
+              "expr": "huatuo_bamai_memory_others_container_asyncreclaim_time{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}/1000000",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1367,7 +1367,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_others_container_directstall_time{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_others_container_directstall_time{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1468,7 +1468,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_cswapd{container_hostname=~\"$container_hostname\",region=~\"$region\"}/1024/1024",
+              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_cswapd{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}/1024/1024",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1569,7 +1569,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_direct{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_direct{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1670,7 +1670,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_kswapd{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_kswapd{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1771,7 +1771,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_globaldirect{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_globaldirect{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1871,7 +1871,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_globalkswapd{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_vmstat_container_pgsteal_globalkswapd{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -1915,7 +1915,7 @@
                 "type": "prometheus",
                 "uid": "huatuo-bamai-prom"
               },
-              "expr": "huatuo_bamai_memory_free_container_allocpages_stall{container_hostname=~\"$container_hostname\",container_namespace=~\"$ns\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_free_container_allocpages_stall{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "legendFormat": "Direct reclaim {{hostname}} / {{container_namespace}} / {{container_hostname}} / {{container_name}}",
               "refId": "A",
               "range": true
@@ -1925,7 +1925,7 @@
                 "type": "prometheus",
                 "uid": "huatuo-bamai-prom"
               },
-              "expr": "huatuo_bamai_memory_free_container_compaction_stall{container_hostname=~\"$container_hostname\",container_namespace=~\"$ns\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_memory_free_container_compaction_stall{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "legendFormat": "Compaction {{hostname}} / {{container_namespace}} / {{container_hostname}} / {{container_name}}",
               "refId": "B",
               "range": true
@@ -2056,7 +2056,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_receive_bytes_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_receive_bytes_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2157,7 +2157,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_receive_packets_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_receive_packets_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2258,7 +2258,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_bytes_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_bytes_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2359,7 +2359,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_packets_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_packets_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "{{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2461,7 +2461,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_receive_dropped_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_receive_dropped_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "interval": "",
               "legendFormat": "dropped: {{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -2472,7 +2472,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_receive_errors_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_receive_errors_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "errors: {{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2574,7 +2574,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_dropped_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_dropped_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "interval": "",
               "legendFormat": "dropped: {{hostname}}|{{container_hostname}}:{{container_type}}",
               "refId": "A"
@@ -2585,7 +2585,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_errors_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_errors_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "errors: {{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2597,7 +2597,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_carrier_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_carrier_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "carrier: {{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2609,7 +2609,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netdev_container_transmit_colls_total{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netdev_container_transmit_colls_total{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "hide": false,
               "interval": "",
               "legendFormat": "colls: {{hostname}}|{{container_hostname}}:{{container_type}}",
@@ -2731,7 +2731,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_arp_container_entries{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_arp_container_entries{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -2856,7 +2856,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_sockstat_container_TCP_inuse{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_sockstat_container_TCP_inuse{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -2981,7 +2981,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_sockstat_container_TCP_tw{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_sockstat_container_TCP_tw{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3106,7 +3106,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_sockstat_container_sockets_used{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_sockstat_container_sockets_used{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3211,7 +3211,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InSegs{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InSegs{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3226,7 +3226,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_OutSegs{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_OutSegs{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3241,7 +3241,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPDelivered{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPDelivered{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3256,7 +3256,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPOrigDataSent{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPOrigDataSent{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3271,7 +3271,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_ActiveOpens{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_ActiveOpens{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3286,7 +3286,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "huatuo_bamai_netstat_container_Tcp_CurrEstab{container_hostname=~\"$container_hostname\",region=~\"$region\"}",
+              "expr": "huatuo_bamai_netstat_container_Tcp_CurrEstab{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3301,7 +3301,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_PassiveOpens{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_PassiveOpens{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3406,7 +3406,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_ListenDrops{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_ListenDrops{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3421,7 +3421,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_ListenOverflows{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_ListenOverflows{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3436,7 +3436,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPReqQFullDoCookies{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPReqQFullDoCookies{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3451,7 +3451,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_PFMemallocDrop{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_PFMemallocDrop{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3466,7 +3466,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPBacklogDrop{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPBacklogDrop{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3481,7 +3481,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPRcvQDrop{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPRcvQDrop{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3496,7 +3496,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPTimeouts{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPTimeouts{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3511,7 +3511,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPLossFailures{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPLossFailures{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3526,7 +3526,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSACKDiscard{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSACKDiscard{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3541,7 +3541,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMemoryPressures{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMemoryPressures{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3556,7 +3556,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMinTTLDrop{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMinTTLDrop{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3571,7 +3571,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMinTTLDrop{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPMinTTLDrop{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3586,7 +3586,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPTimeWaitOverflow{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPTimeWaitOverflow{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3691,7 +3691,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InErrs{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InErrs{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3706,7 +3706,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InCsumErrors{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_InCsumErrors{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3721,7 +3721,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPAbortOnMemory{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPAbortOnMemory{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3736,7 +3736,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPAbortOnTimeout{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPAbortOnTimeout{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3751,7 +3751,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPRetransFail{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPRetransFail{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3766,7 +3766,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSackFailures{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSackFailures{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3781,7 +3781,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSackFailures{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSackFailures{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3796,7 +3796,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_SyncookiesFailed{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_SyncookiesFailed{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3811,7 +3811,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPWqueueTooBig{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPWqueueTooBig{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3826,7 +3826,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_AttemptFails{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_AttemptFails{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3931,7 +3931,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_RetransSegs{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_RetransSegs{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3946,7 +3946,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSynRetrans{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSynRetrans{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3961,7 +3961,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPFastRetrans{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPFastRetrans{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3976,7 +3976,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSlowStartRetrans{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSlowStartRetrans{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -3991,7 +3991,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSpuriousRTOs{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSpuriousRTOs{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -4006,7 +4006,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSpuriousRtxHostQueues{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_TCPSpuriousRtxHostQueues{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -4111,7 +4111,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_PruneCalled{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_PruneCalled{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -4126,7 +4126,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_RcvPruned{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_TcpExt_RcvPruned{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -4231,7 +4231,7 @@
                 "uid": "huatuo-bamai-prom"
               },
               "exemplar": true,
-              "expr": "rate(huatuo_bamai_netstat_container_Tcp_ActiveOpens{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_Tcp_PassiveOpens{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_TcpExt_ListenDrops{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_TcpExt_TCPSynRetrans{container_hostname=~\"$container_hostname\",region=~\"$region\"}[30s])",
+              "expr": "rate(huatuo_bamai_netstat_container_Tcp_ActiveOpens{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_Tcp_PassiveOpens{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_TcpExt_ListenDrops{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])+rate(huatuo_bamai_netstat_container_TcpExt_TCPSynRetrans{container_hostname=~\"$container_hostname\",container_namespace=~\"$container_namespace\",region=~\"$region\"}[30s])",
               "format": "time_series",
               "hide": false,
               "instant": false,
@@ -4267,48 +4267,40 @@
   "templating": {
     "list": [
       {
-        "current": {
-          "text": "All",
-          "value": "$__all",
-          "selected": true
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values(huatuo_bamai_cpu_util_usr, region)",
+        "definition": "label_values(huatuo_bamai_cpu_util_container_usr, region)",
         "hide": 0,
-        "includeAll": true,
+        "includeAll": false,
         "label": "region",
         "multi": true,
         "name": "region",
         "options": [],
         "query": {
-          "query": "label_values(huatuo_bamai_cpu_util_usr, region)",
+          "query": "label_values(huatuo_bamai_cpu_util_container_usr, region)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "sort": 2,
-        "type": "query",
-        "allValue": ".*"
+        "sort": 1,
+        "type": "query"
       },
       {
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        },
+        "current": {},
         "datasource": {
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
         "definition": "label_values(huatuo_bamai_cpu_util_container_usr{region=~\"$region\"}, container_namespace)",
         "hide": 0,
-        "includeAll": true,
-        "label": "ns",
+        "includeAll": false,
+        "label": "container_namespace",
         "multi": true,
-        "name": "ns",
+        "name": "container_namespace",
         "options": [],
         "query": {
           "query": "label_values(huatuo_bamai_cpu_util_container_usr{region=~\"$region\"}, container_namespace)",
@@ -4317,31 +4309,7 @@
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
-        "sort": 2,
-        "type": "query"
-      },
-      {
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        },
-        "datasource": {
-          "type": "prometheus",
-          "uid": "huatuo-bamai-prom"
-        },
-        "definition": "label_values(huatuo_bamai_cpu_util_container_usr{container_namespace =~\"$ns\",region=~\"$region\"}, container_hostname)",
-        "hide": 0,
-        "includeAll": true,
-        "label": "container_hostname",
-        "multi": true,
-        "name": "container_hostname",
-        "options": [],
-        "allValue": ".*",
-        "query": "label_values(huatuo_bamai_cpu_util_container_usr{container_namespace =~\"$ns\",region=~\"$region\"}, container_hostname)",
-        "refresh": 1,
-        "regex": "",
-        "skipUrlSync": false,
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4350,7 +4318,27 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values(huatuo_bamai_blk_iotrace_interval_end_timestamp_seconds{region=~\"$region\"}, region)",
+        "definition": "label_values(huatuo_bamai_cpu_util_container_usr{container_namespace =~\"$container_namespace\",region=~\"$region\"}, container_hostname)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "container_hostname",
+        "multi": true,
+        "name": "container_hostname",
+        "options": [],
+        "query": "label_values(huatuo_bamai_cpu_util_container_usr{container_namespace =~\"$container_namespace\",region=~\"$region\"}, container_hostname)",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "prometheus",
+          "uid": "huatuo-bamai-prom"
+        },
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=~\"$region\",container_namespace=~\"$container_namespace\",container_hostname=~\"$container_hostname\"}, region)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Region",
@@ -4358,12 +4346,12 @@
         "name": "blk_iotrace_region",
         "options": [],
         "query": {
-          "query": "label_values(huatuo_bamai_blk_iotrace_interval_end_timestamp_seconds{region=~\"$region\"}, region)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=~\"$region\",container_namespace=~\"$container_namespace\",container_hostname=~\"$container_hostname\"}, region)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4372,20 +4360,20 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\"}, container_namespace)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=~\"$container_namespace\",container_hostname=~\"$container_hostname\"}, container_namespace)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Namespace",
         "multi": false,
-        "name": "blk_iotrace_namespace",
+        "name": "blk_iotrace_container_namespace",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\"}, container_namespace)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=~\"$container_namespace\",container_hostname=~\"$container_hostname\"}, container_namespace)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4394,20 +4382,20 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\"}, container_hostname)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=~\"$container_hostname\"}, container_hostname)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Container Hostname",
         "multi": false,
-        "name": "blk_iotrace_container_host",
+        "name": "blk_iotrace_container_hostname",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\"}, container_hostname)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=~\"$container_hostname\"}, container_hostname)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4416,7 +4404,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\"}, container_name)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\"}, container_name)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Container Name",
@@ -4424,12 +4412,12 @@
         "name": "blk_iotrace_container_name",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\"}, container_name)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\"}, container_name)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4438,7 +4426,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\"}, container_type)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\"}, container_type)",
         "hide": 2,
         "includeAll": false,
         "label": "IO Container Type",
@@ -4446,12 +4434,12 @@
         "name": "blk_iotrace_container_type",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\"}, container_type)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\"}, container_type)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4460,7 +4448,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\"}, container_qos)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\"}, container_qos)",
         "hide": 2,
         "includeAll": false,
         "label": "IO Container Level",
@@ -4468,12 +4456,12 @@
         "name": "blk_iotrace_container_qos",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\"}, container_qos)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\"}, container_qos)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4482,20 +4470,20 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\"}, hostname)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\"}, hostname)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Node",
         "multi": false,
-        "name": "blk_iotrace_node",
+        "name": "blk_iotrace_hostname",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\"}, hostname)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\"}, hostname)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4504,7 +4492,7 @@
           "type": "prometheus",
           "uid": "huatuo-bamai-prom"
         },
-        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_node\"}, disk)",
+        "definition": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_hostname\"}, disk)",
         "hide": 0,
         "includeAll": false,
         "label": "IO Disk",
@@ -4512,12 +4500,12 @@
         "name": "blk_iotrace_disk",
         "options": [],
         "query": {
-          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_namespace\",container_hostname=\"$blk_iotrace_container_host\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_node\"}, disk)",
+          "query": "label_values({__name__=~\"huatuo_bamai_blk_iotrace_container_.*_bucket\",region=\"$blk_iotrace_region\",container_namespace=\"$blk_iotrace_container_namespace\",container_hostname=\"$blk_iotrace_container_hostname\",container_name=\"$blk_iotrace_container_name\",container_type=\"$blk_iotrace_container_type\",container_qos=\"$blk_iotrace_container_qos\",hostname=\"$blk_iotrace_hostname\"}, disk)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 1,
         "regex": "",
-        "sort": 2,
+        "sort": 1,
         "type": "query"
       },
       {
@@ -4608,8 +4596,8 @@
       },
       {
         "current": {
-          "text": "huatuo_bamai_sockstat_TCP_tw",
-          "value": "huatuo_bamai_sockstat_TCP_tw"
+          "text": "huatuo_bamai_sockstat_container_TCP_tw",
+          "value": "huatuo_bamai_sockstat_container_TCP_tw"
         },
         "datasource": {
           "type": "prometheus",
