@@ -439,8 +439,8 @@ func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 // any child. Verify the public SVG output, including absolute sibling offsets.
 func TestRenderSelfSamples(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile.svg")
-	f, err := factory.NewFormatter(output.Config{
-		Format:      output.FormatSVG,
+	f, err := factory.NewFormatter(profilefmt.Config{
+		Format:      output.SVG,
 		Destination: path,
 	})
 	if err != nil {
