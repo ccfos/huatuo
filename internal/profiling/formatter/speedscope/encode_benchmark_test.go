@@ -26,7 +26,8 @@ func BenchmarkAppendProfiles(b *testing.B) {
 		b.Run(fmt.Sprintf("labels=%d", labelCount), func(b *testing.B) {
 			w := types.AggregationWindow{
 				ContainerID: "container",
-				ProfileType: "memory:physical_usage:bytes:space:bytes",
+				ProfileName: "memory",
+				SampleTypes: []types.SampleType{{Type: "physical_usage", Unit: "bytes"}},
 			}
 			for i := range labelCount {
 				w.Aggregated.LabelSets = append(w.Aggregated.LabelSets, []types.ProfileLabel{types.ProfilePIDLabel(uint32(i + 1))})
@@ -59,7 +60,8 @@ func BenchmarkAppendSharedFrames(b *testing.B) {
 			b.Run(fmt.Sprintf("labels=%d/kernel=%t", labelCount, kernel), func(b *testing.B) {
 				w := types.AggregationWindow{
 					ContainerID: "container",
-					ProfileType: "memory:physical_usage:bytes:space:bytes",
+					ProfileName: "memory",
+					SampleTypes: []types.SampleType{{Type: "physical_usage", Unit: "bytes"}},
 				}
 				a := &w.Aggregated
 				for i := range labelCount {

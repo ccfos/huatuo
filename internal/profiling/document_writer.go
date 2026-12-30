@@ -147,7 +147,7 @@ func (w *DocumentWriter) writeWindow(ctx context.Context, request *toolstream.Re
 	document := &profilingstore.Document{
 		Document: metadata,
 		ProfileData: &profilingstore.ProfileData{
-			ProfileTypes: profilingstore.ProfileTypes{window.ProfileType},
+			ProfileTypes: profiling.QueryTypes(window.ProfileName, profilewindow.SampleTypes(profile)),
 			Profile:      profile,
 			Metrics: &profilingstore.Metrics{
 				DroppedSamples: window.DroppedSamples,

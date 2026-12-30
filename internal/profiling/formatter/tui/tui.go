@@ -27,7 +27,6 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/profiling"
@@ -74,7 +73,8 @@ func (f *tuiFormatter) Add(ctx context.Context, w *types.AggregationWindow) erro
 		return err
 	}
 
-	f.profile.ProfileType = w.ProfileType
+	f.profile.ProfileName = w.ProfileName
+	f.profile.SampleType = w.SampleTypes[0]
 	for reason, count := range w.DroppedSamples {
 		if f.profile.DroppedSamples == nil {
 			f.profile.DroppedSamples = make(map[string]uint64)
@@ -98,18 +98,9 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &aggregated); err != nil {
 		return err
 	}
-	var unit string
-	if f.profile.ProfileType != "" {
-		metadata, err := profilewindow.Metadata(f.profile.ProfileType)
-		if err != nil {
-			return err
-		}
-		unit = metadata[2]
-	}
-
 	f.profile.Version = tuiGobVersion
 	f.profile.Aggregated = aggregated
-	model, err := buildViewerModel(ctx, &f.profile, unit)
+	model, err := buildViewerModel(ctx, &f.profile)
 	if err != nil {
 		return err
 	}
@@ -132,7 +123,7 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	return nil
 }
 
-func buildViewerModel(ctx context.Context, profile *tuiProfile, unit string) (*flamegraphtui.Model, error) {
+func buildViewerModel(ctx context.Context, profile *tuiProfile) (*flamegraphtui.Model, error) {
 	aggregated := &profile.Aggregated
 	tree, err := buildProfileTree(ctx, aggregated, nil)
 	if err != nil {
@@ -141,7 +132,7 @@ func buildViewerModel(ctx context.Context, profile *tuiProfile, unit string) (*f
 
 	// The drained or decoded samples remain immutable while the viewer uses them.
 	labelNames := []string{"cpu", "comm", "pid"}
-	if profile.ProfileType == profiling.ProfileTypeIRQTracingSample {
+	if profile.ProfileName == profiling.ProfileNameIRQ {
 		labelNames = append(labelNames, "irq_context", "irq_type", "irq_vector")
 	}
 	var summary string
@@ -158,9 +149,14 @@ func buildViewerModel(ctx context.Context, profile *tuiProfile, unit string) (*f
 			summary = " | incomplete: " + strings.Join(counts, ", ")
 		}
 	}
-	return tree.BuildProfileModel(unit, summary, labelNames, func(ctx context.Context, groupLabelNames []string) (*flamegraphtui.StackTree, error) {
-		return buildProfileTree(ctx, aggregated, groupLabelNames)
-	})
+	return tree.BuildProfileModel(
+		profile.SampleType.Unit,
+		summary,
+		labelNames,
+		func(ctx context.Context, groupLabelNames []string) (*flamegraphtui.StackTree, error) {
+			return buildProfileTree(ctx, aggregated, groupLabelNames)
+		},
+	)
 }
 
 func buildProfileTree(

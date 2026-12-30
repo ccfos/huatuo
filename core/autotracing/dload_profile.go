@@ -164,7 +164,8 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 	w := &types.AggregationWindow{
 		TracerStartedUnixNano: started.UnixNano(),
 		ContainerID:           containerID,
-		ProfileType:           profiling.ProfileTypeDloadSample,
+		ProfileName:           profiling.ProfileNameDload,
+		SampleTypes:           []types.SampleType{profiling.DloadTasks},
 		Aggregated:            accumulator.Drain(),
 	}
 	// Dload captures an event snapshot, so the sampling duration remains zero.

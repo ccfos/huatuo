@@ -422,11 +422,12 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 				return SearchObservationsResponse{}, err
 			}
 			for _, profileType := range profileTypes {
-				kind, mode, sampleType, unit, err := profiling.DescribeType(profileType)
+				selection, err := profilequery.NewSelector(profileType)
 				if err != nil {
 					return SearchObservationsResponse{}, err
 				}
-				definitions, definitionErr := profilequery.QueryLabels(profileType, observation.ScopeTypeHost)
+				kind, mode := profiling.DescribeType(selection.ProfileName, selection.SampleType)
+				definitions, definitionErr := selection.QueryLabels(observation.ScopeTypeHost)
 				labels := make([]LabelDefinition, 0, len(definitions))
 				for i := range definitions {
 					if len(definitions[i].Operators) == 0 {
@@ -457,8 +458,8 @@ func (s *Queries) SearchObservations(ctx context.Context, input *SearchObservati
 					Form:           "profile",
 					Kind:           kind,
 					Mode:           mode,
-					SampleType:     sampleType,
-					Unit:           unit,
+					SampleType:     selection.SampleType.Type,
+					Unit:           selection.SampleType.Unit,
 					Labels:         filterEqualityLabels(labels),
 					Dimensions:     []string{},
 					Help:           "Stored Profile type; collection coverage is unknown",

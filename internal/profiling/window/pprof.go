@@ -17,10 +17,10 @@ package window
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -42,6 +42,10 @@ func SampleTypes(p *profilev1.Profile) []types.SampleType {
 
 // Encode wraps the pprof and its delivery metadata for JSON output.
 func Encode(ctx context.Context, w *types.AggregationWindow) (*types.ProfilingWindow, error) {
+	if err := ValidateSampleTypes(w.ProfileName, w.SampleTypes); err != nil {
+		return nil, err
+	}
+
 	p, err := BuildProfile(ctx, w)
 	if err != nil {
 		return nil, err
@@ -51,44 +55,15 @@ func Encode(ctx context.Context, w *types.AggregationWindow) (*types.ProfilingWi
 		TracerID:              w.TracerID,
 		TracerStartedUnixNano: w.TracerStartedUnixNano,
 		ContainerID:           w.ContainerID,
-		ProfileType:           w.ProfileType,
+		ProfileType:           profiling.ProfileTypeID(w.ProfileName, types.DefaultSampleType(w.SampleTypes)),
 		Profile:               p,
 		DroppedSamples:        w.DroppedSamples,
 	}, nil
 }
 
-// PrimarySampleType checks that the declared metric is present in the sample types.
-// Single-metric producers can omit the list.
-func PrimarySampleType(profileType string, sampleTypes []types.SampleType) (types.SampleType, error) {
-	parts, err := Metadata(profileType)
-	if err != nil {
-		return types.SampleType{}, err
-	}
-
-	primary := types.SampleType{
-		Type: parts[1],
-		Unit: parts[2],
-	}
-	if len(sampleTypes) != 0 && !slices.Contains(sampleTypes, primary) {
-		return types.SampleType{}, fmt.Errorf("profile %q lacks its primary sample type", profileType)
-	}
-	for _, sampleType := range sampleTypes {
-		if sampleType.Type == "" || sampleType.Unit == "" {
-			return types.SampleType{}, fmt.Errorf("profiling sample type and unit are required")
-		}
-	}
-	return primary, nil
-}
-
-// BuildProfile trusts internally constructed windows; external callers must
-// Validate first. Values are already in their final units, with no period.
+// BuildProfile encodes a validated window.
 func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.Profile, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	primary, err := PrimarySampleType(w.ProfileType, w.SampleTypes)
-	if err != nil {
 		return nil, err
 	}
 
@@ -110,17 +85,13 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 
 		return id
 	}
-	sampleTypes := w.SampleTypes
-	if len(sampleTypes) == 0 {
-		sampleTypes = []types.SampleType{primary}
-	}
-	for _, sampleType := range sampleTypes {
+	for _, sampleType := range w.SampleTypes {
 		typ := &profilev1.ValueType{
 			Type: intern(sampleType.Type),
 			Unit: intern(sampleType.Unit),
 		}
 		p.SampleType = append(p.SampleType, typ)
-		if len(sampleTypes) > 1 && sampleType == primary {
+		if len(w.SampleTypes) > 1 && sampleType == types.DefaultSampleType(w.SampleTypes) {
 			p.DefaultSampleType = typ.Type
 		}
 	}
@@ -139,12 +110,12 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 		}
 
 		s := &a.Samples[i]
-		if len(s.Value) != len(sampleTypes) {
+		if len(s.Value) != len(w.SampleTypes) {
 			return nil, fmt.Errorf(
 				"sample %d has %d values, want %d",
 				i,
 				len(s.Value),
-				len(sampleTypes),
+				len(w.SampleTypes),
 			)
 		}
 		sample := &profilev1.Sample{Value: s.Value}

@@ -21,6 +21,7 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/pkg/profiling"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // New binds a private configuration copy to a fresh collection task.
@@ -34,8 +35,7 @@ func New(implementation profiling.Implementation, config *Config) (*profile.Prof
 		Implementation: implementation,
 	}
 	var err error
-	meta.AggregationConfig.ContainerID = cfg.ContainerID
-	meta.AggregationConfig.ProfileType, err = sampleType(&cfg)
+	meta.AggregationConfig, err = aggregationConfig(&cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -68,32 +68,29 @@ func New(implementation profiling.Implementation, config *Config) (*profile.Prof
 	return meta, nil
 }
 
-func sampleType(cfg *Config) (string, error) {
+func aggregationConfig(cfg *Config) (pipeline.AggregationConfig, error) {
+	config := pipeline.AggregationConfig{ContainerID: cfg.ContainerID}
 	switch cfg.Type {
 	case profiling.TypeCPU:
 		if cfg.Mode == profiling.ModeOffCPU {
-			return profiling.ProfileTypeOffCpuSample, nil
+			config.ProfileName = profiling.ProfileNameOffCPU
+			config.SampleTypes = []types.SampleType{profiling.OffCPUTime}
+		} else {
+			config.ProfileName = profiling.ProfileNameCPU
+			config.SampleTypes = []types.SampleType{profiling.CPUTime}
 		}
-
-		return profiling.ProfileTypeCpuSample, nil
 	case profiling.TypeMemory:
-		switch cfg.Mode {
-		case profiling.ModeVirtualAlloc:
-			return profiling.ProfileTypeVirtualAlloc, nil
-		case profiling.ModePhysicalAlloc:
-			return profiling.ProfileTypePhysicalAlloc, nil
-		case profiling.ModePhysicalUsage:
-			return profiling.ProfileTypePhysicalUsage, nil
-		case profiling.ModeObjectAlloc:
-			return profiling.ProfileTypeObjectAlloc, nil
-		case profiling.ModeObjectUsage:
-			return profiling.ProfileTypeObjectUsage, nil
-		default:
-			return "", fmt.Errorf("unsupported memory profiling mode %q", cfg.Mode)
+		sample := profiling.MemorySampleType(cfg.Mode)
+		if sample.Type == "" {
+			return config, fmt.Errorf("unsupported memory profiling mode %q", cfg.Mode)
 		}
+		config.ProfileName = profiling.ProfileNameMemory
+		config.SampleTypes = []types.SampleType{sample}
 	case profiling.TypeLock:
-		return profiling.ProfileTypeLockTimeSample, nil
+		config.ProfileName = profiling.ProfileNameLock
+		config.SampleTypes = []types.SampleType{profiling.LockTime}
 	default:
-		return "", fmt.Errorf("unsupported profile type %q", cfg.Type)
+		return config, fmt.Errorf("unsupported profile type %q", cfg.Type)
 	}
+	return config, nil
 }

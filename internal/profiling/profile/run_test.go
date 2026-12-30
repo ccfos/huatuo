@@ -51,7 +51,10 @@ func (fakeProfiler) Finalize(context.Context, func(*pipeline.SampleBatch) error)
 func (fakeProfiler) Stop() error { return nil }
 
 func testAggregationConfig() pipeline.AggregationConfig {
-	return pipeline.AggregationConfig{ProfileType: profiling.ProfileTypeCpuSample}
+	return pipeline.AggregationConfig{
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
+	}
 }
 
 func newMeta(implementation profiling.Implementation, typ profiling.Type) *ProfilerMeta {
@@ -950,7 +953,8 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 		}
 
 		w := request.Data
-		if w.ProfileType != profiling.ProfileTypePhysicalUsage || w.Aggregated.DurationNanos != 0 || w.Aggregated.TimeNanos <= 0 {
+		if w.ProfileName != "memory" || len(w.SampleTypes) != 1 || w.SampleTypes[0].Type != "physical_usage" ||
+			w.Aggregated.DurationNanos != 0 || w.Aggregated.TimeNanos <= 0 {
 			return errors.New("remote physical usage metadata is not a snapshot")
 		}
 
@@ -1014,9 +1018,12 @@ func TestRunRemotePhysicalUsagePublishesRetainedTotals(t *testing.T) {
 		OutputDestination:   path,
 		AggregationInterval: time.Millisecond,
 	}, &ProfilerMeta{
-		Impl:              collector,
-		AggregationMode:   pipeline.AggregationModeStreaming,
-		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypePhysicalUsage},
+		Impl:            collector,
+		AggregationMode: pipeline.AggregationModeStreaming,
+		AggregationConfig: pipeline.AggregationConfig{
+			ProfileName: "memory",
+			SampleTypes: []types.SampleType{{Type: "physical_usage", Unit: "bytes"}},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1302,9 +1309,12 @@ func TestRunFinalLossPreventsPhysicalUsagePublication(t *testing.T) {
 		},
 	}
 	err := Run(t.Context(), &cfg, &ProfilerMeta{
-		Impl:              collector,
-		AggregationMode:   pipeline.AggregationModeOneShot,
-		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypePhysicalUsage},
+		Impl:            collector,
+		AggregationMode: pipeline.AggregationModeOneShot,
+		AggregationConfig: pipeline.AggregationConfig{
+			ProfileName: "memory",
+			SampleTypes: []types.SampleType{{Type: "physical_usage", Unit: "bytes"}},
+		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "physical usage collection lost samples") || received.commits.Load() != 0 || !collector.stopped {
 		t.Fatalf(

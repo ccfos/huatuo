@@ -35,11 +35,15 @@ import (
 
 func TestTUICombinesSignedWindows(t *testing.T) {
 	f := &tuiFormatter{aggregator: aggregation.New()}
-	w := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
-		Frames:  []types.ProfileFrame{{Name: "main"}},
-		Stacks:  [][]uint32{{0}},
-		Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{10}}},
-	}}
+	w := &types.AggregationWindow{
+		ProfileName: "heap",
+		SampleTypes: []types.SampleType{{Type: "space", Unit: "bytes"}},
+		Aggregated: types.AggregatedProfile{
+			Frames:  []types.ProfileFrame{{Name: "main"}},
+			Stacks:  [][]uint32{{0}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{10}}},
+		},
+	}
 	require.NoError(t, f.Add(t.Context(), w))
 	require.False(t, f.aggregator.Empty(), "positive window must be collected")
 	w.Aggregated.Samples[0].Value = []int64{-10}
@@ -60,7 +64,8 @@ func TestTUIWithOnlyDroppedSamplesSucceeds(t *testing.T) {
 	require.NoError(t, err)
 	f := &tuiFormatter{aggregator: aggregation.New(), destination: destination}
 	require.NoError(t, f.Add(t.Context(), &types.AggregationWindow{
-		ProfileType:    profiling.ProfileTypeIRQTracingSample,
+		ProfileName:    "irqtracing",
+		SampleTypes:    []types.SampleType{{Type: "irq", Unit: "count"}},
 		DroppedSamples: map[string]uint64{types.DropReasonCollection: 1},
 	}))
 	require.NoError(t, f.Complete(t.Context()))
@@ -99,7 +104,8 @@ func TestTUICompletionPreservesFrames(t *testing.T) {
 func TestTUIGobReplay(t *testing.T) {
 	profile := tuiProfile{
 		Version:     tuiGobVersion,
-		ProfileType: profiling.ProfileTypeCpuSample,
+		ProfileName: profiling.ProfileNameCPU,
+		SampleType:  types.SampleType{Type: "cpu", Unit: "nanoseconds"},
 		Aggregated: types.AggregatedProfile{
 			Frames: []types.ProfileFrame{{Name: "main"}, {Name: "work"}, {Name: "io"}},
 			Stacks: [][]uint32{{0, 1}, {0, 2}},
@@ -125,7 +131,7 @@ func TestTUIGobReplay(t *testing.T) {
 	_, err = readTUIGob(t.Context(), dir)
 	require.ErrorContains(t, err, "report must be a regular file")
 
-	model, err := buildViewerModel(t.Context(), &saved, "nanoseconds")
+	model, err := buildViewerModel(t.Context(), &saved)
 	require.NoError(t, err)
 	require.NotNil(t, model)
 	var viewer tea.Model = model
@@ -199,7 +205,8 @@ func TestTUIGobRejectsUnknownDropReason(t *testing.T) {
 	var encoded bytes.Buffer
 	require.NoError(t, writeTUIGob(t.Context(), &encoded, &tuiProfile{
 		Version:        tuiGobVersion,
-		ProfileType:    profiling.ProfileTypeIRQTracingSample,
+		ProfileName:    profiling.ProfileNameIRQ,
+		SampleType:     types.SampleType{Type: "irq", Unit: "count"},
 		DroppedSamples: map[string]uint64{"other_loss": 7},
 	}))
 	_, err := decodeTUIGob(t.Context(), &encoded)
@@ -213,7 +220,8 @@ func TestTUIGobRetainsIRQLabelsAndDroppedSamples(t *testing.T) {
 	f := &tuiFormatter{aggregator: aggregation.New(), destination: destination}
 	for i, role := range []string{"source", "victim"} {
 		w := &types.AggregationWindow{
-			ProfileType:    profiling.ProfileTypeIRQTracingSample,
+			ProfileName:    "irqtracing",
+			SampleTypes:    []types.SampleType{{Type: "irq", Unit: "count"}},
 			DroppedSamples: map[string]uint64{types.DropReasonCollection: uint64(i + 1), types.DropReasonAggregationQueue: 1},
 			Aggregated: types.AggregatedProfile{
 				Frames:    []types.ProfileFrame{{Name: "work"}},
@@ -229,7 +237,7 @@ func TestTUIGobRetainsIRQLabelsAndDroppedSamples(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]uint64{types.DropReasonCollection: 3, types.DropReasonAggregationQueue: 2}, saved.DroppedSamples)
 	require.Contains(t, f.model.View(), "incomplete: collection=3, aggregation_queue=2")
-	model, err := buildViewerModel(t.Context(), &saved, "samples")
+	model, err := buildViewerModel(t.Context(), &saved)
 	require.NoError(t, err)
 	var viewer tea.Model = model
 	viewer, _ = viewer.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
@@ -255,7 +263,7 @@ func TestTUIGobRetainsIRQLabelsAndDroppedSamples(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, legacy.Bytes(), 0o600))
 	saved, err = readTUIGob(t.Context(), path)
 	require.NoError(t, err)
-	model, err = buildViewerModel(t.Context(), &saved, "samples")
+	model, err = buildViewerModel(t.Context(), &saved)
 	require.NoError(t, err)
 	require.Contains(t, model.View(), "completeness unknown")
 }
@@ -282,11 +290,15 @@ func TestDecodeTUIGobObservesCancellation(t *testing.T) {
 
 func BenchmarkLargeTUIProfile(b *testing.B) {
 	const stackCount, depth = 16_384, 32
-	profile := tuiProfile{Version: tuiGobVersion, Aggregated: types.AggregatedProfile{
-		Frames:  make([]types.ProfileFrame, depth-1, depth-1+stackCount),
-		Stacks:  make([][]uint32, stackCount),
-		Samples: make([]types.AggregatedSample, stackCount),
-	}}
+	profile := tuiProfile{
+		Version:    tuiGobVersion,
+		SampleType: types.SampleType{Type: "cpu", Unit: "samples"},
+		Aggregated: types.AggregatedProfile{
+			Frames:  make([]types.ProfileFrame, depth-1, depth-1+stackCount),
+			Stacks:  make([][]uint32, stackCount),
+			Samples: make([]types.AggregatedSample, stackCount),
+		},
+	}
 	for i := range profile.Aggregated.Frames {
 		profile.Aggregated.Frames[i].Name = fmt.Sprintf("shared_%02d", i)
 	}
@@ -311,7 +323,7 @@ func BenchmarkLargeTUIProfile(b *testing.B) {
 	b.Run("first_view", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			model, err := buildViewerModel(b.Context(), &profile, "samples")
+			model, err := buildViewerModel(b.Context(), &profile)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -319,7 +331,7 @@ func BenchmarkLargeTUIProfile(b *testing.B) {
 		}
 	})
 	b.Run("top_table_sort", func(b *testing.B) {
-		model, err := buildViewerModel(b.Context(), &profile, "samples")
+		model, err := buildViewerModel(b.Context(), &profile)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -338,7 +350,7 @@ func BenchmarkLargeTUIProfile(b *testing.B) {
 		{"group_reorder", "cpu,comm", "comm,cpu"},
 	} {
 		b.Run(args.name, func(b *testing.B) {
-			model, err := buildViewerModel(b.Context(), &profile, "samples")
+			model, err := buildViewerModel(b.Context(), &profile)
 			if err != nil {
 				b.Fatal(err)
 			}

@@ -154,11 +154,11 @@ func TestDocumentWriterRejectsIncompleteWindow(t *testing.T) {
 			want:   "tracer_id: must be a non-zero 20-character XID",
 		},
 		{
-			name: "missing profile type",
+			name: "missing profile name",
 			modify: func(window *types.AggregationWindow) {
-				window.ProfileType = ""
+				window.ProfileName = ""
 			},
-			want: "invalid profile type",
+			want: "invalid profile name",
 		},
 		{
 			name:   "missing execution start timestamp",
@@ -205,7 +205,8 @@ func validProfilingWindow() *types.AggregationWindow {
 	return &types.AggregationWindow{
 		TracerID:              "d0000000000000000020",
 		TracerStartedUnixNano: time.Date(2026, 8, 28, 2, 0, 0, 0, time.UTC).UnixNano(),
-		ProfileType:           profilingapi.ProfileTypeCpuSample,
+		ProfileName:           "process_cpu",
+		SampleTypes:           []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			TimeNanos: time.Date(2026, 8, 28, 2, 30, 0, 0, time.UTC).UnixNano(),
 			Frames:    []types.ProfileFrame{{Name: "main"}, {Name: "work"}},
@@ -398,19 +399,17 @@ func TestDocumentWriterRejectsInvalidAggregatesBeforeStorage(t *testing.T) {
 			modify:  func(*types.AggregationWindow) {},
 		},
 		{
-			name:    "missing primary type",
+			name:    "missing sample types",
 			version: profilingapi.AggregationWindowVersion,
-			want:    "lacks its primary sample type",
-			modify: func(w *types.AggregationWindow) {
-				w.SampleTypes = []types.SampleType{{Type: "other", Unit: "nanoseconds"}}
-			},
+			want:    "requires sample types",
+			modify:  func(w *types.AggregationWindow) { w.SampleTypes = nil },
 		},
 		{
-			name:    "wrong primary unit",
+			name:    "missing sample unit",
 			version: profilingapi.AggregationWindowVersion,
-			want:    "lacks its primary sample type",
+			want:    "invalid sample type",
 			modify: func(w *types.AggregationWindow) {
-				w.SampleTypes = []types.SampleType{{Type: "cpu", Unit: "bytes"}}
+				w.SampleTypes[0].Unit = ""
 			},
 		},
 		{

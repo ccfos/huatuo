@@ -42,14 +42,19 @@ type SampleType struct {
 	Unit string `json:"unit"`
 }
 
+// DefaultSampleType follows pprof's last-value convention for a non-empty list.
+func DefaultSampleType(sampleTypes []SampleType) SampleType {
+	return sampleTypes[len(sampleTypes)-1]
+}
+
 // AggregationWindow owns immutable dictionaries for one delivery interval.
 type AggregationWindow struct {
 	// The producer assigns TracerID once before submitting a window to remote storage.
 	TracerID              string            `json:"tracer_id,omitempty"`
 	TracerStartedUnixNano int64             `json:"started_unix_nano"`
 	ContainerID           string            `json:"container_id,omitempty"`
-	ProfileType           string            `json:"profile_type"`
-	SampleTypes           []SampleType      `json:"sample_types,omitempty"`
+	ProfileName           string            `json:"profile_name"`
+	SampleTypes           []SampleType      `json:"sample_types"`
 	DroppedSamples        map[string]uint64 `json:"dropped_samples,omitempty"`
 	Aggregated            AggregatedProfile `json:"aggregated"`
 }

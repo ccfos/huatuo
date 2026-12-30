@@ -19,14 +19,14 @@ import (
 	"testing"
 
 	"github.com/ccfos/huatuo/internal/profiling/window"
-	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestBuildProfilePreservesUserAndKernelFrames(t *testing.T) {
 	t.Parallel()
 	w := &types.AggregationWindow{
-		ProfileType: profiling.ProfileTypeCpuSample,
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			TimeNanos: 1,
 			Frames: []types.ProfileFrame{{
@@ -91,7 +91,8 @@ func TestBuildProfilePreservesUserAndKernelFrames(t *testing.T) {
 func TestBuildProfilePreservesOffCPUReasons(t *testing.T) {
 	t.Parallel()
 	w := &types.AggregationWindow{
-		ProfileType: profiling.ProfileTypeOffCpuSample,
+		ProfileName: "process_offcpu",
+		SampleTypes: []types.SampleType{{Type: "offcpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			TimeNanos: 1,
 			LabelSets: [][]types.ProfileLabel{
@@ -153,7 +154,7 @@ func TestBuildProfilePreservesOffCPUReasons(t *testing.T) {
 
 func TestBuildProfilePreservesSampleTypes(t *testing.T) {
 	w := &types.AggregationWindow{
-		ProfileType: "heap:space:bytes:space:bytes",
+		ProfileName: "heap",
 		SampleTypes: []types.SampleType{
 			{
 				Type: "objects",
@@ -182,7 +183,7 @@ func TestBuildProfilePreservesSampleTypes(t *testing.T) {
 			t.Fatalf("wrong sample type at index %d", i)
 		}
 	}
-	const objects = "heap:objects:count:objects:count"
+	objects := w.SampleTypes[0]
 	view, err := window.SelectMetric(w, objects)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +197,7 @@ func TestBuildProfilePreservesSampleTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := encoded.Profile
-	if encoded.ProfileType != objects || len(got.SampleType) != 1 ||
+	if encoded.ProfileType != "heap:objects:count::" || len(got.SampleType) != 1 ||
 		got.StringTable[got.SampleType[0].Type] != "objects" || got.StringTable[got.SampleType[0].Unit] != "count" ||
 		!reflect.DeepEqual(got.Sample[0].Value, []int64{2}) ||
 		!reflect.DeepEqual(w.Aggregated.Samples[0].Value, []int64{2, 4096}) {

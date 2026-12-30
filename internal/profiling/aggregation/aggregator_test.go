@@ -125,7 +125,8 @@ func TestAggregatorDrainResolvesStackTraceIDs(t *testing.T) {
 		Value:        []int64{7},
 	})
 	got, err := window.BuildProfile(t.Context(), &types.AggregationWindow{
-		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated:  p.Drain(),
 	})
 	if err != nil {

@@ -56,7 +56,7 @@ type QueryLabel struct {
 }
 
 // QueryLabels composes owned document and sample declarations for catalog and matching.
-func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, error) {
+func (s *Selector) QueryLabels(scope observation.Scope) ([]QueryLabel, error) {
 	documents, err := profilingstore.QueryLabels(scope)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
@@ -74,8 +74,8 @@ func QueryLabels(profileTypeID string, scope observation.Scope) ([]QueryLabel, e
 			Level:           LabelQueryLevelDocument,
 		})
 	}
-	if profileTypeID != "" {
-		samples, err := profiling.SampleLabels(profileTypeID)
+	if s.DocumentFilter.ProfileType != "" {
+		samples, err := profiling.SampleLabels(s.ProfileName, s.SampleType)
 		if err != nil {
 			return result, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 		}
@@ -165,30 +165,33 @@ func matchSampleLabels(profile *googlev1.Profile, sample *googlev1.Sample, match
 	return true, nil
 }
 
+// The selected metric is returned even for an empty search. Its position
+// is local to each pprof, so only the per-document index goes to visit.
 func (s *ProfileQueryService) visitSelectedProfileDocuments(
 	ctx context.Context,
-	filter *profilingstore.Filter,
+	selector *Selector,
 	visit func(*profilingstore.Document, int) error,
-) error {
-	var selected types.SampleType
-	var err error
-	if filter.ProfileType != "" {
-		selected, err = window.PrimarySampleType(filter.ProfileType, nil)
+) (types.SampleType, error) {
+	filter := selector.DocumentFilter
+	// SelectStacks also accepts a directly constructed or updated filter.
+	if filter.ProfileType != selector.profileID {
+		var err error
+		selector, err = NewSelector(filter.ProfileType)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidQuery, err)
+			return types.SampleType{}, err
 		}
 	}
-
-	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
+	selected := selector.SampleType
+	latestOnly := selector.isPhysicalUsage()
 	if latestOnly && filter.TracerID == "" && filter.TracerTaskID == "" {
-		return fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
+		return selected, fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
 
 	filter.Limit = maxProfileQueryRecords + 1
 	records, samples, labelCount := 0, 0, 0
 	var latest *profilingstore.Document
 	var latestIndex int
-	err = s.profileStorage.Search(ctx, filter, func(batch []*profilingstore.Document) error {
+	err := s.profileStorage.Search(ctx, &filter, func(batch []*profilingstore.Document) error {
 		if len(batch) > maxProfileQueryRecords-records {
 			return fmt.Errorf("%w: matching profiles exceed %d records; narrow the time range or filters", ErrInvalidQuery, maxProfileQueryRecords)
 		}
@@ -208,7 +211,7 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 					document.ProfileData.ProfileTypes, filter.ProfileType)
 			}
 
-			if filter.ProfileType == "" && document.ProfileData.ProfileTypes[0] == profiling.ProfileTypePhysicalUsage {
+			if filter.ProfileType == "" && profiling.IsPhysicalUsageID(document.ProfileData.ProfileTypes[0]) {
 				return fmt.Errorf("%w: physical usage label queries require a profile type and single task id", ErrInvalidQuery)
 			}
 
@@ -267,18 +270,18 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("query profiles: %w", err)
+		return selected, fmt.Errorf("query profiles: %w", err)
 	}
 
 	if records == 0 {
-		return ErrProfilesAbsent
+		return selected, ErrProfilesAbsent
 	}
 
 	if latest != nil {
-		return visit(latest, latestIndex)
+		return selected, visit(latest, latestIndex)
 	}
 
-	return nil
+	return selected, nil
 }
 
 func parseLabelSelector(matchers []string, start, end int64) (*Selector, error) {
@@ -368,7 +371,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 		return &typesv1.LabelValuesResponse{Names: []string{string(observation.ScopeTypeHost), string(observation.ScopeTypeContainer)}}, nil
 	}
 
-	definitions, err := QueryLabels("", observation.ScopeTypeUnknown)
+	definitions, err := profilingstore.QueryLabels(observation.ScopeTypeUnknown)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +382,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 	documentLabel := false
 	for i := range definitions {
 		if definitions[i].Name == name {
-			documentLabel = definitions[i].Level == LabelQueryLevelDocument
+			documentLabel = true
 			break
 		}
 	}
@@ -420,12 +423,15 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 	for i := range definitions {
 		documentNames[definitions[i].Name] = true
 	}
-	err = s.visitSelectedProfileDocuments(ctx, &selector.DocumentFilter, func(
+	_, err = s.visitSelectedProfileDocuments(ctx, selector, func(
 		document *profilingstore.Document, _ int,
 	) error {
-		profileType := document.ProfileData.ProfileTypes[0]
+		profileName := selector.ProfileName
+		if selector.DocumentFilter.ProfileType == "" {
+			profileName, _, _ = profiling.LookupProfile(document.ProfileData.ProfileTypes[0])
+		}
 		for _, matcher := range selector.SampleMatchers {
-			if !profiling.SupportsStoredSampleLabel(profileType, matcher.Name) {
+			if !profiling.SupportsStoredSampleLabel(profileName, matcher.Name) {
 				return nil
 			}
 		}
@@ -447,7 +453,7 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 
 			for _, label := range sample.Label {
 				key, _ := profileString(profile.StringTable, label.Key)
-				if documentNames[key] || strings.HasPrefix(key, "__") || !profiling.SupportsStoredSampleLabel(profileType, key) {
+				if documentNames[key] || strings.HasPrefix(key, "__") || !profiling.SupportsStoredSampleLabel(profileName, key) {
 					continue
 				}
 

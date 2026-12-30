@@ -219,7 +219,7 @@ func TestIRQJobAndCapabilitiesOmitLanguage(t *testing.T) {
 }
 
 func TestRawProfileIncludesCommonDroppedSamples(t *testing.T) {
-	for _, profileType := range []string{profiling.ProfileTypeIRQTracingSample, profiling.ProfileTypeCpuSample} {
+	for _, profileType := range []string{"irqtracing:irq:count:irq:count", "process_cpu:cpu:nanoseconds:cpu:nanoseconds"} {
 		t.Run(profileType, func(t *testing.T) {
 			source := &profilinghandler.RawProfile{
 				ProfileType:    profileType,

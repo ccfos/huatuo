@@ -31,7 +31,7 @@ func Validate(w *types.AggregationWindow) error {
 		return fmt.Errorf("profiling aggregation window is required")
 	}
 
-	if _, err := Metadata(w.ProfileType); err != nil {
+	if err := ValidateSampleTypes(w.ProfileName, w.SampleTypes); err != nil {
 		return err
 	}
 
@@ -129,19 +129,24 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 	return ctx.Err()
 }
 
-func Metadata(profileType string) ([]string, error) {
-	parts := strings.Split(profileType, ":")
-	if len(parts) != 5 {
-		return nil, fmt.Errorf("invalid profile type: %q", profileType)
+// ValidateSampleTypes checks the fields used to build each query ID.
+func ValidateSampleTypes(name string, sampleTypes []types.SampleType) error {
+	if name == "" || strings.Contains(name, ":") {
+		return fmt.Errorf("invalid profile name %q", name)
 	}
-
-	for _, part := range parts {
-		if part == "" {
-			return nil, fmt.Errorf("invalid profile type: %q", profileType)
+	if len(sampleTypes) == 0 {
+		return fmt.Errorf("profile %q requires sample types", name)
+	}
+	for i, metric := range sampleTypes {
+		if metric.Type == "" || metric.Unit == "" ||
+			strings.Contains(metric.Type, ":") || strings.Contains(metric.Unit, ":") {
+			return fmt.Errorf("invalid sample type %q with unit %q", metric.Type, metric.Unit)
+		}
+		if slices.Contains(sampleTypes[:i], metric) {
+			return fmt.Errorf("duplicate sample type %q with unit %q", metric.Type, metric.Unit)
 		}
 	}
-
-	return parts, nil
+	return nil
 }
 
 func AddValues(a, b int64) (int64, error) {
@@ -195,24 +200,14 @@ func Labels(a *types.AggregatedProfile, sample *types.AggregatedSample) []types.
 	return a.LabelSets[sample.LabelSet-1]
 }
 
-// SampleTypeIndex matches the stored name and unit independently of their position.
-func SampleTypeIndex(profileType string, sampleTypes []types.SampleType) int {
-	primary, err := PrimarySampleType(profileType, nil)
-	if err != nil {
-		return -1
-	}
-	return slices.Index(sampleTypes, primary)
-}
-
 // SelectMetric keeps one metric and shares the source window's immutable dictionaries.
-func SelectMetric(w *types.AggregationWindow, profileType string) (*types.AggregationWindow, error) {
-	index := SampleTypeIndex(profileType, w.SampleTypes)
+func SelectMetric(w *types.AggregationWindow, metric types.SampleType) (*types.AggregationWindow, error) {
+	index := slices.Index(w.SampleTypes, metric)
 	if index < 0 {
-		return nil, fmt.Errorf("no sample type for %q", profileType)
+		return nil, fmt.Errorf("no sample type for %q with unit %q", metric.Type, metric.Unit)
 	}
 
 	view := *w
-	view.ProfileType = profileType
 	view.SampleTypes = []types.SampleType{w.SampleTypes[index]}
 	view.Aggregated.Samples = slices.Clone(w.Aggregated.Samples)
 	for i := range view.Aggregated.Samples {

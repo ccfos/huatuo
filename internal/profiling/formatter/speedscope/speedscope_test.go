@@ -30,7 +30,8 @@ import (
 
 func testWindow(unit string, weight int64) *types.AggregationWindow {
 	return &types.AggregationWindow{
-		ProfileType: "process_cpu:cpu:" + unit + ":cpu:" + unit,
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: unit}},
 		Aggregated: types.AggregatedProfile{
 			Frames: []types.ProfileFrame{{
 				Name: "root",
@@ -180,11 +181,11 @@ func TestFormatterRejectsInvalidProfiles(t *testing.T) {
 	}{
 		{
 			name:   "unsupported unit",
-			change: func(w *types.AggregationWindow) { w.ProfileType = "process_cpu:cpu:widgets:cpu:widgets" },
+			change: func(w *types.AggregationWindow) { w.SampleTypes[0].Unit = "widgets" },
 		},
 		{
 			name:   "missing sample type",
-			change: func(w *types.AggregationWindow) { w.ProfileType = "" },
+			change: func(w *types.AggregationWindow) { w.SampleTypes = nil },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -268,7 +269,8 @@ func TestFormatterEmptyAndDirectory(t *testing.T) {
 func TestAggregatedZeroWeightsCreateEmptyOutput(t *testing.T) {
 	f, path := testFormatter(t)
 	w := &types.AggregationWindow{
-		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			Frames:  []types.ProfileFrame{{Name: "work"}},
 			Stacks:  [][]uint32{{0}},

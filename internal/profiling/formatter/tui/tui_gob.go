@@ -27,6 +27,7 @@ import (
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -37,7 +38,8 @@ const (
 
 type tuiProfile struct {
 	Version        int
-	ProfileType    string
+	ProfileName    string
+	SampleType     types.SampleType
 	Aggregated     types.AggregatedProfile
 	DroppedSamples map[string]uint64
 }
@@ -75,7 +77,7 @@ func writeTUIGob(ctx context.Context, writer io.Writer, profile *tuiProfile) err
 	a := &profile.Aggregated
 	saved := tuiFile{
 		Version:        profile.Version,
-		ProfileType:    profile.ProfileType,
+		ProfileType:    profiling.ProfileTypeID(profile.ProfileName, profile.SampleType),
 		DroppedSamples: profile.DroppedSamples,
 		Aggregated: gobAggregate{
 			TimeNanos:     a.TimeNanos,
@@ -134,14 +136,10 @@ func RunTerminalViewer(ctx context.Context, path string) error {
 		return fmt.Errorf("read report %q: %w", path, err)
 	}
 
-	metadata, err := profilewindow.Metadata(decoded.ProfileType)
-	if err != nil {
-		return fmt.Errorf("read report %q: %w", path, err)
-	}
 	if err := profilewindow.ValidateAggregated(ctx, &decoded.Aggregated); err != nil {
 		return fmt.Errorf("read report %q: %w", path, err)
 	}
-	model, err := buildViewerModel(ctx, &decoded, metadata[2])
+	model, err := buildViewerModel(ctx, &decoded)
 	if err != nil {
 		return fmt.Errorf("prepare report %q: %w", path, err)
 	}
@@ -210,9 +208,14 @@ func decodeTUIGob(ctx context.Context, source io.Reader) (tuiProfile, error) {
 		return tuiProfile{}, fmt.Errorf("check end of gob report: %w", err)
 	}
 
+	name, metric, _, err := profiling.ParseProfileTypeID(saved.ProfileType)
+	if err != nil {
+		return tuiProfile{}, err
+	}
 	profile := tuiProfile{
 		Version:        saved.Version,
-		ProfileType:    saved.ProfileType,
+		ProfileName:    name,
+		SampleType:     metric,
 		DroppedSamples: saved.DroppedSamples,
 		Aggregated: types.AggregatedProfile{
 			TimeNanos:     saved.Aggregated.TimeNanos,

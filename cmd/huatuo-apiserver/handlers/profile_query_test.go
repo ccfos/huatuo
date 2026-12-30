@@ -47,7 +47,6 @@ import (
 	"github.com/ccfos/huatuo/internal/storage/driver"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/observation"
-	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 
@@ -109,31 +108,31 @@ func TestGetFlameGraphMetadata(t *testing.T) {
 	}{
 		{
 			name:        "irq grouping",
-			profileType: profiling.ProfileTypeIRQTracingSample,
+			profileType: "irqtracing:irq:count:irq:count",
 			admin:       true,
 			wantKeys:    []string{"irq_context", "comm", "pid", "irq_vector"},
 		},
 		{
 			name:        "oncpu grouping",
-			profileType: profiling.ProfileTypeCpuSample,
+			profileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
 			admin:       true,
 			wantKeys:    []string{"comm", "pid", "java_entry"},
 		},
 		{
 			name:        "offcpu grouping",
-			profileType: profiling.ProfileTypeOffCpuSample,
+			profileType: "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds",
 			admin:       true,
 			wantKeys:    []string{"comm", "pid", "offcpu_reason"},
 		},
 		{
 			name:        "Dload grouping",
-			profileType: profiling.ProfileTypeDloadSample,
+			profileType: "dload:tasks:count:tasks:count",
 			admin:       true,
 			wantKeys:    []string{"stack_scope", "comm", "pid"},
 		},
 		{
 			name:        "memory without grouping",
-			profileType: profiling.ProfileTypePhysicalUsage,
+			profileType: "memory:physical_usage:bytes:space:bytes",
 			admin:       true,
 			wantKeys:    []string{},
 		},
@@ -145,7 +144,7 @@ func TestGetFlameGraphMetadata(t *testing.T) {
 		},
 		{
 			name:        "administrator required",
-			profileType: profiling.ProfileTypeIRQTracingSample,
+			profileType: "irqtracing:irq:count:irq:count",
 			wantError:   "permission_denied",
 		},
 	} {

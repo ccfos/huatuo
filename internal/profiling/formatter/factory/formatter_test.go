@@ -98,7 +98,8 @@ func TestNewFormatterFormats(t *testing.T) {
 			}
 
 			window := &types.AggregationWindow{
-				ProfileType: "profiler:cpu:nanoseconds:cpu:nanoseconds",
+				ProfileName: "process_cpu",
+				SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 				Aggregated: types.AggregatedProfile{
 					Frames: []types.ProfileFrame{{Name: "root"}},
 					Stacks: [][]uint32{{0}},
@@ -141,11 +142,15 @@ func TestRenderKeepsSymbolsOutOfJavaScript(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	window := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
-		Frames:  []types.ProfileFrame{{Name: "root"}, {Name: symbol}},
-		Stacks:  [][]uint32{{0, 1}},
-		Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{1}}},
-	}}
+	window := &types.AggregationWindow{
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
+		Aggregated: types.AggregatedProfile{
+			Frames:  []types.ProfileFrame{{Name: "root"}, {Name: symbol}},
+			Stacks:  [][]uint32{{0, 1}},
+			Samples: []types.AggregatedSample{{UserStack: 1, Value: []int64{1}}},
+		},
+	}
 	if err := f.Add(t.Context(), window); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +252,8 @@ func TestChromeTraceTimelineAcrossWindows(t *testing.T) {
 
 	window := func(value int64) *types.AggregationWindow {
 		return &types.AggregationWindow{
-			ProfileType: "profiler:cpu:nanoseconds:cpu:nanoseconds",
+			ProfileName: "process_cpu",
+			SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 			Aggregated: types.AggregatedProfile{
 				Frames:  []types.ProfileFrame{{Name: "root"}},
 				Stacks:  [][]uint32{{0}},
@@ -324,7 +330,8 @@ func TestChromeTraceRejectsNegativeWindow(t *testing.T) {
 	})
 
 	window := &types.AggregationWindow{
-		ProfileType: "profiler:cpu:nanoseconds:cpu:nanoseconds",
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			Frames:  []types.ProfileFrame{{Name: "root"}},
 			Stacks:  [][]uint32{{0}},
@@ -383,7 +390,8 @@ func TestNewFormatterRemoteStore(t *testing.T) {
 
 func TestFormattersPreserveUnsymbolizedStack(t *testing.T) {
 	window := &types.AggregationWindow{
-		ProfileType: "profiler:cpu:nanoseconds:cpu:nanoseconds",
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		Aggregated: types.AggregatedProfile{
 			Frames: []types.ProfileFrame{{Name: "0x1234"}},
 			Stacks: [][]uint32{{0}},
@@ -452,32 +460,36 @@ func TestRenderSelfSamples(t *testing.T) {
 		}
 	})
 
-	window := &types.AggregationWindow{Aggregated: types.AggregatedProfile{
-		Frames: []types.ProfileFrame{{Name: "a"}, {Name: "child"}, {Name: "leaf"}, {Name: "sibling"}, {Name: "b"}},
-		Stacks: [][]uint32{{0}, {0, 1}, {0, 1, 2}, {0, 3}, {4}},
-		Samples: []types.AggregatedSample{
-			{
-				UserStack: 1,
-				Value:     []int64{40},
-			},
-			{
-				UserStack: 2,
-				Value:     []int64{20},
-			},
-			{
-				UserStack: 3,
-				Value:     []int64{10},
-			},
-			{
-				UserStack: 4,
-				Value:     []int64{10},
-			},
-			{
-				UserStack: 5,
-				Value:     []int64{20},
+	window := &types.AggregationWindow{
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
+		Aggregated: types.AggregatedProfile{
+			Frames: []types.ProfileFrame{{Name: "a"}, {Name: "child"}, {Name: "leaf"}, {Name: "sibling"}, {Name: "b"}},
+			Stacks: [][]uint32{{0}, {0, 1}, {0, 1, 2}, {0, 3}, {4}},
+			Samples: []types.AggregatedSample{
+				{
+					UserStack: 1,
+					Value:     []int64{40},
+				},
+				{
+					UserStack: 2,
+					Value:     []int64{20},
+				},
+				{
+					UserStack: 3,
+					Value:     []int64{10},
+				},
+				{
+					UserStack: 4,
+					Value:     []int64{10},
+				},
+				{
+					UserStack: 5,
+					Value:     []int64{20},
+				},
 			},
 		},
-	}}
+	}
 
 	if err := f.Add(t.Context(), window); err != nil {
 		t.Fatal(err)

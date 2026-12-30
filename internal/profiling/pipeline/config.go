@@ -40,7 +40,7 @@ const (
 
 type AggregationConfig struct {
 	ContainerID string
-	ProfileType string
+	ProfileName string
 	SampleTypes []types.SampleType
 }
 
@@ -55,7 +55,7 @@ type PipelineConfig struct {
 
 // Validate establishes fixed configuration before any collector starts.
 func (c *PipelineConfig) Validate() error {
-	if _, err := window.PrimarySampleType(c.ProfileType, c.SampleTypes); err != nil {
+	if err := window.ValidateSampleTypes(c.ProfileName, c.SampleTypes); err != nil {
 		return err
 	}
 
