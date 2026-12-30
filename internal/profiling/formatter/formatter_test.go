@@ -27,13 +27,13 @@ import (
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
-	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 func TestFormatterCollapsedOutput(t *testing.T) {
 	window := &types.AggregationWindow{
-		ProfileType: profiling.ProfileTypeIRQTracingSample,
+		ProfileName: "irqtracing",
+		SampleTypes: []types.SampleType{{Type: "irq", Unit: "count"}},
 		Aggregated: types.AggregatedProfile{
 			Frames: []types.ProfileFrame{{Name: "source"}, {Name: "raise;net\nrx"}, {Name: "raise:net rx"}},
 			Stacks: [][]uint32{{0, 1}, {0, 2}},
@@ -82,7 +82,8 @@ func TestFormatterFlameGraphOutput(t *testing.T) {
 
 func TestFormatterJSONOutput(t *testing.T) {
 	window := &types.AggregationWindow{
-		ProfileType:    profiling.ProfileTypeCpuSample,
+		ProfileName:    "process_cpu",
+		SampleTypes:    []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 		DroppedSamples: map[string]uint64{types.DropReasonCollection: 3},
 	}
 	destination := filepath.Join(t.TempDir(), "profile")
@@ -126,7 +127,7 @@ func TestFormatterCombinesWindows(t *testing.T) {
 
 func TestFormatterJSONConversionFailurePreservesOutput(t *testing.T) {
 	const previous = "previous result\n"
-	invalid := &types.AggregationWindow{ProfileType: "invalid"}
+	invalid := &types.AggregationWindow{ProfileName: "invalid"}
 
 	for _, kind := range []string{"existing", "absent", "directory"} {
 		t.Run(kind, func(t *testing.T) {
@@ -185,7 +186,10 @@ func TestFormatterCancellationDoesNotCreateFile(t *testing.T) {
 					cancel()
 					var err error
 					if operation == "add" {
-						err = formatter.Add(ctx, &types.AggregationWindow{ProfileType: profiling.ProfileTypeCpuSample})
+						err = formatter.Add(ctx, &types.AggregationWindow{
+							ProfileName: "process_cpu",
+							SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
+						})
 					} else {
 						err = formatter.Complete(ctx)
 					}
@@ -267,7 +271,10 @@ func TestFormatterStandardOutputIsNotClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := formatter.Add(t.Context(), &types.AggregationWindow{ProfileType: profiling.ProfileTypeCpuSample}); err != nil {
+	if err := formatter.Add(t.Context(), &types.AggregationWindow{
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -321,7 +328,8 @@ func sampleWindow(value int64, names ...string) *types.AggregationWindow {
 	}
 
 	return &types.AggregationWindow{
-		ProfileType: profiling.ProfileTypeIRQTracingSample,
+		ProfileName: "irqtracing",
+		SampleTypes: []types.SampleType{{Type: "irq", Unit: "count"}},
 		Aggregated: types.AggregatedProfile{
 			Frames:  frames,
 			Stacks:  [][]uint32{stack},

@@ -22,7 +22,6 @@ import (
 	"io"
 
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
-	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -72,12 +71,7 @@ func (f *formatter) Add(ctx context.Context, window *types.AggregationWindow) er
 		return nil
 	}
 
-	parts, err := profilewindow.Metadata(window.ProfileType)
-	if err != nil {
-		return err
-	}
-
-	unit := parts[2]
+	unit := window.SampleTypes[0].Unit
 
 	multiplier, divisor := int64(1), int64(1)
 	switch unit {

@@ -39,9 +39,12 @@ func testBatch(value int64) *SampleBatch {
 
 func pipelineConfig(f profilefmt.Formatter) *PipelineConfig {
 	return &PipelineConfig{
-		AggregationConfig: AggregationConfig{ProfileType: "irqtracing:irq:count:irq:count"},
-		AggregationMode:   AggregationModeOneShot,
-		Formatter:         f,
+		AggregationConfig: AggregationConfig{
+			ProfileName: "irqtracing",
+			SampleTypes: []types.SampleType{{Type: "irq", Unit: "count"}},
+		},
+		AggregationMode: AggregationModeOneShot,
+		Formatter:       f,
 	}
 }
 
@@ -435,7 +438,8 @@ func readOutput(t *testing.T, path string) []byte {
 func TestPipelineCapturesConfiguration(t *testing.T) {
 	cfg := &PipelineConfig{AggregationConfig: AggregationConfig{
 		ContainerID: "original-container",
-		ProfileType: "process_cpu:cpu:nanoseconds:cpu:nanoseconds",
+		ProfileName: "process_cpu",
+		SampleTypes: []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}},
 	}}
 	p := NewPipeline(cfg)
 	cfg.ContainerID = "changed"
@@ -450,7 +454,8 @@ func TestSoftIRQWindowUsesCommonProfileAndQuality(t *testing.T) {
 	p := NewPipeline(&PipelineConfig{
 		AggregationConfig: AggregationConfig{
 			ContainerID: "irq-container",
-			ProfileType: "irqtracing:irq:count:irq:count",
+			ProfileName: "irqtracing",
+			SampleTypes: []types.SampleType{{Type: "irq", Unit: "count"}},
 		},
 		AggregationMode: AggregationModeOneShot,
 		Formatter:       f,
@@ -578,7 +583,8 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 		t.Run(string(format), func(t *testing.T) {
 			f := &captureOutput{name: format}
 			cfg := pipelineConfig(f)
-			cfg.ProfileType = "memory:physical_usage:bytes:space:bytes"
+			cfg.ProfileName = "memory"
+			cfg.SampleTypes = []types.SampleType{{Type: "physical_usage", Unit: "bytes"}}
 			p := NewPipeline(cfg)
 			end := time.Unix(100, 0)
 			deltas := []int64{8192, 0, -4096, -4096, -4096, 4096}
@@ -644,7 +650,8 @@ func TestPipelineSnapshotRetainsPhysicalUsage(t *testing.T) {
 func TestPipelineSnapshotEmitsInitialZeroAndRejectsLoss(t *testing.T) {
 	f := &captureOutput{name: output.Stream}
 	cfg := pipelineConfig(f)
-	cfg.ProfileType = "memory:physical_usage:bytes:space:bytes"
+	cfg.ProfileName = "memory"
+	cfg.SampleTypes = []types.SampleType{{Type: "physical_usage", Unit: "bytes"}}
 	p := NewPipeline(cfg)
 	if err := p.snapshot(t.Context(), time.Now()); err != nil {
 		t.Fatal(err)
@@ -662,7 +669,7 @@ func TestPipelineSnapshotEmitsInitialZeroAndRejectsLoss(t *testing.T) {
 
 func TestPipelineValidatesSampleTypes(t *testing.T) {
 	cfg := pipelineConfig(&captureOutput{name: output.Speedscope})
-	cfg.ProfileType = "heap:space:bytes:space:bytes"
+	cfg.ProfileName = "heap"
 	space := types.SampleType{
 		Type: "space",
 		Unit: "bytes",
@@ -672,24 +679,22 @@ func TestPipelineValidatesSampleTypes(t *testing.T) {
 		Unit: "count",
 	}
 
-	for _, sampleTypes := range [][]types.SampleType{nil, {space}, {objects, space}} {
+	for _, sampleTypes := range [][]types.SampleType{{objects}, {space}, {objects, space}} {
 		cfg.SampleTypes = sampleTypes
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("valid sample types %v: %v", sampleTypes, err)
 		}
 	}
 	for _, sampleTypes := range [][]types.SampleType{
-		{objects},
-		{{
-			Type: "space",
-			Unit: "count",
-		}},
+		nil,
+		{space, space},
+		{{Type: "objects:count", Unit: "count"}},
 		{space, {Type: "objects"}},
 		{space, {Unit: "count"}},
 	} {
 		cfg.SampleTypes = sampleTypes
 		if err := cfg.Validate(); err == nil {
-			t.Fatalf("accepted invalid sample types %v for %s", sampleTypes, cfg.ProfileType)
+			t.Fatalf("accepted invalid sample types %v for %s", sampleTypes, cfg.ProfileName)
 		}
 	}
 }
@@ -697,7 +702,7 @@ func TestPipelineValidatesSampleTypes(t *testing.T) {
 func TestPipelinePreservesSampleTypes(t *testing.T) {
 	out := &captureOutput{name: output.JSON}
 	cfg := pipelineConfig(out)
-	cfg.ProfileType = "heap:space:bytes:space:bytes"
+	cfg.ProfileName = "heap"
 	cfg.SampleTypes = []types.SampleType{{Type: "objects", Unit: "count"}, {Type: "space", Unit: "bytes"}}
 	p := NewPipeline(cfg)
 	batch := &SampleBatch{Samples: []aggregation.Sample{

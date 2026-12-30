@@ -29,7 +29,6 @@ import (
 
 	googlev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
-	"github.com/ccfos/huatuo/internal/profiling/window"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
 
@@ -65,19 +64,9 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 	if selector == nil || selector.DocumentFilter.Window == nil || selector.DocumentFilter.ProfileType == "" {
 		return StackResult{}, fmt.Errorf("%w: stack query requires a type and observation window", ErrInvalidQuery)
 	}
-	filter := &selector.DocumentFilter
-	metadata, err := window.Metadata(filter.ProfileType)
-	if err != nil {
-		return StackResult{}, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
-	}
-	result := StackResult{
-		Stacks:     []Stack{},
-		SampleType: metadata[1],
-		Unit:       metadata[2],
-	}
+	result := StackResult{Stacks: []Stack{}}
 	index := map[string]int{}
-	copyFilter := *filter
-	err = s.visitSelectedProfileDocuments(ctx, &copyFilter, func(
+	metric, err := s.visitSelectedProfileDocuments(ctx, selector, func(
 		document *profilingstore.Document, sampleIndex int,
 	) error {
 		profile := document.ProfileData.Profile
@@ -211,6 +200,8 @@ func (s *ProfileQueryService) SelectStacks(ctx context.Context, selector *Select
 	if err != nil && !errors.Is(err, ErrProfilesAbsent) {
 		return StackResult{}, err
 	}
+	result.SampleType = metric.Type
+	result.Unit = metric.Unit
 	slices.SortFunc(result.Stacks, func(a, b Stack) int {
 		if a.Weight != b.Weight {
 			if a.Weight > b.Weight {

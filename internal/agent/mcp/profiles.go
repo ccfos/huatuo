@@ -40,14 +40,18 @@ func (s *Queries) profileSelection(input *ProfileSelector) (*query.Selector, err
 	if err := s.validateQueryWindow(input.Window); err != nil {
 		return nil, err
 	}
-	if _, _, _, _, err := profiling.DescribeType(input.ProfileTypeID); err != nil {
-		return nil, invalid("%v", err)
+	if input.ProfileTypeID == "" {
+		return nil, invalid("profile type is required")
 	}
 	identity, err := resolveNode(input.Object, input.Regions)
 	if err != nil {
 		return nil, err
 	}
-	definitions, err := query.QueryLabels(input.ProfileTypeID, observation.ScopeTypeHost)
+	selector, err := query.NewSelector(input.ProfileTypeID)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	definitions, err := selector.QueryLabels(observation.ScopeTypeHost)
 	if err != nil {
 		return nil, normalizeProfileQueryError(err)
 	}
@@ -77,7 +81,7 @@ func (s *Queries) profileSelection(input *ProfileSelector) (*query.Selector, err
 		}
 		parts = append(parts, filter.Name+"="+strconv.Quote(value))
 	}
-	selector, err := query.ParseSelector("{"+strings.Join(parts, ",")+"}", input.ProfileTypeID)
+	selector, err = selector.WithLabels("{" + strings.Join(parts, ",") + "}")
 	if err != nil {
 		return nil, invalid("%v", err)
 	}
@@ -152,7 +156,7 @@ func (s *Queries) QueryProfiles(ctx context.Context, input *QueryProfilesRequest
 	if len(hotspots) > limit {
 		hotspots = hotspots[:limit]
 	}
-	_, sampleMode, _, _, _ := profiling.DescribeType(request.Selector.ProfileTypeID)
+	_, sampleMode := profiling.DescribeType(selection.ProfileName, selection.SampleType)
 	result := QueryProfilesResponse{
 		Profile: ProfileData{
 			SampleType:        stacks.SampleType,
@@ -241,8 +245,8 @@ func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesReq
 	result := CompareProfilesResponse{
 		Method:      request.Method,
 		MatchBy:     request.MatchBy,
-		Baseline:    profileComparisonSummary(&request.Baseline, &baseline),
-		Target:      profileComparisonSummary(&request.Target, &target),
+		Baseline:    profileComparisonSummary(&request.Baseline, baselineFilter, &baseline),
+		Target:      profileComparisonSummary(&request.Target, targetFilter, &target),
 		Differences: []ProfileDifference{},
 	}
 	differences, err := query.CompareStacks(&baseline, &target, string(request.Normalization))
@@ -295,8 +299,12 @@ func (s *Queries) CompareProfiles(ctx context.Context, input *CompareProfilesReq
 	return result, nil
 }
 
-func profileComparisonSummary(input *ProfileSelector, stacks *query.StackResult) ProfileComparisonSummary {
-	kind, mode, _, _, _ := profiling.DescribeType(input.ProfileTypeID)
+func profileComparisonSummary(
+	input *ProfileSelector,
+	selection *query.Selector,
+	stacks *query.StackResult,
+) ProfileComparisonSummary {
+	kind, mode := profiling.DescribeType(selection.ProfileName, selection.SampleType)
 	return ProfileComparisonSummary{
 		ProfileSummary: ProfileSummary{
 			Kind:    kind,

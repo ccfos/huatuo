@@ -68,7 +68,8 @@ func summaryBenchmarkWindows(workload string) []types.AggregationWindow {
 	windows := make([]types.AggregationWindow, 32)
 	for i := range windows {
 		w := &windows[i]
-		w.ProfileType = "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+		w.ProfileName = "process_cpu"
+		w.SampleTypes = []types.SampleType{{Type: "cpu", Unit: "nanoseconds"}}
 		a := &w.Aggregated
 		for depth := range 15 {
 			a.Frames = append(a.Frames, types.ProfileFrame{Name: fmt.Sprintf("frame_%d", depth)})

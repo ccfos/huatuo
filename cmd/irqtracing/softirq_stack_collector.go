@@ -24,11 +24,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccfos/huatuo/pkg/profiling"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -49,11 +48,14 @@ type collector struct {
 // newIRQProfiler binds one IRQ collection to the common runner.
 func newIRQProfiler(c *collector) *profile.ProfilerMeta {
 	return &profile.ProfilerMeta{
-		ToolName:          irqTracingToolName,
-		Description:       "softirq profiling",
-		Impl:              c,
-		AggregationMode:   pipeline.AggregationModeOneShot,
-		AggregationConfig: pipeline.AggregationConfig{ProfileType: profiling.ProfileTypeIRQTracingSample},
+		ToolName:        irqTracingToolName,
+		Description:     "softirq profiling",
+		Impl:            c,
+		AggregationMode: pipeline.AggregationModeOneShot,
+		AggregationConfig: pipeline.AggregationConfig{
+			ProfileName: profiling.ProfileNameIRQ,
+			SampleTypes: []types.SampleType{profiling.IRQCount},
+		},
 	}
 }
 

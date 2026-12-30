@@ -202,11 +202,21 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 	switch trace.TracerName {
 	case types.TracerNameDLoad:
 		if fields.Status == "ready" && trace.ContainerID != "" {
-			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeDloadSample)
+			return BuildDocumentViewURL(
+				base,
+				&trace.Document,
+				ViewPanelContinuousProfiling,
+				profiling.ProfileTypeID(profiling.ProfileNameDload, profiling.DloadTasks),
+			)
 		}
 	case types.TracerNameIRQTracing:
 		if fields.Status == "ready" && trace.ContainerID == "" {
-			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeIRQTracingSample)
+			return BuildDocumentViewURL(
+				base,
+				&trace.Document,
+				ViewPanelContinuousProfiling,
+				profiling.ProfileTypeID(profiling.ProfileNameIRQ, profiling.IRQCount),
+			)
 		}
 	case types.TracerNameCPUIdle, types.TracerNameCPUSys:
 		switch fields.Tool {
@@ -214,7 +224,12 @@ func BuildTraceViewURL(base *url.URL, trace *tracingstore.Document) (string, err
 			if (trace.TracerName == types.TracerNameCPUIdle) != (trace.ContainerID != "") {
 				return "", nil
 			}
-			return BuildDocumentViewURL(base, &trace.Document, ViewPanelContinuousProfiling, profiling.ProfileTypeCpuSample)
+			return BuildDocumentViewURL(
+				base,
+				&trace.Document,
+				ViewPanelContinuousProfiling,
+				profiling.ProfileTypeID(profiling.ProfileNameCPU, profiling.CPUTime),
+			)
 		case types.ProfileToolPerf:
 			frames := bytes.TrimSpace(fields.Frames)
 			if len(frames) > 2 && frames[0] == '[' && len(bytes.TrimSpace(frames[1:len(frames)-1])) > 0 {

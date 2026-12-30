@@ -35,7 +35,9 @@ main() {
 	node_body='{"kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"tracing-fixture","args":["--events","1"]}}'
 	post_node_operation 202 "$(jq -c --arg id "$task" '.request_id=$id' <<< "$node_body")"
 
-	profile_window=$(jq -nc --arg id "$window" '{"tracer_id":$id,"started_unix_nano":1700000000000000000,"profile_type":"process_cpu:cpu:nanoseconds:cpu:nanoseconds","aggregated":{"time_nanos":1700000001000000000,"frames":[{"name":"main"}],"stacks":[[0]],"samples":[{"user_stack":1,"value":[1]}]}}')
+	profile_window=$(jq -nc --arg id "$window" '{tracer_id:$id,started_unix_nano:1700000000000000000,
+		profile_name:"process_cpu",sample_types:[{type:"cpu",unit:"nanoseconds"}],
+		aggregated:{time_nanos:1700000001000000000,frames:[{name:"main"}],stacks:[[0]],samples:[{user_stack:1,value:[1]}]}}')
 	"$OBSERVATION_PROBE" submit-window "$task" <<< "$profile_window" || fatal "profiling rejected a valid task XID"
 	query=$(jq -nc --arg id "$task" '{query:{term:{"tracer_task_id.keyword":$id}}}')
 	wait_until 20 0.2 task_documents_are_visible "$task" "$query" || fatal "exact task lookup did not return both observations: $(< "$TRACING_RESPONSE")"

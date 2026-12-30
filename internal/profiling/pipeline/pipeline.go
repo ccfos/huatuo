@@ -53,7 +53,7 @@ type Pipeline struct {
 	aggregationInterval   time.Duration
 	tracerTaskID          string
 	containerID           string
-	profileType           string
+	profileName           string
 	sampleTypes           []types.SampleType
 
 	queue chan queuedBatch
@@ -75,13 +75,6 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		tracerStartedUnixNano = time.Now().UnixNano()
 	}
 
-	sampleTypes := config.SampleTypes
-	if len(sampleTypes) == 0 {
-		// The runner validates ProfileType before constructing the pipeline.
-		primary, _ := window.PrimarySampleType(config.ProfileType, nil)
-		sampleTypes = []types.SampleType{primary}
-	}
-
 	p := &Pipeline{
 		tracerStartedUnixNano: tracerStartedUnixNano,
 		formatter:             config.Formatter,
@@ -89,8 +82,8 @@ func NewPipeline(config *PipelineConfig) *Pipeline {
 		aggregationInterval:   interval,
 		tracerTaskID:          config.TracerTaskID,
 		containerID:           config.ContainerID,
-		profileType:           config.ProfileType,
-		sampleTypes:           sampleTypes,
+		profileName:           config.ProfileName,
+		sampleTypes:           config.SampleTypes,
 		queue:                 make(chan queuedBatch, pipelineQueueCapacity),
 		aggregator:            aggregation.New(),
 	}
@@ -208,7 +201,9 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	remote := p.formatter.Name() == output.Stream
 	// Remote storage currently needs live totals; future snapshot destinations
 	// can reuse this state while local summary formats continue receiving deltas.
-	retain := p.profileType == profiling.ProfileTypePhysicalUsage && remote
+	physicalUsage := p.profileName == profiling.ProfileNameMemory && len(p.sampleTypes) == 1 &&
+		p.sampleTypes[0].Type == string(profiling.ModePhysicalUsage)
+	retain := physicalUsage && remote
 	if !retain && p.aggregator.Empty() && len(p.droppedSamples) == 0 {
 		return nil
 	}
@@ -219,7 +214,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	}
 
 	if len(p.droppedSamples) > 0 {
-		if p.profileType == profiling.ProfileTypePhysicalUsage {
+		if physicalUsage {
 			return fmt.Errorf("physical usage collection lost samples: %v", p.droppedSamples)
 		}
 
@@ -235,7 +230,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	sealed := types.AggregationWindow{
 		TracerStartedUnixNano: p.tracerStartedUnixNano,
 		ContainerID:           p.containerID,
-		ProfileType:           p.profileType,
+		ProfileName:           p.profileName,
 		SampleTypes:           p.sampleTypes,
 		DroppedSamples:        p.droppedSamples,
 	}
@@ -264,7 +259,7 @@ func (p *Pipeline) snapshot(ctx context.Context, end time.Time) error {
 	if format := p.formatter.Name(); len(p.sampleTypes) > 1 &&
 		format != output.JSON && format != output.Stream {
 		var err error
-		w, err = window.SelectMetric(w, p.profileType)
+		w, err = window.SelectMetric(w, types.DefaultSampleType(p.sampleTypes))
 		if err != nil {
 			return err
 		}

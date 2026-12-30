@@ -112,7 +112,8 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 
 	result := &types.AggregationWindow{
 		TracerID:       "d0000000000000000110",
-		ProfileType:    "irqtracing:irq:count:irq:count",
+		ProfileName:    "irqtracing",
+		SampleTypes:    []types.SampleType{{Type: "irq", Unit: "count"}},
 		DroppedSamples: map[string]uint64{types.DropReasonCollection: 3},
 	}
 
@@ -123,7 +124,11 @@ func TestRemoteStoreFormatterSendsResult(t *testing.T) {
 	if err := formatter.Add(t.Context(), result); err != nil {
 		t.Fatal(err)
 	}
-	second := &types.AggregationWindow{TracerID: "d0000000000000000120", ProfileType: result.ProfileType}
+	second := &types.AggregationWindow{
+		TracerID:    "d0000000000000000120",
+		ProfileName: result.ProfileName,
+		SampleTypes: result.SampleTypes,
+	}
 	if err := formatter.Add(t.Context(), second); err != nil {
 		t.Fatal(err)
 	}

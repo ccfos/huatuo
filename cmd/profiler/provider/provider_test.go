@@ -211,18 +211,18 @@ func TestMemorySampleType(t *testing.T) {
 		{mode: profiling.ModeObjectUsage, want: "memory:object_usage:bytes:space:bytes"},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
-			got, err := sampleType(&Config{Type: profiling.TypeMemory, Mode: tc.mode})
+			cfg, err := aggregationConfig(&Config{Type: profiling.TypeMemory, Mode: tc.mode})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tc.want {
+			if got := profiling.ProfileTypeID(cfg.ProfileName, cfg.SampleTypes[0]); got != tc.want {
 				t.Fatalf("profile type = %q, want %q", got, tc.want)
 			}
 		})
 	}
 
 	for _, mode := range []profiling.Mode{profiling.ModeUnknown, "unsupported"} {
-		if _, err := sampleType(&Config{Type: profiling.TypeMemory, Mode: mode}); err == nil {
+		if _, err := aggregationConfig(&Config{Type: profiling.TypeMemory, Mode: mode}); err == nil {
 			t.Errorf("expected an error for memory mode %q", mode)
 		}
 	}

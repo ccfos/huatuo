@@ -300,7 +300,7 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 		DloadLoadStats: loadStats,
 		Threshold:      uint64(d.threshold.load),
 		Stack:          cgroupStack + hostStack,
-		ProfileType:    profiling.ProfileTypeDloadSample,
+		ProfileType:    profiling.ProfileTypeID(profiling.ProfileNameDload, profiling.DloadTasks),
 		ProfileStatus:  dloadProfileDisabled,
 	}
 

@@ -512,9 +512,10 @@ func TestOffCPUProfileTypeUsesNanosecondsWithoutSampleRate(t *testing.T) {
 		Mode: profiling.ModeOffCPU,
 		Freq: 99,
 	}
-	profileType, err := sampleType(cfg)
+	aggr, err := aggregationConfig(cfg)
 	require.NoError(t, err)
-	require.Equal(t, "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", profileType)
+	id := profiling.ProfileTypeID(aggr.ProfileName, aggr.SampleTypes[0])
+	require.Equal(t, "process_offcpu:offcpu:nanoseconds:offcpu:nanoseconds", id)
 }
 
 // offCPUStackBPF supplies stack bytes at the BPF I/O boundary.

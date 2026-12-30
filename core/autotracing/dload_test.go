@@ -276,7 +276,8 @@ func TestDloadProfilePreservesRawStackIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.ContainerID != "target-id" || w.ProfileType != profiling.ProfileTypeDloadSample ||
+	if w.ContainerID != "target-id" || w.ProfileName != "dload" || len(w.SampleTypes) != 1 ||
+		w.SampleTypes[0] != (types.SampleType{Type: "tasks", Unit: "count"}) ||
 		w.Aggregated.TimeNanos != started.UnixNano() || w.Aggregated.DurationNanos != 0 {
 		t.Fatalf("window metadata = %+v", w)
 	}
@@ -622,7 +623,8 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			}
 			data := saved.TracerData.(*DloadTracingData)
 			wantText := "\nstacktrace of D task in cgroup:\nComm: kube-controller-manager\tPid: 7\n" + target[0].raw + "\n"
-			if data.Stack != wantText || data.NrUninterruptible != 1 || data.ProfileStatus != state || data.ProfileType != profiling.ProfileTypeDloadSample {
+			if data.Stack != wantText || data.NrUninterruptible != 1 || data.ProfileStatus != state ||
+				data.ProfileType != "dload:tasks:count:tasks:count" {
 				t.Fatalf("saved data = %+v", data)
 			}
 			if received != nil {

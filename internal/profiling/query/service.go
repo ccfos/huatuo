@@ -18,7 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
@@ -67,9 +67,8 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 
 	log.Debugf("SelectMergeStacktracesRequest: %+v", req)
 
-	profileTypes, err := window.Metadata(req.ProfileTypeID)
-	if err != nil {
-		return nil, errors.Join(ErrInvalidQuery, err)
+	if req.ProfileTypeID == "" {
+		return nil, fmt.Errorf("%w: profile type is required", ErrInvalidQuery)
 	}
 
 	selector, err := ParseSelector(req.LabelSelector, req.ProfileTypeID)
@@ -93,7 +92,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: container scope requires a container id or task id", ErrInvalidQuery)
 	}
 
-	latestOnly := filter.ProfileType == profiling.ProfileTypePhysicalUsage
+	latestOnly := selector.isPhysicalUsage()
 	if latestOnly && filter.TracerID == "" && filter.TracerTaskID == "" {
 		return nil, fmt.Errorf("%w: physical usage requires a single task id", ErrInvalidQuery)
 	}
@@ -102,11 +101,11 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 		return nil, fmt.Errorf("%w: id, hostname, or container must be specified", ErrInvalidQuery)
 	}
 
-	grouping := flameGraphGroupingForType(filter.ProfileType)
+	grouping := flameGraphGroupingForName(selector.ProfileName)
 	var profilesMerge pprof.ProfileMerge
 	var sampleCount int
 	var latest *googlev1.Profile
-	err = s.visitSelectedProfileDocuments(ctx, filter, func(document *profilingstore.Document, _ int) error {
+	metric, err := s.visitSelectedProfileDocuments(ctx, selector, func(document *profilingstore.Document, _ int) error {
 		profile := document.ProfileData.Profile
 		if len(selector.SampleMatchers) > 0 {
 			// The merger does not distinguish numeric label values. Filter before
@@ -160,9 +159,9 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	}
 
 	sampleTypes := window.SampleTypes(profile)
-	sampleIndex := window.SampleTypeIndex(filter.ProfileType, sampleTypes)
+	sampleIndex := slices.Index(sampleTypes, metric)
 	if sampleIndex < 0 {
-		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, profileTypes[1])
+		return nil, fmt.Errorf("%w: sample type %q not found", ErrInvalidQuery, metric.Type)
 	}
 
 	graph := buildFlameGraph(
@@ -318,18 +317,18 @@ func (s *ProfileQueryService) ProfileTypes(ctx context.Context, req *querierv1.P
 
 	resp := &querierv1.ProfileTypesResponse{}
 	for _, t := range types {
-		ts := strings.Split(t, ":")
-		if len(ts) != 5 {
+		name, sample, period, err := profiling.ParseProfileTypeID(t)
+		if err != nil {
 			continue
 		}
 
 		resp.ProfileTypes = append(resp.ProfileTypes, &typesv1.ProfileType{
 			ID:         t,
-			Name:       ts[0],
-			SampleType: ts[1],
-			SampleUnit: ts[2],
-			PeriodType: ts[3],
-			PeriodUnit: ts[4],
+			Name:       name,
+			SampleType: sample.Type,
+			SampleUnit: sample.Unit,
+			PeriodType: period.Type,
+			PeriodUnit: period.Unit,
 		})
 	}
 

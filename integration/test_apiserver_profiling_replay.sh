@@ -19,7 +19,8 @@ main() {
 	index=$(storage_test_index huatuo_continuous_profiling_test)
 
 	window=$(jq -nc --arg id "$first" '{tracer_id:$id,started_unix_nano:1700000000000000000,
-		profile_type:"process_cpu:cpu:nanoseconds:cpu:nanoseconds",aggregated:{time_nanos:1700000001000000000,
+		profile_name:"process_cpu",sample_types:[{type:"cpu",unit:"nanoseconds"}],
+		aggregated:{time_nanos:1700000001000000000,
 		frames:[{name:"duplicate_window_fixture"}],stacks:[[0]],samples:[{user_stack:1,value:[7]}]}}')
 	"$PROBE" submit-window "$task" <<< "$window" || fatal "first window was rejected"
 	jq -c --arg id "$second" '.tracer_id=$id' <<< "$window" | "$PROBE" submit-window "$task" || fatal "second window was rejected"

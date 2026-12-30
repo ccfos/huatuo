@@ -22,7 +22,6 @@ import (
 	"unicode"
 
 	"github.com/ccfos/huatuo/internal/profiling/formatter"
-	"github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -31,37 +30,38 @@ import (
 )
 
 type flameGraphGrouping struct {
-	profileType string
+	profileName string
 	keys        []string
 }
 
-func flameGraphGroupingForType(profileType string) flameGraphGrouping {
+func flameGraphGroupingForName(name string) flameGraphGrouping {
 	keys := []string{}
-	switch profileType {
-	case profiling.ProfileTypeIRQTracingSample:
+	switch name {
+	case profiling.ProfileNameIRQ:
 		keys = []string{types.ProfileLabelIRQContext, types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelIRQVector}
-	case profiling.ProfileTypeCpuSample:
+	case profiling.ProfileNameCPU:
 		keys = []string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelJavaEntry}
-	case profiling.ProfileTypeOffCpuSample:
+	case profiling.ProfileNameOffCPU:
 		keys = []string{types.ProfileLabelComm, types.ProfileLabelPID, types.ProfileLabelOffCPUReason}
-	case profiling.ProfileTypeDloadSample:
+	case profiling.ProfileNameDload:
 		keys = []string{types.ProfileLabelStackScope, types.ProfileLabelComm, types.ProfileLabelPID}
 	}
-	return flameGraphGrouping{profileType: profileType, keys: keys}
+	return flameGraphGrouping{profileName: name, keys: keys}
 }
 
 // DefaultFlameGraphGroupingLabelKeys returns the ordered sample labels used by the default flame graph.
 func DefaultFlameGraphGroupingLabelKeys(profileType string) ([]string, error) {
-	if _, err := window.Metadata(profileType); err != nil {
+	name, _, err := profiling.LookupProfile(profileType)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidQuery, err)
 	}
-	return flameGraphGroupingForType(profileType).keys, nil
+	return flameGraphGroupingForName(name).keys, nil
 }
 
 // Normalize historical numeric grouping labels after filtering. The profile
 // merger only includes string label values in its sample identity.
 func (g flameGraphGrouping) normalizeNumericLabels(profile *googlev1.Profile) {
-	if len(g.keys) == 0 || g.profileType == profiling.ProfileTypeDloadSample {
+	if len(g.keys) == 0 || g.profileName == profiling.ProfileNameDload {
 		return
 	}
 
@@ -115,13 +115,13 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 				continue
 			}
 			values[i] = value
-		} else if key == types.ProfileLabelIRQType && g.profileType == profiling.ProfileTypeIRQTracingSample {
+		} else if key == types.ProfileLabelIRQType && g.profileName == profiling.ProfileNameIRQ {
 			irqType, _ = profileString(stringTable, label.Str)
 		}
 	}
 
-	switch g.profileType {
-	case profiling.ProfileTypeIRQTracingSample:
+	switch g.profileName {
+	case profiling.ProfileNameIRQ:
 		category := values[0]
 		if category != "source" && category != "victim" {
 			return stack
@@ -133,7 +133,7 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 			stack = append(stack, formatFlameGraphGroup(g.keys, values[:len(g.keys)]))
 		}
 		stack = append(stack, formatFlameGraphGroup(g.keys[:1], values[:1]))
-	case profiling.ProfileTypeCpuSample, profiling.ProfileTypeOffCpuSample:
+	case profiling.ProfileNameCPU, profiling.ProfileNameOffCPU:
 		if values[0] == "" || values[1] == "" {
 			return stack
 		}
@@ -148,7 +148,7 @@ func (g flameGraphGrouping) appendFrames(stringTable []string, sample *googlev1.
 			groupValues = append(groupValues[:2], javaEntries...)
 		}
 		stack = append(stack, formatFlameGraphGroup(keys, groupValues))
-	case profiling.ProfileTypeDloadSample:
+	case profiling.ProfileNameDload:
 		scope := observation.Scope(values[0])
 		// Dload encodes one synthetic user frame outside the kernel stack.
 		// Preserve raw frames when that structure cannot be established.

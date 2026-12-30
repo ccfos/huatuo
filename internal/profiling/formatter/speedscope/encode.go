@@ -22,6 +22,7 @@ import (
 	"slices"
 
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -72,6 +73,7 @@ type encoder struct {
 const maxExactInteger int64 = 1<<53 - 1
 
 func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow) error {
+	profileType := profiling.ProfileTypeID(w.ProfileName, w.SampleTypes[0])
 	unit := e.unit
 	if unit == "count" || unit == "counts" {
 		unit = "none"
@@ -95,7 +97,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 		weight := sample.Value[0]
 		if weight < 0 || weight > maxExactInteger {
 			return fmt.Errorf("speedscope: container %q profile %q label set %d: weight %d is outside [0, 2^53-1]",
-				w.ContainerID, w.ProfileType, sample.LabelSet, weight)
+				w.ContainerID, profileType, sample.LabelSet, weight)
 		}
 		if weight == 0 {
 			continue
@@ -147,7 +149,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 				Labels    []types.ProfileLabel `json:"labels"`
 			}{
 				Container: w.ContainerID,
-				Profile:   w.ProfileType,
+				Profile:   profileType,
 				Labels:    profilewindow.Labels(a, sample),
 			})
 			if err != nil {
@@ -171,7 +173,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 		target := &e.profiles[group.index-1]
 		if weight > maxExactInteger-target.EndValue {
 			return fmt.Errorf("speedscope: container %q profile %q label set %d: total weight exceeds 2^53-1",
-				w.ContainerID, w.ProfileType, sample.LabelSet)
+				w.ContainerID, profileType, sample.LabelSet)
 		}
 
 		var stacks [2][]uint32
@@ -207,7 +209,7 @@ func (e *encoder) appendProfiles(ctx context.Context, w *types.AggregationWindow
 					})
 					if err != nil {
 						return fmt.Errorf("speedscope: container %q profile %q label set %d: %w",
-							w.ContainerID, w.ProfileType, sample.LabelSet, err)
+							w.ContainerID, profileType, sample.LabelSet, err)
 					}
 					id = index + 1
 					frameIDs[domain][sourceID] = id
