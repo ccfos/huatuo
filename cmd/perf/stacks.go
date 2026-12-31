@@ -15,17 +15,22 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 )
 
-const perfStackDepth = 20
+const (
+	perfStackDepth    = 20
+	kernelFrameSuffix = "_[k]"
+)
 
 type eventdata struct {
 	Ustack     [perfStackDepth]uint64
@@ -38,7 +43,7 @@ type eventdata struct {
 
 // readAndVisitPerfStacks visits root-first stacks. The visitor borrows frames only
 // for the duration of the call.
-func readAndVisitPerfStacks(b bpf.BPF, visit func(frames []string, weight int64) error) error {
+func readAndVisitPerfStacks(b bpf.BPF, kernelLineMode symbol.KernelLineMode, visit func(frames []string, weight int64) error) (err error) {
 	items, err := b.DumpMapByName("counts")
 	if err != nil {
 		return err
@@ -47,54 +52,64 @@ func readAndVisitPerfStacks(b bpf.BPF, visit func(frames []string, weight int64)
 		return nil
 	}
 
-	var keyValuePairs []struct {
-		Key   *eventdata
-		Value uint64
-	}
-
-	for _, v := range items {
-		ed := eventdata{}
-		var count uint64
-		if err := binary.Read(bytes.NewReader(v.Key), binary.LittleEndian, &ed); err != nil {
+	// Sort references so each swap leaves both fixed-size PC arrays in place.
+	keys := make([]eventdata, len(items))
+	samples := make([]struct {
+		key   *eventdata
+		count uint64
+	}, len(items))
+	for i, item := range items {
+		samples[i].key = &keys[i]
+		if _, err := binary.Decode(item.Key, binary.LittleEndian, &keys[i]); err != nil {
 			return fmt.Errorf("decode counts map key: %w", err)
 		}
-		if err := binary.Read(bytes.NewReader(v.Value), binary.LittleEndian, &count); err != nil {
+		if _, err := binary.Decode(item.Value, binary.LittleEndian, &samples[i].count); err != nil {
 			return fmt.Errorf("decode counts map value: %w", err)
 		}
-
-		keyValuePairs = append(keyValuePairs, struct {
-			Key   *eventdata
-			Value uint64
-		}{
-			Key:   &ed,
-			Value: count,
-		})
 	}
-	sort.Slice(keyValuePairs, func(i, j int) bool {
-		return keyValuePairs[i].Value < keyValuePairs[j].Value
-	})
+	sort.Slice(samples, func(i, j int) bool { return samples[i].count < samples[j].count })
 
-	u := symbol.NewUsymResolver()
+	resolver := symbol.NewResolver(kernelLineMode)
+	defer func() { err = errors.Join(err, resolver.Close()) }()
+
 	frames := make([]string, 0, 1+2*perfStackDepth)
-	for _, kv := range keyValuePairs {
-		frames = append(frames[:0], bytesutil.ToStr(kv.Key.Name[:]))
-		if kv.Key.UstackSize > 0 {
-			for _, frame := range u.UsymStackStrsReversed(kv.Key.Pid, kv.Key.Ustack[:], int(kv.Key.UstackSize)) {
-				if frame != "" {
-					frames = append(frames, frame)
-				}
-			}
+	for _, sample := range samples {
+		key := sample.key
+		frames = append(frames[:0], bytesutil.ToStr(key.Name[:]))
+		user := resolver.Symbolize(key.Pid, key.Ustack[:], key.UstackSize)
+		frames, err = appendPerfStack(frames, user, "")
+		if err != nil {
+			return fmt.Errorf("symbolize user stack for PID %d: %w", key.Pid, err)
 		}
-		if kv.Key.KstackSize > 0 {
-			for _, frame := range symbol.KsymStackStrsReversed(kv.Key.Kstack[:], perfStackDepth) {
-				if frame != "" {
-					frames = append(frames, frame+"_[k]")
-				}
-			}
+
+		kernel := resolver.Symbolize(0, key.Kstack[:], key.KstackSize)
+		frames, err = appendPerfStack(frames, kernel, kernelFrameSuffix)
+		if err != nil {
+			return fmt.Errorf("symbolize kernel stack: %w", err)
 		}
-		if err := visit(frames, int64(kv.Value)); err != nil {
+		if err := visit(frames, int64(sample.count)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func appendPerfStack(dst []string, stack symbol.ResolvedStack, suffix string) ([]string, error) {
+	if stack.Err != nil {
+		return nil, stack.Err
+	}
+
+	for _, f := range stack.FormatAllFrames() {
+		name := f.Name
+		// Both views group by label. A literal name can mimic a source location or kernel suffix.
+		if strings.ContainsRune(name, '"') || strings.HasSuffix(name, kernelFrameSuffix) {
+			name = strconv.Quote(name)
+		}
+		if f.File != "" && f.Line > 0 {
+			name = fmt.Sprintf("%s %q:%d", name, f.File, f.Line)
+		}
+		dst = append(dst, name+suffix)
+	}
+
+	return dst, nil
 }

@@ -15,22 +15,19 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
 	"strconv"
 
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
-
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-	"github.com/ccfos/huatuo/pkg/types"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	bpfabi "github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 // droppedSamplesMap is the per-CPU ARRAY map counting samples discarded by each
@@ -66,7 +63,7 @@ func readDroppedSamples(b bpf.BPF) (uint64, error) {
 func enqueueStackMap(
 	b bpf.BPF,
 	mapName, role string,
-	u *symbol.UsymResolver,
+	resolver *symbol.Resolver,
 	enqueue func(*pipeline.SampleBatch) error,
 ) error {
 	items, err := b.DumpMapByName(mapName)
@@ -75,6 +72,21 @@ func enqueueStackMap(
 	}
 
 	stackMapID := b.MapIDByName("stack_traces")
+	readFrames := func(stackID, pid uint32) ([]types.ProfileFrame, error) {
+		if stackID == uint32(bpfabi.IrqtracingStackIDNone) {
+			return nil, nil
+		}
+		stack, err := bpfmap.ReadStackTrace(b, stackMapID, stackID)
+		if err != nil {
+			return nil, err
+		}
+		result := resolver.Symbolize(pid, stack[:])
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return result.FormatBatchFrames(), nil
+	}
+
 	var builder pipeline.BatchBuilder
 	for i := range items {
 		item := &items[i]
@@ -83,7 +95,7 @@ func enqueueStackMap(
 		}
 
 		var key bpfabi.IrqtracingStackKey
-		if err := binary.Read(bytes.NewReader(item.Key), binary.LittleEndian, &key); err != nil {
+		if _, err := binary.Decode(item.Key, binary.LittleEndian, &key); err != nil {
 			return err
 		}
 
@@ -91,23 +103,24 @@ func enqueueStackMap(
 			return fmt.Errorf("invalid %s per-CPU value size %d", mapName, len(item.Value))
 		}
 
-		var user, kernel []types.ProfileFrame
-		if key.UstackID != uint32(bpfabi.IrqtracingStackIDNone) {
+		var user []types.ProfileFrame
+		if key.PID == 0 && key.UstackID != uint32(bpfabi.IrqtracingStackIDNone) {
+			// A user stack without a PID must not be resolved as a kernel stack.
 			stack, err := bpfmap.ReadStackTrace(b, stackMapID, key.UstackID)
 			if err != nil {
 				return err
 			}
-
-			user = bpfmap.StackFrames(stack[:], u.UsymStackStrsReversed(key.PID, stack[:], len(stack)))
-		}
-
-		if key.KstackID != uint32(bpfabi.IrqtracingStackIDNone) {
-			stack, err := bpfmap.ReadStackTrace(b, stackMapID, key.KstackID)
+			user = symbol.ResolvedStack{PCs: stack[:]}.FormatBatchFrames()
+		} else {
+			var err error
+			user, err = readFrames(key.UstackID, key.PID)
 			if err != nil {
 				return err
 			}
-
-			kernel = bpfmap.StackFrames(stack[:], symbol.KsymStackStrsReversed(stack[:], len(stack)))
+		}
+		kernel, err := readFrames(key.KstackID, 0)
+		if err != nil {
+			return err
 		}
 
 		for offset := 0; offset < len(item.Value); offset += 8 {
@@ -166,23 +179,9 @@ func detachAndReadDroppedSamples(b bpf.BPF) (uint64, error) {
 	return nmissed, nil
 }
 
-func enqueueIRQStacks(b bpf.BPF, enqueue func(*pipeline.SampleBatch) error) error {
-	resolver := symbol.NewUsymResolver()
-	if err := enqueueStackMap(
-		b,
-		"source_counts",
-		"source",
-		resolver,
-		enqueue,
-	); err != nil {
+func enqueueIRQStacks(b bpf.BPF, resolver *symbol.Resolver, enqueue func(*pipeline.SampleBatch) error) error {
+	if err := enqueueStackMap(b, "source_counts", "source", resolver, enqueue); err != nil {
 		return err
 	}
-
-	return enqueueStackMap(
-		b,
-		"victim_counts",
-		"victim",
-		resolver,
-		enqueue,
-	)
+	return enqueueStackMap(b, "victim_counts", "victim", resolver, enqueue)
 }

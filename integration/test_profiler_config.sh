@@ -49,6 +49,8 @@ for value in 0 -1; do
 done
 run_profiler_config_case 'exceeds duration' --duration 1 --aggr-interval 2
 run_profiler_config_case 'Incorrect Usage' --freq invalid
+run_profiler_config_case '--file-name-line-with-kernel: expected 0, 1 or 2, got 3' --file-name-line-with-kernel 3
+run_profiler_config_case '--file-name-line-with-kernel requires native profiling' --language java --file-name-line-with-kernel 1
 run_profiler_config_case 'invalid CPU ID' --cpu-list invalid
 run_profiler_config_case 'invalid CPU range' --cpu-list 2-1
 run_profiler_config_case 'not online' --cpu-list 2147483647

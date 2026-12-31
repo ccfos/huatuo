@@ -148,6 +148,27 @@ func TestValidateProfilerFlagCompatibility(t *testing.T) {
 			args:     []string{"--cpu-list", "1"},
 		},
 		{
+			name:      "Java source lines",
+			language:  "java",
+			typ:       "cpu",
+			args:      []string{"--file-name-line-with-kernel", "1"},
+			wantError: "--file-name-line-with-kernel requires native profiling",
+		},
+		{
+			name:      "Python inline frames",
+			language:  "python",
+			typ:       "cpu",
+			args:      []string{"--file-name-line-with-kernel", "2"},
+			wantError: "--file-name-line-with-kernel requires native profiling",
+		},
+		{
+			name:      "invalid native line mode",
+			language:  "c",
+			typ:       "cpu",
+			args:      []string{"--file-name-line-with-kernel", "-1"},
+			wantError: "--file-name-line-with-kernel: expected 0, 1 or 2, got -1",
+		},
+		{
 			name:     "native hardware PMU",
 			language: "go",
 			typ:      "cpu",

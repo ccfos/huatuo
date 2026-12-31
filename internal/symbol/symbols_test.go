@@ -15,7 +15,9 @@
 package symbol
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"compress/zlib"
 	"debug/elf"
 	"encoding/binary"
@@ -25,13 +27,305 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+	"github.com/ccfos/huatuo/pkg/types"
 )
+
+func setupTempProcRoot(t *testing.T) string {
+	t.Helper()
+	tmpRoot := t.TempDir()
+	originalPrefix := filepath.Dir(procfs.DefaultPath())
+	procfs.RootPrefix(tmpRoot)
+	t.Cleanup(func() { procfs.RootPrefix(originalPrefix) })
+	return tmpRoot
+}
+
+func mustMkdirAll(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q): %v", path, err)
+	}
+}
+
+func mustWriteFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile(%q): %v", path, err)
+	}
+}
+
+func newTestResolver(t *testing.T, mode KernelLineMode) *Resolver {
+	t.Helper()
+	r := NewResolver(mode)
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return r
+}
+
+func TestKernelLineMode(t *testing.T) {
+	for _, mode := range []KernelLineMode{-1, 0, 1, 2, 3} {
+		if err := mode.Validate(); (err == nil) != (mode >= 0 && mode <= 2) {
+			t.Errorf("mode %d validation: %v", mode, err)
+		}
+		if mode.KernelLinesEnabled() != (mode == 1 || mode == 2) {
+			t.Errorf("mode %d kernel lines: %t", mode, mode.KernelLinesEnabled())
+		}
+	}
+}
+
+func TestFormatFramesByPCPreservesPCsOnFailure(t *testing.T) {
+	r := NewResolver(KernelLinesDisabled)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stack := r.Symbolize(0, []uint64{0x10, 0x20, 0, 0x30})
+	want := [][]types.ProfileFrame{{{Name: "0x10"}}, {{Name: "0x20"}}}
+	if got := stack.FormatFramesByPC(); !errors.Is(stack.Err, ErrResolverClosed) || !reflect.DeepEqual(got, want) {
+		t.Fatalf("closed resolver returned %v, %v", got, stack.Err)
+	}
+}
+
+func TestFormatFramesByPCPreservesPhysicalFrames(t *testing.T) {
+	stack := ResolvedStack{
+		PCs:    []uint64{1, 2, 3},
+		Frames: make([]ResolvedFrame, 3),
+	}
+	stack.Frames[0].Symbol = &symbol{Name: "no_lines"}
+	stack.Frames[1].Symbol = &symbol{Name: "outer"}
+	stack.Frames[1].LineInfo.Frames = []types.ProfileFrame{
+		{
+			Name: "leaf",
+			File: "leaf.c",
+			Line: 7,
+		},
+		{
+			Name: "alias",
+			File: "main.c",
+			Line: 10,
+		},
+	}
+	locations := stack.FormatFramesByPC()
+	want := [][]types.ProfileFrame{
+		{{Name: "no_lines"}},
+		{{
+			Name: "leaf",
+			File: "leaf.c",
+			Line: 7,
+		}, {
+			Name: "outer",
+			File: "main.c",
+			Line: 10,
+		}},
+		{{Name: "0x3"}},
+	}
+	if !reflect.DeepEqual(locations, want) || stack.Frames[1].LineInfo.Frames[1].Name != "alias" {
+		t.Fatalf("event frames = %+v, source = %+v", locations, stack.Frames[1].LineInfo.Frames)
+	}
+	var output bytes.Buffer
+	if err := WriteStackLocations(&output, locations); err != nil {
+		t.Fatal(err)
+	}
+	const text = "\t#0   no_lines\n\t#1   outer\n\t#2   0x3\n" +
+		"\t  #1 \"leaf\" \"leaf.c\":7\n\t  #1 \"outer\" \"main.c\":10\n"
+	if output.String() != text {
+		t.Errorf("printed stack = %q, want %q", output.String(), text)
+	}
+}
+
+func TestFormatAllFramesPreservesInlineFramesBeyondBatchLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		pcs, depth, pathBytes int
+	}{
+		{
+			name:      "text",
+			pcs:       20,
+			depth:     38,
+			pathBytes: 1024,
+		},
+		{
+			name:      "frames",
+			pcs:       65,
+			depth:     64,
+			pathBytes: 8,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := strings.Repeat("x", tc.pathBytes)
+			stack := ResolvedStack{
+				PCs:    make([]uint64, tc.pcs),
+				Frames: make([]ResolvedFrame, tc.pcs),
+			}
+			for i := range stack.PCs {
+				stack.PCs[i] = uint64(i + 1)
+				chain := make([]types.ProfileFrame, tc.depth)
+				for j := range chain {
+					chain[j] = types.ProfileFrame{
+						Name: "work",
+						File: path,
+						Line: int64(i*tc.depth + j + 1),
+					}
+				}
+				stack.Frames[i].LineInfo = addr2line.SourceLines{
+					Frames:    chain,
+					FullChain: true,
+				}
+			}
+
+			profile := stack.FormatBatchFrames()
+			size := 0
+			for _, frame := range profile {
+				size += len(frame.Name) + len(frame.File)
+			}
+			total := tc.pcs * tc.depth
+			if len(profile) < tc.pcs || len(profile) >= total || len(profile) > types.MaxProfileSampleFrames || size > types.MaxProfileBatchTextBytes/2 {
+				t.Fatalf("profile retained %d of %d frames with %d text bytes", len(profile), total, size)
+			}
+
+			expanded := stack.FormatAllFrames()
+			if len(expanded) != total {
+				t.Fatalf("expanded %d frames, want %d", len(expanded), total)
+			}
+			for i, frame := range expanded {
+				if frame.Line != int64(total-i) || frame.Name != "work" || frame.File != path {
+					t.Fatalf("frame %d: got %q line %d, want work line %d with original path", i, frame.Name, frame.Line, total-i)
+				}
+			}
+		})
+	}
+}
+
+func TestFormatFramesReservesPhysicalPCs(t *testing.T) {
+	pcs := []uint64{1, 2, 3, 0, 4}
+	frames := make([]ResolvedFrame, 3)
+	frames[0].Symbol = &symbol{Name: "outer"}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{
+		{
+			Name: "leaf",
+			File: "main.c",
+			Line: 4,
+		},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 9,
+		},
+	}
+	frames[1].Symbol = &symbol{Name: strings.Repeat("x", 1<<20)}
+
+	want := []types.ProfileFrame{
+		{Name: "0x3"},
+		{Name: "0x2"},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 4,
+		},
+	}
+	if got := formatFrames(pcs, frames, 3, 1<<20); !slices.Equal(got, want) {
+		t.Errorf("limited frames = %+v, want %+v", got, want)
+	}
+
+	want = []types.ProfileFrame{
+		{Name: "0x3"},
+		{Name: "0x2"},
+		{
+			Name: "outer",
+			File: "main.c",
+			Line: 9,
+		},
+		{
+			Name: "leaf",
+			File: "main.c",
+			Line: 4,
+		},
+	}
+	if got := formatFrames(pcs, frames, 4, 1<<20); !slices.Equal(got, want) {
+		t.Errorf("expanded frames = %+v, want %+v", got, want)
+	}
+}
+
+func TestFormatFramesKernelTextBudget(t *testing.T) {
+	pcs := []uint64{1, math.MaxUint64}
+	frames := make([]ResolvedFrame, len(pcs))
+	frames[0].Symbol = &symbol{
+		Name:   "func",
+		Module: "[kernel]",
+	}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{{
+		File: "a.c",
+		Line: 4,
+	}}
+	frames[1].SymbolErr = errKernelSymbolNotFound
+
+	// The first frame needs 19 bytes and the kernel address needs 18.
+	want := []types.ProfileFrame{
+		{Name: "0xffffffffffffffff"},
+		{
+			Name: "func/+0 [kernel]",
+			File: "a.c",
+			Line: 4,
+		},
+	}
+	if got := formatFrames(pcs, frames, 2, 256+2*40); !slices.Equal(got, want) {
+		t.Errorf("kernel frames = %+v, want %+v", got, want)
+	}
+
+	// A load error also falls back to a bare kernel address. The complete
+	// inline chain fits in the remaining 22 bytes.
+	leaf := types.ProfileFrame{
+		Name: "in",
+		File: "b",
+		Line: 9,
+	}
+	frames[0].LineInfo.Frames = []types.ProfileFrame{leaf, want[1]}
+	frames[1].SymbolErr = os.ErrPermission
+	want = append(want, leaf)
+	if got := formatFrames(pcs, frames, 3, 256+2*40); !slices.Equal(got, want) {
+		t.Errorf("inline kernel frames = %+v, want %+v", got, want)
+	}
+}
+
+func TestFormatFramesUserTextBudget(t *testing.T) {
+	pcs := []uint64{1, 2, math.MaxUint64 - 1, math.MaxUint64}
+	frames := make([]ResolvedFrame, 3)
+	frames[0].Symbol = &symbol{Name: strings.Repeat("f", 19)}
+	frames[1].SymbolErr = &userSymbolError{
+		elfPC:    math.MaxUint64,
+		hasELFPC: true,
+	}
+	frames[2].SymbolErr = &userSymbolError{reason: "proc-unmapped"}
+
+	// The last PC has no resolver result. Its label still counts.
+	want := []types.ProfileFrame{
+		{Name: "PC 0xffffffffffffffff"},
+		{Name: "PC 0xfffffffffffffffe"},
+		{Name: "ELF 0xffffffffffffffff"},
+		{Name: frames[0].Symbol.Name},
+	}
+	const budget = 19 + 22 + 21 + 21
+	if got := formatFrames(pcs, frames, 4, 256+2*budget); !slices.Equal(got, want) {
+		t.Errorf("user frames = %+v, want %+v", got, want)
+	}
+	want[3].Name = "0x1"
+	if got := formatFrames(pcs, frames, 4, 256+2*(budget-1)); !slices.Equal(got, want) {
+		t.Errorf("limited user frames = %+v, want %+v", got, want)
+	}
+}
 
 func writeKallsymsFixture(t *testing.T, lines []string) string {
 	t.Helper()
@@ -44,351 +338,179 @@ func writeKallsymsFixture(t *testing.T, lines []string) string {
 	return fixturePath
 }
 
-func newSectionSet(entries ...procfs.ProcMap) sections {
-	sectionSet := make(sections, 0, len(entries))
-	for _, entry := range entries {
-		entryCopy := entry
-		sectionSet = append(sectionSet, &entryCopy)
-	}
-	return sectionSet
-}
-
 func TestSymbolString(t *testing.T) {
-	tests := []struct {
-		name         string
-		input        symbol
-		wantContains []string
+	sym := symbol{
+		Addr:   0xffffffff81000000,
+		Name:   "kernel_sched_tick",
+		Module: "[kernel]",
+	}
+	if got := sym.String(); !strings.Contains(got, sym.Name) || !strings.Contains(got, sym.Module) {
+		t.Errorf("String() = %q, want both %q and %q", got, sym.Name, sym.Module)
+	}
+}
+
+func TestSymbolCovers(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		addr, size, pc uint64
+		want           bool
 	}{
 		{
-			name:         "includes-name-and-module",
-			input:        symbol{Addr: 0xffffffff81000000, Name: "kernel_sched_tick", Module: "[kernel]"},
-			wantContains: []string{"kernel_sched_tick", "[kernel]"},
+			name: "zero-sized symbol matches only its address",
+			addr: 0x1000,
+			pc:   0x1000,
+			want: true,
 		},
-	}
-
-	for _, tt := range tests {
+		{
+			name: "zero-sized symbol excludes higher addresses",
+			addr: 0x1000,
+			pc:   0x1800,
+		},
+		{
+			name: "last instruction",
+			addr: 0x2000,
+			size: 0x100,
+			pc:   0x20ff,
+			want: true,
+		},
+		{
+			name: "exclusive end",
+			addr: 0x2000,
+			size: 0x100,
+			pc:   0x2100,
+		},
+		{
+			name: "overflowing end",
+			addr: math.MaxUint64 - 0x100,
+			size: 0x200,
+			pc:   math.MaxUint64,
+		},
+		{
+			name: "below start",
+			addr: 0x1000,
+			size: 0x100,
+			pc:   0x500,
+		},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.input.String()
-			for _, requiredText := range tt.wantContains {
-				if !strings.Contains(got, requiredText) {
-					t.Errorf("String(): got %q, want contains %q", got, requiredText)
-				}
+			if got := symbolCovers(tt.addr, tt.size, tt.pc); got != tt.want {
+				t.Errorf("symbolCovers(%#x, %#x, %#x) = %t, want %t", tt.addr, tt.size, tt.pc, got, tt.want)
 			}
 		})
 	}
 }
 
-func TestSymbolsSort(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     symbols
-		wantOrder []uint64
-	}{
-		{
-			name: "sort-by-address-ascending",
-			input: symbols{
-				{Addr: 0x3000, Name: "do_sys_open"},
-				{Addr: 0x1000, Name: "kernel_entry"},
-				{Addr: 0x2000, Name: "kernel_sched_tick"},
-			},
-			wantOrder: []uint64{0x1000, 0x2000, 0x3000},
-		},
+func TestELFLinkPC(t *testing.T) {
+	// The executable mapping starts one page into the load segment.
+	mapping := &procfs.ProcMap{
+		StartAddr: testLoadBase,
+		EndAddr:   testLoadBase + uintptr(testPageSize),
+		Offset:    int64(testMapOffset + testPageSize),
+	}
+	load := elf.ProgHeader{
+		Off:    testMapOffset,
+		Vaddr:  0x400000,
+		Filesz: testPageSize + 0x100,
+	}
+	image := elfCache{loadSegments: []elf.ProgHeader{load}}
+	want := load.Vaddr + testPageSize + 7
+	if pc, err := image.runtimeToELFPC(mapping, testLoadBase+7); err != nil || pc != want {
+		t.Fatalf("link PC = %#x, %v, want %#x", pc, err, want)
+	}
+	// A return address can still be within PT_LOAD but past the mapping.
+	mapping.EndAddr = testLoadBase + 7
+	if pc, err := image.runtimeToELFPC(mapping, testLoadBase+7); err == nil {
+		t.Errorf("PC past the mapping resolved to %#x", pc)
+	}
+	mapping.EndAddr = testLoadBase + uintptr(testPageSize)
+	if pc, err := image.runtimeToELFPC(mapping, testLoadBase+0x100); err == nil {
+		t.Errorf("PC past the file-backed range resolved to %#x", pc)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.input.sort()
-			for index := range tt.wantOrder {
-				if tt.input[index].Addr != tt.wantOrder[index] {
-					t.Errorf("sort[%d]: got 0x%x, want 0x%x", index, tt.input[index].Addr, tt.wantOrder[index])
-				}
-			}
-		})
-	}
-}
-
-func TestSymbolsResolve(t *testing.T) {
-	table := symbols{
-		{Addr: 0x1000, Size: 0, Name: "kernel_sched_tick"},
-		{Addr: 0x2000, Size: 0x100, Name: "user_func_malloc"},
-		{Addr: math.MaxUint64 - 0x100, Size: 0x200, Name: "overflowing_func"},
-	}
-	tests := []struct {
-		name     string
-		key      uint64
-		wantName string
-	}{
-		{name: "zero-size-symbol-does-not-cover-higher-offset", key: 0x1800, wantName: ""},
-		{name: "zero-size-symbol-matches-its-address", key: 0x1000, wantName: "kernel_sched_tick"},
-		{name: "user-style-in-range-resolves", key: 0x20ff, wantName: "user_func_malloc"},
-		{name: "user-style-end-exclusive", key: 0x2100, wantName: ""},
-		{name: "overflowing-symbol-end-does-not-wrap", key: math.MaxUint64, wantName: ""},
-		{name: "below-first-symbol", key: 0x0500, wantName: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := table.resolve(tt.key)
-			if got != tt.wantName {
-				t.Errorf("resolve(0x%x): got %q, want %q", tt.key, got, tt.wantName)
-			}
-		})
-	}
-}
-
-func TestSectionsSort(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     sections
-		wantOrder []uintptr
-	}{
-		{
-			name: "sort-by-start-address-ascending",
-			input: newSectionSet(
-				procfs.ProcMap{Pathname: "libm.so", StartAddr: 0x9000, EndAddr: 0xa000},
-				procfs.ProcMap{Pathname: ".text", StartAddr: 0x1000, EndAddr: 0x2000},
-				procfs.ProcMap{Pathname: "libc.so", StartAddr: 0x5000, EndAddr: 0x6000},
-			),
-			wantOrder: []uintptr{0x1000, 0x5000, 0x9000},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.input.sort()
-			for index := range tt.wantOrder {
-				if tt.input[index].StartAddr != tt.wantOrder[index] {
-					t.Errorf("sort[%d]: got 0x%x, want 0x%x", index, tt.input[index].StartAddr, tt.wantOrder[index])
-				}
-			}
-		})
-	}
-}
-
-func TestSectionsFindBaseAddr(t *testing.T) {
-	// Simulate a PIE library with 5 segments: r--p(offset=0), r-xp(offset=0x1000), ...
-	piePath := "/usr/lib/libhuatuo-pie.so"
-	libcPath := "/usr/lib/libc.so"
-	sectionSet := newSectionSet(
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8937000, EndAddr: 0x6553f8938000, Offset: 0x0000},
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8938000, EndAddr: 0x6553f8939000, Offset: 0x1000},
-		procfs.ProcMap{Pathname: piePath, StartAddr: 0x6553f8939000, EndAddr: 0x6553f893a000, Offset: 0x2000},
-		procfs.ProcMap{Pathname: libcPath, StartAddr: 0x7f0000100000, EndAddr: 0x7f0000200000, Offset: 0x0000},
-		procfs.ProcMap{Pathname: libcPath, StartAddr: 0x7f0000200000, EndAddr: 0x7f0000300000, Offset: 0x100000},
-	)
-	sectionSet.sort()
-
-	tests := []struct {
-		name     string
-		pathname string
-		wantAddr uint64
-		wantOK   bool
-	}{
-		{
-			name:     "pie-library-base-from-first-segment",
-			pathname: piePath,
-			// base = StartAddr(0x6553f8937000) - Offset(0) = 0x6553f8937000
-			wantAddr: 0x6553f8937000,
-			wantOK:   true,
-		},
-		{
-			name:     "libc-base-from-first-segment",
-			pathname: libcPath,
-			wantAddr: 0x7f0000100000,
-			wantOK:   true,
-		},
-		{
-			name:     "unknown-library-not-found",
-			pathname: "/usr/lib/libnotfound.so",
-			wantAddr: 0,
-			wantOK:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotAddr, gotOK := sectionSet.findBaseAddr(tt.pathname)
-			if gotOK != tt.wantOK {
-				t.Fatalf("findBaseAddr(%q): ok=%v, want %v", tt.pathname, gotOK, tt.wantOK)
-			}
-			if gotAddr != tt.wantAddr {
-				t.Errorf("findBaseAddr(%q): got 0x%x, want 0x%x", tt.pathname, gotAddr, tt.wantAddr)
-			}
-		})
-	}
-}
-
-func TestSectionsFindBaseAddrNonZeroOffset(t *testing.T) {
-	// Edge case: first segment has non-zero offset (unusual but defensive).
-	// base = StartAddr - Offset
-	sectionSet := newSectionSet(
-		procfs.ProcMap{Pathname: "/usr/lib/liboffset.so", StartAddr: 0x8000, EndAddr: 0x9000, Offset: 0x2000},
-		procfs.ProcMap{Pathname: "/usr/lib/liboffset.so", StartAddr: 0x9000, EndAddr: 0xa000, Offset: 0x3000},
-	)
-	sectionSet.sort()
-
-	gotAddr, gotOK := sectionSet.findBaseAddr("/usr/lib/liboffset.so")
-	if !gotOK {
-		t.Fatalf("findBaseAddr: got ok=false, want true")
-	}
-	// base = 0x8000 - 0x2000 = 0x6000
-	if gotAddr != 0x6000 {
-		t.Errorf("findBaseAddr: got 0x%x, want 0x6000", gotAddr)
+	load.Vaddr += testPageSize
+	image.loadSegments = append(image.loadSegments, load)
+	if pc, err := image.runtimeToELFPC(mapping, testLoadBase+7); err == nil {
+		t.Errorf("ambiguous load segments resolved to %#x", pc)
 	}
 }
 
 func TestSectionsFind(t *testing.T) {
-	sectionSet := newSectionSet(
-		procfs.ProcMap{Pathname: ".text", StartAddr: 0x1000, EndAddr: 0x2000},
-		procfs.ProcMap{Pathname: "/usr/lib/libpthread.so", StartAddr: 0x5000, EndAddr: 0x6000},
-		procfs.ProcMap{Pathname: "", StartAddr: 0x7000, EndAddr: 0x7100},
-	)
-	sectionSet.sort()
-	tests := []struct {
-		name     string
-		addr     uint64
-		wantPath string
-		wantNil  bool
-	}{
-		{name: "find-text-section", addr: 0x1500, wantPath: ".text"},
-		{name: "find-library-section", addr: 0x5800, wantPath: "/usr/lib/libpthread.so"},
-		{name: "end-address-exclusive", addr: 0x2000, wantNil: true},
-		{name: "blank-path-filtered", addr: 0x7001, wantNil: true},
-		{name: "gap-address", addr: 0x3000, wantNil: true},
+	text := &procfs.ProcMap{
+		Pathname:  ".text",
+		StartAddr: 0x1000,
+		EndAddr:   0x2000,
 	}
+	library := &procfs.ProcMap{
+		Pathname:  "/usr/lib/libpthread.so",
+		StartAddr: 0x5000,
+		EndAddr:   0x6000,
+	}
+	anonymous := &procfs.ProcMap{
+		StartAddr: 0x7000,
+		EndAddr:   0x7100,
+	}
+	mappings := memoryMappings{text, library, anonymous}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := sectionSet.find(tt.addr)
-			if tt.wantNil {
-				if got != nil {
-					t.Errorf("find(0x%x): got %+v, want nil", tt.addr, got)
-				}
-				return
-			}
-			if got == nil {
-				t.Fatalf("find(0x%x): got nil, want pathname %q", tt.addr, tt.wantPath)
-			}
-			if got.Pathname != tt.wantPath {
-				t.Errorf("find(0x%x): got pathname %q, want %q", tt.addr, got.Pathname, tt.wantPath)
-			}
-		})
-	}
-}
-
-func TestResolveStack(t *testing.T) {
-	lookup := map[uint64]string{
-		0x1000: "kernel_entry",
-		0x2000: "kernel_sched_tick",
-		0x3000: "do_sys_open",
-	}
-	resolve := func(addr uint64) string { return lookup[addr] }
-	tests := []struct {
-		name  string
-		stack []uint64
-		want  []string
-	}{
-		{
-			name:  "forward-order-over-full-stack",
-			stack: []uint64{0x1000, 0x2000, 0x3000},
-			want:  []string{"kernel_entry", "kernel_sched_tick", "do_sys_open"},
-		},
-		{name: "stop-at-first-zero", stack: []uint64{0x1000, 0x0, 0x3000}, want: []string{"kernel_entry"}},
-		{
-			name:  "unknown-fallback-for-unresolved-address",
-			stack: []uint64{0x1000, 0x9999, 0x2000},
-			want:  []string{"kernel_entry", "unknown", "kernel_sched_tick"},
-		},
-		{name: "empty-stack", stack: []uint64{}, want: []string{}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := resolveStack(tt.stack, resolve).strings
-			if !slices.Equal(got, tt.want) {
-				t.Errorf("resolveStack strings: got %v, want %v", got, tt.want)
-			}
-		})
-	}
-
-	bytesFrames := resolveStack([]uint64{0x1000, 0x0, 0x2000}, resolve, outTypeBytes).bytes
-	wantBytes := []string{"kernel_entry"}
-	if !slices.Equal(bytesFramesToStrings(bytesFrames), wantBytes) {
-		t.Errorf("resolveStack bytes: got %v, want %v", bytesFramesToStrings(bytesFrames), wantBytes)
-	}
-}
-
-func TestSearchFloorIndex(t *testing.T) {
-	values := []uint64{0x1000, 0x2000, 0x3000}
-	tests := []struct {
-		name      string
-		key       uint64
-		wantIndex int
-	}{
-		{name: "exact-match", key: 0x2000, wantIndex: 1},
-		{name: "between-values", key: 0x2800, wantIndex: 1},
-		{name: "below-minimum", key: 0x0100, wantIndex: -1},
-		{name: "above-maximum", key: 0x9000, wantIndex: 2},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := searchFloorIndex(len(values), func(index int) bool {
-				return values[index] > tt.key
-			})
-			if got != tt.wantIndex {
-				t.Errorf("searchFloorIndex key=0x%x: got %d, want %d", tt.key, got, tt.wantIndex)
+	for pc, want := range map[uint64]*procfs.ProcMap{
+		0x1000: text,
+		0x2000: nil, // End address is exclusive.
+		0x3000: nil, // Gap between mappings.
+		0x5800: library,
+		0x7001: anonymous, // Occupied even without a pathname.
+	} {
+		t.Run(fmt.Sprintf("%#x", pc), func(t *testing.T) {
+			if got := mappings.find(pc); !reflect.DeepEqual(got, want) {
+				t.Errorf("find(%#x) = %+v, want %+v", pc, got, want)
 			}
 		})
 	}
 }
 
 func TestSymbolsFloorSym(t *testing.T) {
-	table := symbols{
-		{Addr: 0x1000, Name: "kernel_entry"},
-		{Addr: 0x2000, Name: "kernel_sched_tick"},
-		{Addr: 0x3000, Name: "do_sys_open"},
+	entry := &symbol{
+		Addr: 0x1000,
+		Name: "kernel_entry",
 	}
-	tests := []struct {
-		name      string
-		key       uint64
-		wantName  string
-		wantIsNil bool
-	}{
-		{name: "exact-match-first", key: 0x1000, wantName: "kernel_entry"},
-		{name: "offset-second", key: 0x2400, wantName: "kernel_sched_tick"},
-		{name: "beyond-last", key: 0x9000, wantName: "do_sys_open"},
-		{name: "below-all", key: 0x0500, wantIsNil: true},
+	tick := &symbol{
+		Addr: 0x2000,
+		Name: "kernel_sched_tick",
+	}
+	open := &symbol{
+		Addr: 0x3000,
+		Name: "do_sys_open",
+	}
+	table := symbols{open, entry, tick}
+	table.sort()
+	for i, want := range []uint64{0x1000, 0x2000, 0x3000} {
+		if got := table[i].Addr; got != want {
+			t.Fatalf("symbol %d starts at %#x, want %#x", i, got, want)
+		}
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := table.floorSym(tt.key)
-			if tt.wantIsNil {
-				if got != nil {
-					t.Errorf("floorSym(0x%x): got %+v, want nil", tt.key, got)
-				}
-				return
-			}
-			if got == nil {
-				t.Fatalf("floorSym(0x%x): got nil, want %q", tt.key, tt.wantName)
-			}
-			if got.Name != tt.wantName {
-				t.Errorf("floorSym(0x%x): got %q, want %q", tt.key, got.Name, tt.wantName)
+	for pc, want := range map[uint64]*symbol{
+		0x0fff: nil,
+		0x1000: entry,
+		0x2000: tick,
+		0x2400: tick,
+		0x9000: open,
+	} {
+		t.Run(fmt.Sprintf("%#x", pc), func(t *testing.T) {
+			if got := table.floorSym(pc); !reflect.DeepEqual(got, want) {
+				t.Errorf("floorSym(%#x) = %v, want %v", pc, got, want)
 			}
 		})
 	}
 
-	empty := symbols{}
+	var empty symbols
 	if got := empty.floorSym(0x1000); got != nil {
 		t.Errorf("empty floorSym: got %+v, want nil", got)
 	}
 }
 
-func TestParseKallsymsLine(t *testing.T) {
+func TestParseKernelSymbol(t *testing.T) {
 	tests := []struct {
 		name       string
-		line       string
+		record     string
 		wantOK     bool
 		wantAddr   uint64
 		wantName   string
@@ -396,7 +518,7 @@ func TestParseKallsymsLine(t *testing.T) {
 	}{
 		{
 			name:       "global-text-symbol",
-			line:       "ffffffff81000000 T kernel_sched_tick",
+			record:     "ffffffff81000000 T kernel_sched_tick",
 			wantOK:     true,
 			wantAddr:   0xffffffff81000000,
 			wantName:   "kernel_sched_tick",
@@ -404,62 +526,76 @@ func TestParseKallsymsLine(t *testing.T) {
 		},
 		{
 			name:       "module-local-text-symbol",
-			line:       "ffffffffc0100000 t nf_conntrack_in [nf_conntrack]",
+			record:     "ffffffffc0100000 t nf_conntrack_in [nf_conntrack]",
 			wantOK:     true,
 			wantAddr:   0xffffffffc0100000,
 			wantName:   "nf_conntrack_in",
 			wantModule: "[nf_conntrack]",
 		},
-		{name: "data-symbol-rejected", line: "ffffffff81200000 D kernel_percpu_data", wantOK: false},
-		{name: "malformed-address-rejected", line: "ZZZZZZZZ T kernel_bad_addr", wantOK: false},
-		{name: "too-few-fields-rejected", line: "ffffffff81000000 T", wantOK: false},
+		{
+			name:   "data-symbol-rejected",
+			record: "ffffffff81200000 D kernel_percpu_data",
+			wantOK: false,
+		},
+		{
+			name:   "malformed-address-rejected",
+			record: "ZZZZZZZZ T kernel_bad_addr",
+			wantOK: false,
+		},
+		{
+			name:   "too-few-fields-rejected",
+			record: "ffffffff81000000 T",
+			wantOK: false,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := parseKallsymsLine(tt.line)
+			got, ok := parseKernelSymbol(tt.record)
 			if ok != tt.wantOK {
-				t.Fatalf("parseKallsymsLine(%q): ok=%v, want %v", tt.line, ok, tt.wantOK)
+				t.Fatalf("parseKernelSymbol(%q): ok=%v, want %v", tt.record, ok, tt.wantOK)
 			}
 			if !tt.wantOK {
 				return
 			}
 			if got.Addr != tt.wantAddr || got.Name != tt.wantName || got.Module != tt.wantModule {
-				t.Errorf("parseKallsymsLine(%q): got %+v, want Addr=0x%x Name=%q Module=%q", tt.line, got, tt.wantAddr, tt.wantName, tt.wantModule)
+				t.Errorf("parseKernelSymbol(%q): got %+v, want Addr=0x%x Name=%q Module=%q", tt.record, got, tt.wantAddr, tt.wantName, tt.wantModule)
 			}
 		})
 	}
 }
 
 func TestScanKallsyms(t *testing.T) {
-	tests := []struct {
-		name      string
-		lines     []string
-		wantCount int
-	}{
+	// File order must survive filtering, even if addresses are out of order.
+	path := writeKallsymsFixture(t, []string{
+		"ffffffffc0100000 t nf_conntrack_in [nf_conntrack]",
+		"ffffffff81100000 D kernel_percpu_data",
+		"ffffffff81000000 T kernel_sched_tick",
+		"ffffffff81200000 R __start_rodata",
+	})
+	want := symbols{
 		{
-			name: "filter-non-text-symbols",
-			lines: []string{
-				"ffffffff81000000 T kernel_sched_tick",
-				"ffffffff81100000 D kernel_percpu_data",
-				"ffffffff81200000 t do_sys_open",
-			},
-			wantCount: 2,
+			Addr:   0xffffffffc0100000,
+			Name:   "nf_conntrack_in",
+			Module: "[nf_conntrack]",
 		},
-		{name: "empty-file", lines: []string{}, wantCount: 0},
+		{
+			Addr:   0xffffffff81000000,
+			Name:   "kernel_sched_tick",
+			Module: "[kernel]",
+		},
+		{
+			Addr:   0xffffffff81200000,
+			Name:   "__start_rodata",
+			Module: "[kernel]",
+		},
+	}
+	if got, err := scanKallsyms(path, 16); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("scanKallsyms = %v, %v, want %v", got, err, want)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fixturePath := writeKallsymsFixture(t, tt.lines)
-			got, err := scanKallsyms(fixturePath, 16)
-			if err != nil {
-				t.Fatalf("scanKallsyms(%q): %v", fixturePath, err)
-			}
-			if len(got) != tt.wantCount {
-				t.Errorf("scanKallsyms(%q): got %d symbols, want %d", fixturePath, len(got), tt.wantCount)
-			}
-		})
+	if got, err := scanKallsyms(writeKallsymsFixture(t, nil), 16); err != nil || len(got) != 0 {
+		t.Errorf("empty kallsyms = %v, %v, want no symbols", got, err)
 	}
 }
 
@@ -467,6 +603,43 @@ func TestScanKallsymsNotFound(t *testing.T) {
 	_, err := scanKallsyms("/proc/kallsyms-huatuo-not-found", 16)
 	if err == nil {
 		t.Errorf("scanKallsyms not-found: got nil error, want non-nil")
+	}
+}
+
+func matchedName(match *symbol) string {
+	if match == nil {
+		return ""
+	}
+	return match.Name
+}
+
+func TestReadELFSymbolsLongNameBeforeTarget(t *testing.T) {
+	// The lookup must pass an unrelated mangled name before finding target.
+	for _, size := range []int{4612, maxNameToAddrScanWindowBytes, maxNameToAddrScanWindowBytes + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			image := readELFFixture(t, "symbols64.elf")
+			symtab := openELFFixture(t, image).SectionByType(elf.SHT_SYMTAB)
+			order := binary.LittleEndian
+			// Replace the linked string table and point the second symbol at target.
+			names := "\x00" + strings.Repeat("x", size-1) + "\x00target\x00"
+			header := order.Uint64(image[40:]) + uint64(symtab.Link)*uint64(order.Uint16(image[58:]))
+			order.PutUint64(image[header+24:], uint64(len(image)))
+			order.PutUint64(image[header+32:], uint64(len(names)))
+			order.PutUint32(image[symtab.Offset+2*elf.Sym64Size:], uint32(size+1))
+			file := openELFFixture(t, append(image, names...))
+
+			got, err := ReadELFSymbols(t.Context(), file, elf.SHT_SYMTAB, MaxGoNameToAddrBytes,
+				func(name string) bool { return name == "target" })
+			if size > maxNameToAddrScanWindowBytes {
+				if err == nil || len(got) != 0 {
+					t.Fatalf("accepted oversized name, got %v, err %v", got, err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[0].Name != "target" || got[0].Value != 0x1010 {
+				t.Fatalf("lookup after %d bytes got %v, err %v", size, got, err)
+			}
+		})
 	}
 }
 
@@ -494,9 +667,9 @@ func TestELFSymbolNameBudget(t *testing.T) {
 			image[offset+4] = byte(tc.firstType)
 			binary.LittleEndian.PutUint32(image[offset+elf.Sym64Size:], tc.secondOffset)
 			f.SectionByType(elf.SHT_DYNSYM).Type = elf.SHT_NULL
-			limits := DefaultELFSymbolLimits()
-			limits.MaxNameBytes = uint64(len("target"))
-			limits.MaxNameLength = tc.nameLimit
+			limits := defaultELFAddrToNameLimits()
+			limits.maxTotalNameBytes = uint64(len("target"))
+			limits.maxSingleNameBytes = tc.nameLimit
 			state := newELFSymbolParseState(limits)
 			var names []string
 			for i, pcs := range tc.batches {
@@ -511,13 +684,13 @@ func TestELFSymbolNameBudget(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, pc := range pcs {
-					names = append(names, got.resolve(pc))
+					names = append(names, matchedName(got[pc]))
 				}
 			}
 			if !slices.Equal(names, tc.want) {
 				t.Fatalf("got %v, want %v", names, tc.want)
 			}
-			if state.nameBytes > limits.MaxNameBytes {
+			if state.nameBytes > limits.maxTotalNameBytes {
 				t.Fatal("name budget exceeded")
 			}
 			if len(names) > 0 && state.nameBytes != uint64(len("target")) {
@@ -555,13 +728,13 @@ func TestELFSymbolSources(t *testing.T) {
 			} else {
 				binary.LittleEndian.PutUint64(image[dynamic.Offset+elf.Sym64Size+8:], tc.dynamicStart)
 			}
-			got, err := elfSymbolsForPCsWithState(f, tc.pcs, newELFSymbolParseState(DefaultELFSymbolLimits()))
+			got, err := elfSymbolsForPCsWithState(f, tc.pcs, newELFSymbolParseState(defaultELFAddrToNameLimits()))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for i, pc := range tc.pcs {
-				if got.resolve(pc) != tc.want[i] {
-					t.Fatalf("PC %#x: got %q, want %q", pc, got.resolve(pc), tc.want[i])
+				if matchedName(got[pc]) != tc.want[i] {
+					t.Fatalf("PC %#x: got %q, want %q", pc, matchedName(got[pc]), tc.want[i])
 				}
 			}
 		})
@@ -573,7 +746,7 @@ func TestELFSymbolIndexNotCachedOnNameFailure(t *testing.T) {
 	f := openELFFixture(t, image)
 	section := f.SectionByType(elf.SHT_SYMTAB)
 	binary.LittleEndian.PutUint32(image[section.Offset+elf.Sym64Size:], math.MaxUint32)
-	state := newELFSymbolParseState(DefaultELFSymbolLimits())
+	state := newELFSymbolParseState(defaultELFAddrToNameLimits())
 	if _, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001); err == nil {
 		t.Fatal("expected invalid name offset")
 	}
@@ -587,12 +760,14 @@ func TestELFNameFailureLeavesBudgetForFallback(t *testing.T) {
 	f := openELFFixture(t, image)
 	section := f.SectionByType(elf.SHT_SYMTAB)
 	binary.LittleEndian.PutUint32(image[section.Offset+elf.Sym64Size:], math.MaxUint32)
-	limits := DefaultELFSymbolLimits()
-	limits.MaxMetadataBytes = section.Size
-	limits.MaxSymbolAndCacheCount = 2
+	limits := defaultELFAddrToNameLimits()
+	limits.maxMetadataBytes = section.Size
+	limits.maxTableEntries = 2
 	state := newELFSymbolParseState(limits)
-	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, state)
-	if err == nil || got.resolve(0x1001) != "dynamic" {
+	// Both PCs can use dynsym. Only the first PC has a broken symtab entry.
+	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001, 0x1020}, state)
+	if matchedName(got[0x1001]) != "dynamic" || matchedName(got[0x1020]) != "dynamic" ||
+		elfErrorForPC(err, 0x1001) == nil || elfErrorForPC(err, 0x1020) != nil {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	if len(state.indexes) != 1 || state.symbolCount != 1 || state.metadataBytes != 2*elf.Sym64Size {
@@ -602,8 +777,8 @@ func TestELFNameFailureLeavesBudgetForFallback(t *testing.T) {
 
 func TestELFSymbolCountLimit(t *testing.T) {
 	f := openELFFixture(t, readELFFixture(t, "symbols64.elf"))
-	limits := DefaultELFSymbolLimits()
-	limits.MaxSymbolAndCacheCount = 1
+	limits := defaultELFAddrToNameLimits()
+	limits.maxTableEntries = 1
 	got, err := newELFSymbolParseState(limits).parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
 	if !errors.Is(err, errELFSymbolLimit) || len(got) != 0 {
 		t.Fatalf("got %v, %v", got, err)
@@ -612,8 +787,8 @@ func TestELFSymbolCountLimit(t *testing.T) {
 
 func TestELFSymbol32(t *testing.T) {
 	f := openELFFixture(t, readELFFixture(t, "symbols32.elf"))
-	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, newELFSymbolParseState(DefaultELFSymbolLimits()))
-	if err != nil || got.resolve(0x1001) != "target" {
+	got, err := elfSymbolsForPCsWithState(f, []uint64{0x1001}, newELFSymbolParseState(defaultELFAddrToNameLimits()))
+	if err != nil || matchedName(got[0x1001]) != "target" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
@@ -632,8 +807,8 @@ func TestELFCompressedBudget(t *testing.T) {
 			f := openELFFixture(t, readELFFixture(t, tc.file))
 			stringsSection := f.Sections[f.SectionByType(elf.SHT_SYMTAB).Link]
 			stringsSection.Open()
-			limits := DefaultELFSymbolLimits()
-			limits.MaxMetadataBytes = f.SectionByType(elf.SHT_SYMTAB).Size + stringsSection.Size - tc.shortBy
+			limits := defaultELFAddrToNameLimits()
+			limits.maxMetadataBytes = f.SectionByType(elf.SHT_SYMTAB).Size + stringsSection.Size - tc.shortBy
 			state := newELFSymbolParseState(limits)
 			got, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
 			if tc.shortBy != 0 {
@@ -642,10 +817,10 @@ func TestELFCompressedBudget(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.resolve(0x1001) != "target" {
+			if err != nil || matchedName(got[0x1001]) != "target" {
 				t.Fatalf("got %v, %v", got, err)
 			}
-			if state.metadataBytes != limits.MaxMetadataBytes {
+			if state.metadataBytes != limits.maxMetadataBytes {
 				t.Fatal("incorrect exact-budget accounting")
 			}
 			// A new name in a later batch requires a second decompression.
@@ -662,41 +837,268 @@ func TestELFLegacyCompressedStringOffset(t *testing.T) {
 	if f.Sections[1].Size >= nameOffset {
 		t.Fatal("fixture must place name beyond compressed data")
 	}
-	got, err := newELFSymbolParseState(DefaultELFSymbolLimits()).parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
-	if err != nil || got.resolve(0x1001) != "target" {
+	got, err := newELFSymbolParseState(defaultELFAddrToNameLimits()).parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
+	if err != nil || matchedName(got[0x1001]) != "target" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
-func TestELFPCResultCacheIsBoundedAcrossBatches(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "symbols.elf")
-	if err := os.WriteFile(path, readELFFixture(t, "symbols64.elf"), 0o600); err != nil {
-		t.Fatal(err)
+func TestELFIndexBudgetAcrossBatches(t *testing.T) {
+	image := openELFFixture(t, readELFFixture(t, "symbols64.elf"))
+	limits := defaultELFAddrToNameLimits()
+	limits.maxTableEntries = 2
+	resolver := newTestResolver(t, KernelLinesDisabled).user.(*UsymResolver)
+	resolver.addrToNameLimits = limits
+	cache := &elfCache{
+		image: image,
+		state: newELFSymbolParseState(limits),
 	}
-	limits := DefaultELFSymbolLimits()
-	limits.MaxSymbolAndCacheCount = 2
-	resolver := NewUsymResolver(WithELFSymbolLimits(limits))
-	cache := &elfSymbolCache{}
+	const miss = 0x10000
 	for _, pc := range []uint64{0x1001, 0x1002, 0x1003} {
-		const miss = 0x10000
-		got, err := resolver.resolveELFPCs(path, cache, []uint64{pc, miss})
+		group := []mappedPC{
+			{
+				index: 0,
+				elfPC: pc,
+			},
+			{
+				index: 1,
+				elfPC: miss,
+			},
+		}
+		frames := []ResolvedFrame{{LineErr: ErrLinesDisabled}, {LineErr: ErrLinesDisabled}}
+		resolver.resolveELFGroup(cache, "symbols64.elf", "elf-no-sym", group, frames)
+		hit := frames[0]
+		want := symbol{
+			Addr: 0x1000,
+			Size: 16,
+			Name: "target",
+		}
+		if hit.SymbolErr != nil || hit.Symbol == nil || *hit.Symbol != want || hit.Offset != pc-want.Addr {
+			t.Fatalf("PC %#x: got %+v, want %+v and offset %#x", pc, hit, want, pc-want.Addr)
+		}
 		// A miss probes dynsym, which cannot fit alongside the cached symtab.
-		if !errors.Is(err, errELFSymbolLimit) || got[pc] != "target" || got[miss] != "" {
-			t.Fatalf("PC %#x: got %v, %v", pc, got, err)
+		if frames[1].Symbol != nil || !errors.Is(frames[1].SymbolErr, errELFSymbolLimit) {
+			t.Fatalf("PC %#x: got %+v, want symbol limit", miss, frames[1])
 		}
-		if len(cache.namesByELFPC) > 2 {
-			t.Fatal("PC cache exceeds cap")
-		}
-		if _, ok := cache.namesByELFPC[miss]; ok {
-			t.Fatal("cache retained a miss")
-		}
-	}
-	if len(cache.namesByELFPC) != 2 {
-		t.Fatal("cache did not fill to limit")
 	}
 }
 
-// The image stays writable so each test can patch only its relevant ELF field.
+type testLineReader struct {
+	result          addr2line.SourceLines
+	err, closeErr   error
+	queries, closes int
+}
+
+func (r *testLineReader) Resolve(uint64) (addr2line.SourceLines, error) {
+	r.queries++
+	return r.result, r.err
+}
+
+func (r *testLineReader) Close() error {
+	r.closes++
+	return r.closeErr
+}
+
+func TestLineResolverFailureOwnership(t *testing.T) {
+	var lineState lineResolverState
+	negative := lineState.open("missing", func() (addr2line.LineResolver, error) { return nil, os.ErrNotExist })
+	if _, err := negative.resolve(1); !errors.Is(err, os.ErrNotExist) || negative.shouldRetryOpen() || lineState.readerSlots != 0 {
+		t.Fatalf("missing file: err=%v retry=%t reader slots=%d", err, negative.shouldRetryOpen(), lineState.readerSlots)
+	}
+
+	openErr := fmt.Errorf("open debug ELF: %w", syscall.EMFILE)
+	temporary := lineState.open("busy", func() (addr2line.LineResolver, error) { return nil, openErr })
+	if _, err := temporary.resolve(1); !errors.Is(err, syscall.EMFILE) || !temporary.shouldRetryOpen() || lineState.readerSlots != 0 {
+		t.Fatalf("temporary failure: err=%v retry=%t reader slots=%d", err, temporary.shouldRetryOpen(), lineState.readerSlots)
+	}
+
+	// A fault in one vmlinux candidate must not hide a transient failure in another.
+	for _, tc := range []struct {
+		err   error
+		retry bool
+	}{
+		{addr2line.ErrMappingFault, false},
+		{errors.Join(addr2line.ErrMappingFault, addr2line.ErrMappingBudget), true},
+		{errors.Join(addr2line.ErrMappingFault, openErr), true},
+	} {
+		lines := lineState.open("vmlinux", func() (addr2line.LineResolver, error) { return nil, tc.err })
+		if got := lines.shouldRetryOpen(); got != tc.retry {
+			t.Errorf("vmlinux errors %v: retry=%t, want %t", tc.err, got, tc.retry)
+		}
+	}
+
+	// A partial open still owns its reader until release succeeds.
+	closeErr := errors.New("release failed")
+	reader := &testLineReader{closeErr: closeErr}
+	partial := lineState.open("partial", func() (addr2line.LineResolver, error) {
+		return reader, errors.Join(addr2line.ErrMappingFault, openErr)
+	})
+	if _, err := partial.resolve(1); !errors.Is(err, openErr) || partial.shouldRetryOpen() || reader.queries != 0 {
+		t.Fatalf("partial open: err=%v retry=%t queries=%d", err, partial.shouldRetryOpen(), reader.queries)
+	}
+	if err := partial.close(); !errors.Is(err, closeErr) || lineState.readerSlots != 1 {
+		t.Fatalf("first close: err=%v reader slots=%d", err, lineState.readerSlots)
+	}
+	var others []*fileLineResolver
+	for i := 1; i < maxLineReaders; i++ {
+		others = append(others, lineState.open("live", func() (addr2line.LineResolver, error) { return &testLineReader{}, nil }))
+	}
+	rejected := lineState.open("over limit", func() (addr2line.LineResolver, error) {
+		t.Fatal("opened a reader with no available slot")
+		return nil, nil
+	})
+	if _, err := rejected.resolve(1); err == nil || !rejected.shouldRetryOpen() {
+		t.Fatalf("reader limit: err=%v retry=%t", err, rejected.shouldRetryOpen())
+	}
+	reader.closeErr = nil
+	if err := partial.close(); err != nil || lineState.readerSlots != maxLineReaders-1 {
+		t.Fatalf("close retry: err=%v reader slots=%d", err, lineState.readerSlots)
+	}
+	if err := partial.close(); err != nil || reader.closes != 2 {
+		t.Fatalf("repeated close: err=%v backend closes=%d", err, reader.closes)
+	}
+	for _, other := range others {
+		if err := other.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lineState.readerSlots != 0 {
+		t.Fatalf("%d reader slots still charged after release", lineState.readerSlots)
+	}
+}
+
+func TestLineResolverRetriesUntilClosed(t *testing.T) {
+	var lineState lineResolverState
+	reader := &testLineReader{result: addr2line.SourceLines{
+		Frames: []types.ProfileFrame{{
+			File: "main.go",
+			Line: 12,
+		}},
+		Fallback: addr2line.ErrNoInlineInfo,
+	}}
+	e := lineState.open("image", func() (addr2line.LineResolver, error) { return reader, nil })
+	defer e.close()
+	first, err := e.resolve(1)
+	if err != nil || len(first.Frames) != 1 {
+		t.Fatalf("first lookup: %+v, %v", first, err)
+	}
+	reader.result = addr2line.SourceLines{}
+	reader.err = addr2line.ErrSourceLineNotFound
+	for range 2 {
+		if _, err := e.resolve(2); !errors.Is(err, addr2line.ErrSourceLineNotFound) {
+			t.Fatalf("ordinary miss: %v", err)
+		}
+	}
+	fault := errors.New("incomplete inline table")
+	reader.result = addr2line.SourceLines{
+		Frames:   []types.ProfileFrame{{Line: 30}},
+		Fallback: fault,
+	}
+	reader.err = nil
+	partial, err := e.resolve(3)
+	if err != nil || len(partial.Frames) != 1 || !errors.Is(partial.Fallback, fault) {
+		t.Fatalf("degraded result: %+v, %v", partial, err)
+	}
+	reader.result = addr2line.SourceLines{
+		Frames:    []types.ProfileFrame{{Line: 31}},
+		FullChain: true,
+	}
+	recovered, err := e.resolve(3)
+	if err != nil || len(recovered.Frames) != 1 || !recovered.FullChain || recovered.Frames[0].Line != 31 {
+		t.Fatalf("retry after inline fault: %+v, %v", recovered, err)
+	}
+
+	reader.err = fmt.Errorf("lazy mapping release: %w", addr2line.ErrClosed)
+	for _, pc := range []uint64{4, 1, 2, 3} {
+		if _, err := e.resolve(pc); !errors.Is(err, addr2line.ErrClosed) {
+			t.Fatalf("PC %#x reused a result after terminal backend failure: %v", pc, err)
+		}
+	}
+	if reader.queries != 6 {
+		t.Fatalf("terminal failure after %d queries, want 6", reader.queries)
+	}
+}
+
+func TestLineResolverMappingFault(t *testing.T) {
+	var state lineResolverState
+	reader := &testLineReader{result: addr2line.SourceLines{
+		Frames: []types.ProfileFrame{{
+			File: "main.c",
+			Line: 12,
+		}},
+	}}
+	lines := state.open("image", func() (addr2line.LineResolver, error) { return reader, nil })
+	previous := make(map[uint64]*ResolvedFrame)
+	var first ResolvedFrame
+	lines.resolveUserLine("image", 1, &first, previous)
+	if first.LineErr != nil || len(first.LineInfo.Frames) != 1 {
+		t.Fatalf("first lookup: %+v", first)
+	}
+
+	// Fault on the next PC, then revisit the first one within the same group.
+	reader.err = fmt.Errorf("read debug data: %w", addr2line.ErrMappingFault)
+	reader.closeErr = syscall.EIO
+	for _, pc := range []uint64{2, 1} {
+		frame := ResolvedFrame{Symbol: &symbol{Name: "target"}}
+		lines.resolveUserLine("image", pc, &frame, previous)
+		if !errors.Is(frame.LineErr, addr2line.ErrMappingFault) || !errors.Is(frame.LineErr, syscall.EIO) ||
+			len(frame.LineInfo.Frames) != 0 || frame.IsCacheable() || frame.formatName(pc) != "target" {
+			t.Fatalf("PC %#x after mapping fault: %+v", pc, frame)
+		}
+	}
+	if reader.queries != 2 || reader.closes != 1 || state.readerSlots != 1 || lines.shouldRetryOpen() {
+		t.Fatalf("failed release: queries=%d closes=%d slots=%d", reader.queries, reader.closes, state.readerSlots)
+	}
+	reader.closeErr = nil
+	if err := lines.close(); err != nil || reader.closes != 2 || state.readerSlots != 0 {
+		t.Fatalf("retry release: %v, closes=%d slots=%d", err, reader.closes, state.readerSlots)
+	}
+	if lines.shouldRetryOpen() {
+		t.Fatal("retired reader should not reopen after successful release")
+	}
+}
+
+func TestFrameCacheRequiresStableResults(t *testing.T) {
+	frame := ResolvedFrame{Symbol: &symbol{
+		Name:   "target",
+		Module: "[kernel]",
+	}}
+	missing := fmt.Errorf("debug file: %w", os.ErrNotExist)
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, true},
+		{errors.Join(missing, addr2line.ErrSourceLineNotFound), true},
+		{errors.Join(missing, os.ErrPermission), false},
+		{ErrLinesDisabled, true},
+		{errors.Join(ErrLinesDisabled, syscall.EIO), false},
+		{ErrSampleIdentityUnavailable, false},
+	} {
+		frame.LineErr = tc.err
+		if frame.IsCacheable() != tc.want {
+			t.Errorf("cacheable with %v: want %t", tc.err, tc.want)
+		}
+	}
+
+	frame.LineErr = nil
+	frame.LineInfo.Fallback = errors.Join(addr2line.ErrNoInlineInfo, syscall.EIO)
+	if frame.IsCacheable() {
+		t.Fatal("inline I/O failure was cached")
+	}
+	frame.LineInfo.Fallback = nil
+	frame.Symbol = nil
+	mapped := mappedPC{mapping: &procfs.ProcMap{Pathname: "/lib.so"}}
+	frame.SymbolErr = mapped.symbolLookupError("lib-no-sym", nil)
+	if !frame.IsCacheable() {
+		t.Fatal("verified missing symbol at ELF address zero was not reusable")
+	}
+	frame.SymbolErr = mapped.symbolLookupError("lib-no-sym", syscall.EIO)
+	if frame.IsCacheable() {
+		t.Fatal("symbol I/O failure was cached")
+	}
+}
+
 func readELFFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	image, err := os.ReadFile(filepath.Join("testdata", name))
@@ -716,7 +1118,7 @@ func openELFFixture(t *testing.T, image []byte) *elf.File {
 	return f
 }
 
-func TestIsLibPath(t *testing.T) {
+func TestIsMappedFilePath(t *testing.T) {
 	tests := []struct {
 		name  string
 		input string
@@ -731,9 +1133,9 @@ func TestIsLibPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isLibPath(tt.input)
+			got := isMappedFilePath(tt.input)
 			if got != tt.want {
-				t.Errorf("isLibPath(%q): got %v, want %v", tt.input, got, tt.want)
+				t.Errorf("isMappedFilePath(%q): got %v, want %v", tt.input, got, tt.want)
 			}
 		})
 	}
@@ -748,21 +1150,22 @@ func TestParseMaps(t *testing.T) {
 		"7f0000001000-7f0000002000 r-xp 00000000 fd:01 1001 /usr/lib/libc.so",
 		"7f0000003000-7f0000004000 r--p 00000000 fd:01 1002 [heap]",
 		"7f0000005000-7f0000006000 r-xp 00000000 fd:01 1003 /usr/lib/libm.so",
-	}, "\n") + "\n"
+		"7f0000006000-7f0000007000\trwxs+ 0000abcd 123:456 1004    /usr/lib/a  b\tc  ",
+		"7f0000007000-7f0000008000 ---p 00000000 00:00 0",
+	}, "\n")
 	mustWriteFile(t, filepath.Join(procDir, "maps"), mapsContent)
 
 	got, err := parseMaps(uint32(processID))
 	if err != nil {
 		t.Fatalf("parseMaps(%d): %v", processID, err)
 	}
-	if len(got) != 3 {
-		t.Errorf("parseMaps(%d): got %d maps, want 3", processID, len(got))
+	if len(got) != 5 {
+		t.Fatalf("parseMaps(%d): got %d maps, want 5", processID, len(got))
 	}
 	pathnames := make([]string, 0, len(got))
 	for _, procMap := range got {
 		if procMap == nil {
-			t.Errorf("parseMaps(%d): got nil proc map entry", processID)
-			continue
+			t.Fatalf("parseMaps(%d): got nil proc map entry", processID)
 		}
 		if procMap.StartAddr >= procMap.EndAddr {
 			t.Errorf("parseMaps(%d): invalid range [%x,%x)", processID, procMap.StartAddr, procMap.EndAddr)
@@ -772,107 +1175,46 @@ func TestParseMaps(t *testing.T) {
 	if !slices.Contains(pathnames, "/usr/lib/libc.so") {
 		t.Errorf("parseMaps(%d): got pathnames %v, want contains /usr/lib/libc.so", processID, pathnames)
 	}
+	m := got[3]
+	if m.Pathname != "/usr/lib/a  b\tc  " || m.Offset != 0xabcd || m.Dev != unix.Mkdev(0x123, 0x456) || m.Inode != 1004 {
+		t.Errorf("file mapping = %+v, path = %q", m, m.Pathname)
+	}
+	if p := m.Perms; p == nil || !p.Read || !p.Write || !p.Execute || !p.Shared || p.Private {
+		t.Errorf("shared mapping permissions = %+v", p)
+	}
+	if m := got[4]; m.Pathname != "" || m.Perms == nil || !m.Perms.Private || m.Perms.Execute {
+		t.Errorf("anonymous mapping = %+v, permissions = %+v", m, m.Perms)
+	}
 }
 
-func TestParseMapsNotFound(t *testing.T) {
+func TestParseMapsRejectsPartialSnapshot(t *testing.T) {
 	setupTempProcRoot(t)
-	_, err := parseMaps(uint32(1001))
-	if err == nil {
-		t.Errorf("parseMaps not-found: got nil error, want non-nil")
-	}
-}
-
-func TestXfsMountPoints(t *testing.T) {
-	tmpRoot := setupTempProcRoot(t)
-	selfDir := filepath.Join(tmpRoot, "proc", "self")
-	mustMkdirAll(t, selfDir)
-	tmpFS := "tmpfs"
-	mountInfo := strings.Join([]string{
-		"35 23 8:0 / / rw,relatime - xfs /dev/sda1 rw,attr2",
-		"36 35 8:0 /var/lib /var/lib rw,relatime - xfs /dev/sda1 rw,attr2",
-		fmt.Sprintf("37 35 0:45 / /run rw,nosuid,nodev - %s %s rw,size=1024k", tmpFS, tmpFS),
-		"38 35 8:0 / / rw,relatime - xfs /dev/sda1 rw,attr2",
-	}, "\n") + "\n"
-	mustWriteFile(t, filepath.Join(selfDir, "mountinfo"), mountInfo)
-
-	got, err := xfsMountPoints()
-	if err != nil {
-		t.Fatalf("xfsMountPoints(): %v", err)
-	}
-
-	if len(got) != 2 {
-		t.Fatalf("xfsMountPoints(): got %d mounts, want 2", len(got))
-	}
-	if !slices.Contains(got, "/") || !slices.Contains(got, "/var/lib") {
-		t.Errorf("xfsMountPoints(): got %v, want contains / and /var/lib", got)
-	}
-}
-
-func TestMatchXfsMount(t *testing.T) {
-	tests := []struct {
-		name      string
-		path      string
-		xfsMounts []string
-		want      string
-	}{
-		{
-			name:      "nested-mount-matches-first",
-			path:      "/var/lib/container/rootfs",
-			xfsMounts: []string{"/var/lib", "/"},
-			want:      "/var/lib",
-		},
-		{name: "root-mount-matches", path: "/usr/lib/libc.so", xfsMounts: []string{"/"}, want: "/"},
-		{name: "non-xfs-path", path: "/usr/lib/libc.so", xfsMounts: []string{"/var/lib"}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := matchXfsMount(tt.path, tt.xfsMounts)
-			if got != tt.want {
-				t.Errorf("matchXfsMount(%q): got %q, want %q", tt.path, got, tt.want)
+	path := procfs.Path("1001", "maps")
+	mustMkdirAll(t, filepath.Dir(path))
+	const first = "1000-2000 r-xp 0 01:02 3 /lib.so\n"
+	for name, line := range map[string]string{
+		"missing inode": "2000-3000 r-xp 0 01:02",
+		"bad start":     "wrong-3000 r-xp 0 01:02 3",
+		"bad end":       "2000-wrong r-xp 0 01:02 3",
+		"empty range":   "2000-2000 r-xp 0 01:02 3",
+		"permissions":   "2000-3000 r-x 0 01:02 3",
+		"offset":        "2000-3000 r-xp 8000000000000000 01:02 3",
+		"device":        "2000-3000 r-xp 0 0102 3",
+		"major":         "2000-3000 r-xp 0 zz:02 3",
+		"minor":         "2000-3000 r-xp 0 01:zz 3",
+		"inode":         "2000-3000 r-xp 0 01:02 3x",
+		"long line":     "2000-3000 r-xp 0 01:02 3 /" + strings.Repeat("x", bufio.MaxScanTokenSize),
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustWriteFile(t, path, first+line+"\n")
+			got, err := parseMaps(1001)
+			if got != nil || err == nil || !strings.Contains(err.Error(), path+" line 2") {
+				t.Fatalf("partial maps = %+v, error = %v, want failure at line 2", got, err)
 			}
 		})
 	}
 }
 
-func TestLowerDirFromMountInfo(t *testing.T) {
-	tmpRoot := setupTempProcRoot(t)
-	processID := uint32(1001)
-	procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-	mustMkdirAll(t, procDir)
-	overlayFS := "overlay"
-	mountInfo := "35 23 8:0 / / rw,relatime - xfs /dev/sda1 rw,attr2\n" +
-		fmt.Sprintf(
-			"36 35 0:32 / / rw,relatime - %s %s rw,lowerdir=/layers/base:/layers/final,upperdir=/layers/upper,workdir=/layers/work\n",
-			overlayFS,
-			overlayFS,
-		)
-	mustWriteFile(t, filepath.Join(procDir, "mountinfo"), mountInfo)
-
-	got, err := lowerDirFromMountInfo(processID)
-	if err != nil {
-		t.Fatalf("lowerDirFromMountInfo(%d): %v", processID, err)
-	}
-	if got != "/layers/final" {
-		t.Errorf("lowerDirFromMountInfo(%d): got %q, want %q", processID, got, "/layers/final")
-	}
-}
-
-func TestLowerDirFromMountInfoNotFound(t *testing.T) {
-	tmpRoot := setupTempProcRoot(t)
-	processID := uint32(1001)
-	procDir := filepath.Join(tmpRoot, "proc", strconv.Itoa(int(processID)))
-	mustMkdirAll(t, procDir)
-	mountInfo := "35 23 8:0 / / rw,relatime - xfs /dev/sda1 rw,attr2\n"
-	mustWriteFile(t, filepath.Join(procDir, "mountinfo"), mountInfo)
-
-	_, err := lowerDirFromMountInfo(processID)
-	if err == nil {
-		t.Errorf("lowerDirFromMountInfo(%d): got nil error, want non-nil", processID)
-	}
-}
-
-// Reuse the small ELF fixture's headers and string table, replacing only symtab.
 func indexFixture(t testing.TB, data []byte, compression string) ([]byte, uint64) {
 	t.Helper()
 	image, err := os.ReadFile("testdata/symbols64.elf")
@@ -952,56 +1294,51 @@ func indexRecords(class elf.Class, order binary.ByteOrder, count, stride int) []
 
 func TestELFIndexChunkBoundaries(t *testing.T) {
 	for _, class := range []elf.Class{elf.ELFCLASS32, elf.ELFCLASS64} {
-		for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
-			t.Run(fmt.Sprintf("%s/%s", class, order), func(t *testing.T) {
-				size := uint64(elf.Sym64Size)
-				if class == elf.ELFCLASS32 {
-					size = elf.Sym32Size
+		size := elf.Sym64Size
+		if class == elf.ELFCLASS32 {
+			size = elf.Sym32Size
+		}
+
+		check := func(order binary.ByteOrder, count int) {
+			t.Run(fmt.Sprintf("%s/%s/%d", class, order, count), func(t *testing.T) {
+				image, _ := indexFixture(t, indexRecords(class, order, count, 1), "")
+				f := openELFFixture(t, image)
+				f.Class = class
+				f.ByteOrder = order
+				got, err := buildELFSymbolIndex(f, f.SectionByType(elf.SHT_SYMTAB), uint64(size))
+				if err != nil {
+					t.Fatal(err)
 				}
-				for _, count := range []int{0, 1, int(24*1024/size) - 1, int(24 * 1024 / size), int(48*1024/size) + 3} {
-					data := indexRecords(class, order, count, 1)
-					image, _ := indexFixture(t, data, "")
-					f, err := elf.NewFile(bytes.NewReader(image))
-					if err != nil {
-						t.Fatal(err)
+
+				want := make([]elfSymbolCandidate, count)
+				for i := range want {
+					want[i] = elfSymbolCandidate{
+						nameOffset: uint32(i + 1),
+						value:      uint64(0x1000 + (count-1-i)/2*16),
+						size:       8,
 					}
-					defer f.Close()
-					f.Class = class
-					f.ByteOrder = order
-					got, err := buildELFSymbolIndex(f, f.SectionByType(elf.SHT_SYMTAB), size)
-					if err != nil {
-						t.Fatal(err)
-					}
-					want := make([]elfSymbolCandidate, 0, count)
-					for i := 1; i <= count; i++ {
-						want = append(want, elfSymbolCandidate{nameOffset: uint32(i), value: uint64(0x1000 + (count-i)/2*16), size: 8})
-					}
-					slices.SortStableFunc(want, func(a, b elfSymbolCandidate) int {
-						if a.value < b.value {
-							return -1
-						}
-						if a.value > b.value {
-							return 1
-						}
-						return 0
-					})
-					if !slices.Equal(got, want) {
-						t.Fatalf("count %d: wrong index or alias order", count)
-					}
-					if count > 1 {
-						pc := want[0].value
-						selected := selectELFSymbolCandidates(got, []uint64{pc})
-						last := 0
-						for last+1 < len(want) && want[last+1].value == pc {
-							last++
-						}
-						if len(selected) != 1 || selected[0] != want[last] {
-							t.Fatal("last equal-address alias was not preserved")
-						}
+				}
+				slices.SortStableFunc(want, func(a, b elfSymbolCandidate) int {
+					return cmp.Compare(a.value, b.value)
+				})
+				if len(got) != count {
+					t.Fatalf("index has %d records, want %d", len(got), count)
+				}
+				for i := range want {
+					if got[i] != want[i] {
+						t.Fatalf("index[%d] = %+v, want %+v", i, got[i], want[i])
 					}
 				}
 			})
 		}
+
+		// The initial null record occupies one slot in the first chunk.
+		perChunk := 24 * 1024 / size
+		check(binary.LittleEndian, 0)
+		check(binary.LittleEndian, 1)
+		check(binary.LittleEndian, perChunk-1)
+		check(binary.LittleEndian, perChunk)
+		check(binary.BigEndian, 2*perChunk+3)
 	}
 }
 
@@ -1052,10 +1389,13 @@ func TestELFIndexReadFailureAndLimits(t *testing.T) {
 	}{{"chunks", false, false}, {"budget", true, false}, {"truncated", false, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := indexRecords(elf.ELFCLASS64, binary.LittleEndian, 3000, 1)
-			// Every function shares the valid fixture string offset.
+			// Both aliases at 0x1000 must survive indexing. The last one
+			// names "otherx" (offset 8), while all others name "target".
 			for i := elf.Sym64Size; i < len(data); i += elf.Sym64Size {
 				binary.LittleEndian.PutUint32(data[i:], 1)
 			}
+			binary.LittleEndian.PutUint32(data[len(data)-elf.Sym64Size:], 8)
+
 			image, offset := indexFixture(t, data, "")
 			probe := &indexReadProbe{data: image, start: offset, truncate: tc.truncate}
 			f, err := elf.NewFile(probe)
@@ -1065,12 +1405,12 @@ func TestELFIndexReadFailureAndLimits(t *testing.T) {
 			defer f.Close()
 			probe.bytes = 0
 			probe.maxRead = 0
-			limits := DefaultELFSymbolLimits()
+			limits := defaultELFAddrToNameLimits()
 			if tc.limit {
-				limits.MaxMetadataBytes = uint64(len(data) - 1)
+				limits.maxMetadataBytes = uint64(len(data) - 1)
 			}
 			state := newELFSymbolParseState(limits)
-			got, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
+			got, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1011)
 			if tc.limit || tc.truncate {
 				if err == nil || len(got) != 0 || len(state.indexes) != 0 || state.symbolCount != 0 || state.metadataBytes != 0 {
 					t.Fatalf("failed read published state: %v", err)
@@ -1083,15 +1423,26 @@ func TestELFIndexReadFailureAndLimits(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.resolve(0x1001) != "target" {
-				t.Fatalf("resolution: %v %v", got, err)
+			first := got[0x1011]
+			if err != nil || first == nil || first.Name != "target" || first.Addr != 0x1010 {
+				t.Fatalf("first lookup = %#v, %v, want target at 0x1010", first, err)
 			}
 			if probe.maxRead > 24*1024 {
 				t.Fatalf("whole-table read: %d bytes", probe.maxRead)
 			}
+
 			reads := probe.bytes
-			if _, err = state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1002); err != nil || probe.bytes != reads {
-				t.Fatalf("cached index reread table: %v", err)
+			got, err = state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1002)
+			want := &symbol{
+				Name: "otherx",
+				Addr: 0x1000,
+				Size: 8,
+			}
+			if err != nil || len(got) != 1 || !reflect.DeepEqual(got[0x1002], want) {
+				t.Fatalf("cached lookup = %#v (%d matches), %v, want last alias %#v", got[0x1002], len(got), err, want)
+			}
+			if probe.bytes != reads {
+				t.Fatalf("cached index reread %d bytes", probe.bytes-reads)
 			}
 		})
 	}
@@ -1109,15 +1460,15 @@ func TestELFIndexCompressedSymbols(t *testing.T) {
 			if compression == "legacy" {
 				f.SectionByType(elf.SHT_SYMTAB).Name = ".zdebug_symbols"
 			}
-			limits := DefaultELFSymbolLimits()
-			limits.MaxMetadataBytes = uint64(len(data))
-			limits.MaxSymbolAndCacheCount = 2050
+			limits := defaultELFAddrToNameLimits()
+			limits.maxMetadataBytes = uint64(len(data))
+			limits.maxTableEntries = 2050
 			state := newELFSymbolParseState(limits)
 			got, err := state.parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001)
-			if err != nil || got.resolve(0x1001) != "target" || state.metadataBytes != uint64(len(data)) {
+			if err != nil || matchedName(got[0x1001]) != "target" || state.metadataBytes != uint64(len(data)) {
 				t.Fatalf("compressed table: %v %v", got, err)
 			}
-			limits.MaxMetadataBytes--
+			limits.maxMetadataBytes--
 			if _, err = newELFSymbolParseState(limits).parseSource(f, elfSymbolTable{typ: elf.SHT_SYMTAB}, 0x1001); !errors.Is(err, errELFSymbolLimit) {
 				t.Fatalf("expanded budget: %v", err)
 			}
@@ -1143,36 +1494,6 @@ func BenchmarkELFSymbolIndex(b *testing.B) {
 				if _, err = buildELFSymbolIndex(f, section, elf.Sym64Size); err != nil {
 					b.Fatal(err)
 				}
-			}
-		})
-	}
-}
-
-func TestReadELFSymbolsLongNameBeforeTarget(t *testing.T) {
-	// The lookup must pass an unrelated mangled name before finding target.
-	for _, size := range []int{4612, maxNameToAddrScanWindowBytes, maxNameToAddrScanWindowBytes + 1} {
-		t.Run(strconv.Itoa(size), func(t *testing.T) {
-			image := readELFFixture(t, "symbols64.elf")
-			symtab := openELFFixture(t, image).SectionByType(elf.SHT_SYMTAB)
-			order := binary.LittleEndian
-			// Replace the linked string table and point the second symbol at target.
-			names := "\x00" + strings.Repeat("x", size-1) + "\x00target\x00"
-			header := order.Uint64(image[40:]) + uint64(symtab.Link)*uint64(order.Uint16(image[58:]))
-			order.PutUint64(image[header+24:], uint64(len(image)))
-			order.PutUint64(image[header+32:], uint64(len(names)))
-			order.PutUint32(image[symtab.Offset+2*elf.Sym64Size:], uint32(size+1))
-			file := openELFFixture(t, append(image, names...))
-
-			got, err := ReadELFSymbols(t.Context(), file, elf.SHT_SYMTAB, MaxGoNameToAddrBytes,
-				func(name string) bool { return name == "target" })
-			if size > maxNameToAddrScanWindowBytes {
-				if err == nil || len(got) != 0 {
-					t.Fatalf("accepted oversized name, got %v, err %v", got, err)
-				}
-				return
-			}
-			if err != nil || len(got) != 1 || got[0].Name != "target" || got[0].Value != 0x1010 {
-				t.Fatalf("lookup after %d bytes got %v, err %v", size, got, err)
 			}
 		})
 	}

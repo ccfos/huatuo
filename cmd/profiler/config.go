@@ -25,6 +25,7 @@ import (
 
 	"github.com/ccfos/huatuo/cmd/profiler/provider"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
@@ -85,6 +86,7 @@ func loadConfig(cliCtx *cli.Context, out toolcli.OutputOptions) (*commandConfig,
 	}
 	cfg := &commandConfig{
 		Provider: provider.Config{
+			KernelLineMode:       symbol.KernelLineMode(cliCtx.Int(toolcli.FileNameLineWithKernelFlagName)),
 			PIDs:                 pids,
 			Freq:                 cliCtx.Int("freq"),
 			Duration:             duration,

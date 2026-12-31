@@ -34,7 +34,6 @@ import (
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/document"
 	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profilewindow "github.com/ccfos/huatuo/internal/profiling/window"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -394,8 +393,8 @@ func TestDloadProfileEmptyAndLimits(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		strings.Repeat("x", pipeline.MaxBatchTextBytes+1),
-		strings.Repeat("x\n", pipeline.MaxSampleFrames+1),
+		strings.Repeat("x", types.MaxProfileBatchTextBytes+1),
+		strings.Repeat("x\n", types.MaxProfileSampleFrames+1),
 	} {
 		if _, err := dloadKernelFrames(raw); err == nil {
 			t.Fatal("oversized input accepted without an error")
@@ -592,7 +591,7 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 				// An empty profile must succeed without connecting to a receiver.
 				socket = filepath.Join(t.TempDir(), "missing.sock")
 			case dloadProfileDisabled:
-				target[0].raw = strings.Repeat("x", pipeline.MaxBatchTextBytes+1)
+				target[0].raw = strings.Repeat("x", types.MaxProfileBatchTextBytes+1)
 			default:
 				received = make(chan *toolstream.Request[types.AggregationWindow], 2)
 				if state == dloadProfileFailed {

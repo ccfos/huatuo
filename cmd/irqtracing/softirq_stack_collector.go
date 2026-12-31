@@ -27,6 +27,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	profile "github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -39,9 +40,11 @@ const (
 // The CLI validates collection settings before constructing a collector.
 type collector struct {
 	bpfPath                  string
+	kernelLineMode           symbol.KernelLineMode
 	cpuID                    int32
 	maxEventsPerSecondPerCPU uint64
 	requireProfile           bool
+	resolver                 *symbol.Resolver
 	bpfObj                   bpf.BPF
 }
 
@@ -116,6 +119,7 @@ func (c *collector) Start(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("attach IRQ probes: %w", err), object.Close())
 	}
 
+	c.resolver = symbol.NewResolver(c.kernelLineMode)
 	c.bpfObj = object
 
 	return nil
@@ -149,7 +153,7 @@ func (c *collector) Finalize(ctx context.Context, enqueue func(*pipeline.SampleB
 		return err
 	}
 
-	if err := enqueueIRQStacks(c.bpfObj, deliver); err != nil {
+	if err := enqueueIRQStacks(c.bpfObj, c.resolver, deliver); err != nil {
 		return fmt.Errorf("decode IRQ stacks: %w", err)
 	}
 	if c.requireProfile && !hasSamples && dropped == 0 {
@@ -166,6 +170,13 @@ func (c *collector) Stop() error {
 		c.bpfObj = nil
 	}
 
+	if c.resolver != nil {
+		closeErr := c.resolver.Close()
+		if closeErr == nil {
+			c.resolver = nil
+		}
+		err = errors.Join(err, closeErr)
+	}
 	return err
 }
 

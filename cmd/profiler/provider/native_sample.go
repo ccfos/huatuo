@@ -26,17 +26,12 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-type userStackCacheKey struct {
-	PID     uint32
-	StackID int32
-}
-
 // nativeSampleProcessor owns caches only for the lifetime of one drained ring.
 type nativeSampleProcessor struct {
 	mode        profiling.Mode
 	stacks      nativeStackResolver
 	kernelCache map[int32][]types.ProfileFrame
-	userCache   map[userStackCacheKey][]types.ProfileFrame
+	userCache   map[stackKey][]types.ProfileFrame
 }
 
 func (p *nativeSampleProcessor) enqueueSamples(
@@ -105,31 +100,37 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 	enqueue func(*pipeline.SampleBatch) error,
 ) error {
 	pid := uint32(base.PIDTGID >> 32)
-	userKey := userStackCacheKey{
-		PID:     pid,
-		StackID: base.Userstack,
+	userKey := stackKey{
+		pid:     pid,
+		stackID: base.Userstack,
 	}
 	// Missing IDs preserve the sample weight; malformed data and I/O failures abort collection.
 	user, ok := p.userCache[userKey]
 	if !ok {
+		var action batchCacheAction
 		var err error
-		user, err = p.stacks.resolveUserFrames(base.Userstack, pid)
+		user, action, err = p.stacks.resolveUserFrames(userKey)
 		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 			return err
 		}
 
-		p.userCache[userKey] = user
+		if action.apply(p.userCache, p.kernelCache) {
+			p.userCache[userKey] = user
+		}
 	}
 
 	kernel, ok := p.kernelCache[base.Kernstack]
 	if !ok {
+		var action batchCacheAction
 		var err error
-		kernel, err = p.stacks.resolveKernelFrames(base.Kernstack)
+		kernel, action, err = p.stacks.resolveKernelFrames(base.Kernstack)
 		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 			return err
 		}
 
-		p.kernelCache[base.Kernstack] = kernel
+		if action.apply(p.userCache, p.kernelCache) {
+			p.kernelCache[base.Kernstack] = kernel
+		}
 	}
 
 	labels := types.ProfileProcessLabels(pid, taskCommString(base.Comm))

@@ -23,6 +23,7 @@ import (
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/symbol"
 
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 )
@@ -141,9 +142,17 @@ func (b *closeIRQBPFStub) Close() error {
 func TestSoftIRQStopPreservesCloseFailure(t *testing.T) {
 	failure := errors.New("IRQ BPF close failed")
 	obj := &closeIRQBPFStub{err: failure}
-	c := &collector{bpfObj: obj}
+	resolver := newTestIRQResolver(t)
+	c := &collector{
+		bpfObj:   obj,
+		resolver: resolver,
+	}
 	if err := c.Stop(); !errors.Is(err, failure) {
 		t.Fatalf("Stop() error=%v, want %v", err, failure)
+	}
+
+	if err := resolver.Symbolize(0, nil).Err; !errors.Is(err, symbol.ErrResolverClosed) {
+		t.Fatalf("resolve after BPF close failure: %v, want closed", err)
 	}
 
 	if err := c.Stop(); err != nil || obj.calls != 1 {

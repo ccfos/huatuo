@@ -417,7 +417,9 @@ Stacks are aggregated by user stack, kernel stack, and the complete label set. C
 
 The remote type is `memory:physical_usage:bytes:space:bytes`. Each output period stores the current snapshot with zero duration. Queries must specify one Task ID and select only the latest snapshot in the time range. Do not sum snapshots or fall back to an older nonzero result. Grafana scopes the task through a Task ID field.
 
-Local SVG and collapsed stacks show the final accumulated result; JSON retains signed deltas per period. Fully canceled samples still produce a valid empty result. If no samples were ever received, no local display file is created.
+If the same page's allocation and free resolve to different line numbers or inline frames, the aggregator assigns their deltas to separate stacks. Remote snapshots, local SVG, and collapsed stacks clamp negative totals to zero per stack. The free may then fail to offset the allocation, causing `physical_usage` to overestimate live bytes. JSON retains signed deltas per period.
+
+Local SVG and collapsed stacks show the final accumulated result. Fully canceled samples still produce a valid empty result. If no samples were ever received, no local display file is created.
 
 Normal shutdown reads the remaining buffered data, but tail completeness in the real sampling path still requires validation. Cross-period stack matching and detection of actual and partial physical-page frees still require validation and improvement. Current results must not be treated as exact physical residency. Memory usage for high-cardinality collection also grows with the number of distinct samples.
 

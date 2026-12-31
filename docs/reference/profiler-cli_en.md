@@ -53,6 +53,8 @@ These pprof endpoints describe the profiler process's own Go runtime, not the `-
 
 `--output-format=tui` opens the flame graph in an interactive terminal after collection. Press `v` to cycle through the flame graph, the full frame list, and Top Table. Press `r` to return to the root of the current flame graph. Top Table sorts by descending `Self` by default. Press `s` to switch to descending `Total`.
 
+The viewer shows the function, source path, and line when available, for example `leaf (/src/spin.c:5)`. It preserves the path reported by the resolver. The graph and Top Table count different source locations separately. Frames without a source location keep their original names.
+
 The flame graph starts with call stacks alone. Press `g` (Group by) in the graph or frame list to enter a comma-separated list of `cpu`, `comm`, and `pid` fields, then press Enter to apply it. For example, `cpu,comm` groups by CPU, then by task name within each CPU. When replaying an IRQ report, you can also group by `irq_context`, `irq_type`, or `irq_vector`. A missing label appears as `field=?`. Press Ctrl+U then Enter to clear the grouping, or Esc to cancel editing.
 
 Top Table covers the entire collection. `Self` counts weight at the stack leaf. `Total` counts weight for every occurrence of the function in a stack, including recursive calls.
@@ -80,9 +82,28 @@ Native on-CPU and memory collection require Linux `MEMBARRIER_CMD_GLOBAL` suppor
 | `--offcpu-phase` | `all` | Native off-CPU | Accumulate `all`, `blocked`, or `runqueue` time |
 | `--offcpu-min-duration-us` | `1000` | Native off-CPU | Discard phases shorter than this duration in microseconds |
 | `--offcpu-stats` | `false` | Native off-CPU | Collect BPF diagnostic statistics; adds overhead to error and cleanup paths |
+| `--file-name-line-with-kernel <n>` | `0` | Native | For the main kernel, `0` (default) resolves symbols only, `1` adds files and lines, and `2` also expands available inline frames. |
 | `--thread-group` | `false` | Native | Also collect other threads in the target PID's thread group |
 | `--physical-memory-probability` | `100` | Native physical memory | Physical-memory event sampling probability from 1 to 100 |
 | `--log-bpf-debug` | `false` | Native | Emit BPF debug events; not recommended for routine collection |
+
+Native ELF and main-kernel lookups use the Go standard library to read DWARF, including DWARF 5, in little-endian x86-64 ELF files. The `.debug_aranges` section is optional. If a user-space ELF lacks embedded DWARF, the profiler looks for a separate file with the same GNU Build ID under `/usr/lib/debug/.build-id/` on the host. For example, Build ID `12345678` maps to `/usr/lib/debug/.build-id/12/345678.debug`.
+
+Main-kernel line lookup requires a local `vmlinux` matching the running kernel’s GNU Build ID. Kernel modules use symbols only. In all modes, user-space C and C++ stacks include available source lines and DWARF inline frames. Go uses `pclntab` and returns at most one source location per address. In an ELF containing both Go and native code, only addresses outside the Go function table’s range use DWARF. Missing lines fall back to a function name or a hexadecimal address.
+
+Native stacks use the sampled address for the first frame and the byte before each return address to locate the call site for subsequent frames. Displayed kernel symbol offsets and addresses for unnamed user frames use the original sampled addresses, including return addresses. For unnamed user frames, `ELF 0x1040 [/usr/lib/libfoo.so]` identifies the virtual address in the ELF file. If translation fails, the tool shows the original runtime address, such as `PC 0x70001040`, followed by the mapped path when known.
+
+Stripped Go 1.26 binaries can supply the code base through `.go.module`. Some older externally linked PIE binaries lose the named `pclntab` section and its bounding symbols when stripped, preventing Go source lookup.
+
+If truncating a mapped ELF file in place causes a read fault, the profiler falls back to a symbol or address, but it cannot detect same-size rewrites that cause no fault.
+
+Each collection caches up to 256 PIDs, 32,768 mappings in total, and 64 user-space ELF files including shared libraries. Of the 16 source line readers allowed at once, 14 can remain open for user-space files. One slot each is reserved for the main kernel and temporary lookups. When the ELF cache fills, it closes the least recently used file and its line reader. Later access reopens the file and checks its identity.
+
+Each task caches results for up to 32,768 addresses and an estimated 16 MiB. Mode `0` assigns the full budget to user space. Modes `1` and `2` reserve 8,192 entries and 4 MiB of that budget for the main kernel. Lookups continue when a cache fills. Native On-CPU profiling also reuses resolved stacks across aggregation windows, up to 4,096 stacks and an estimated 4 MiB.
+
+The tool caches process mappings by PID. If a stack contains an address outside all cached mappings, the tool can reread `/proc/<pid>/maps` once for that stack. It adds nonoverlapping code mappings only if the process start time and executable still match and the cache has space. If the reread detects a different start time or executable, the entire user stack shows raw addresses for that lookup. Existing mappings remain unchanged during collection. PID reuse, a new executable, or a remapped address can cause missing or stale user-space symbols and lines. Start a new collection to read the current mappings.
+
+`svg` and `flamegraph` display the file and line after the function name. Within a call path, SVG merges frames at different offsets in the same main-kernel function when they map to the same file and line, and the TUI keeps the offsets distinct. `speedscope`, `json`, and `stream` preserve source fields. `collapsed` and `chrometrace` show only frame names. When inline expansion would exceed 4,096 frames per stack or the sample text budget, the tool falls back per address to one source location, a function name, or an address. It may omit the mapped path to fit the text budget. Stack order and sample weight stay the same.
 
 When the hardware PMU event or sampling is unsupported, the command exits with code `1` and identifies the error on stderr with `Error: hardware_pmu_unavailable:`. Permission and other startup errors do not use this marker.
 

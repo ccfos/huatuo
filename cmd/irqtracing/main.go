@@ -78,6 +78,7 @@ func mainAction(cliCtx *cli.Context, out toolcli.OutputOptions) (returnErr error
 	duration := time.Duration(cfg.duration) * time.Second
 	task := newIRQProfiler(&collector{
 		bpfPath:                  cfg.bpfPath,
+		kernelLineMode:           cfg.kernelLineMode,
 		cpuID:                    cfg.cpuID,
 		maxEventsPerSecondPerCPU: cfg.maxEventsPerSecondPerCPU,
 		requireProfile:           cfg.output.Format == output.Stream,

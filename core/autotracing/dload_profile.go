@@ -177,7 +177,7 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 }
 
 func dloadKernelFrames(raw string) ([]types.ProfileFrame, error) {
-	if len(raw) > pipeline.MaxBatchTextBytes {
+	if len(raw) > types.MaxProfileBatchTextBytes {
 		return nil, errors.New("dload stack exceeds profiling sample text limit")
 	}
 	var frames []types.ProfileFrame
@@ -185,7 +185,7 @@ func dloadKernelFrames(raw string) ([]types.ProfileFrame, error) {
 		if line == "" {
 			continue
 		}
-		if len(frames) == pipeline.MaxSampleFrames {
+		if len(frames) == types.MaxProfileSampleFrames {
 			return nil, errors.New("dload stack exceeds profiling frame limit")
 		}
 		// Preserve addresses, offsets, modules and whitespace as frame identity.

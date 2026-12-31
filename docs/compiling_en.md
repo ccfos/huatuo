@@ -72,6 +72,16 @@ go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2
 $ make
 ```
 
+## Go compiler optimizations
+
+The default build (`GO_DEBUG=0`) uses Go's normal optimization and inlining settings. Set `GO_DEBUG=1` to disable optimization (`-N`) and inlining (`-l`) for all application commands and their dependencies.
+
+```bash
+make GO_DEBUG=1
+```
+
+This setting leaves the linker flags unchanged. The default `-s -w` still strips the symbol table and DWARF debug information.
+
 ## BPF Debug Build
 
 Set `BPF_DEBUG=1` to pass `-DDEBUG_BPF` to Clang and compile debug code into the BPF object:
