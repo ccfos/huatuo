@@ -244,7 +244,7 @@ cpu_reference_concurrent() {
 	for worker in 0 1 2 3; do
 		(
 			for ((round = 0; round < rounds; round++)); do
-				"cpu_${kind}_snapshot" "${targets}" "${output}/${worker}-${round}"
+				"cpu_${kind}_snapshot" "${targets}" "${output}/${worker}-${round}" concurrent
 				sleep 0.5
 			done
 		) &
@@ -261,11 +261,11 @@ cpu_reference_concurrent() {
 }
 
 cpu_stat_reference() {
-	local targets=$1 output=$2 target i=0 path
+	local targets=$1 output=$2 window_end=${3:-0} target i=0 path
 	"${SYSBENCH_BIN}" --cpu-wait sample --targets "${targets}" > "${output}.wait"
 	while read -r target; do
 		path=$(jq -r '.CPUPath' <<< "${target}")
-		cpu_reference_stats "${path}" "${output}.${i}.cadvisor"
+		cpu_reference_stats "${path}" "${output}.${i}.cadvisor" "${window_end}"
 		if [[ -f ${path}/cpu.max ]]; then
 			# cAdvisor reports zero even when the kernel does not export a counter.
 			jq -e --rawfile native "${path}/cpu.stat" '
@@ -293,11 +293,16 @@ cpu_stat_reference() {
 }
 
 cpu_stat_snapshot() {
-	local targets=$1 output=$2
+	local targets=$1 output=$2 window_end=0
 	mkdir -p "${output}"
 	cpu_stat_reference "${targets}" "${output}/before.json"
 	cpu_metrics_read "${output}/metrics.json"
-	cpu_stat_reference "${targets}" "${output}/after.json"
+	# An in-flight cAdvisor sample can predate this scrape. Wait for
+	# the closing reference to cover it before checking concurrent counters.
+	if [[ ${3:-} == concurrent ]]; then
+		window_end=$(date +%s.%N)
+	fi
+	cpu_stat_reference "${targets}" "${output}/after.json" "${window_end}"
 	jq -n --slurpfile targets "${targets}" --slurpfile f "${output}/metrics.json" \
 		--slurpfile before "${output}/before.json" --slurpfile after "${output}/after.json" \
 		--argjson at "$(date +%s.%N)" '
