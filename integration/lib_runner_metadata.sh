@@ -48,6 +48,7 @@ declare -A runner_test_groups=(
 	["integration/test_events_net_rx_latency.sh"]=network
 	["integration/test_events_tcp_retransmit.sh"]=network
 	["integration/test_metrics.sh"]=nodeps
+	["integration/test_metrics_cpu_stat_reference.sh"]=nodeps
 	["integration/test_metrics_exclude_filter.sh"]=nodeps
 	["integration/test_metrics_include_filter.sh"]=nodeps
 	["integration/test_metrics_memory_host.sh"]=nodeps
