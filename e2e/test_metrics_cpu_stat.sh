@@ -274,11 +274,10 @@ assert_cpu_stat_samples() {
      [$family.samples[]? | select(.labels | contains($labels))] as $rows |
      (if $name == "wait_sum_percent" then $o.Wait else $before | has($name) end) as $required |
      if $required | not then ($rows | length) == 0
-     elif $concurrent and ($rows | length) == 0 then true
      else cpu_metric($family; $labels) as $n |
       if $name == "wait_sum_percent" then $n <= 100
       else ($after | has($name)) and $after[$name] >= $before[$name]
-       and ($concurrent or ($n >= $before[$name] - 1 and $n <= $after[$name] + 1))
+       and ($concurrent or $n >= $before[$name] - 1) and $n <= $after[$name] + 1
        and (if $concurrent or $j == 0 then true else
 	$after[$name] >= $all[$j - 1].Raw[$i].Fields[$name] and $n >= $all[$j - 1].Metrics[$i][$name] end)
        and (if $o.CounterMode == "settled" and ($concurrent | not) then
@@ -288,17 +287,6 @@ assert_cpu_stat_samples() {
       end
      end)))
  ' "${file}" > /dev/null || fatal "cpu_stat metric labels, availability, counter bracket or settled equality is invalid; inspect ${file}"
-	if [[ ${concurrent} == true ]]; then
-		jq -er '
-   .Options as $o | .Targets as $targets | .Samples as $samples |
-   [$samples[] | . as $s | select(all(range(0; $targets | length); . as $i |
-    all(["nr_throttled","throttled_time","nr_bursts","burst_time","wait_sum_percent"][]; . as $name |
-     (if $name == "wait_sum_percent" then $o.Wait else $s.Raw[$i].Fields | has($name) end) as $required |
-     ($required | not) or ($s.Metrics[$i] | has($name)))))] | length as $complete |
-   if $complete > 0 then "concurrent requests=\($samples | length) complete=\($complete) refresh-window omissions=\(($samples | length) - $complete)"
-   else error("concurrent scrapes produced no complete cpu_stat sample") end
-  ' "${file}"
-	fi
 }
 
 cpu_stat_log_samples() {
@@ -498,6 +486,8 @@ cpu_stat_disabled=false
 cpu_stat_restart_daemon
 cpu_stat_single_phase selection-reenabled 100 0
 
+# The re-enabled collector is warm. A cache hit may predate the opening
+# counter read but must still expose every available series in each response.
 # Keep concurrent scrapes outside numeric windows: they advance the baseline.
 (cpu_reference_concurrent stat "${CPU_STAT_DIR}/targets.json" "${CPU_STAT_DIR}/concurrent-responses" 8) > "${CPU_STAT_DIR}/concurrent-samples.json" 2> "${CPU_STAT_DIR}/concurrent.log"
 assert_cpu_stat_samples "${CPU_STAT_DIR}/concurrent-samples.json" true

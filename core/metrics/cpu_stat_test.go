@@ -203,7 +203,9 @@ func (c *cpuStatCgroup) CpuStatRaw(string) (map[string]uint64, error) {
 func TestCPUStatUpdateDataCacheRetainsAvailabilityOnSubSecondScrape(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cg := &cpuStatCgroup{raw: map[string]uint64{
-			"wait_sum": 100, "nr_throttled": 0, "throttled_usec": 10,
+			"wait_sum":       100,
+			"nr_throttled":   0,
+			"throttled_usec": 10,
 		}}
 		collector := cpuStatCollector{cgroup: cg}
 		var cache cpuStatCache
@@ -216,16 +218,27 @@ func TestCPUStatUpdateDataCacheRetainsAvailabilityOnSubSecondScrape(t *testing.T
 		}
 
 		// Counter metrics are available even before the first wait delta.
-		first := cpuStatAvailability{nrThrottled: true, throttledTime: true}
+		first := cpuStatAvailability{
+			nrThrottled:   true,
+			throttledTime: true,
+		}
 		check(first, 1)
 		time.Sleep(900 * time.Millisecond)
 		check(first, 1)
 
 		// A cache hit must not postpone the next refresh.
 		time.Sleep(100 * time.Millisecond)
-		cg.raw = map[string]uint64{"wait_sum": 1100, "nr_bursts": 2, "burst_usec": 5}
+		cg.raw = map[string]uint64{
+			"wait_sum":   1100,
+			"nr_bursts":  2,
+			"burst_usec": 5,
+		}
 		cg.usage.Usage = 3
-		second := cpuStatAvailability{waitPercent: true, nrBursts: true, burstTime: true}
+		second := cpuStatAvailability{
+			waitPercent: true,
+			nrBursts:    true,
+			burstTime:   true,
+		}
 		check(second, 2)
 		check(second, 2)
 		if cache.waitPercent != 25 || cache.burstTime != 5000 {
