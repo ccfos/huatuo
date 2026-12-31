@@ -31,11 +31,9 @@ IO_CONTROL_DEVICE_HOOKS()
 #define BLK_IOTRACE_COMPLETION_CHUNK_COUNT \
 	((BLK_IOTRACE_REQUEST_SCAN_BUDGET - 1 + BLK_IOTRACE_REQUEST_CHUNK_BIOS - 1) / \
 	 BLK_IOTRACE_REQUEST_CHUNK_BIOS)
-#define BLK_IOTRACE_DISKS 128
-#define BLK_IOTRACE_CONTAINER_CSS 2048
-#define BLK_IOTRACE_CONTAINER_SERIES \
-	(BLK_IOTRACE_CONTAINER_CSS * BLK_IOTRACE_DISKS * \
-	 BLK_IOTRACE_OPERATIONS)
+#define BLK_IOTRACE_DISKS 64
+#define BLK_IOTRACE_CONTAINER_CSS 1024
+#define BLK_IOTRACE_CONTAINER_SERIES 65536
 #define BLK_IOTRACE_ENOENT 2
 #define BLK_IOTRACE_EBUSY 16
 #define BLK_IOTRACE_EFAULT 14
@@ -111,19 +109,16 @@ struct {
 	__type(key, u64);
 	__type(value, struct blk_iotrace_host_counters);
 	__uint(max_entries, BLK_IOTRACE_DISKS);
-	__uint(map_flags, COMPAT_BPF_F_NO_PREALLOC);
 } blkdisk_lat_map SEC(".maps");
 
-/*
- * Each CSS can emit one series per disk and read/write operation. Keep the
- * full cardinality bound sparse so only observed series allocate counters.
+/* Bound preallocation independently of the disk and cgroup limits.
+ * Release records share this table, so their headroom is not exclusive.
  */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__type(key, struct blk_iotrace_container_key);
 	__type(value, struct blk_iotrace_counters);
 	__uint(max_entries, BLK_IOTRACE_CONTAINER_SERIES + BLK_IOTRACE_CONTAINER_CSS);
-	__uint(map_flags, COMPAT_BPF_F_NO_PREALLOC);
 } blkcg_lat_map SEC(".maps");
 
 /* Disk registration is a cold path under a sysfs-owned disk reference.
@@ -492,12 +487,11 @@ static __always_inline struct blk_iotrace_counters *lookup_container_counters(
 		ret = bpf_map_update_elem(&blkcg_lat_map, &key,
 					  &zero_latency_counters,
 					  COMPAT_BPF_NOEXIST);
-		if (ret == -BLK_IOTRACE_EBUSY)
+		if (ret && ret != -BLK_IOTRACE_EEXIST) {
+			blk_iotrace_fail(BLK_IOTRACE_SERIES_INSERT_FAILED, ret);
 			return NULL;
+		}
 		counters = bpf_map_lookup_elem(&blkcg_lat_map, &key);
-		/* Host accounting is independent of container allocation. Missing
-		 * container samples remain included in Host.
-		 */
 	}
 	return counters;
 }

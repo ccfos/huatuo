@@ -28,6 +28,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
+	"github.com/ccfos/huatuo/pkg/types"
 
 	"golang.org/x/sys/unix"
 )
@@ -57,6 +58,9 @@ func (s *blkIOTraceSession) discoverDisks(sysRoot string) error {
 		path := filepath.Join(root, entry.Name(), "queue", "iostats")
 		probe, err := s.probeDisk(path, name)
 		if err != nil {
+			if errors.Is(err, types.ErrTracingStopped) {
+				return err
+			}
 			probeErr = errors.Join(probeErr, err)
 			continue
 		}
@@ -122,6 +126,10 @@ func (s *blkIOTraceSession) probeDisk(path string, name blkIOTraceQueueKey) (pro
 			Key:   key,
 			Value: bytesutil.ToBytes(initial),
 		}}); err != nil {
+			if errors.Is(err, unix.E2BIG) {
+				return probe, fmt.Errorf("%w: disk table full. Rebuild with a larger BLK_IOTRACE_DISKS",
+					types.ErrTracingStopped)
+			}
 			return probe, fmt.Errorf("register blk_iotrace Host counters for %s: %w", path, err)
 		}
 		return probe, nil
