@@ -223,7 +223,7 @@ Profiling 通过 `POST /v1/operations` 启动。请求需提供 `request_id`、`
 
 | 字段 | 说明 |
 | --- | --- |
-| `AggregationIntervalSeconds` | 采样结果聚合间隔，单位秒，默认 `10`，必须为正整数。实际间隔不超过请求时长；Python 使用整个请求时长作为聚合窗口。 |
+| `AggregationIntervalSeconds` | 采样结果聚合间隔，单位秒，默认 `10`，必须为正整数。实际间隔不超过请求时长。原生 OnCPU 的 `stream` 输出还会将间隔限制在 1 秒以内。Python 使用整个请求时长作为聚合窗口。 |
 | `MaxConcurrentProcesses` | 单次 profiler 执行允许的最大并发采样子进程数，默认 `10`，必须为非负整数；`0` 表示不限。任务总并发数仍受 `Operations.MaxConcurrent` 限制。 |
 | `CommandOutputLimitBytes` | Node 保留的 profiler 标准输出上限，单位字节，默认 `65536`，必须为正整数。超出时保留末尾内容，用于错误诊断；该值不限制剖析结果大小。 |
 | `ToolDir` | 外部采样工具根目录，内置默认值为 `""`；`/opt/huatuo/tools` 是未生效的注释示例。该值传给 profiler 的 `--tool-path`。 |
@@ -287,6 +287,28 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 | `Index` | 保存追踪与事件数据的索引名称，默认 `huatuo_bamai`。 |
 | `Username` | Basic Auth 用户名，默认为空。 |
 | `Password` | Basic Auth 密码，默认为空。生产环境建议使用强密码并启用 HTTPS。 |
+
+**可选的 Profiling 索引映射**
+
+新建 Elasticsearch 主索引时，可将以下映射合入建索引请求。已有索引模板时，将相应字段合入模板的 `mappings`。
+
+```json
+{
+	"mappings": {
+		"properties": {
+			"profile_data": {
+				"properties": {
+					"first_ms": { "type": "long" },
+					"last_ms": { "type": "long" },
+					"profile": { "type": "object", "enabled": false }
+				}
+			}
+		}
+	}
+}
+```
+
+CPU 查询使用 `first_ms` 和 `last_ms` 筛选可能包含选区样本的窗口。apiserver 从 `_source` 读取完整的 pprof，再筛选样本。设置 `enabled: false` 可省去为各类 profile 内部字段建立索引的开销。这些字段仍可读回，但无法直接在 Elasticsearch 中搜索。
 
 #### 6.2 本地文件
 

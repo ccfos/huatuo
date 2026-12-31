@@ -106,6 +106,23 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.Provider.PID() != 123 || len(cfg.Provider.PIDs) != 2 || len(cfg.Provider.CPUIDs) != 1 || cfg.Provider.CPUIDs[0] != 0 {
 		t.Fatalf("incorrect target selection: %+v", cfg.Provider)
 	}
+
+	out = toolcli.OutputOptions{Format: output.Stream}
+	cfg, err = loadConfig(cli.NewContext(nil, set, nil), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.AggregationInterval != time.Second {
+		t.Fatalf("stream native CPU config: %+v", cfg.Provider)
+	}
+	set.String("cpu-mode", "offcpu", "")
+	cfg, err = loadConfig(cli.NewContext(nil, set, nil), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider.AggregationInterval != 10*time.Second {
+		t.Fatalf("unexpected OffCPU config: %+v", cfg.Provider)
+	}
 }
 
 func TestLoadNativeSourceLineSettings(t *testing.T) {

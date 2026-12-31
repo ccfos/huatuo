@@ -97,7 +97,7 @@ var appFlags = append(
 	},
 	&cli.IntFlag{
 		Name:  "aggr-interval",
-		Usage: "interval for profiling of aggregate process",
+		Usage: "aggregation interval in seconds (capped at 1 second for native OnCPU stream output)",
 		Value: 10,
 	},
 	&cli.IntFlag{

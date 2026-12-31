@@ -22,6 +22,7 @@ import (
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -57,7 +58,7 @@ func (p *nativeSampleProcessor) enqueueSamples(
 	}
 
 	for _, record := range events {
-		base, cpu, err := extractNativeEvent(record)
+		base, onCPU, err := extractNativeEvent(record)
 		if err != nil {
 			return err
 		}
@@ -67,7 +68,7 @@ func (p *nativeSampleProcessor) enqueueSamples(
 			return err
 		}
 
-		if err := p.appendSymbolizedSample(&builder, base, cpu, value, enqueue); err != nil {
+		if err := p.appendSymbolizedSample(&builder, base, onCPU, value, enqueue); err != nil {
 			return err
 		}
 	}
@@ -77,7 +78,7 @@ func (p *nativeSampleProcessor) enqueueSamples(
 
 // extractNativeEvent borrows the decoded event. CPU is present only for on-CPU
 // samples; nil must not be confused with CPU zero.
-func extractNativeEvent(record any) (*abi.ProfilerEventBase, *uint32, error) {
+func extractNativeEvent(record any) (*abi.ProfilerEventBase, *abi.ProfilerOnCPUEvent, error) {
 	switch event := record.(type) {
 	case *abi.ProfilerEventBase:
 		if event != nil {
@@ -85,7 +86,7 @@ func extractNativeEvent(record any) (*abi.ProfilerEventBase, *uint32, error) {
 		}
 	case *abi.ProfilerOnCPUEvent:
 		if event != nil {
-			return &event.Base, &event.CPU, nil
+			return &event.Base, event, nil
 		}
 	}
 
@@ -95,7 +96,7 @@ func extractNativeEvent(record any) (*abi.ProfilerEventBase, *uint32, error) {
 func (p *nativeSampleProcessor) appendSymbolizedSample(
 	builder *pipeline.BatchBuilder,
 	base *abi.ProfilerEventBase,
-	cpu *uint32,
+	onCPU *abi.ProfilerOnCPUEvent,
 	value int64,
 	enqueue func(*pipeline.SampleBatch) error,
 ) error {
@@ -134,8 +135,16 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 	}
 
 	labels := types.ProfileProcessLabels(pid, taskCommString(base.Comm))
-	if cpu != nil {
-		labels = append(labels, types.ProfileCPULabel(*cpu))
+	if onCPU != nil {
+		at, err := timeutil.KtimeToTime(onCPU.KernelObservedNS)
+		if err != nil {
+			return fmt.Errorf("convert OnCPU sample time: %w", err)
+		}
+		labels = append(labels, types.ProfileCPULabel(onCPU.CPU), types.ProfileLabel{
+			Name:        types.ProfileLabelTimestampMS,
+			Kind:        types.ProfileLabelNumber,
+			NumberValue: at.UnixMilli(),
+		})
 	}
 
 	labels, err := types.NormalizeLabels(labels)

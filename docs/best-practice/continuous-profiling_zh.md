@@ -157,6 +157,10 @@ curl -fsS -H "Authorization: Bearer ${API_TOKEN}" \
 3. 查看所选任务和时间范围内的聚合调用栈，使用 Focus block 聚焦目标栈帧
 4. 选择 Both 同时展示火焰图和函数统计表
 
+查看原生 OnCPU 任务时，在 **Profiling Windows and Dropped Samples** 上拖选时间段。火焰图按采样命中的毫秒筛选，包含起点，不含终点。上图统计窗口上传和丢样，选区内没有窗口上传，火焰图仍可能有样本。采样频率为 f Hz 时，每个持续忙碌的 CPU 平均约每 1/f 秒采样一次。以 99 Hz 为例，平均间隔约为 10.1 ms。即使把选区缩小到 1 ms，也只能查看这一毫秒内实际采到的栈。
+
+看板变量在加载页面时刷新，以便放大时保留当前任务。要查找其他任务，请选择覆盖其上传时刻的时间范围并重新加载看板。
+
 ![宿主机 CPU 火焰图与函数统计](/docs/img/continuous-profiling-grafana-host.png)
 
 #### 标签过滤
@@ -403,6 +407,10 @@ main;handleRequest;writeResponse 172
 ### 采集窗口
 
 `--duration` 控制总采集时长，`--aggr-interval` 控制聚合周期。原生 CPU、内存和 Java 采集按周期处理数据；Python 在采集结束后输出一次。窗口时间描述接收和聚合区间，不是精确的逐样本执行时间。
+
+原生 OnCPU 默认记录命中时间。`stream` 和本地 `json` 输出通过数字标签 `__ts_ms` 保留 Unix 毫秒时间戳。同一调用栈在不同毫秒的样本会分开存储，数据量也会增加。聚合视图忽略这个标签，仍按调用栈和其他标签分组。
+
+为减小单批数据量，仅原生 OnCPU 的 `stream` 输出将聚合周期限制为最长 1 秒。本地输出沿用指定的聚合周期。该限制不改变采样频率，也不保证每批数据的字节数有固定上限。新建 Elasticsearch 主索引时可参考[节点配置中的映射示例](/docs/configuration/huatuo-bamai-configuration_zh.md#61-elasticsearchopensearch)。
 
 调用栈按用户栈、内核栈和完整标签组聚合。CPU 时间和等待时间使用纳秒，内存使用字节。`comm` 仅表示进程命令名，Java、Python 入口分别保存在 `java_entry`、`python_entry` 标签中。
 

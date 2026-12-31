@@ -172,3 +172,17 @@ func TestProfileSampleLabelDefinitionsAreOwnedAndUsable(t *testing.T) {
 		t.Fatal("caller changed shared declarations")
 	}
 }
+
+func TestSampleTimestampLabel(t *testing.T) {
+	hit := ProfileLabel{Name: ProfileLabelTimestampMS, Kind: ProfileLabelNumber, NumberValue: 1735732800000}
+	if _, err := NormalizeLabels([]ProfileLabel{ProfileCPULabel(0), hit}); err != nil {
+		t.Fatal(err)
+	}
+	later := hit
+	later.NumberValue++
+	for _, labels := range [][]ProfileLabel{{hit, later}, {ProfileStringLabel(ProfileLabelTimestampMS, "1")}, {{Name: ProfileLabelTimestampMS, Kind: ProfileLabelNumber}}} {
+		if err := ValidateLabels(labels); err == nil {
+			t.Fatalf("accepted %v", labels)
+		}
+	}
+}

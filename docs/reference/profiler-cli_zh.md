@@ -32,7 +32,7 @@ profiler、irqtracing、iotracing、dropwatch、tcpshark retransmit 和 sched-bl
 | `--pid`, `-p` | 无 | 采集 | 目标 PID；Java、Python 可使用逗号分隔多个 PID，原生采集最多一个 PID |
 | `--container-id` | 无 | 采集 | 目标容器 ID；原生 CPU 采集可与 `--pid`（宿主机 PID）组合，两个过滤条件同时生效；其他采集类型与 `--pid` 互斥 |
 | `--duration`, `-d` | `10` | 采集 | 总采集时长，单位为秒，最小为 1 |
-| `--aggr-interval` | `10` | 采集 | 聚合周期，单位为秒，不得大于采集时长 |
+| `--aggr-interval` | `10` | 采集 | 聚合周期，单位为秒，不得大于采集时长。仅原生 OnCPU 的 `stream` 输出将周期上限设为 1 秒 |
 | `--freq`, `-F` | `99` | CPU | 每秒采样次数；Java 最大为 1000 |
 | `--output-path` | `stdout` | 采集 | 本地文件、目录或 `stdout`，`stream` 时为 Unix socket。新目录路径以 `/` 结尾 |
 | `--output-format` | `collapsed` | 采集 | `collapsed`、`flamegraph`、`svg`、`tui`、`json`、`speedscope`、`chrometrace` 或 `stream`。`chrometrace` 需要带时间单位的采集 |

@@ -664,3 +664,21 @@ func TestRawPageFiltersTaskAndTypeBeforePagination(t *testing.T) {
 		t.Fatalf("unexpected result query: %+v", backend.query)
 	}
 }
+
+func TestSampleBounds(t *testing.T) {
+	data := ProfileData{Profile: &profilev1.Profile{StringTable: []string{"", types.ProfileLabelTimestampMS}}}
+	for _, at := range []int64{5005, 4994, 5000} {
+		data.Profile.Sample = append(data.Profile.Sample, &profilev1.Sample{Label: []*profilev1.Label{{Key: 1, Num: at}}})
+	}
+	if err := data.setSampleBounds(6000); err != nil || data.FirstMS != 4994 || data.LastMS != 5005 {
+		t.Fatalf("bounds %d %d: %v", data.FirstMS, data.LastMS, err)
+	}
+	data.Profile.Sample[0].Label = nil
+	if data.setSampleBounds(6000) == nil {
+		t.Fatal("accepted a partially timed window")
+	}
+	data.Profile.Sample = data.Profile.Sample[:1]
+	if err := data.setSampleBounds(6000); err != nil || data.FirstMS != 6000 || data.LastMS != 6000 {
+		t.Fatal("lost upload time for untimed CPU profile")
+	}
+}

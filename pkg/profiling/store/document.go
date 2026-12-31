@@ -19,7 +19,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
 	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
@@ -40,6 +42,11 @@ type Metrics struct {
 // ProfileTypes lists the views indexed for one stored pprof. Single-metric
 // documents retain their original JSON string and Elasticsearch field.
 type ProfileTypes []string
+
+// HasCPUTime reports whether the profile exposes the OnCPU time metric.
+func (ids ProfileTypes) HasCPUTime() bool {
+	return slices.Contains(ids, profiling.ProfileTypeID(profiling.ProfileNameCPU, profiling.CPUTime))
+}
 
 func (ids ProfileTypes) fieldValue() any {
 	if len(ids) == 1 {
@@ -66,6 +73,8 @@ func (ids *ProfileTypes) UnmarshalJSON(data []byte) error {
 
 // ProfileData contains one Pyroscope-compatible profile and its diagnostics.
 type ProfileData struct {
+	FirstMS      int64              `json:"first_ms,omitempty"`
+	LastMS       int64              `json:"last_ms,omitempty"`
 	ProfileTypes ProfileTypes       `json:"profile_type"`
 	Profile      *profilev1.Profile `json:"profile"`
 	Metrics      *Metrics           `json:"metrics,omitempty"`
@@ -89,6 +98,42 @@ func (d *Document) validate() error {
 	}
 	if d.ProfileData.Profile == nil {
 		return errors.New("profiling document profile is required")
+	}
+	return nil
+}
+
+// Windows can contain out-of-order hits. Index actual extrema, not drain times.
+// JVM and Python profiles share the CPU type but only have upload time.
+func (p *ProfileData) setSampleBounds(uploadMS int64) error {
+	p.FirstMS, p.LastMS = 0, 0
+	timed := 0
+	for _, sample := range p.Profile.Sample {
+		if sample == nil {
+			return errors.New("nil CPU sample")
+		}
+		found := false
+		for _, label := range sample.Label {
+			if label == nil || label.Key < 0 || label.Key >= int64(len(p.Profile.StringTable)) {
+				return errors.New("invalid CPU sample label")
+			}
+			if p.Profile.StringTable[label.Key] != types.ProfileLabelTimestampMS {
+				continue
+			}
+			if found || label.Num <= 0 || label.Str != 0 {
+				return errors.New("invalid CPU sample timestamp")
+			}
+			found = true
+			if timed == 0 || label.Num < p.FirstMS {
+				p.FirstMS = label.Num
+			}
+			p.LastMS = max(p.LastMS, label.Num)
+			timed++
+		}
+	}
+	if timed == 0 {
+		p.FirstMS, p.LastMS = uploadMS, uploadMS
+	} else if timed != len(p.Profile.Sample) {
+		return errors.New("incomplete CPU sample timestamps")
 	}
 	return nil
 }

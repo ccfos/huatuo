@@ -80,6 +80,7 @@ func (s *ProfileQueryService) SelectMergeStacktraces(ctx context.Context, req *q
 	filter := &selector.DocumentFilter
 	filter.StartTime = time.UnixMilli(req.Start)
 	filter.EndTime = time.UnixMilli(req.End)
+	selectCPUSamples(filter)
 
 	if filter.Scope == observation.ScopeTypeUnknown {
 		return nil, fmt.Errorf("%w: scope must be host or container", ErrInvalidQuery)
