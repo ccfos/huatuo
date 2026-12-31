@@ -244,7 +244,7 @@ cpu_reference_concurrent() {
 	for worker in 0 1 2 3; do
 		(
 			for ((round = 0; round < rounds; round++)); do
-				"cpu_${kind}_snapshot" "${targets}" "${output}/${worker}-${round}"
+				"cpu_${kind}_snapshot" "${targets}" "${output}/${worker}-${round}" concurrent
 				sleep 0.5
 			done
 		) &
@@ -261,12 +261,24 @@ cpu_reference_concurrent() {
 }
 
 cpu_stat_reference() {
-	local targets=$1 output=$2 target i=0 path
+	local targets=$1 output=$2 source=${3:-cadvisor} target i=0 path
 	"${SYSBENCH_BIN}" --cpu-wait sample --targets "${targets}" > "${output}.wait"
 	while read -r target; do
 		path=$(jq -r '.CPUPath' <<< "${target}")
-		cpu_reference_stats "${path}" "${output}.${i}.cadvisor"
-		if [[ -f ${path}/cpu.max ]]; then
+		if [[ ${source} == cadvisor ]]; then
+			cpu_reference_stats "${path}" "${output}.${i}.cadvisor"
+		fi
+		if [[ ${source} == native ]]; then
+			# cAdvisor can timestamp a pre-scrape read after the scrape ends.
+			# Read the closing counters directly and normalize v2 usec to ns.
+			jq -en --rawfile native "${path}/cpu.stat" '
+			 $native | split("\n") |
+			 map(capture("^(?<key>nr_throttled|throttled_time|throttled_usec|nr_bursts|burst_time|burst_usec)\\s+(?<value>[0-9]+)$") |
+				 .value |= tonumber |
+				 if .key | endswith("_usec") then .key |= sub("_usec$"; "_time") | .value *= 1000 else . end) |
+			 from_entries
+			' > "${output}.${i}.fields"
+		elif [[ -f ${path}/cpu.max ]]; then
 			# cAdvisor reports zero even when the kernel does not export a counter.
 			jq -e --rawfile native "${path}/cpu.stat" '
 			 ($native | split("\n") | map(split(" ")[0])) as $keys | .[-1].cpu.cfs |
@@ -293,11 +305,14 @@ cpu_stat_reference() {
 }
 
 cpu_stat_snapshot() {
-	local targets=$1 output=$2
+	local targets=$1 output=$2 closing=cadvisor
 	mkdir -p "${output}"
 	cpu_stat_reference "${targets}" "${output}/before.json"
 	cpu_metrics_read "${output}/metrics.json"
-	cpu_stat_reference "${targets}" "${output}/after.json"
+	if [[ ${3:-} == concurrent ]]; then
+		closing=native
+	fi
+	cpu_stat_reference "${targets}" "${output}/after.json" "${closing}"
 	jq -n --slurpfile targets "${targets}" --slurpfile f "${output}/metrics.json" \
 		--slurpfile before "${output}/before.json" --slurpfile after "${output}/after.json" \
 		--argjson at "$(date +%s.%N)" '
