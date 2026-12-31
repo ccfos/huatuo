@@ -17,7 +17,7 @@ package provider
 import (
 	"testing"
 
-	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/cgroups"
 )
 
 func TestNewNativeBPFConstants(t *testing.T) {
@@ -31,7 +31,7 @@ func TestNewNativeBPFConstants(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			constants := newNativeBPFConstants(123, pod.CgroupCSSRef{CSSAddr: 456, CgroupID: 789}, tt.threadGroup)
+			constants := newNativeBPFConstants(123, cgroups.CSSRef{CSSAddr: 456, CgroupID: 789}, tt.threadGroup)
 			if got := constants["profiler_filter_pid"]; got != uint32(123) {
 				t.Fatalf("profiler_filter_pid = %v, want 123", got)
 			}
@@ -49,8 +49,8 @@ func TestNewNativeBPFConstants(t *testing.T) {
 }
 
 func TestNewNativeBPFConstantsReturnsIndependentMaps(t *testing.T) {
-	first := newNativeBPFConstants(1, pod.CgroupCSSRef{CSSAddr: 2, CgroupID: 3}, false)
-	second := newNativeBPFConstants(1, pod.CgroupCSSRef{CSSAddr: 2, CgroupID: 3}, false)
+	first := newNativeBPFConstants(1, cgroups.CSSRef{CSSAddr: 2, CgroupID: 3}, false)
+	second := newNativeBPFConstants(1, cgroups.CSSRef{CSSAddr: 2, CgroupID: 3}, false)
 	first["profiler_filter_pid"] = uint32(3)
 
 	if got := second["profiler_filter_pid"]; got != uint32(1) {
@@ -60,7 +60,7 @@ func TestNewNativeBPFConstantsReturnsIndependentMaps(t *testing.T) {
 
 func TestResolveContainerCgroupCSSRefWithoutContainer(t *testing.T) {
 	target, err := resolveContainerCgroupCSSRef(&Config{}, "cpu")
-	if err != nil || target != (pod.CgroupCSSRef{}) {
+	if err != nil || target != (cgroups.CSSRef{}) {
 		t.Fatalf("resolveContainerCgroupCSSRef() = %+v, %v; want zero target, nil", target, err)
 	}
 }

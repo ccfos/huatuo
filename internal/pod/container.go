@@ -19,17 +19,13 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/cgroups"
+
 	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 // containerIDRegexp matches a 12-64 character hex container ID.
 var containerIDRegexp = regexp.MustCompile(`^[0-9a-fA-F]{12,64}$`)
-
-// CgroupCSSRef identifies one cgroup subsystem state instance.
-type CgroupCSSRef struct {
-	CSSAddr  uint64
-	CgroupID uint64
-}
 
 // Container object
 type Container struct {
@@ -174,7 +170,7 @@ func BuildCssContainersID(containers map[string]*Container, subsys string) map[u
 // ContainerIDByCSSRef finds a candidate by address and verifies the full cgroup
 // identity before returning its ID. A zero or stale reference has no match.
 func ContainerIDByCSSRef(
-	ref CgroupCSSRef,
+	ref cgroups.CSSRef,
 	candidates map[uint64]string,
 	subsys string,
 ) (string, error) {

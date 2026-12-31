@@ -112,6 +112,7 @@ type containerStore struct {
 	mu          sync.RWMutex
 	records     map[string]*containerRecord
 	subscribers map[*ContainerSubscription]struct{}
+	cssOwners   map[uint64]int
 	revision    uint64
 	err         error
 	isActive    bool
@@ -120,6 +121,7 @@ type containerStore struct {
 func newContainerStore() *containerStore {
 	return &containerStore{
 		records:     make(map[string]*containerRecord),
+		cssOwners:   make(map[uint64]int),
 		subscribers: make(map[*ContainerSubscription]struct{}),
 		err:         ErrContainerManagerDisabled,
 	}
@@ -275,6 +277,22 @@ func (v *containerStore) publish(kind ContainerEventKind, ref ContainerRef) {
 	}
 }
 
+// Keep ownership checks bounded when a scrape covers many targets on a large node.
+func (v *containerStore) countCSS(record *containerRecord, delta int) {
+	if record == nil || record.container == nil {
+		return
+	}
+	for _, addr := range record.container.CgroupCss {
+		if addr == 0 {
+			continue
+		}
+		v.cssOwners[addr] += delta
+		if v.cssOwners[addr] == 0 {
+			delete(v.cssOwners, addr)
+		}
+	}
+}
+
 // commit keeps membership completeness separate from metadata readiness, so
 // one unresolved container cannot retain unrelated deleted containers.
 func (v *containerStore) commit(snapshot containerSnapshot, syncErr error) {
@@ -286,6 +304,7 @@ func (v *containerStore) commit(snapshot containerSnapshot, syncErr error) {
 	if snapshot.isComplete {
 		for id, previous := range v.records {
 			if _, exists := snapshot.records[id]; !exists {
+				v.countCSS(previous, -1)
 				delete(v.records, id)
 				v.publish(ContainerDeleted, previous.ref)
 			}
@@ -296,6 +315,8 @@ func (v *containerStore) commit(snapshot containerSnapshot, syncErr error) {
 		if record == nil || previous == record {
 			continue
 		}
+		v.countCSS(previous, -1)
+		v.countCSS(record, 1)
 		if previous != nil && previous.sameInstance(record) {
 			record.ref.Key = previous.ref.Key
 			record.container.lifeResources = previous.container.lifeResources

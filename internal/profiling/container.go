@@ -20,6 +20,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/ccfos/huatuo/internal/cgroups"
+
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
@@ -42,7 +44,7 @@ func newContainerLookup() func(types.ProfileCgroup) *pod.Container {
 			candidates[ref.Subsystem] = pod.BuildCssContainersID(containers, ref.Subsystem)
 		}
 		id, err := pod.ContainerIDByCSSRef(
-			pod.CgroupCSSRef{CSSAddr: ref.CSSAddr, CgroupID: ref.CgroupID},
+			cgroups.CSSRef{CSSAddr: ref.CSSAddr, CgroupID: ref.CgroupID},
 			candidates[ref.Subsystem],
 			ref.Subsystem,
 		)

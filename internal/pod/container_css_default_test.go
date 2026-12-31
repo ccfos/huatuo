@@ -26,12 +26,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf/btf"
+	"github.com/stretchr/testify/require"
+
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/cgroups/css"
 	"github.com/ccfos/huatuo/pkg/types"
-
-	"github.com/cilium/ebpf/btf"
 )
 
 type cssSyncReaderTest struct {
@@ -169,21 +171,21 @@ func TestCgroupSubSysIDNameMap(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := cgroupSubSysIDNameMap(tt.values)
+			got, err := css.SubsystemNames(tt.values)
 			if tt.wantError != "" {
 				if err == nil {
-					t.Fatalf("cgroupSubSysIDNameMap() error = nil, want %q", tt.wantError)
+					t.Fatalf("css.SubsystemNames() error = nil, want %q", tt.wantError)
 				}
 				if !strings.Contains(err.Error(), tt.wantError) {
-					t.Fatalf("cgroupSubSysIDNameMap() error = %q, want %q", err, tt.wantError)
+					t.Fatalf("css.SubsystemNames() error = %q, want %q", err, tt.wantError)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("cgroupSubSysIDNameMap() error = %v", err)
+				t.Fatalf("css.SubsystemNames() error = %v", err)
 			}
 			if !maps.Equal(got, tt.want) {
-				t.Errorf("cgroupSubSysIDNameMap() = %v, want %v", got, tt.want)
+				t.Errorf("css.SubsystemNames() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -452,7 +454,7 @@ func TestContainerCSSCachePairsHierarchyAndRejectsStaleRemoval(t *testing.T) {
 	if err := cgroupUpdateOrCreateCssData(second, containerID); err != nil {
 		t.Fatal(err)
 	}
-	for subsystem, want := range map[string]CgroupCSSRef{
+	for subsystem, want := range map[string]cgroups.CSSRef{
 		"cpu":    {CSSAddr: 0x100, CgroupID: 11},
 		"memory": {CSSAddr: 0x200, CgroupID: 22},
 	} {
@@ -479,15 +481,44 @@ func TestContainerCSSCachePairsHierarchyAndRejectsStaleRemoval(t *testing.T) {
 		t.Fatalf("stale deletion removed replacement CSS: %v, %v", value, exists)
 	}
 	candidates := map[uint64]string{0x100: containerID}
-	stale := CgroupCSSRef{CSSAddr: 0x100, CgroupID: 11}
+	stale := cgroups.CSSRef{CSSAddr: 0x100, CgroupID: 11}
 	if id, err := ContainerIDByCSSRef(stale, candidates, "cpu"); err != nil || id != "" {
 		t.Fatalf("stale CSS resolved to %q, error %v", id, err)
 	}
-	live := CgroupCSSRef{CSSAddr: 0x100, CgroupID: 33}
+	live := cgroups.CSSRef{CSSAddr: 0x100, CgroupID: 33}
 	if id, err := ContainerIDByCSSRef(live, candidates, "cpu"); err != nil || id != containerID {
 		t.Fatalf("live CSS resolved to %q, error %v; want %q", id, err, containerID)
 	}
 	if _, err := containerCSSRef(&containerCssMetaData{CSS: 0x100, SubSys: "cpu"}, containerID); err == nil {
 		t.Fatal("zero cgroup ID accepted")
 	}
+}
+
+func TestContainerByCSSRefRequiresUniqueCurrentOwner(t *testing.T) {
+	previous := containerView
+	containerView = newTestContainerStore()
+	t.Cleanup(func() { containerView = previous })
+	const addr = 0x1aabbcc
+	ref := cgroups.CSSRef{CSSAddr: addr, CgroupID: 42}
+	cgroupCssMetaDataMap.Store(uint64(addr), &containerCssMetaData{CSS: addr, CgroupID: 42, SubSys: "cpu", ContainerID: "a"})
+	t.Cleanup(func() { cgroupCssMetaDataMap.Delete(uint64(addr)) })
+	a := &containerRecord{container: &Container{ID: "a", CgroupCss: map[string]uint64{"cpu": addr}}}
+	publish := func(records map[string]*containerRecord, err error) {
+		containerView.commit(containerSnapshot{isComplete: true, records: records}, err)
+	}
+	publish(map[string]*containerRecord{"a": a}, nil)
+	_, ok := ContainerByCSSRef(ref, "cpu")
+	require.True(t, ok)
+	_, ok = ContainerByCSSRef(cgroups.CSSRef{CSSAddr: addr, CgroupID: 43}, "cpu")
+	require.False(t, ok)
+	b := &containerRecord{container: &Container{ID: "b", CgroupCss: map[string]uint64{"cpu": addr}}}
+	publish(map[string]*containerRecord{"a": a, "b": b}, nil)
+	_, ok = ContainerByCSSRef(ref, "cpu")
+	require.False(t, ok)
+	publish(map[string]*containerRecord{"a": a}, ErrContainersUnavailable)
+	_, ok = ContainerByCSSRef(ref, "cpu")
+	require.False(t, ok)
+	publish(map[string]*containerRecord{"a": a}, nil)
+	_, ok = ContainerByCSSRef(ref, "cpu")
+	require.True(t, ok)
 }

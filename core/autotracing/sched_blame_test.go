@@ -28,6 +28,7 @@ import (
 	"time"
 
 	ibpf "github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
@@ -1004,9 +1005,9 @@ func TestSchedBlameTopExternalCompetitorsAggregateAndSort(t *testing.T) {
 	state.cssKnown[1] = true
 	state.cssKnown[2] = true
 	state.cssKnown[3] = true
-	state.cssRefs[1] = pod.CgroupCSSRef{CSSAddr: 0x300, CgroupID: 1}
-	state.cssRefs[2] = pod.CgroupCSSRef{CSSAddr: 0x200, CgroupID: 1}
-	state.cssRefs[3] = pod.CgroupCSSRef{CSSAddr: 0x300, CgroupID: 1}
+	state.cssRefs[1] = cgroups.CSSRef{CSSAddr: 0x300, CgroupID: 1}
+	state.cssRefs[2] = cgroups.CSSRef{CSSAddr: 0x200, CgroupID: 1}
+	state.cssRefs[3] = cgroups.CSSRef{CSSAddr: 0x300, CgroupID: 1}
 	state.externalChargeNsMatrix[schedBlameExternalChargeIndex(1, 0)] = 30
 	state.externalChargeNsMatrix[schedBlameExternalChargeIndex(2, 0)] = 50
 	state.externalChargeNsMatrix[schedBlameExternalChargeIndex(3, 0)] = 20
@@ -1044,14 +1045,14 @@ func TestSchedBlameRejectsReusedCSSAddress(t *testing.T) {
 func TestSchedBlameUsesCSSLabelWhenUnresolved(t *testing.T) {
 	const containerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	previous := schedBlameContainerIDByCSSRef
-	schedBlameContainerIDByCSSRef = func(pod.CgroupCSSRef, map[uint64]string, string) (string, error) {
+	schedBlameContainerIDByCSSRef = func(cgroups.CSSRef, map[uint64]string, string) (string, error) {
 		return "", nil
 	}
 	t.Cleanup(func() { schedBlameContainerIDByCSSRef = previous })
 	candidates := map[uint64]string{0x100: containerID}
 	containers := map[string]*pod.Container{containerID: {Hostname: "new-owner"}}
 	id, name := schedBlameResolveCSSAddr(
-		pod.CgroupCSSRef{CSSAddr: 0x100, CgroupID: 1},
+		cgroups.CSSRef{CSSAddr: 0x100, CgroupID: 1},
 		candidates,
 		containers,
 	)
@@ -1091,12 +1092,12 @@ func TestSchedBlameShortIDMatchesCrictl(t *testing.T) {
 func useSchedBlameCSSRefsForTest(t *testing.T, containers map[string]*pod.Container) {
 	t.Helper()
 	previous := schedBlameContainerCSSRef
-	schedBlameContainerCSSRef = func(containerID, subsys string) (pod.CgroupCSSRef, error) {
+	schedBlameContainerCSSRef = func(containerID, subsys string) (cgroups.CSSRef, error) {
 		container := containers[containerID]
 		if container == nil {
-			return pod.CgroupCSSRef{}, nil
+			return cgroups.CSSRef{}, nil
 		}
-		return pod.CgroupCSSRef{CSSAddr: container.CgroupCss[subsys], CgroupID: 1}, nil
+		return cgroups.CSSRef{CSSAddr: container.CgroupCss[subsys], CgroupID: 1}, nil
 	}
 	t.Cleanup(func() { schedBlameContainerCSSRef = previous })
 }
@@ -1183,8 +1184,8 @@ func TestSchedBlameSelectTargetsUsesSlotZeroWithoutHighlight(t *testing.T) {
 
 func TestSchedBlameSelectTargetsReservesMissingHighlightSlot(t *testing.T) {
 	previous := schedBlameContainerCSSRef
-	schedBlameContainerCSSRef = func(_, _ string) (pod.CgroupCSSRef, error) {
-		return pod.CgroupCSSRef{CSSAddr: 101, CgroupID: 1}, nil
+	schedBlameContainerCSSRef = func(_, _ string) (cgroups.CSSRef, error) {
+		return cgroups.CSSRef{CSSAddr: 101, CgroupID: 1}, nil
 	}
 	t.Cleanup(func() { schedBlameContainerCSSRef = previous })
 	oldConfig := configSnapshot()
@@ -1269,8 +1270,8 @@ func TestSchedBlameSelectTargetsPreservesSurvivingSlots(t *testing.T) {
 
 func TestSchedBlameSelectTargetsRejectsInvalidScope(t *testing.T) {
 	previous := schedBlameContainerCSSRef
-	schedBlameContainerCSSRef = func(_, _ string) (pod.CgroupCSSRef, error) {
-		return pod.CgroupCSSRef{CSSAddr: 100, CgroupID: 1}, nil
+	schedBlameContainerCSSRef = func(_, _ string) (cgroups.CSSRef, error) {
+		return cgroups.CSSRef{CSSAddr: 100, CgroupID: 1}, nil
 	}
 	t.Cleanup(func() { schedBlameContainerCSSRef = previous })
 	oldConfig := configSnapshot()
@@ -2143,7 +2144,7 @@ func TestSchedBlamePipeline(t *testing.T) {
 		competitorName        = "competitor-workload"
 	)
 	previous := schedBlameContainerIDByCSSRef
-	schedBlameContainerIDByCSSRef = func(ref pod.CgroupCSSRef, css map[uint64]string, _ string) (string, error) {
+	schedBlameContainerIDByCSSRef = func(ref cgroups.CSSRef, css map[uint64]string, _ string) (string, error) {
 		return css[ref.CSSAddr], nil
 	}
 	t.Cleanup(func() { schedBlameContainerIDByCSSRef = previous })

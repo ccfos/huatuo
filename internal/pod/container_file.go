@@ -103,10 +103,16 @@ func containerInitPIDByID(containerID string) (int, error) {
 	}
 
 	dockerPID, dockerErr := containerInitPIDInDockerRoot(defaultDockerRootDir, containerID)
+	containerdPID, containerdErr := containerInitPIDInContainerdState(defaultContainerdStateDir, containerID)
+	if errors.Is(dockerErr, errContainerIDAmbiguous) || errors.Is(containerdErr, errContainerIDAmbiguous) {
+		return -1, errors.Join(dockerErr, containerdErr)
+	}
+	if dockerErr == nil && containerdErr == nil && dockerPID != containerdPID {
+		return -1, fmt.Errorf("%w: %q matches both Docker and containerd", errContainerIDAmbiguous, containerID)
+	}
 	if dockerErr == nil {
 		return dockerPID, nil
 	}
-	containerdPID, containerdErr := containerInitPIDInContainerdState(defaultContainerdStateDir, containerID)
 	if containerdErr == nil {
 		return containerdPID, nil
 	}
@@ -124,6 +130,8 @@ func containerRuntimeState() (containerProvider, string, string) {
 	return currContainerProvider, dockerRootDir, containerdStateDir
 }
 
+var errContainerIDAmbiguous = errors.New("container ID prefix is ambiguous")
+
 func resolveContainerID(parentDir, containerID string) (string, error) {
 	entries, err := os.ReadDir(parentDir)
 	if err != nil {
@@ -139,7 +147,7 @@ func resolveContainerID(parentDir, containerID string) (string, error) {
 			return containerID, nil
 		}
 		if match != "" {
-			return "", fmt.Errorf("container ID prefix is ambiguous: matches %q and %q", match, entry.Name())
+			return "", fmt.Errorf("%w: matches %q and %q", errContainerIDAmbiguous, match, entry.Name())
 		}
 		match = entry.Name()
 	}

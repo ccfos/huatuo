@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	serverresponse "github.com/ccfos/huatuo/internal/httpserver/response"
 	"github.com/ccfos/huatuo/internal/pod"
 )
@@ -27,11 +28,11 @@ const testContainerID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 func TestGetContainer(t *testing.T) {
 	handler := &NodeAPIHandler{
-		containerCSSBySubsys: func(id, subsys string) (pod.CgroupCSSRef, error) {
+		containerCSSBySubsys: func(id, subsys string) (cgroups.CSSRef, error) {
 			if id != testContainerID || subsys != "cpu" {
 				t.Fatalf("CSS lookup = (%q, %q), want (%q, cpu)", id, subsys, testContainerID)
 			}
-			return pod.CgroupCSSRef{CSSAddr: 0xffff888012345678, CgroupID: 42}, nil
+			return cgroups.CSSRef{CSSAddr: 0xffff888012345678, CgroupID: 42}, nil
 		},
 		containerByID: func(id string) (*pod.Container, error) {
 			if id != testContainerID {
@@ -93,11 +94,11 @@ func TestGetContainerNotFound(t *testing.T) {
 func TestGetContainerOmitsUnverifiedCSSRef(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		ref  pod.CgroupCSSRef
+		ref  cgroups.CSSRef
 		err  error
 	}{
-		{name: "address mismatch", ref: pod.CgroupCSSRef{CSSAddr: 0x200, CgroupID: 7}},
-		{name: "zero cgroup ID", ref: pod.CgroupCSSRef{CSSAddr: 0x100}},
+		{name: "address mismatch", ref: cgroups.CSSRef{CSSAddr: 0x200, CgroupID: 7}},
+		{name: "zero cgroup ID", ref: cgroups.CSSRef{CSSAddr: 0x100}},
 		{name: "lookup failure", err: errors.New("cache unavailable")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -108,7 +109,7 @@ func TestGetContainerOmitsUnverifiedCSSRef(t *testing.T) {
 						CgroupCss: map[string]uint64{"cpu": 0x100},
 					}, nil
 				},
-				containerCSSBySubsys: func(string, string) (pod.CgroupCSSRef, error) {
+				containerCSSBySubsys: func(string, string) (cgroups.CSSRef, error) {
 					return test.ref, test.err
 				},
 			}

@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/internal/cgroups"
 )
 
 func writeSchedBlameSuperMonitorCounters(
@@ -69,7 +69,7 @@ func TestSchedBlameSuperMonitorSampler(t *testing.T) {
 		throttleWait:  10,
 		cpuUsage:      1_000,
 	})
-	ref := pod.CgroupCSSRef{CSSAddr: 1, CgroupID: 10}
+	ref := cgroups.CSSRef{CSSAddr: 1, CgroupID: 10}
 	baseline := sampler.sample(containerID, cgroupPath, ref)
 	assert.False(t, baseline.valid)
 	assert.Equal(t, "baseline", baseline.invalidReason)
@@ -108,7 +108,7 @@ func TestSchedBlameSuperMonitorSamplerResetsAfterCounterDecrease(t *testing.T) {
 		hierarchyWait: 100,
 		cpuUsage:      100,
 	})
-	ref := pod.CgroupCSSRef{CSSAddr: 1, CgroupID: 10}
+	ref := cgroups.CSSRef{CSSAddr: 1, CgroupID: 10}
 	_ = sampler.sample(containerID, cgroupPath, ref)
 	writeSchedBlameSuperMonitorCounters(t, path, schedBlameSuperMonitorCounters{
 		hierarchyWait: 90,
@@ -144,17 +144,17 @@ func TestSchedBlameSuperMonitorSamplerResetsAfterCSSRefChange(t *testing.T) {
 		hierarchyWait: 100,
 		cpuUsage:      100,
 	})
-	_ = sampler.sample(containerID, cgroupPath, pod.CgroupCSSRef{CSSAddr: 1, CgroupID: 10})
+	_ = sampler.sample(containerID, cgroupPath, cgroups.CSSRef{CSSAddr: 1, CgroupID: 10})
 	writeSchedBlameSuperMonitorCounters(t, path, schedBlameSuperMonitorCounters{
 		hierarchyWait: 200,
 		cpuUsage:      200,
 	})
 
-	sample := sampler.sample(containerID, cgroupPath, pod.CgroupCSSRef{CSSAddr: 1, CgroupID: 11})
+	sample := sampler.sample(containerID, cgroupPath, cgroups.CSSRef{CSSAddr: 1, CgroupID: 11})
 	assert.False(t, sample.valid)
 	assert.Equal(t, "baseline", sample.invalidReason)
 
-	sample = sampler.sample(containerID, cgroupPath, pod.CgroupCSSRef{CSSAddr: 2, CgroupID: 11})
+	sample = sampler.sample(containerID, cgroupPath, cgroups.CSSRef{CSSAddr: 2, CgroupID: 11})
 	assert.False(t, sample.valid)
 	assert.Equal(t, "baseline", sample.invalidReason)
 }

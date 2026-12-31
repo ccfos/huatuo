@@ -36,6 +36,7 @@ import (
 
 	ibpf "github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
@@ -402,7 +403,7 @@ func (bitmap *schedBlameTargetBitmap) count() int {
 }
 
 type schedBlameState struct {
-	cssRefs                        [schedBlameMaxCSSIDs]pod.CgroupCSSRef
+	cssRefs                        [schedBlameMaxCSSIDs]cgroups.CSSRef
 	cssKnown                       [schedBlameMaxCSSIDs]bool
 	targetDenseByCSSID             [schedBlameMaxCSSIDs]uint8
 	targets                        [schedBlameMaxTargets]schedBlameTarget
@@ -490,12 +491,12 @@ func (state *schedBlameState) rebuildTargetDenseByCSSID() {
 	for cssID := range state.targetDenseByCSSID {
 		state.targetDenseByCSSID[cssID] = schedBlameNonTarget
 	}
-	denseIDByRef := make(map[pod.CgroupCSSRef]uint8, state.activeTargetCount())
+	denseIDByRef := make(map[cgroups.CSSRef]uint8, state.activeTargetCount())
 	for targetIndex := range state.targets {
 		state.targets[targetIndex].cssKnown = false
 		if state.targets[targetIndex].active() {
 			target := state.targets[targetIndex]
-			denseIDByRef[pod.CgroupCSSRef{
+			denseIDByRef[cgroups.CSSRef{
 				CSSAddr:  target.cssAddr,
 				CgroupID: target.cgroupID,
 			}] = uint8(targetIndex)
@@ -539,7 +540,7 @@ func (state *schedBlameState) handleIdentity(
 		identity.CSSAddr == 0 || identity.CgroupID == 0 {
 		return
 	}
-	state.cssRefs[identity.CSSID] = pod.CgroupCSSRef{
+	state.cssRefs[identity.CSSID] = cgroups.CSSRef{
 		CSSAddr: identity.CSSAddr, CgroupID: identity.CgroupID,
 	}
 	state.cssKnown[identity.CSSID] = true
@@ -1694,7 +1695,7 @@ func (runner *schedBlameRunner) sampleHighlightedSuperMonitor() map[uint64]sched
 	samples[target.cssAddr] = runner.superMonitorSampler.sample(
 		target.containerID,
 		target.cgroupPath,
-		pod.CgroupCSSRef{CSSAddr: target.cssAddr, CgroupID: target.cgroupID},
+		cgroups.CSSRef{CSSAddr: target.cssAddr, CgroupID: target.cgroupID},
 	)
 	runner.superMonitorSampler.retain(activeContainerIDs)
 	return samples

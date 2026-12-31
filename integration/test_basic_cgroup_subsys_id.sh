@@ -68,10 +68,10 @@ if ! HUATUO_CGROUP_SUBSYS_ID_OBJECT="${SUBSYS_ID_OBJECT}" \
 	HUATUO_CGROUP_SUBSYS_ID_SYMBOL="${SUBSYS_ID_SYNC_SYMBOL}" \
 	GOTMPDIR="${SUBSYS_ID_GO_TMP_DIR}" \
 	go test -mod=vendor -tags=integration ./internal/pod \
-	-run '^TestCgroupSubsysIDIntegration$' -count=1 \
+	-run '^Test(CgroupSubsysIDIntegration|ContainerCSSProbe)$' -count=1 \
 	> "${SUBSYS_ID_TEST_LOG}" 2>&1; then
 	sed -n '1,240p' "${SUBSYS_ID_TEST_LOG}" >&2
-	fatal "cgroup subsystem ID integration test failed"
+	fatal "cgroup subsystem ID or container CSS probe test failed"
 fi
 
-log_info "cgroup subsystem ID mapping verified"
+log_info "cgroup subsystem ID and container CSS probe tests completed"

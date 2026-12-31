@@ -24,14 +24,12 @@ import (
 
 	"github.com/cilium/ebpf"
 
-	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
-
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -285,7 +283,7 @@ func TestNewBpfLoadConfigAttachOpts(t *testing.T) {
 			cfg, err := newNativeMemoryBPFLoadConfig(
 				tc.mode,
 				123,
-				pod.CgroupCSSRef{CSSAddr: 456, CgroupID: 789},
+				cgroups.CSSRef{CSSAddr: 456, CgroupID: 789},
 				true,
 				42,
 			)
@@ -355,7 +353,7 @@ func TestNewBpfLoadConfigThreadFilter(t *testing.T) {
 			cfg, err := newNativeMemoryBPFLoadConfig(
 				profiling.ModeVirtualAlloc,
 				123,
-				pod.CgroupCSSRef{},
+				cgroups.CSSRef{},
 				tt.threadGroup,
 				100,
 			)

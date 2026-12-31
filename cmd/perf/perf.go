@@ -27,6 +27,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
@@ -61,7 +62,7 @@ func mainAction(ctx *cli.Context) error {
 	optPid := ctx.Uint64("pid")
 	optDuration := ctx.Int("duration")
 
-	var cgroupCSSRef pod.CgroupCSSRef
+	var cgroupCSSRef cgroups.CSSRef
 	if containerID := ctx.String("container-id"); containerID != "" {
 		var err error
 		cgroupCSSRef, err = pod.ContainerCSSBySubsys(containerID, "cpu")

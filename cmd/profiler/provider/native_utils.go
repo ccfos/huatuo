@@ -19,10 +19,11 @@ import (
 	"fmt"
 
 	"github.com/ccfos/huatuo/internal/bpf"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/pod"
 )
 
-func newNativeBPFConstants(pid int, cgroupCSSRef pod.CgroupCSSRef, threadGroup bool) map[string]any {
+func newNativeBPFConstants(pid int, cgroupCSSRef cgroups.CSSRef, threadGroup bool) map[string]any {
 	return map[string]any{
 		"profiler_filter_css_addr":  cgroupCSSRef.CSSAddr,
 		"profiler_filter_cgroup_id": cgroupCSSRef.CgroupID,
@@ -31,13 +32,13 @@ func newNativeBPFConstants(pid int, cgroupCSSRef pod.CgroupCSSRef, threadGroup b
 	}
 }
 
-func resolveContainerCgroupCSSRef(cfg *Config, subsys string) (pod.CgroupCSSRef, error) {
+func resolveContainerCgroupCSSRef(cfg *Config, subsys string) (cgroups.CSSRef, error) {
 	if cfg.ContainerID == "" {
-		return pod.CgroupCSSRef{}, nil
+		return cgroups.CSSRef{}, nil
 	}
 	ref, err := pod.ContainerCSSBySubsys(cfg.ContainerID, subsys)
 	if err != nil {
-		return pod.CgroupCSSRef{}, fmt.Errorf("resolve container %q %s CSS identity locally: %w", cfg.ContainerID, subsys, err)
+		return cgroups.CSSRef{}, fmt.Errorf("resolve container %q %s CSS identity locally: %w", cfg.ContainerID, subsys, err)
 	}
 	return ref, nil
 }

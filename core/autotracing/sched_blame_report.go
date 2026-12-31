@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
@@ -90,7 +91,7 @@ func (history *schedBlameExternalContentionRatioHistory) p99(
 }
 
 type schedBlameExternalCompetitorCharge struct {
-	ref      pod.CgroupCSSRef
+	ref      cgroups.CSSRef
 	chargeNs uint64
 }
 
@@ -185,7 +186,7 @@ func (state *schedBlameState) logExternalContentionRatio(
 func (state *schedBlameState) topExternalCompetitors(
 	targetIndex int,
 ) []schedBlameExternalCompetitorCharge {
-	chargeByRef := make(map[pod.CgroupCSSRef]uint64)
+	chargeByRef := make(map[cgroups.CSSRef]uint64)
 	for competitorCSSID := 0; competitorCSSID < schedBlameMaxCSSIDs; competitorCSSID++ {
 		if !state.cssKnown[competitorCSSID] {
 			continue
@@ -415,7 +416,7 @@ func schedBlameShortID(value string) string {
 var schedBlameContainerIDByCSSRef = pod.ContainerIDByCSSRef
 
 func schedBlameResolveCSSAddr(
-	ref pod.CgroupCSSRef,
+	ref cgroups.CSSRef,
 	css map[uint64]string,
 	containers map[string]*pod.Container,
 ) (string, string) {

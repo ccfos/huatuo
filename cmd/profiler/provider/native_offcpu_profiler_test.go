@@ -24,11 +24,13 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/cilium/ebpf"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -402,7 +404,7 @@ func TestNativeOffCPUBPFConstants(t *testing.T) {
 		OffCPUMinDurationUS: 250,
 		OffCPUStatsEnabled:  true,
 	}
-	constants := newNativeOffCPUBPFConstants(cfg, pod.CgroupCSSRef{CSSAddr: 456, CgroupID: 789})
+	constants := newNativeOffCPUBPFConstants(cfg, cgroups.CSSRef{CSSAddr: 456, CgroupID: 789})
 	require.Equal(t, uint32(123), constants["profiler_filter_pid"])
 	require.Equal(t, uint64(456), constants["profiler_filter_css_addr"])
 	require.Equal(t, uint64(789), constants["profiler_filter_cgroup_id"])
@@ -414,7 +416,7 @@ func TestNativeOffCPUBPFConstants(t *testing.T) {
 }
 
 func TestNativeOffCPUBPFConstantsDisablesEmptyCPUSet(t *testing.T) {
-	constants := newNativeOffCPUBPFConstants(&Config{}, pod.CgroupCSSRef{})
+	constants := newNativeOffCPUBPFConstants(&Config{}, cgroups.CSSRef{})
 	require.Equal(t, uint32(0), constants["profiler_offcpu_cpu_set_enabled"])
 	require.Equal(t, uint32(0), constants["profiler_offcpu_stats_enabled"])
 }

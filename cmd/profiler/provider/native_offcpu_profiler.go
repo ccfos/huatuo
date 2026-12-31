@@ -22,15 +22,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/internal/profiling/aggregation"
-	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
-
-	"github.com/ccfos/huatuo/internal/profiling/pipeline"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/profiling/aggregation"
+	"github.com/ccfos/huatuo/internal/profiling/bpfmap"
+	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -68,7 +66,7 @@ func nativeOffCPUAttachOptions() []bpf.AttachOption {
 	}
 }
 
-func newNativeOffCPUBPFConstants(cfg *Config, cgroupCSSRef pod.CgroupCSSRef) map[string]any {
+func newNativeOffCPUBPFConstants(cfg *Config, cgroupCSSRef cgroups.CSSRef) map[string]any {
 	constants := newNativeBPFConstants(cfg.PID(), cgroupCSSRef, cfg.ThreadGroup)
 	constants["profiler_offcpu_phase"] = offCPUPhaseCode(cfg.OffCPUPhase)
 	constants["profiler_offcpu_min_duration_ns"] = microsecondsToNanoseconds(cfg.OffCPUMinDurationUS)

@@ -28,15 +28,15 @@ import (
 	"syscall"
 	"time"
 
+	mapset "github.com/deckarep/golang-set"
+
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/cgroups/css"
 	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
-
-	"github.com/cilium/ebpf/btf"
-	mapset "github.com/deckarep/golang-set"
 )
 
 // XXX go:generate go run -mod=mod github.com/cilium/ebpf/cmd/bpf2go -target amd64 cgroupCssGather $BPF_DIR/cgroup_css_sync.c -- $BPF_INCLUDE
@@ -263,70 +263,11 @@ func cgroupInitSubSysIDs() error {
 }
 
 func loadCgroupSubSysIDs() error {
-	spec, err := btf.LoadSpec("/sys/kernel/btf/vmlinux")
-	if err != nil {
-		return fmt.Errorf("load kernel BTF: %w", err)
+	ids, err := css.Subsystems()
+	if err == nil {
+		cgroupCssID2SubSysNameMap = ids
 	}
-
-	var subsystems *btf.Enum
-	if err := spec.TypeByName("cgroup_subsys_id", &subsystems); err != nil {
-		return fmt.Errorf("find cgroup_subsys_id in kernel BTF: %w", err)
-	}
-
-	ids, err := cgroupSubSysIDNameMap(subsystems.Values)
-	if err != nil {
-		return err
-	}
-
-	cgroupCssID2SubSysNameMap = ids
-	return nil
-}
-
-func cgroupSubSysIDNameMap(values []btf.EnumValue) (map[int]string, error) {
-	ids := make(map[int]string, len(values))
-	nameIDs := make(map[string]int, len(values))
-	for _, value := range values {
-		name, ok := strings.CutSuffix(value.Name, "_cgrp_id")
-		if !ok {
-			continue
-		}
-		if value.Value >= uint64(len(containerCssPerfEvent{}.CSS)) {
-			continue
-		}
-
-		// Kernel BTF calls this controller io, while cgroup v1 paths and the
-		// project's canonical subsystem key use blkio.
-		if name == "io" {
-			name = subsystem.SubsystemBlkIO
-		}
-
-		id := int(value.Value)
-		if previous, ok := ids[id]; ok {
-			return nil, fmt.Errorf(
-				"cgroup subsystem id %d maps to both %q and %q",
-				id,
-				previous,
-				name,
-			)
-		}
-		if previous, ok := nameIDs[name]; ok {
-			return nil, fmt.Errorf(
-				"cgroup subsystem %q maps to both ids %d and %d",
-				name,
-				previous,
-				id,
-			)
-		}
-
-		ids[id] = name
-		nameIDs[name] = id
-	}
-
-	if len(ids) == 0 {
-		return nil, errors.New("cgroup_subsys_id has no subsystem values")
-	}
-
-	return ids, nil
+	return err
 }
 
 func cgroupCssExistedSync() error {
@@ -361,14 +302,14 @@ func cgroupCssExistedSync() error {
 // ContainerCSSBySubsys returns a paired CSS address and cgroup ID for one
 // container subsystem. A missing cache entry triggers one BPF sync.
 // This function is compatible with the shared cgroup lifecycle initialization.
-func ContainerCSSBySubsys(containerID, subsysName string) (CgroupCSSRef, error) {
+func ContainerCSSBySubsys(containerID, subsysName string) (cgroups.CSSRef, error) {
 	if containerID == "" {
-		return CgroupCSSRef{}, nil
+		return cgroups.CSSRef{}, nil
 	}
 
 	// Ensure subsystem IDs are initialized
 	if err := cgroupInitSubSysIDs(); err != nil {
-		return CgroupCSSRef{}, fmt.Errorf("init subsystem IDs: %w", err)
+		return cgroups.CSSRef{}, fmt.Errorf("init subsystem IDs: %w", err)
 	}
 
 	// Check if CSS data already exists in cache
@@ -379,54 +320,34 @@ func ContainerCSSBySubsys(containerID, subsysName string) (CgroupCSSRef, error) 
 		}
 	}
 
-	// CSS not found in cache, trigger one-time collection
-	if err := syncContainerCSS(containerID, subsysName); err != nil {
-		return CgroupCSSRef{}, fmt.Errorf("sync container CSS: %w", err)
+	path, err := containerSubsystemPath(containerID, subsysName)
+	if err != nil {
+		return cgroups.CSSRef{}, err
 	}
-
-	// Retry lookup after sync
-	cssList = cgroupListCssDataByKnode(containerID)
-	for _, css := range cssList {
-		if css.SubSys == subsysName {
-			return containerCSSRef(css, containerID)
+	probe, err := css.New(&css.Options{OnRead: func(event *abi.CgroupCSSEvent) error {
+		id := extractContainerID(bytesutil.ToStr(event.KnodeName[:]))
+		if id == "" || !strings.HasPrefix(id, containerID) {
+			return fmt.Errorf("cgroup %q does not belong to container %q", path, containerID)
 		}
+		return cgroupUpdateOrCreateCssData(event, id)
+	}})
+	if err != nil {
+		return cgroups.CSSRef{}, err
 	}
-
-	return CgroupCSSRef{}, fmt.Errorf("container %q CSS for subsystem %q not found", containerID, subsysName)
+	ref, err := probe.Path(context.Background(), path, subsysName)
+	return ref, errors.Join(err, probe.Close())
 }
 
-func containerCSSRef(css *containerCssMetaData, containerID string) (CgroupCSSRef, error) {
+func containerCSSRef(css *containerCssMetaData, containerID string) (cgroups.CSSRef, error) {
 	if css.CSS == 0 || css.CgroupID == 0 {
-		return CgroupCSSRef{}, fmt.Errorf("container %q %s CSS identity is incomplete: address=%#x cgroup_id=%#x",
+		return cgroups.CSSRef{}, fmt.Errorf("container %q %s CSS identity is incomplete: address=%#x cgroup_id=%#x",
 			containerID, css.SubSys, css.CSS, css.CgroupID)
 	}
-	return CgroupCSSRef{CSSAddr: css.CSS, CgroupID: css.CgroupID}, nil
+	return cgroups.CSSRef{CSSAddr: css.CSS, CgroupID: css.CgroupID}, nil
 }
 
-// syncContainerCSS triggers a one-time BPF-based CSS collection for a specific container.
-// It finds the container's cgroup path, reads a notification file to trigger the BPF program,
-// and waits for the CSS data to be populated.
-func syncContainerCSS(containerID, subsysName string) error {
-	// Find container cgroup path
-	cgroupPath, err := findContainerCgroupPath(containerID, subsysName)
-	if err != nil {
-		return fmt.Errorf("find container cgroup path: %w", err)
-	}
-
-	if cgroupPath == "" {
-		return fmt.Errorf("container %q cgroup path not found", containerID)
-	}
-
-	// Load BPF for one-time sync (similar to cgroupCssExistedSync but targeted)
-	if err := triggerContainerCSSSync(cgroupPath); err != nil {
-		return fmt.Errorf("trigger CSS sync: %w", err)
-	}
-
-	return nil
-}
-
-// findContainerCgroupPath resolves the container's kernel cgroup membership on this host.
-func findContainerCgroupPath(containerID, subsysName string) (string, error) {
+// containerSubsystemPath resolves the container's kernel cgroup membership on this host.
+func containerSubsystemPath(containerID, subsysName string) (string, error) {
 	paths, err := containerCgroupPathsByID(containerID)
 	if err != nil {
 		return "", err
@@ -482,51 +403,29 @@ func resolveCgroupFilesystemPath(root, membershipPath, notifyFile string) (strin
 	return cgroupPath, nil
 }
 
-// triggerContainerCSSSync loads BPF and triggers CSS collection for a specific cgroup path.
-func triggerContainerCSSSync(cgroupPath string) error {
-	// Load BPF for CSS collection
-	cssBpf, err := bpf.LoadBPF("cgroup_css_sync.o", nil)
-	if err != nil {
-		return fmt.Errorf("load BPF: %w", err)
+// ContainerByCSSRef reads a verified container binding without probing the kernel.
+func ContainerByCSSRef(ref cgroups.CSSRef, subsys string) (*Container, bool) {
+	if ref.CSSAddr == 0 || ref.CgroupID == 0 {
+		return nil, false
 	}
-	defer cssBpf.Close()
-
-	// Attach BPF programs
-	if err := cssBpf.AttachWithOptions([]bpf.AttachOption{
-		{
-			ProgramName: "bpf_cgroup_subsys_state_prog",
-			Symbol:      "cgroup_clone_children_read",
-		},
-		{
-			ProgramName: "bpf_cgroup_subsys_state_prog",
-			Symbol:      "memory_current_read",
-		},
-	}); err != nil {
-		return fmt.Errorf("attach BPF: %w", err)
+	value, ok := cgroupCssMetaDataMap.Load(ref.CSSAddr)
+	if !ok {
+		return nil, false
 	}
-
-	// Create event reader
-	reader, err := cssBpf.EventPipeByName(context.Background(), "cgroup_perf_events", bpf.DefaultPerfEventBufferBytes)
-	if err != nil {
-		return fmt.Errorf("create event pipe: %w", err)
+	record := value.(*containerCssMetaData)
+	if record.CgroupID != ref.CgroupID || record.SubSys != subsys {
+		return nil, false
 	}
-	defer reader.Close()
-
-	// Trigger notification by reading the file
-	var notifyFile string
-	switch cgroups.CgroupMode() {
-	case cgroups.Legacy, cgroups.Hybrid:
-		notifyFile = cgroupv1NotifyFile
-	case cgroups.Unified:
-		notifyFile = cgroupv2NotifyFile
+	containerView.mu.RLock()
+	defer containerView.mu.RUnlock()
+	cached := containerView.records[record.ContainerID]
+	if !containerView.isActive || containerView.err != nil || containerView.cssOwners[ref.CSSAddr] != 1 || cached == nil {
+		return nil, false
 	}
-
-	notifyPath := filepath.Join(cgroupPath, notifyFile)
-	if err := syncCgroupCSSFile(notifyPath, reader); err != nil {
-		return err
+	container := cached.container
+	if container == nil || container.ID != record.ContainerID || container.CgroupCss[subsys] != ref.CSSAddr {
+		return nil, false
 	}
-
-	log.Debugf("triggered CSS sync for cgroup path: %s", cgroupPath)
-
-	return nil
+	current, ok := cgroupCssMetaDataMap.Load(ref.CSSAddr)
+	return container, ok && current == value
 }

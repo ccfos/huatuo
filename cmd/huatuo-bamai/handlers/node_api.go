@@ -25,6 +25,7 @@ import (
 	apiv1 "github.com/ccfos/huatuo/apis/v1"
 	nodeapi "github.com/ccfos/huatuo/apis/v1/node"
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
+	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/httpserver/response"
 	nodecloudevents "github.com/ccfos/huatuo/internal/nodeagent/cloudevents"
 	"github.com/ccfos/huatuo/internal/nodeagent/operation"
@@ -45,7 +46,7 @@ type NodeAPIHandler struct {
 	keepAliveInterval    time.Duration
 	updateConfig         func(map[string]any) error
 	containerByID        func(string) (*pod.Container, error)
-	containerCSSBySubsys func(string, string) (pod.CgroupCSSRef, error)
+	containerCSSBySubsys func(string, string) (cgroups.CSSRef, error)
 	openAPI              nodeapi.GetOpenAPI200JSONResponse
 }
 

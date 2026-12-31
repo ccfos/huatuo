@@ -22,7 +22,6 @@ import (
 	"strings"
 
 	"github.com/ccfos/huatuo/internal/cgroups"
-	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/utils/parseutil"
 )
 
@@ -57,7 +56,7 @@ type schedBlameSuperMonitorFiles struct {
 
 type schedBlameSuperMonitorBaseline struct {
 	cgroupPath string
-	cssRef     pod.CgroupCSSRef
+	cssRef     cgroups.CSSRef
 	files      schedBlameSuperMonitorFiles
 	counters   schedBlameSuperMonitorCounters
 }
@@ -201,7 +200,7 @@ func calculateSchedBlameSuperMonitorSample(
 
 func (sampler *schedBlameSuperMonitorSampler) sample(
 	containerID, cgroupPath string,
-	cssRef pod.CgroupCSSRef,
+	cssRef cgroups.CSSRef,
 ) schedBlameSuperMonitorSample {
 	baseline, exists := sampler.baselines[containerID]
 	if !exists || baseline.cgroupPath != cgroupPath || baseline.cssRef != cssRef {

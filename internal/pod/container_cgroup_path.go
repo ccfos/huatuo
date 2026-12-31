@@ -15,10 +15,13 @@
 package pod
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,6 +34,101 @@ const (
 	defaultSystemdSuffix  = ".slice"
 	defaultNodeCgroupName = "kubepods"
 )
+
+// Kubelet uses UUIDs for API pods and 32 hex digits for static pod UIDs.
+var kubeletPodUID = regexp.MustCompile(`^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$`)
+
+// WalkKubeletContainerCgroups visits directly owned container directories on a controller mount.
+func WalkKubeletContainerCgroups(ctx context.Context, root string, visit func(path, id string)) error {
+	for _, qos := range []string{"", "burstable", "besteffort"} {
+		parent := cgroupPath{slices: []string{defaultNodeCgroupName}}
+		if qos != "" {
+			parent.slices = append(parent.slices, qos)
+		}
+		if err := walkKubeletPods(ctx, filepath.Join(root, parent.ToCgroupfs()), "pod", false, visit); err != nil {
+			return err
+		}
+		prefix := strings.Join(parent.slices, "-") + "-pod"
+		if err := walkKubeletPods(ctx, filepath.Join(root, parent.ToSystemd()), prefix, true, visit); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func walkKubeletPods(ctx context.Context, parent, prefix string, systemd bool, visit func(path, id string)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pods, err := os.ReadDir(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !pod.IsDir() || !isKubeletPodDir(pod.Name(), prefix, systemd) {
+			continue
+		}
+		podPath := filepath.Join(parent, pod.Name())
+		leaves, err := os.ReadDir(podPath)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, leaf := range leaves {
+			if !leaf.IsDir() {
+				continue
+			}
+			if id := kubeletLeafID(leaf.Name(), systemd); id != "" {
+				visit(filepath.Join(podPath, leaf.Name()), id)
+			}
+		}
+	}
+	return nil
+}
+
+func isKubeletPodDir(name, prefix string, systemd bool) bool {
+	uid, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return false
+	}
+	if systemd {
+		uid, ok = strings.CutSuffix(uid, defaultSystemdSuffix)
+		if !ok || strings.Contains(uid, "-") {
+			return false
+		}
+		uid = strings.ReplaceAll(uid, "_", "-")
+	}
+	return kubeletPodUID.MatchString(uid)
+}
+
+func kubeletLeafID(name string, systemd bool) string {
+	if systemd {
+		var ok bool
+		name, ok = strings.CutSuffix(name, ".scope")
+		if !ok {
+			return ""
+		}
+		if id, ok := strings.CutPrefix(name, "cri-containerd-"); ok {
+			name = id
+		} else if id, ok := strings.CutPrefix(name, "docker-"); ok {
+			name = id
+		} else {
+			return ""
+		}
+	}
+	if len(name) != 64 || strings.Trim(name, "0123456789abcdef") != "" {
+		return ""
+	}
+	return name
+}
 
 // slices: {"kubepods", "burstable", "pod1234-abcd-5678-efgh"}
 // scope: systemd scope unit appended after the slice hierarchy (systemd driver only).
