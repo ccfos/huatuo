@@ -6,6 +6,7 @@
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib_apiserver_tracing.sh"
+source "${ROOT_DIR}/integration/lib_continuous_profiling.sh"
 
 readonly OBSERVATION_PROBE="${ROOT_DIR}/_output/tests/profiling-probe"
 
@@ -35,9 +36,7 @@ main() {
 	node_body='{"kind":"tracing","scope":"host","execution_timeout_seconds":30,"spec":{"cli":"tracing-fixture","args":["--events","1"]}}'
 	post_node_operation 202 "$(jq -c --arg id "$task" '.request_id=$id' <<< "$node_body")"
 
-	profile_window=$(jq -nc --arg id "$window" '{tracer_id:$id,started_unix_nano:1700000000000000000,
-		profile_name:"process_cpu",sample_types:[{type:"cpu",unit:"nanoseconds"}],
-		aggregated:{time_nanos:1700000001000000000,frames:[{name:"main"}],stacks:[[0]],samples:[{user_stack:1,value:[1]}]}}')
+	profile_window=$(profiling_window_json "$window" 1)
 	"$OBSERVATION_PROBE" submit-window "$task" <<< "$profile_window" || fatal "profiling rejected a valid task XID"
 	query=$(jq -nc --arg id "$task" '{query:{term:{"tracer_task_id.keyword":$id}}}')
 	wait_until 20 0.2 task_documents_are_visible "$task" "$query" || fatal "exact task lookup did not return both observations: $(< "$TRACING_RESPONSE")"
@@ -53,9 +52,9 @@ main() {
 		grep -Fq 'remote commit' "$TRACING_RESPONSE" || fatal "missing tracing commit rejection: $(< "$TRACING_RESPONSE")"
 		reject_profile_commit submit-window "$id" <<< "$profile_window"
 		reject_profile_commit commit-empty "$id"
-		reject_profile_commit submit-window "$rejected_task" <<< "$(jq -c --arg id "$id" '.tracer_id=$id' <<< "$profile_window")"
+		reject_profile_commit submit-window "$rejected_task" <<< "$(profiling_window_json "$id" 1)"
 	done
-	reject_profile_commit submit-window "$rejected_task" <<< "$(jq -c --arg id "profiling-publication:$task" '.tracer_id=$id' <<< "$profile_window")"
+	reject_profile_commit submit-window "$rejected_task" <<< "$(profiling_window_json "profiling-publication:$task" 1)"
 	"$OBSERVATION_PROBE" commit-empty "$empty_task" || fatal "profiling rejected an empty task"
 	for published in "$task" "$empty_task"; do
 		storage_request "$TRACING_RESPONSE" "$STORAGE_ADDR/$TRACING_INDEX/_doc/profiling-publication:$published" || fatal "cannot read task marker"

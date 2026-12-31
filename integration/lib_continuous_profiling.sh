@@ -197,6 +197,17 @@ continuous_profiling_start_stack() {
 		"$@"
 }
 
+profiling_window_json() {
+	local id=$1 value=$2 sample_type=${3:-cpu}
+	# jq 1.6 can print epoch nanoseconds as 1.7e+18, which Go rejects for int64.
+	cat << EOF
+{"tracer_id":"$id","started_unix_nano":1700000000000000000,
+ "profile_name":"process_$sample_type","sample_types":[{"type":"$sample_type","unit":"nanoseconds"}],
+ "aggregated":{"time_nanos":1700000001000000000,"frames":[{"name":"duplicate_window_fixture"}],
+ "stacks":[[0]],"samples":[{"user_stack":1,"value":[$value]}]}}
+EOF
+}
+
 profiling_publication_ready() {
 	local index_pattern=$1 tracer_task_id=$2 profile_type=$3 output_dir=$4
 	jq -nc --arg id "$tracer_task_id" '

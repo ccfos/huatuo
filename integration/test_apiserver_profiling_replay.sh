@@ -10,17 +10,6 @@ source "${ROOT_DIR}/integration/lib_apiserver_query.sh"
 require_commands python3
 readonly HIT_PROFILE_TYPE=process_cpu:cpu:nanoseconds:cpu:nanoseconds
 
-# Older jq versions emit nanosecond timestamps in scientific notation,
-# which the probe cannot decode into int64 fields.
-replay_window() {
-	cat << EOF
-{"tracer_id":"$1","started_unix_nano":1700000000000000000,
- "profile_name":"process_${3:-cpu}","sample_types":[{"type":"${3:-cpu}","unit":"nanoseconds"}],
- "aggregated":{"time_nanos":1700000001000000000,"frames":[{"name":"duplicate_window_fixture"}],
- "stacks":[[0]],"samples":[{"user_stack":1,"value":[$2]}]}}
-EOF
-}
-
 assert_hit_weight() {
 	local actual
 	actual=$(jq -er '.flamegraph.total' "$1") || return 1
@@ -85,7 +74,7 @@ EOF
 	query_and_verify_flamegraph "$by_task,hostname=\"wrong-host\"" 40 41 0 404
 	query_and_verify_flamegraph "$by_task,region=\"wrong-region\"" 10 20 0 404
 	query_and_verify_flamegraph "$by_task" 40 41 0 404 container
-	replay_window d0000000000000005180 7 offcpu | "$PROBE" submit-window d0000000000000005190
+	profiling_window_json d0000000000000005180 7 offcpu | "$PROBE" submit-window d0000000000000005190
 	query_and_verify_flamegraph 'tracer_task_id="d0000000000000005190"' 40 41 0 404
 	"$PROBE" commit-empty d0000000000000005200
 	query_and_verify_flamegraph 'tracer_task_id="d0000000000000005200"' 40 41 0
@@ -103,9 +92,9 @@ main() {
 	wait_job "$task" completed
 	index=$(storage_test_index huatuo_continuous_profiling_test)
 
-	window=$(replay_window "$first" 7)
+	window=$(profiling_window_json "$first" 7)
 	"$PROBE" submit-window "$task" <<< "$window" || fatal "first window was rejected"
-	replay_window "$second" 7 | "$PROBE" submit-window "$task" || fatal "second window was rejected"
+	profiling_window_json "$second" 7 | "$PROBE" submit-window "$task" || fatal "second window was rejected"
 	request GET "/v1/profiling/$task/raw?limit=2" 200
 	before=$RESPONSE
 	jq -e --arg first "$first" --arg second "$second" '.data.items | (map(.tracer_id)|sort)==[$first,$second]' "$before" > /dev/null \
@@ -113,7 +102,7 @@ main() {
 	stored="$HUATUO_BAMAI_TEST_TMPDIR/first-window.json"
 	storage_request "$stored" "$STORAGE_ADDR/$index/_doc/$first" || fatal "cannot read the first stored window"
 
-	changed=$(replay_window "$first" 19)
+	changed=$(profiling_window_json "$first" 19)
 	"$PROBE" submit-window "$task" <<< "$window" || fatal "identical replay blocked publication"
 	"$PROBE" submit-window "$task" <<< "$changed" || fatal "changed replay blocked publication"
 	"$PROBE" submit-window "$other" <<< "$changed" || fatal "cross-task duplicate blocked publication"
