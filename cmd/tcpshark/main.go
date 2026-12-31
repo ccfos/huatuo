@@ -65,6 +65,15 @@ func main() {
 		if err := validateFlags(c, output); err != nil {
 			return err
 		}
+		closeLog, err := toolcli.ConfigureLogging(c, log.DefaultConfig(), c.App.ErrWriter, &output)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := closeLog(); err != nil {
+				returnErr = errors.Join(returnErr, err)
+			}
+		}()
 		options := resolveRunOptions(c, versionInfo.Version, output)
 		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, options.retransmit.TracerType)
 		if err != nil {

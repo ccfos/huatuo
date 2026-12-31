@@ -55,6 +55,15 @@ func mainAction(cliCtx *cli.Context, out toolcli.OutputOptions) (returnErr error
 		return err
 	}
 
+	closeLog, err := toolcli.ConfigureLogging(cliCtx, log.DefaultConfig(), cliCtx.App.ErrWriter, &cfg.output)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := closeLog(); err != nil {
+			returnErr = errors.Join(returnErr, err)
+		}
+	}()
 	ctx, signals, stopSignals := profile.SubscribeRunSignals(cliCtx.Context, nil)
 	defer stopSignals()
 
@@ -89,6 +98,7 @@ func mainAction(cliCtx *cli.Context, out toolcli.OutputOptions) (returnErr error
 		Duration:              duration,
 		OutputFormat:          cfg.output.Format,
 		OutputDestination:     cfg.output.Path,
+		CheckOutputFile:       cfg.output.CheckFile,
 		Signals:               signals,
 	}, task)
 }
@@ -113,8 +123,6 @@ func main() {
 		if err := validateFlags(ctx, out); err != nil {
 			return err
 		}
-		log.SetOutput(ctx.App.ErrWriter)
-		log.SetLevel("warn")
 		return mainAction(ctx, out)
 	}
 

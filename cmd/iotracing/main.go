@@ -72,16 +72,7 @@ func main() {
 	app.Usage = "eBPF tracer for Linux block I/O latency, with per-process and per-file attribution"
 	app.Action = mainAction
 	app.Flags = appFlags()
-	app.Before = func(c *cli.Context) error {
-		if err := validateFlags(c); err != nil {
-			return err
-		}
-
-		log.SetOutput(c.App.ErrWriter)
-
-		return nil
-	}
-
+	app.Before = validateFlags
 	versionInfo = version.Wire(app, version.Seed{
 		Name:      iotracingToolName,
 		Version:   AppVersion,
@@ -112,6 +103,16 @@ func mainAction(c *cli.Context) (returnErr error) {
 	if err != nil {
 		return err
 	}
+
+	closeLog, err := toolcli.ConfigureLogging(c, log.DefaultConfig(), c.App.ErrWriter, &out)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := closeLog(); err != nil {
+			returnErr = errors.Join(returnErr, err)
+		}
+	}()
 
 	profileOptions, err := loadIOProfileOptions(c, out)
 	if err != nil {

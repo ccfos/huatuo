@@ -64,7 +64,7 @@ sudo ./_output/bin/irqtracing \
   --output-format flamegraph --output-path irqtracing.svg
 ```
 
-The shared collection framework logs a warning when a window contains dropped samples, including the task ID and counts by reason. IRQ logs at warning level or above go to stderr; results go to the specified destination. Failure to write diagnostic logs does not prevent data export.
+The shared collection framework logs a warning when a window contains dropped samples, including the task ID and counts by reason. IRQ logs default to info on stderr. Use `--log-file` to append diagnostics to a file and `--log-size` to set its rotation threshold in MiB. A log file open error stops capture before collection begins.
 
 ### Remote Storage
 

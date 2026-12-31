@@ -28,21 +28,20 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
-	"github.com/ccfos/huatuo/internal/toolcli/output"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type dropwatchOptions struct {
-	kernelLineMode        symbol.KernelLineMode
-	bpfPath               string
-	filterExpression      string
-	device                string
-	deviceExcluded        string
-	durationSeconds       int
-	outputFormat          output.Format
-	outputPath            string
-	syncMode              toolstream.SyncMode
+	kernelLineMode   symbol.KernelLineMode
+	bpfPath          string
+	filterExpression string
+	device           string
+	deviceExcluded   string
+	durationSeconds  int
+	destination      toolcli.OutputOptions
+
 	taskID                string
 	maxEventsPerSecond    uint64
 	tracerType            string
@@ -53,7 +52,7 @@ type dropwatchOptions struct {
 
 func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error) {
 	if ctx.Err() != nil {
-		if options.syncMode == toolstream.SyncModeSync {
+		if options.destination.SyncMode == toolstream.SyncModeSync {
 			return ctx.Err()
 		}
 		return nil
@@ -83,12 +82,10 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 	}
 
 	sink, sinkCleanup, err := newWriter(runCtx, options.output, &writerOptions{
-		outputFormat:          options.outputFormat,
-		outputPath:            options.outputPath,
+		destination:           options.destination,
 		toolName:              dropwatchToolName,
 		version:               options.version,
 		taskID:                options.taskID,
-		syncMode:              options.syncMode,
 		tracerType:            options.tracerType,
 		tracerStartedUnixNano: options.tracerStartedUnixNano,
 	})
@@ -96,7 +93,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		return err
 	}
 	defer func() {
-		if options.syncMode == toolstream.SyncModeSync && ctx.Err() != nil {
+		if options.destination.SyncMode == toolstream.SyncModeSync && ctx.Err() != nil {
 			returnErr = errors.Join(returnErr, ctx.Err())
 		}
 		if err := sinkCleanup(returnErr); err != nil && !errors.Is(returnErr, err) {

@@ -506,7 +506,7 @@ func TestResolveRunOptions(t *testing.T) {
 				cfg.Tracing.MaxEventsPerSecond != 12 || !cfg.Tracing.TLPEnabled {
 				t.Fatalf("tracing config = %+v", cfg.Tracing)
 			}
-			if cfg.Output != &stdout || cfg.OutputFormat != output.JSON ||
+			if cfg.Output != &stdout || cfg.OutputOptions.Format != output.JSON ||
 				cfg.ToolName != tcpSharkToolName || cfg.Version != "test-version" ||
 				cfg.TracerType != types.TracerRunTypeTracing {
 				t.Fatalf("session config = %+v", cfg)

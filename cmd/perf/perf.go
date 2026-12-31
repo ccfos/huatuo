@@ -16,6 +16,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,6 +35,7 @@ import (
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -49,7 +51,7 @@ var (
 
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/perf.c -o $BPF_DIR/perf.o
 
-func mainAction(ctx *cli.Context) error {
+func mainAction(ctx *cli.Context) (returnErr error) {
 	kernelLineMode := symbol.KernelLineMode(ctx.Int(toolcli.FileNameLineWithKernelFlagName))
 	showTUI := ctx.Bool("tui")
 	if showTUI {
@@ -58,6 +60,20 @@ func mainAction(ctx *cli.Context) error {
 		}
 	}
 
+	writer := io.Discard
+	if ctx.IsSet(toolcli.LogLevelFlagName) {
+		writer = ctx.App.ErrWriter
+	}
+	result := toolcli.OutputOptions{Format: output.JSON, Path: output.Stdout}
+	closeLog, err := toolcli.ConfigureLogging(ctx, log.DefaultConfig(), writer, &result)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := closeLog(); err != nil {
+			returnErr = errors.Join(returnErr, err)
+		}
+	}()
 	bpfPath := ctx.String("bpf-path")
 	optPid := ctx.Uint64("pid")
 	optDuration := ctx.Int("duration")
@@ -153,7 +169,8 @@ func main() {
 	app := cli.NewApp()
 	app.Name = perfToolName
 	app.Usage = "eBPF on-CPU sampling profiler for Linux, scoped by PID or container"
-	app.Flags = []cli.Flag{
+	app.Flags = append(
+		toolcli.LogFlags(),
 		toolcli.FileNameLineWithKernelFlag(),
 		&cli.StringFlag{
 			Name:  "bpf-path",
@@ -179,13 +196,12 @@ func main() {
 			Name:  "tui",
 			Usage: "open an interactive terminal flamegraph viewer instead of printing JSON",
 		},
-	}
+	)
 
 	app.Before = func(ctx *cli.Context) error {
 		if err := symbol.KernelLineMode(ctx.Int(toolcli.FileNameLineWithKernelFlagName)).Validate(); err != nil {
 			return fmt.Errorf("--%s: %w", toolcli.FileNameLineWithKernelFlagName, err)
 		}
-		log.SetOutput(io.Discard)
 		return nil
 	}
 

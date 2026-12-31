@@ -65,7 +65,7 @@ sudo ./_output/bin/irqtracing \
   --output-format flamegraph --output-path irqtracing.svg
 ```
 
-公共采集框架在窗口存在丢样时统一记录警告，包含任务 ID 和各类丢样数量。IRQ 的 warning 及以上日志写入 stderr，采集结果写入指定目标；诊断日志写入失败不会阻止数据导出。
+公共采集框架在窗口存在丢样时统一记录警告，包含任务 ID 和各类丢样数量。IRQ 默认将 info 及以上级别的日志写入 stderr。使用 `--log-file` 指定诊断日志文件，`--log-size` 设置轮转阈值，单位为 MiB。日志文件打开失败时，命令在采集开始前报错。
 
 ### 远端存储
 

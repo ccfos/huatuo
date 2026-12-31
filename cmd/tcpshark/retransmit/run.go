@@ -39,17 +39,16 @@ func Run(ctx context.Context, cfg *RunConfig) (returnErr error) {
 	group, groupCtx := errgroup.WithContext(ctx)
 
 	// Establish output before attaching probes; deferred cleanup ends it last.
-	outputPath := cfg.OutputPath
-	if outputPath == "" && cfg.OutputFormat != output.Stream {
-		outputPath = output.Stdout
+	destination := cfg.OutputOptions
+	if destination.Path == "" && destination.Format != output.Stream {
+		destination.Path = output.Stdout
 	}
 	sink, sinkCleanup, err := newWriter(groupCtx, cfg.Output, &writerOptions{
-		outputFormat:          cfg.OutputFormat,
-		outputPath:            outputPath,
-		toolName:              cfg.ToolName,
-		version:               cfg.Version,
-		taskID:                cfg.TracerTaskID,
-		syncMode:              cfg.SyncMode,
+		destination: destination,
+		toolName:    cfg.ToolName,
+		version:     cfg.Version,
+		taskID:      cfg.TracerTaskID,
+
 		tracerType:            cfg.TracerType,
 		tracerStartedUnixNano: cfg.TracerStartedUnixNano,
 	})

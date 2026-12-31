@@ -18,8 +18,7 @@ import (
 	"io"
 
 	"github.com/ccfos/huatuo/internal/dropwatch"
-	"github.com/ccfos/huatuo/internal/toolcli/output"
-	"github.com/ccfos/huatuo/internal/toolstream"
+	"github.com/ccfos/huatuo/internal/toolcli"
 )
 
 // Config configures one TCP retransmit tracing instance.
@@ -39,10 +38,9 @@ type RunConfig struct {
 	TracerType            string
 	TracerStartedUnixNano int64
 	Output                io.Writer
-	OutputFormat          output.Format
-	OutputPath            string
-	SyncMode              toolstream.SyncMode
-	ToolName              string
-	Version               string
-	TracerTaskID          string
+	OutputOptions         toolcli.OutputOptions
+
+	ToolName     string
+	Version      string
+	TracerTaskID string
 }

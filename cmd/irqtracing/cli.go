@@ -55,7 +55,7 @@ type irqTracingConfig struct {
 
 func appFlags() []cli.Flag {
 	return append(
-		toolcli.OutputFlags(toolcli.IRQOutput),
+		append(toolcli.OutputFlags(toolcli.IRQOutput), toolcli.LogFlags()...),
 		toolcli.FileNameLineWithKernelFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{

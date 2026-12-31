@@ -50,7 +50,7 @@ const (
 
 func appFlags() []cli.Flag {
 	return append(
-		toolcli.OutputFlags(toolcli.EventOutput),
+		append(toolcli.OutputFlags(toolcli.EventOutput), toolcli.LogFlags()...),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
@@ -158,14 +158,12 @@ func resolveRunOptions(c *cli.Context, version string, output toolcli.OutputOpti
 			MaxEventsPerSecond: c.Uint64(cliFlagMaxEventsPerSecond),
 			TLPEnabled:         c.Bool(cliFlagEnableTLP),
 		},
-		TracerType:   c.String(toolcli.TracerTypeFlagName),
-		Output:       c.App.Writer,
-		OutputFormat: output.Format,
-		OutputPath:   output.Path,
-		ToolName:     tcpSharkToolName,
-		Version:      version,
-		TracerTaskID: c.String(toolcli.TracerTaskIDFlagName),
-		SyncMode:     output.SyncMode,
+		TracerType:    c.String(toolcli.TracerTypeFlagName),
+		Output:        c.App.Writer,
+		OutputOptions: output,
+		ToolName:      tcpSharkToolName,
+		Version:       version,
+		TracerTaskID:  c.String(toolcli.TracerTaskIDFlagName),
 	}
 	if c.Bool(cliFlagWithDropwatch) {
 		cfg.Dropwatch = &dropwatch.Config{

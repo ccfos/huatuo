@@ -42,7 +42,7 @@ const (
 
 func appFlags() []cli.Flag {
 	return append(
-		toolcli.OutputFlags(toolcli.EventOutput),
+		append(toolcli.OutputFlags(toolcli.EventOutput), toolcli.LogFlags()...),
 		toolcli.FileNameLineWithKernelFlag(),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),

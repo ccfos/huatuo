@@ -64,6 +64,15 @@ func main() {
 		if err := validateFlags(c, output); err != nil {
 			return err
 		}
+		closeLog, err := toolcli.ConfigureLogging(c, log.DefaultConfig(), c.App.ErrWriter, &output)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := closeLog(); err != nil {
+				returnErr = errors.Join(returnErr, err)
+			}
+		}()
 		tracerType := c.String(toolcli.TracerTypeFlagName)
 		tracerStartedUnixNano, err := toolcli.ResolveTracerStartedUnixNano(c, tracerType)
 		if err != nil {
@@ -88,9 +97,7 @@ func main() {
 			device:                c.String(cliFlagDevice),
 			deviceExcluded:        c.String(cliFlagDeviceExcluded),
 			durationSeconds:       c.Int(cliFlagDuration),
-			outputFormat:          output.Format,
-			outputPath:            output.Path,
-			syncMode:              output.SyncMode,
+			destination:           output,
 			taskID:                c.String(toolcli.TracerTaskIDFlagName),
 			maxEventsPerSecond:    c.Uint64(cliFlagMaxEventsPerSecond),
 			tracerType:            tracerType,

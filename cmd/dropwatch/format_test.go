@@ -33,6 +33,7 @@ import (
 	"github.com/ccfos/huatuo/internal/packet"
 	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
 	"github.com/ccfos/huatuo/pkg/types"
@@ -374,10 +375,9 @@ func TestSocketOutputCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: path},
+		toolName:    "test",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -430,10 +430,9 @@ func TestSocketOutputCancellationPreservesCleanupFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: path},
+		toolName:    "test",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -462,10 +461,9 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: path},
+		toolName:    "test",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)

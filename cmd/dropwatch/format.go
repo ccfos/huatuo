@@ -122,16 +122,14 @@ func (s *socketWriter) Write(ev *types.DropWatchTracing) error {
 type writerOptions struct {
 	tracerType            string
 	tracerStartedUnixNano int64
-	outputFormat          output.Format
-	outputPath            string
+	destination           toolcli.OutputOptions
 	toolName              string
 	version               string
 	taskID                string
-	syncMode              toolstream.SyncMode
 }
 
 func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions) (writer, func(error) error, error) {
-	if options.outputFormat == output.Stream {
+	if options.destination.Format == output.Stream {
 		id, err := toolcli.TaskIDForStream(options.tracerType, options.taskID)
 		if err != nil {
 			return nil, nil, err
@@ -145,9 +143,9 @@ func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions)
 			return nil, nil, fmt.Errorf("encode tracing stream metadata: %w", err)
 		}
 		client, err := toolstream.NewClient(&toolstream.ClientOptions{
-			SockPath:    options.outputPath,
+			SockPath:    options.destination.Path,
 			ServiceName: tracingdomain.StoreServiceName,
-			SyncMode:    options.syncMode,
+			SyncMode:    options.destination.SyncMode,
 			ToolName:    options.toolName,
 			Version:     options.version,
 			ID:          id,
@@ -158,7 +156,7 @@ func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions)
 		}
 		outputCtx := context.WithoutCancel(runCtx)
 		cleanup := func(failure error) error {
-			endErr := toolcli.EndOutput(outputCtx, client, options.syncMode, failure)
+			endErr := toolcli.EndOutput(outputCtx, client, options.destination.SyncMode, failure)
 			if closeErr := client.Close(); closeErr != nil {
 				return errors.Join(endErr, closeErr)
 			}
@@ -172,16 +170,15 @@ func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions)
 		}, cleanup, nil
 	}
 
-	if options.outputFormat != output.Text && options.outputFormat != output.JSON {
-		return nil, nil, fmt.Errorf("unsupported output %q", options.outputFormat)
+	if options.destination.Format != output.Text && options.destination.Format != output.JSON {
+		return nil, nil, fmt.Errorf("unsupported output %q", options.destination.Format)
 	}
-	dest := toolcli.OutputOptions{Format: options.outputFormat, Path: options.outputPath}
-	w, closeOutput, err := dest.OpenLocal(stdout, "dropwatch", localfile.Append)
+	w, closeOutput, err := options.destination.OpenLocal(stdout, "dropwatch", localfile.Append)
 	if err != nil {
 		return nil, nil, err
 	}
 	cleanup := func(error) error { return closeOutput() }
-	if options.outputFormat == output.JSON {
+	if options.destination.Format == output.JSON {
 		return &jsonWriter{w: w}, cleanup, nil
 	}
 	return &textWriter{w: w}, cleanup, nil

@@ -30,6 +30,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
@@ -354,7 +355,7 @@ func TestNewWriterUsesInjectedOutput(t *testing.T) {
 			t.Parallel()
 
 			var output bytes.Buffer
-			got, cleanup, err := newWriter(t.Context(), &output, &writerOptions{outputPath: "stdout", outputFormat: tt.outputFormat})
+			got, cleanup, err := newWriter(t.Context(), &output, &writerOptions{destination: toolcli.OutputOptions{Path: "stdout", Format: tt.outputFormat}})
 			if err != nil {
 				t.Fatalf("newWriter() error = %v", err)
 			}
@@ -387,13 +388,13 @@ func TestNewWriterRejectsInvalidOutput(t *testing.T) {
 	}{
 		{
 			name:    "nil output",
-			options: writerOptions{outputPath: "stdout", outputFormat: output.Text},
+			options: writerOptions{destination: toolcli.OutputOptions{Path: "stdout", Format: output.Text}},
 			wantErr: "output is nil",
 		},
 		{
 			name:    "unsupported format",
 			output:  io.Discard,
-			options: writerOptions{outputPath: "stdout", outputFormat: "yaml"},
+			options: writerOptions{destination: toolcli.OutputOptions{Path: "stdout", Format: "yaml"}},
 			wantErr: `unsupported output "yaml"`,
 		},
 	}
@@ -518,10 +519,9 @@ func TestSocketOutputCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: path},
+		toolName:    "test",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -572,10 +572,9 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: path},
+		toolName:    "test",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -675,11 +674,9 @@ func TestSocketWriterPreservesCorrelationResult(t *testing.T) {
 		}
 	})
 	sink, closeSink, err := newWriter(t.Context(), nil, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   socketPath,
-		syncMode:     toolstream.SyncModeSync,
-		toolName:     "tcpshark",
-		version:      "test",
+		destination: toolcli.OutputOptions{Format: "stream", Path: socketPath, SyncMode: toolstream.SyncModeSync},
+		toolName:    "tcpshark",
+		version:     "test",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -764,11 +761,9 @@ func TestSynchronousCleanupPreservesConfirmationTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	sink, cleanup, err := newWriter(ctx, io.Discard, &writerOptions{
-		outputFormat: "stream",
-		outputPath:   path,
-		toolName:     "test",
-		version:      "1",
-		syncMode:     toolstream.SyncModeSync,
+		destination: toolcli.OutputOptions{Format: "stream", Path: path, SyncMode: toolstream.SyncModeSync},
+		toolName:    "test",
+		version:     "1",
 	})
 	if err != nil {
 		t.Fatal(err)
