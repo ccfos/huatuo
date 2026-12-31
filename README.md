@@ -78,6 +78,8 @@ HUATUO exposes kernel telemetry through [Model Context Protocol (MCP)](./docs/re
 
 ## Getting Started
 
+- **HuaTuo live demo** (<http://console.huatuo.tech:3000/dashboards>)
+
 - **Quick Run**
 
   To launch the HUATUO service with Docker:

@@ -80,6 +80,8 @@ HUATUO 通过 [Model Context Protocol（MCP）](./docs/reference/mcp_zh.md) 将�
 
 ## 快速上手
 
+- **HuaTuo 在线演示** (<http://console.huatuo.tech:3000/dashboards>)
+
 - **极速体验**
 
   使用 Docker 一键启动华佗核心服务：
