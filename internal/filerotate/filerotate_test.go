@@ -22,7 +22,68 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestOpenLogRotatesThroughSymlinkChain(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "active.log")
+	// This link also matches the archive retention pattern.
+	hop := filepath.Join(dir, "active-2000-01-01T00-00-00.000.log")
+	link := filepath.Join(dir, "service.log")
+	require.NoError(t, os.Symlink(filepath.Base(target), hop))
+	require.NoError(t, os.Symlink(filepath.Base(hop), link))
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	require.NoError(t, os.Truncate(target, 1<<20))
+	const marker = "after rotation\n"
+	w, err := OpenLog(link, 1, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+
+	_, err = w.Write([]byte(marker))
+	require.NoError(t, err)
+	data, err := os.ReadFile(hop)
+	require.NoError(t, err)
+	require.Equal(t, len(marker), len(data))
+	require.Equal(t, marker, string(data))
+	_, err = w.Write(bytes.Repeat([]byte{'x'}, (1<<20)-len(marker)))
+	require.NoError(t, err)
+
+	// An operator may switch the configured link between rotations.
+	replacement := filepath.Join(dir, "other.log")
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(filepath.Base(replacement), link))
+	_, err = w.Write([]byte(marker))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoFileExists(t, replacement)
+	require.NoError(t, os.WriteFile(replacement, []byte("existing\n"), 0o600))
+	_, err = w.Write([]byte(marker))
+	require.NoError(t, err)
+	data, err = os.ReadFile(replacement)
+	require.NoError(t, err)
+	require.Equal(t, "existing\n"+marker, string(data))
+	got, err := os.Readlink(link)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Base(replacement), got)
+}
+
+func TestOpenLogPreservesCurrentPermissionsOnRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "active.log")
+	w, err := OpenLog(path, 1, nil, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, w.Close()) })
+	_, err = w.Write(bytes.Repeat([]byte{'x'}, 1<<20))
+	require.NoError(t, err)
+
+	// Operators can correct the live file's permissions after the writer starts.
+	require.NoError(t, os.Chmod(path, 0o660))
+	_, err = w.Write([]byte("rotated\n"))
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o660), info.Mode().Perm())
+}
 
 func TestNewSizeRotator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.log")

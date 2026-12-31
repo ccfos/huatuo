@@ -119,3 +119,5 @@ When the hardware PMU event or sampling is unsupported, the command exits with c
 | `--verbose` | `false` | Set the log level to debug and use the configured log destination. |
 
 Use separate files for results and diagnostics. For example, `--output-path profile.json 2>>profile.json` fails because both outputs refer to the same file.
+
+If rotation cannot preserve the log owner, the process reports the error on stderr and keeps appending to the original file. Give the service ownership of the log to let rotation resume.
