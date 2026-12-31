@@ -22,8 +22,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/cilium/ebpf"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/cgroups"
@@ -48,7 +46,11 @@ type memoryPipelineBPFStub struct {
 
 func (s *memoryPipelineBPFStub) ReadMap(mapID uint32, key []byte) ([]byte, error) {
 	if mapID != 1 {
-		return nil, ebpf.ErrKeyNotExist
+		if mapID == 2 || mapID == 3 {
+			return nil, nil
+		}
+
+		return nil, bpf.ErrMapNotFound
 	}
 
 	idx := binary.LittleEndian.Uint32(key)

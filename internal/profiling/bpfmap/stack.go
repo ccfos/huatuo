@@ -16,12 +16,10 @@ package bpfmap
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -38,13 +36,9 @@ func ReadStackTrace(b bpf.BPF, mapID, stackID uint32) ([unix.PERF_MAX_STACK_DEPT
 	binary.LittleEndian.PutUint32(key[:], stackID)
 	raw, err := b.ReadMap(mapID, key[:])
 	if err != nil {
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			err = ErrStackNotFound
-		}
 		return stack, fmt.Errorf("read stack map %d ID %d: %w", mapID, stackID, err)
 	}
 
-	// LookupBytes reports missing keys as (nil, nil).
 	if raw == nil {
 		return stack, fmt.Errorf("read stack map %d ID %d: %w", mapID, stackID, ErrStackNotFound)
 	}

@@ -26,7 +26,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
@@ -204,7 +203,11 @@ type frozenRingBPFStub struct {
 
 func (b *frozenRingBPFStub) ReadMap(mapID uint32, key []byte) ([]byte, error) {
 	if mapID != 1 {
-		return nil, ebpf.ErrKeyNotExist
+		if mapID == 2 || mapID == 3 {
+			return nil, nil
+		}
+
+		return nil, bpf.ErrMapNotFound
 	}
 	value := make([]byte, 8)
 	binary.LittleEndian.PutUint64(value, b.values[binary.LittleEndian.Uint32(key)])
@@ -426,6 +429,7 @@ func TestResolveStackWithFallback(t *testing.T) {
 		id          int32
 		primaryErr  error
 		primaryRaw  []byte
+		fallbackRaw []byte
 		fallbackErr error
 		fallback    bool
 		wantErr     error
@@ -441,38 +445,24 @@ func TestResolveStackWithFallback(t *testing.T) {
 			wantMaps:   []uint32{2},
 		},
 		{
-			name:       "missing without fallback",
-			primaryErr: ebpf.ErrKeyNotExist,
-			wantErr:    bpfmap.ErrStackNotFound,
-			wantMaps:   []uint32{2},
-		},
-		{
-			name:     "nil lookup without fallback",
+			name:     "missing without fallback",
 			wantErr:  bpfmap.ErrStackNotFound,
 			wantMaps: []uint32{2},
 		},
 		{
-			name:     "nil lookup uses fallback",
-			fallback: true,
-			wantMaps: []uint32{2, 3},
-		},
-		{
-			name:       "wrapped missing uses fallback",
-			primaryErr: fmt.Errorf("lookup: %w", ebpf.ErrKeyNotExist),
-			fallback:   true,
-			wantMaps:   []uint32{2, 3},
-		},
-		{
-			name:        "both missing",
-			primaryErr:  ebpf.ErrKeyNotExist,
+			name:        "missing uses fallback",
 			fallback:    true,
-			fallbackErr: ebpf.ErrKeyNotExist,
-			wantErr:     bpfmap.ErrStackNotFound,
+			fallbackRaw: make([]byte, unix.PERF_MAX_STACK_DEPTH*8),
 			wantMaps:    []uint32{2, 3},
 		},
 		{
+			name:     "both missing",
+			fallback: true,
+			wantErr:  bpfmap.ErrStackNotFound,
+			wantMaps: []uint32{2, 3},
+		},
+		{
 			name:        "fallback failure",
-			primaryErr:  ebpf.ErrKeyNotExist,
 			fallback:    true,
 			fallbackErr: readErr,
 			wantErr:     readErr,
@@ -492,6 +482,20 @@ func TestResolveStackWithFallback(t *testing.T) {
 			wantErr:    readErr,
 			wantMaps:   []uint32{2},
 		},
+		{
+			name:       "wrapped read failure is not missing",
+			primaryErr: fmt.Errorf("lookup: %w", readErr),
+			fallback:   true,
+			wantErr:    readErr,
+			wantMaps:   []uint32{2},
+		},
+		{
+			name:       "missing map is not missing stack",
+			primaryErr: bpf.ErrMapNotFound,
+			fallback:   true,
+			wantErr:    bpf.ErrMapNotFound,
+			wantMaps:   []uint32{2},
+		},
 	} {
 		for _, user := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/user=%t", tt.name, user), func(t *testing.T) {
@@ -504,7 +508,7 @@ func TestResolveStackWithFallback(t *testing.T) {
 					if mapID == 2 {
 						return tt.primaryRaw, tt.primaryErr
 					}
-					return make([]byte, unix.PERF_MAX_STACK_DEPTH*8), tt.fallbackErr
+					return tt.fallbackRaw, tt.fallbackErr
 				}}
 				r := nativeStackResolver{
 					bpf:        obj,
@@ -543,11 +547,7 @@ func TestNativeBatchesHandleStackErrors(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name:    "missing stack",
-			readErr: ebpf.ErrKeyNotExist,
-		},
-		{
-			name: "missing stack returned as nil",
+			name: "missing stack",
 		},
 		{
 			name:    "malformed stack",

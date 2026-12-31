@@ -21,7 +21,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -68,13 +67,12 @@ func TestReadStackTrace(t *testing.T) {
 		},
 		{
 			name:    "missing ID",
-			err:     ebpf.ErrKeyNotExist,
 			wantErr: ErrStackNotFound,
 		},
 		{
-			name:    "wrapped missing ID",
-			err:     fmt.Errorf("lookup: %w", ebpf.ErrKeyNotExist),
-			wantErr: ErrStackNotFound,
+			name:    "missing map",
+			err:     bpf.ErrMapNotFound,
+			wantErr: bpf.ErrMapNotFound,
 		},
 		{
 			name:    "backend failure",
@@ -82,8 +80,9 @@ func TestReadStackTrace(t *testing.T) {
 			wantErr: readErr,
 		},
 		{
-			name:    "missing ID returned as nil",
-			wantErr: ErrStackNotFound,
+			name:    "wrapped backend failure",
+			err:     fmt.Errorf("lookup: %w", readErr),
+			wantErr: readErr,
 		},
 		{
 			name:    "empty value",
@@ -155,6 +154,59 @@ func TestStackFrames(t *testing.T) {
 		[]string{"", "unknown", "[unknown]/lib.so", "leaf"},
 		[]string{"0x4", "0x3", "0x2", "leaf"},
 	)
+}
+
+func TestReadUint64(t *testing.T) {
+	t.Parallel()
+	raw := make([]byte, 8)
+	binary.LittleEndian.PutUint64(raw, 42)
+	readErr := errors.New("map read denied")
+	for _, tt := range []struct {
+		name    string
+		raw     []byte
+		err     error
+		want    uint64
+		wantErr error
+	}{
+		{
+			name: "present value",
+			raw:  raw,
+			want: 42,
+		},
+		{
+			name: "missing key",
+		},
+		{
+			name:    "missing map",
+			err:     bpf.ErrMapNotFound,
+			wantErr: bpf.ErrMapNotFound,
+		},
+		{
+			name:    "backend failure",
+			err:     readErr,
+			wantErr: readErr,
+		},
+		{
+			name:    "wrapped backend failure",
+			err:     fmt.Errorf("lookup: %w", readErr),
+			wantErr: readErr,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			obj := &stackMapStub{
+				raw: tt.raw,
+				err: tt.err,
+			}
+			got, err := ReadUint64(obj, 7, 1)
+			if got != tt.want || !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ReadUint64() = (%d, %v), want (%d, %v)", got, err, tt.want, tt.wantErr)
+			}
+			if obj.mapID != 7 || obj.stackID != 1 {
+				t.Fatalf("lookup = (%d, %d), want (7, 1)", obj.mapID, obj.stackID)
+			}
+		})
+	}
 }
 
 func BenchmarkReadStackTrace(b *testing.B) {

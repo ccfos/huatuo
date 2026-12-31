@@ -78,7 +78,8 @@ func resolveSampleContainers(
 			if m.ContainerHostname != "" {
 				labels = append(labels, types.ProfileStringLabel(observation.FieldContainerHostname, m.ContainerHostname))
 			}
-			labels = append(labels,
+			labels = append(
+				labels,
 				types.ProfileStringLabel(types.ProfileLabelSampleContainerID, m.ContainerID),
 				types.ProfileStringLabel(observation.FieldContainerNamespace, m.ContainerNamespace),
 				types.ProfileStringLabel(observation.FieldContainerQoS, m.ContainerQoS),

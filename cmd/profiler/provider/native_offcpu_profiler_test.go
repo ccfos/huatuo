@@ -24,7 +24,6 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -35,8 +34,6 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 
-	"github.com/cilium/ebpf"
-	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
 
@@ -101,7 +98,7 @@ type stackLookupMissBPF struct {
 }
 
 func (stackLookupMissBPF) ReadMap(uint32, []byte) ([]byte, error) {
-	return nil, ebpf.ErrKeyNotExist
+	return nil, nil
 }
 
 type offCPUReaderStub struct {
@@ -531,7 +528,7 @@ func (b *offCPUStackBPF) ReadMap(_ uint32, key []byte) ([]byte, error) {
 	id := binary.LittleEndian.Uint32(key)
 	b.reads[id]++
 	if b.failFirst && b.reads[id] == 1 {
-		return nil, ebpf.ErrKeyNotExist
+		return nil, nil
 	}
 
 	return slices.Clone(b.trace), nil

@@ -72,11 +72,9 @@ type BPF interface {
 	// AttachAndEventPipe attaches and event-pipe and returns a PerfEventReader.
 	AttachAndEventPipe(ctx context.Context, mapName string, perCPUBufSize uint32) (PerfEventReader, error)
 
-	// ReadMap read the value content corresponding to a key from a map
-	//
-	// NOTICE: The content of the key needs to be converted to byte type, and the
-	// obtained value is of byte type, which also needs to be converted to the
-	// corresponding type.
+	// ReadMap returns the encoded value for an encoded key.
+	// An absent key returns (nil, nil). An unknown map returns an error matching
+	// ErrMapNotFound; other lookup failures return a non-nil error.
 	ReadMap(mapID uint32, key []byte) ([]byte, error)
 
 	// WriteMapItems writes the value content corresponding to a key to a map.

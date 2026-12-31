@@ -21,8 +21,6 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/cilium/ebpf"
-
 	"github.com/ccfos/huatuo/internal/bpf"
 )
 
@@ -42,10 +40,6 @@ func ReadUint64(b bpf.BPF, mapID, idx uint32) (uint64, error) {
 
 	val, err := b.ReadMap(mapID, key[:])
 	if err != nil {
-		if errors.Is(err, ebpf.ErrKeyNotExist) {
-			return 0, nil
-		}
-
 		return 0, err
 	}
 
