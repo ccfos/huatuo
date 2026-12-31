@@ -12,9 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Select request readers before opening tracing resources. Keep BTF loading
-// separate from layout parsing so controlled fixtures exercise the same rules.
-package main
+// Package blockio provides kernel layout detection for block IO tracing.
+package blockio
 
 import (
 	"fmt"
@@ -22,24 +21,29 @@ import (
 	"github.com/cilium/ebpf/btf"
 )
 
-func requestPartIsBlockDevice() (bool, error) {
+// RequestPartUsesBlockDevice validates the device-number layout of request.part.
+// A successful false return identifies the supported hd_struct layout.
+func RequestPartUsesBlockDevice() (bool, error) {
 	kernel, err := btf.LoadKernelSpec()
 	if err != nil {
 		return false, fmt.Errorf("check request.part layout: load kernel BTF: %w", err)
 	}
-	return requestPartIsBlockDeviceFromSpec(kernel)
+
+	return requestPartUsesBlockDevice(kernel)
 }
 
 // Unrelated legacy types in kernel BTF must not affect device attribution.
-func requestPartIsBlockDeviceFromSpec(spec *btf.Spec) (bool, error) {
+func requestPartUsesBlockDevice(spec *btf.Spec) (bool, error) {
 	var request *btf.Struct
 	if err := spec.TypeByName("request", &request); err != nil {
 		return false, fmt.Errorf("unsupported request.part layout: find request: %w", err)
 	}
+
 	part, ok := btf.As[*btf.Pointer](requestLayoutMember(request, "part"))
 	if !ok || part.Target == nil {
 		return false, fmt.Errorf("unsupported request.part layout: part is not a typed pointer")
 	}
+
 	target := btf.UnderlyingType(part.Target)
 	switch target.TypeName() {
 	case "hd_struct":
@@ -53,6 +57,7 @@ func requestPartIsBlockDeviceFromSpec(spec *btf.Spec) (bool, error) {
 	default:
 		return false, fmt.Errorf("unsupported request.part layout: points to %s", target.TypeName())
 	}
+
 	return false, fmt.Errorf("unsupported request.part layout: device-number field missing in %s", target.TypeName())
 }
 
@@ -61,10 +66,12 @@ func requestLayoutMember(typ btf.Type, name string) btf.Type {
 	if !ok || structure == nil {
 		return nil
 	}
+
 	for _, member := range structure.Members {
 		if member.Name == name {
 			return member.Type
 		}
 	}
+
 	return nil
 }

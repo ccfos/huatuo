@@ -25,6 +25,7 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/blockio"
 	"github.com/ccfos/huatuo/internal/bpf"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
@@ -134,7 +135,7 @@ func mainAction(c *cli.Context) (returnErr error) {
 		}()
 	}
 
-	blockDevice, err := requestPartIsBlockDevice()
+	blockDevice, err := blockio.RequestPartUsesBlockDevice()
 	if err != nil {
 		return err
 	}
