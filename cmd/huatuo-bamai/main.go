@@ -23,8 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ccfos/huatuo/internal/tracing"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	_ "github.com/ccfos/huatuo/core/metrics"
@@ -35,6 +33,7 @@ import (
 	nodeprofiling "github.com/ccfos/huatuo/internal/nodeagent/profiling"
 	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
 	"github.com/ccfos/huatuo/internal/pidfile"
+	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/version"
 	"github.com/ccfos/huatuo/pkg/observation"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
@@ -65,7 +64,7 @@ func main() {
 	})
 
 	if err := app.Run(os.Args); err != nil {
-		log.Errorf("app run: %v", err)
+		fmt.Fprintln(os.Stderr, appName+":", err)
 		os.Exit(1)
 	}
 }

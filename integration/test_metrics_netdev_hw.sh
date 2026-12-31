@@ -116,7 +116,7 @@ done
 # 2. Run the real daemon; readiness must be followed by an observed BPF entry.
 integration_huatuo_bamai_start write_config_bamai_netdev_hw \
 	--region dev --procfs-prefix "${NETDEV_HW_FIXTURES}" \
-	--disable-storage --disable-kubelet --log-debug
+	--disable-storage --disable-kubelet --log-level debug
 wait_until 20 0.2 netdev_hw_sample_ready \
 	|| fatal "netdev_hw did not expose a real BPF snapshot within 20s; see ${NETDEV_HW_METRICS} and huatuo.log"
 assert_netdev_hw_metrics 0
@@ -141,7 +141,7 @@ mv "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" "${HUATUO_BAMAI_TEST_TMPDIR}/netdev-
 netdev_hw_pattern='huatuo-test-no-device'
 integration_huatuo_bamai_start write_config_bamai_netdev_hw \
 	--region dev --procfs-prefix "${NETDEV_HW_FIXTURES}" \
-	--disable-storage --disable-kubelet --log-debug
+	--disable-storage --disable-kubelet --log-level debug
 assert_netdev_hw_excluded
 assert_huatuo_bamai_shutdown
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" netdev_hw

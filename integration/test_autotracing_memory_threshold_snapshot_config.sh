@@ -52,7 +52,7 @@ while IFS='|' read -r snapshot_config_case snapshot_config_body snapshot_config_
 
 	if [[ -z ${snapshot_config_error} ]]; then
 		integration_huatuo_bamai_start write_config_bamai_snapshot_validation \
-			--region integration --disable-storage --disable-kubelet --log-debug
+			--region integration --disable-storage --disable-kubelet --log-level debug
 		wait_until 20 .1 grep -Fq "started successfully" "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" \
 			|| fatal "valid ${snapshot_config_case} did not finish startup"
 		assert_huatuo_bamai_shutdown

@@ -94,7 +94,7 @@ ip -n "${TCP_RETRANS_NETNS}" link set retransmit0 up
 ip -n "${TCP_RETRANS_NETNS}" link set lo up
 
 integration_huatuo_bamai_start write_config_bamai_tcp_events \
-	--region dev --disable-kubelet --log-debug
+	--region dev --disable-kubelet --log-level debug
 wait_until 15 0.2 tcp_retransmit_child_started || fatal "bamai did not launch the tcpshark binary"
 
 # The NOARP dummy device discards SYNs without sending a reset or requiring a

@@ -25,12 +25,8 @@ import (
 	"github.com/ccfos/huatuo/internal/agent/mcp"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/grafana"
+	"github.com/ccfos/huatuo/internal/log"
 )
-
-// LogConfig controls process logging.
-type LogConfig struct {
-	Level string
-}
 
 // GrafanaConfig configures dashboard links produced by the API server.
 type GrafanaConfig struct {
@@ -108,7 +104,7 @@ type MCPConfig = mcp.MCPConfig
 // Config contains API server configuration.
 type Config struct {
 	MCP           MCPConfig
-	Log           LogConfig
+	Log           log.Config
 	Runtime       RuntimeConfig
 	APIServer     APIServerConfig
 	Auth          AuthConfig
@@ -122,9 +118,7 @@ type Config struct {
 func defaultConfig() Config {
 	return Config{
 		MCP: mcp.DefaultConfig(),
-		Log: LogConfig{
-			Level: "Info",
-		},
+		Log: log.DefaultConfig(),
 		Runtime: RuntimeConfig{
 			CPULimitCores:  20,
 			MemoryLimitMiB: 4096,
@@ -352,16 +346,6 @@ func (c AgentConfig) Validate() error {
 		return errors.New("Agent Auth BearerToken must not contain whitespace")
 	}
 	return nil
-}
-
-// Validate rejects unsupported log levels.
-func (c LogConfig) Validate() error {
-	switch strings.ToLower(c.Level) {
-	case "debug", "info", "warn", "error", "panic":
-		return nil
-	default:
-		return fmt.Errorf("unsupported log level %q", c.Level)
-	}
 }
 
 func isHTTPMethod(value string) bool {

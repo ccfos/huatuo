@@ -328,7 +328,7 @@ run_host_latency() {
 	}
 
 	io_test_start_bamai write_config_bamai_blk_iotrace_metrics \
-		--region dev --disable-kubelet --disable-storage --log-debug
+		--region dev --disable-kubelet --disable-storage --log-level debug
 	if [[ ${scenario} == host ]]; then
 		# Acquire after startup so the daemon cannot keep this phase's lock alive.
 		# Udev probes stay outside the configured-disk capture windows.

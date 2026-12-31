@@ -61,25 +61,25 @@ BlackList = ["netdev_hw", "netdev_qdisc", "net_conntrack", "metax_gpu", "ascend_
 ### 3. 日志
 
 ```toml
-# Log Configuration
+# Process logging
 [Log]
-    # - Level
-    # The log level for huatuo-bamai: Debug, Info, Warn, Error, Panic.
-    # Default: Info
-    #
-    # - File
-    # Store logs to where the logging file is. If it is empty, don't write log
-    # to any file.
-    # Default: empty
-    #
+    # Levels: Debug, Info, Warn, Error, Panic (case-insensitive).
     # Level = "Info"
+    # Empty uses stdout. A file path appends logs; "stderr" uses stderr.
     # File = ""
+    # Size in MiB; 0 disables file rotation.
+    # RotationSizeMiB = 100
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `Level` | 日志级别，默认 `Info`。可选 `Debug`、`Info`、`Warn`、`Error`、`Panic`。生产环境建议使用 `Info` 或 `Warn`；`Debug` 日志量较大，适用于故障排查。 |
-| `File` | 日志文件路径，默认 `""`，表示不写入文件。需要将日志保存到文件时设置此项。 |
+| `Level` | 默认 `info`。TOML 接受 Debug、Info、Warn、Error 和 Panic，忽略大小写。 |
+| `File` | 为空时使用 stdout。可指定 stderr 或追加写入的文件路径。日志文件无法打开，或与加载的 TOML 指向同一文件（含符号链接和硬链接）时，服务启动失败。 日志启用后，服务失败原因会输出到 stderr，并按 error 级别写入日志文件。轮转保留符号链接，归档与目标文件位于同一目录。 |
+| `RotationSizeMiB` | 日志文件的轮转阈值，单位 MiB，默认 100。设为 0 关闭轮转。 |
+
+显式指定的 `--log-level`、`--log-file`、`--log-size` 分别覆盖对应的 TOML 字段。命令行日志级别接受 trace、debug、info、warn 和 error。显式指定大小时，最终日志目的地必须是文件。
+
+轮转时若无法继承日志文件属主，进程会向 stderr 报错，并继续向原文件追加日志。将文件属主调整为服务用户后，下次写入会重试轮转。
 
 ### 4. 资源限制
 
@@ -1387,7 +1387,9 @@ huatuo-bamai --region <region> [选项]
 | `--disable-storage` | 禁用存储后端 | `false` |
 | `--enable-cgroup` | 启用自身 cgroup 资源限制（默认关闭） | `false` |
 | `--disable-tracing` | 禁用指定追踪模块（可多次指定） | - |
-| `--log-debug` | 强制设置日志级别为 Debug | `false` |
+| `--log-level LEVEL` | 覆盖 Log.Level，可选 trace、debug、info、warn 或 error | 未设置 |
+| `--log-file PATH` | 覆盖 Log.File | 未设置 |
+| `--log-size MiB` | 覆盖 Log.RotationSizeMiB | 未设置 |
 | `--dry-run` | 仅加载测试，启动后优雅退出 | `false` |
 | `--procfs-prefix` | procfs 挂载点前缀 | - |
 
@@ -1395,7 +1397,7 @@ huatuo-bamai --region <region> [选项]
 
 配置文件中的显式赋值覆盖内置默认值，注释不参与加载。命令行参数按各自语义生效，不统一覆盖配置文件。
 
-- **日志级别**：`--log-debug` 强制使用 `Debug`；否则读取 `Log.Level`，未配置时使用 `Info`。
+- **日志级别**：`--log-level debug` 强制使用 `Debug`；否则读取 `Log.Level`，未配置时使用 `Info`。
 - **追踪黑名单**：`--disable-tracing` 与配置文件 `BlackList` 合并。
 - **独立开关**：`--disable-kubelet` 和 `--disable-storage` 分别关闭 Pod 同步和存储后端，没有同名 TOML 字段；启用这些开关仍需通过配置文件校验。
 

@@ -119,7 +119,7 @@ integration_huatuo_bamai_start \
 	--region dev \
 	--procfs-prefix "${CPU_PROFILER_FIXTURE}" \
 	--disable-kubelet \
-	--log-debug
+	--log-level debug
 
 cpu_profiler_deadline=$((SECONDS + 45))
 wait_until 45 1 cpusys_trigger_ready "$CPU_PROFILER_EVENT" \

@@ -20,18 +20,25 @@ The configuration file uses strict TOML parsing. Unknown or obsolete fields prev
 ### 2. Logging
 
 ```toml
-# Log Configuration
+# Process logging
 [Log]
-    # - Level
-    # The log level for huatuo-apiserver: Debug, Info, Warn, Error, Panic.
-    # Default: Info
-    #
+    # Levels: Debug, Info, Warn, Error, Panic (case-insensitive).
     # Level = "Info"
+    # Empty uses stdout. A file path appends logs; "stderr" uses stderr.
+    # File = ""
+    # Size in MiB; 0 disables file rotation.
+    # RotationSizeMiB = 100
 ```
 
 | Field | Description |
 | --- | --- |
-| `Level` | String. Default: `"Info"`. Accepts `Debug`, `Info`, `Warn`, `Error`, and `Panic`, case-insensitively. The `--log-debug` flag overrides this setting. |
+| `Level` | Default `info`. TOML accepts Debug, Info, Warn, Error and Panic, case-insensitively. |
+| `File` | Empty uses stdout. Use `stderr` or an append-only file destination. Startup fails if the file cannot be opened or points to the loaded TOML file, including through a symbolic or hard link. After logging starts, service failures are reported on stderr and recorded in the log file at error level. Rotation follows symbolic links and keeps the archive beside the target. |
+| `RotationSizeMiB` | File rotation threshold in MiB, default 100. Set to 0 to disable rotation. |
+
+Explicit `--log-level`, `--log-file` and `--log-size` override the corresponding TOML fields independently. CLI levels are trace, debug, info, warn and error. An explicit size requires a file destination.
+
+If rotation cannot preserve the log owner, the process reports the error on stderr and keeps appending to the original file. Give the service ownership of the log to let rotation resume.
 
 ### 3. Resource Limits
 

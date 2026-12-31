@@ -49,7 +49,7 @@ cgroup_configure_memory "${memory_oom_kill_cgroup}" "${MEMORY_OOM_KILL_LIMIT}" \
 
 # Enable local persistence and use real /proc data for the captured memory snapshot.
 integration_huatuo_bamai_start write_config_bamai_memory_oom_kill \
-	--region dev --disable-kubelet --log-debug
+	--region dev --disable-kubelet --log-level debug
 
 # The HTTP endpoint can become ready before the asynchronous BPF attachment.
 wait_until 15 0.1 \

@@ -70,7 +70,7 @@ assert_metrics_endpoint() {
 }
 
 integration_huatuo_apiserver_start write_config_apiserver_base \
-	--log-debug
+	--log-level debug
 assert_readiness_endpoint "${APISERVER_ADDR}/readyz" "${HUATUO_BAMAI_TEST_TMPDIR}/readyz" \
 	|| fatal "apiserver readiness contract failed"
 assert_metrics_endpoint
@@ -84,7 +84,7 @@ cat >> "${HUATUO_BAMAI_TEST_TMPDIR}/apiserver.conf" << 'EOF'
     RequestsPerSecond = 1
     Burst = 1
 EOF
-integration_huatuo_apiserver_start : --log-debug
+integration_huatuo_apiserver_start : --log-level debug
 
 # A request burst checks HTTP limiting independently of Job quotas.
 readonly READINESS_RATE_RESPONSE="${HUATUO_BAMAI_TEST_TMPDIR}/rate-limit.json"

@@ -20,18 +20,25 @@ weight: 5
 ### 2. 日志
 
 ```toml
-# Log Configuration
+# Process logging
 [Log]
-    # - Level
-    # The log level for huatuo-apiserver: Debug, Info, Warn, Error, Panic.
-    # Default: Info
-    #
+    # Levels: Debug, Info, Warn, Error, Panic (case-insensitive).
     # Level = "Info"
+    # Empty uses stdout. A file path appends logs; "stderr" uses stderr.
+    # File = ""
+    # Size in MiB; 0 disables file rotation.
+    # RotationSizeMiB = 100
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `Level` | 字符串，默认 `"Info"`。支持 `Debug`、`Info`、`Warn`、`Error` 和 `Panic`，不区分大小写；命令行参数 `--log-debug` 优先于此项。 |
+| `Level` | 默认 `info`。TOML 接受 Debug、Info、Warn、Error 和 Panic，忽略大小写。 |
+| `File` | 为空时使用 stdout。可指定 stderr 或追加写入的文件路径。日志文件无法打开，或与加载的 TOML 指向同一文件（含符号链接和硬链接）时，服务启动失败。 日志启用后，服务失败原因会输出到 stderr，并按 error 级别写入日志文件。轮转保留符号链接，归档与目标文件位于同一目录。 |
+| `RotationSizeMiB` | 日志文件的轮转阈值，单位 MiB，默认 100。设为 0 关闭轮转。 |
+
+显式指定的 `--log-level`、`--log-file`、`--log-size` 分别覆盖对应的 TOML 字段。命令行日志级别接受 trace、debug、info、warn 和 error。显式指定大小时，最终日志目的地必须是文件。
+
+轮转时若无法继承日志文件属主，进程会向 stderr 报错，并继续向原文件追加日志。将文件属主调整为服务用户后，下次写入会重试轮转。
 
 ### 3. 资源限制
 

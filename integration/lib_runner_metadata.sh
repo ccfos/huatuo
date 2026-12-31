@@ -34,6 +34,7 @@ declare -A runner_test_groups=(
 	["integration/test_autotracing_iotracing.sh"]=nodeps
 	["integration/test_autotracing_irqtracing.sh"]=nodeps
 	["integration/test_basic_bpf_debug_macro.sh"]=nodeps
+	["integration/test_basic_cli_logging.sh"]=nodeps
 	["integration/test_basic_dockerfile_check.sh"]=nodeps
 	["integration/test_basic_helm_config.sh"]=nodeps
 	["integration/test_basic_storage_elasticsearch_values.sh"]=nodeps

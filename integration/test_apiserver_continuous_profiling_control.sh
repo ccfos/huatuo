@@ -79,7 +79,7 @@ start_control_stack() {
 		write_config_bamai_profiling_control \
 		--region integration \
 		--disable-kubelet \
-		--log-debug
+		--log-level debug
 	integration_huatuo_apiserver_start \
 		write_config_apiserver_profiling_control
 }

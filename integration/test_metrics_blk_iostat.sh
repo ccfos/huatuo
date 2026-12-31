@@ -172,7 +172,7 @@ run_disk_metrics() {
 	}
 
 	io_test_start_bamai write_config_bamai_blk_iostat \
-		--region dev --disable-kubelet --disable-storage --log-debug
+		--region dev --disable-kubelet --disable-storage --log-level debug
 	assert_real_disk_metrics read 4096 64
 	assert_real_disk_metrics read 1048576 4
 	assert_real_disk_metrics write 4096 64

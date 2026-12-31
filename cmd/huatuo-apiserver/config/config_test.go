@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ccfos/huatuo/internal/log"
 )
 
 const requiredConfig = `
@@ -38,8 +40,8 @@ Admin = true
 func TestLoadFileDefaults(t *testing.T) {
 	config := loadTestConfig(t, requiredConfig)
 
-	if config.Log.Level != "Info" {
-		t.Fatalf("Log.Level = %q, want Info", config.Log.Level)
+	if config.Log != log.DefaultConfig() {
+		t.Fatalf("Log = %+v, want %+v", config.Log, log.DefaultConfig())
 	}
 	if config.Runtime != (RuntimeConfig{CPULimitCores: 20, MemoryLimitMiB: 4096}) {
 		t.Fatalf("Runtime = %+v", config.Runtime)

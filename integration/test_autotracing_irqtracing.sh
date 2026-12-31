@@ -148,7 +148,7 @@ for mode in spike sustained; do
 		--region dev \
 		--procfs-prefix "${IRQTRACING_FIXTURE_ROOT}" \
 		--disable-kubelet \
-		--log-debug
+		--log-level debug
 
 	wait_until 30 1 irq_profile_is_published "$mode" \
 		|| fatal "IRQ ${mode} event, profiling window or publication marker is missing; inspect irq-result.json and irq-publication.json"

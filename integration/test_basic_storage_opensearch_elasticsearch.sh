@@ -130,7 +130,7 @@ storage_run_backend() {
 
 	started=${SECONDS}
 	integration_huatuo_bamai_start write_config_bamai_storage_events \
-		--region integration --disable-kubelet --log-debug
+		--region integration --disable-kubelet --log-level debug
 	record_test_timing "storage:${backend}" daemon_ready "${started}"
 	started=${SECONDS}
 	wait_until 20 0.2 storage_local_event_ready || fatal "localfile storage did not receive an event"

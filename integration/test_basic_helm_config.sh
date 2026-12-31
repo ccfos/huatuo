@@ -66,8 +66,8 @@ path.parent.mkdir(exist_ok=True)
 
 
 def probe():
-    # CLI Before loads and applies the file before Action rejects the extra
-    # argument. Stop at that boundary to avoid initializing BPF or listeners.
+    # The extra argument stops startup after the rendered config is applied
+    # and before the daemon initializes BPF or listeners.
     result = subprocess.run([binary, *args, "config-probe"], capture_output=True,
                             text=True, timeout=10)
     assert result.returncode != 0

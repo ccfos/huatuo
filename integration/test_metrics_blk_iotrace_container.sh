@@ -220,7 +220,7 @@ run_container_latency() {
 	}
 
 	start_io_container 0
-	io_test_start_bamai write_config_bamai_blk_iotrace_container --region dev --disable-storage --log-debug
+	io_test_start_bamai write_config_bamai_blk_iotrace_container --region dev --disable-storage --log-level debug
 	assert_container_io_ready blk_iotrace/single 0
 	lock_container_disk
 	assert_container_distribution_ready single
@@ -236,7 +236,7 @@ run_container_latency() {
 	container_latency_disk_lock=""
 	huatuo_bamai_stop
 	io_container_set_labels shared
-	io_test_start_bamai write_config_bamai_blk_iotrace_container --region dev --disable-storage --log-debug
+	io_test_start_bamai write_config_bamai_blk_iotrace_container --region dev --disable-storage --log-level debug
 	assert_container_io_ready blk_iotrace/shared 0 1
 	lock_container_disk
 	assert_container_distribution_ready shared

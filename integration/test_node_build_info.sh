@@ -37,7 +37,7 @@ write_config_bamai_build_info() {
 
 integration_huatuo_bamai_start write_config_bamai_build_info \
 	--region "${BUILD_INFO_REGION}" --procfs-prefix "${HUATUO_BAMAI_TEST_FIXTURES}" \
-	--disable-storage --disable-kubelet --log-debug
+	--disable-storage --disable-kubelet --log-level debug
 
 assert_build_info "${HUATUO_BAMAI_ADDR}" huatuo_bamai "$(uname -n)" "${BUILD_INFO_REGION}"
 assert_log_has_no_failure "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" huatuo-bamai

@@ -520,7 +520,7 @@ run_wait_metrics() {
 				continue
 			fi
 		fi
-		io_test_start_bamai write_config_bamai_io_wait --region dev --disable-storage --disable-kubelet --log-debug
+		io_test_start_bamai write_config_bamai_io_wait --region dev --disable-storage --disable-kubelet --log-level debug
 		# The HTTP listener can be ready before the IO probes. Completed small
 		# batches and positive public output qualify startup before interval checks.
 		wait_control 1 read

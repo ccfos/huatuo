@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	testutils "github.com/ccfos/huatuo/internal/testing"
 )
@@ -53,6 +54,8 @@ BlackList = ["netdev_hw", "metax_gpu"]
 
 [Log]
 Level = "Warn"
+File = "service.log"
+RotationSizeMiB = 0
 
 [Runtime]
 StartupCPULimitCores = 0.75
@@ -132,8 +135,8 @@ ExcludedOnContainer = "writeback"
 	if len(Get().BlackList) != 2 {
 		t.Errorf("unexpected BlackList length: %d", len(Get().BlackList))
 	}
-	if Get().Log.Level != "Warn" {
-		t.Errorf("Log.Level = %q, want %q", Get().Log.Level, "Warn")
+	if Get().Log != (log.Config{Level: "Warn", File: "service.log", RotationSizeMiB: 0}) {
+		t.Errorf("unexpected log settings: %+v", Get().Log)
 	}
 	if Get().Runtime.StartupCPULimitCores != 0.75 ||
 		Get().Runtime.CPULimitCores != 1.5 {

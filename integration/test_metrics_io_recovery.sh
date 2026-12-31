@@ -541,7 +541,7 @@ run_io_recovery() {
 
 	recovery_context=daemon-start
 	record_recovery_stage begin
-	io_test_start_bamai write_config_bamai_io_recovery --region dev --disable-storage --disable-kubelet --log-debug
+	io_test_start_bamai write_config_bamai_io_recovery --region dev --disable-storage --disable-kubelet --log-level debug
 	recovery_daemon_pid=$(< "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-bamai.pid")
 	record_recovery_stage end "daemon_pid=${recovery_daemon_pid}"
 	printf 'daemon_pid=%s\n' "${recovery_daemon_pid}" >> "${RECOVERY_WORK}/resources.txt"

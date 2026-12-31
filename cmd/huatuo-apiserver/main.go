@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/ccfos/huatuo/client"
 	"github.com/ccfos/huatuo/internal/agent/mcp"
 	"github.com/ccfos/huatuo/internal/httpserver"
@@ -33,8 +35,6 @@ import (
 	"github.com/ccfos/huatuo/internal/version"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 	tracingstore "github.com/ccfos/huatuo/pkg/tracing/store"
-
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -61,7 +61,7 @@ func main() {
 	})
 
 	if err := app.Run(os.Args); err != nil {
-		log.WithError(err).Error("app run failed")
+		fmt.Fprintln(os.Stderr, appName+":", err)
 		os.Exit(1)
 	}
 }

@@ -28,18 +28,13 @@ import (
 	collector "github.com/ccfos/huatuo/core/metrics"
 	"github.com/ccfos/huatuo/core/schedblame"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
+	"github.com/ccfos/huatuo/internal/log"
 	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/strutil"
 	"github.com/ccfos/huatuo/internal/tracing"
 	profilingstore "github.com/ccfos/huatuo/pkg/profiling/store"
 )
-
-// LogConfig controls process logging.
-type LogConfig struct {
-	Level string `default:"Info"`
-	File  string
-}
 
 // RuntimeConfig controls process resource limits.
 type RuntimeConfig struct {
@@ -97,7 +92,7 @@ type Config struct {
 	EnabledModules []string
 	BlackList      []string
 
-	Log        LogConfig
+	Log        log.Config
 	Runtime    RuntimeConfig
 	HTTPServer HTTPServerConfig
 	Storage    StorageConfig
@@ -139,7 +134,7 @@ type Options struct {
 
 // Load loads the config file and updates module level configs.
 func Load(path string, startup Options) error {
-	loaded := &Config{}
+	loaded := &Config{Log: log.DefaultConfig()}
 	loaded.AutoTracing.SchedBlame.Config = schedblame.DefaultConfig()
 	if err := internalconfig.Load(path, loaded); err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -214,16 +209,6 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("validating event tracing config: %w", err)
 	}
 	return nil
-}
-
-// Validate rejects unsupported log levels.
-func (c LogConfig) Validate() error {
-	switch strings.ToLower(c.Level) {
-	case "debug", "info", "warn", "error", "panic":
-		return nil
-	default:
-		return fmt.Errorf("unsupported log level %q", c.Level)
-	}
 }
 
 // Validate rejects invalid process resource limits.

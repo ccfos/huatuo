@@ -191,7 +191,7 @@ continuous_profiling_start_stack() {
 		write_config_bamai_continuous_profiling \
 		--region integration \
 		--disable-kubelet \
-		--log-debug
+		--log-level debug
 	integration_huatuo_apiserver_start \
 		write_config_apiserver_continuous_profiling \
 		"$@"

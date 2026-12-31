@@ -20,11 +20,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/urfave/cli/v2"
+
 	"github.com/ccfos/huatuo/cmd/huatuo-apiserver/config"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
-
-	"github.com/urfave/cli/v2"
 )
 
 const (
@@ -32,7 +33,6 @@ const (
 	cliFlagConfigDir    = "config-dir"
 	cliFlagEnablePProf  = "enable-pprof"
 	cliFlagEnableCgroup = "enable-cgroup"
-	cliFlagLogDebug     = "log-debug"
 )
 
 // Options holds CLI-derived configuration independently of urfave/cli.
@@ -41,9 +41,9 @@ type Options struct {
 	ConfigDir    string
 	EnablePProf  bool
 	EnableCgroup bool
-	LogDebug     bool
-	VersionInfo  version.Info
-	Config       *config.Config
+
+	VersionInfo version.Info
+	Config      *config.Config
 }
 
 func buildCommand(seed version.Seed) *cli.App {
@@ -54,14 +54,21 @@ func buildCommand(seed version.Seed) *cli.App {
 	opts.AddFlags(app)
 	opts.VersionInfo = version.Wire(app, seed)
 
-	app.Before = func(ctx *cli.Context) error {
+	app.Action = func(ctx *cli.Context) (returnErr error) {
 		if err := opts.FromContext(ctx); err != nil {
 			return err
 		}
-		return configureRuntime(opts)
-	}
+		configPath := filepath.Join(opts.ConfigDir, opts.ConfigFile)
+		if err := loadConfig(opts, configPath); err != nil {
+			return err
+		}
+		finishLog, err := toolcli.ConfigureServiceLogging(ctx, opts.Config.Log, configPath)
+		if err != nil {
+			return err
+		}
+		defer finishLog(&returnErr)
 
-	app.Action = func(ctx *cli.Context) error {
+		log.WithField("level", log.GetLevel()).Info("configured log level")
 		if ctx.NArg() > 0 {
 			return fmt.Errorf("unexpected positional arguments: %v", ctx.Args().Slice())
 		}
@@ -73,7 +80,8 @@ func buildCommand(seed version.Seed) *cli.App {
 
 // AddFlags registers every CLI flag onto app.Flags.
 func (o *Options) AddFlags(app *cli.App) {
-	app.Flags = []cli.Flag{
+	app.Flags = append(
+		toolcli.LogFlags(),
 		&cli.StringFlag{
 			Name:  cliFlagConfig,
 			Value: "huatuo-apiserver.conf",
@@ -92,11 +100,7 @@ func (o *Options) AddFlags(app *cli.App) {
 			Name:  cliFlagEnableCgroup,
 			Usage: "enable self cgroup resource limit",
 		},
-		&cli.BoolFlag{
-			Name:  cliFlagLogDebug,
-			Usage: "force debug-level logging; overrides Log.Level from config file",
-		},
-	}
+	)
 }
 
 // FromContext copies parsed flags into Options.
@@ -104,7 +108,6 @@ func (o *Options) FromContext(ctx *cli.Context) error {
 	o.ConfigFile = ctx.String(cliFlagConfig)
 	o.EnablePProf = ctx.Bool(cliFlagEnablePProf)
 	o.EnableCgroup = ctx.Bool(cliFlagEnableCgroup)
-	o.LogDebug = ctx.Bool(cliFlagLogDebug)
 
 	var err error
 	if ctx.IsSet(cliFlagConfigDir) {
@@ -128,24 +131,14 @@ func resolveOptionDir(dir string) (string, error) {
 	return filepath.Join(filepath.Dir(executable), "../", dir), nil
 }
 
-func configureRuntime(opts *Options) error {
-	cfg, err := config.LoadFile(filepath.Join(opts.ConfigDir, opts.ConfigFile))
+func loadConfig(opts *Options, configPath string) error {
+	cfg, err := config.LoadFile(configPath)
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 	opts.Config = cfg
 	if dsn := cfg.Jobs.StoreDSN; !filepath.IsAbs(dsn) && !strings.HasPrefix(dsn, "file:") {
 		cfg.Jobs.StoreDSN = filepath.Join(opts.ConfigDir, dsn)
-	}
-
-	switch {
-	case opts.LogDebug:
-		log.SetLevel("Debug")
-		log.WithField("level", log.GetLevel()).Info("configured log level from --log-debug")
-	case cfg.Log.Level != "":
-		level := cfg.Log.Level
-		log.SetLevel(level)
-		log.WithField("level", log.GetLevel()).Info("configured log level")
 	}
 
 	return nil

@@ -173,5 +173,5 @@ test_freeze_counter() {
 
 io_test_prepare_disks
 freeze_disk=${io_test_disk_name}
-io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-debug
+io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-level debug
 test_freeze_counter

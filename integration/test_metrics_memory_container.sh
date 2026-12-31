@@ -72,7 +72,7 @@ start_container_memory_agent() {
 		events_exclude='^high$'
 		;;
 	esac
-	integration_huatuo_bamai_start write_config_container_memory_metrics --region dev --disable-storage --log-debug
+	integration_huatuo_bamai_start write_config_container_memory_metrics --region dev --disable-storage --log-level debug
 	wait_until 20 0.1 container_metadata_ready || fatal "agent did not discover normal Pod ${pod_name} (${container_id})"
 }
 

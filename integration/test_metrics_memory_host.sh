@@ -57,7 +57,7 @@ write_expected_buddyinfo << 'EXPECTED'
 EXPECTED
 write_expected_host_vmstat < "${fixture_root}/proc/vmstat"
 integration_huatuo_bamai_start write_config_bamai_memory_metrics \
-	--region dev --procfs-prefix "${fixture_root}" --disable-storage --disable-kubelet --log-debug
+	--region dev --procfs-prefix "${fixture_root}" --disable-storage --disable-kubelet --log-level debug
 assert_memory_metric_samples huatuo_bamai_memory_buddyinfo_ "${expected_buddy}"
 assert_memory_metric_samples huatuo_bamai_memory_vmstat_ "${expected_vmstat}"
 assert_metric_help "${HUATUO_BAMAI_TEST_TMPDIR}/metrics.txt" huatuo_bamai_memory_vmstat_nr_free_pages \

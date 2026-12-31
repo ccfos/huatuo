@@ -20,9 +20,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ccfos/huatuo/internal/log"
-
+	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
+
+	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/toolcli"
+	"github.com/ccfos/huatuo/internal/version"
 )
 
 func TestOptionsFromContextPreservesExplicitRelativeConfigDir(t *testing.T) {
@@ -39,7 +42,7 @@ func TestOptionsFromContextPreservesExplicitRelativeConfigDir(t *testing.T) {
 		"--config-dir", "relative-conf",
 		"--enable-pprof",
 		"--enable-cgroup",
-		"--log-debug",
+		"--log-level", "debug",
 	}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
@@ -56,14 +59,11 @@ func TestOptionsFromContextPreservesExplicitRelativeConfigDir(t *testing.T) {
 	if !opts.EnableCgroup {
 		t.Error("EnableCgroup = false, want true")
 	}
-	if !opts.LogDebug {
-		t.Error("LogDebug = false, want true")
-	}
 }
 
-func TestConfigureRuntimeAnchorsRelativeJobStoreToConfigDirectory(t *testing.T) {
+func TestLoadConfigAnchorsRelativeJobStoreToConfigDirectory(t *testing.T) {
 	configDir := t.TempDir()
-	configFile := "apiserver.conf"
+	configPath := filepath.Join(configDir, "apiserver.conf")
 	contents := []byte(`
 [[Auth.Users]]
 ID = "test-user"
@@ -76,13 +76,13 @@ BearerToken = "node-token"
 [Jobs]
 StoreDSN = "state/jobs.db"
 `)
-	if err := os.WriteFile(filepath.Join(configDir, configFile), contents, 0o600); err != nil {
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 
-	opts := &Options{ConfigDir: configDir, ConfigFile: configFile}
-	if err := configureRuntime(opts); err != nil {
-		t.Fatalf("configureRuntime() error = %v", err)
+	opts := &Options{ConfigDir: configDir}
+	if err := loadConfig(opts, configPath); err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
 	}
 	want := filepath.Join(configDir, "state/jobs.db")
 	if got := opts.Config.Jobs.StoreDSN; got != want {
@@ -90,7 +90,7 @@ StoreDSN = "state/jobs.db"
 	}
 }
 
-func TestConfigureRuntimeLogDebugOverridesConfigLevel(t *testing.T) {
+func TestLogLevelOverrideClosesFileOnStartupError(t *testing.T) {
 	originalLevel := log.GetLevel()
 	t.Cleanup(func() {
 		log.SetLevel(originalLevel.String())
@@ -114,15 +114,64 @@ BearerToken = "node-token"
 		t.Fatalf("os.WriteFile() error = %v", err)
 	}
 
-	opts := &Options{
-		ConfigDir:  configDir,
-		ConfigFile: configFile,
-		LogDebug:   true,
-	}
-	if err := configureRuntime(opts); err != nil {
-		t.Fatalf("configureRuntime() error = %v", err)
+	logPath := filepath.Join(configDir, "diagnostics")
+	app := buildCommand(version.Seed{Name: "test"})
+	err := app.Run([]string{"test", "--config-dir", configDir, "--config", configFile, "--log-file", logPath, "--log-level", "debug", "unexpected"})
+	require.ErrorContains(t, err, "unexpected positional")
+	require.FileExists(t, logPath)
+	// app.Run also serves in-process callers; failure must release the log before returning.
+	logInfo, err := os.Stat(logPath)
+	require.NoError(t, err)
+	fds, err := os.ReadDir("/proc/self/fd")
+	require.NoError(t, err)
+	for _, fd := range fds {
+		info, err := os.Stat(filepath.Join("/proc/self/fd", fd.Name()))
+		if os.IsNotExist(err) {
+			continue
+		}
+		require.NoError(t, err)
+		require.False(t, os.SameFile(logInfo, info), "log file still open at fd %s", fd.Name())
 	}
 	if got := log.GetLevel().String(); got != "debug" {
 		t.Fatalf("log level = %q, want %q", got, "debug")
 	}
+}
+
+func TestLogRotationProtectsOriginalAndReplacedConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "run.log")
+	input := filepath.Join(dir, "service.conf")
+	original := input + ".previous"
+	const contents = "[Log]\n"
+	require.NoError(t, os.WriteFile(input, []byte(contents), 0o600))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.NoError(t, os.Truncate(path, 1<<20))
+
+	ctx := cli.NewContext(cli.NewApp(), flag.NewFlagSet("test", flag.ContinueOnError), nil)
+	config := log.DefaultConfig()
+	config.File, config.RotationSizeMiB = path, 1
+	level := log.GetLevel()
+	closeLog, err := toolcli.ConfigureLogging(ctx, config, os.Stdout, nil, input)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		log.SetLevel(level.String())
+		require.NoError(t, closeLog())
+	})
+
+	require.NoError(t, os.Rename(input, original))
+	require.NoError(t, os.WriteFile(input, []byte(contents), 0o600))
+	require.NoError(t, os.Rename(path, path+".old"))
+	for _, protected := range []string{original, input} {
+		require.NoError(t, os.Link(protected, path))
+		log.Info("rotation must preserve the config")
+		data, err := os.ReadFile(protected)
+		require.NoError(t, err)
+		require.Equal(t, contents, string(data))
+		require.NoError(t, os.Remove(path))
+	}
+
+	log.Info("resumed after rotation")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "resumed after rotation")
 }

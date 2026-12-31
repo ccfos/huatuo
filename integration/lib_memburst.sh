@@ -100,7 +100,7 @@ assert_burst_count() {
 burst_start() {
 	local pid
 	for pid in "${burst_workloads[@]}"; do kill -0 "${pid}" || fatal "workload exited before scenario"; done
-	integration_huatuo_bamai_start write_config_bamai_memburst --region integration --disable-kubelet --log-debug
+	integration_huatuo_bamai_start write_config_bamai_memburst --region integration --disable-kubelet --log-level debug
 	local enabled=1
 	[[ ${burst_blacklist} == 0 ]] || enabled=0
 	assert_memsnapshot_tracing_metrics memburst integration "${enabled}"

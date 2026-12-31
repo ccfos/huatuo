@@ -45,7 +45,7 @@ start_sched_tick_test() {
 		--region dev \
 		--procfs-prefix "${SCHED_TICK_FIXTURE_ROOT}" \
 		--disable-kubelet \
-		--log-debug
+		--log-level debug
 }
 
 require_commands awk jq taskset

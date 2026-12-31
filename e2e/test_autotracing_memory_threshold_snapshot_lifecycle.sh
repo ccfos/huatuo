@@ -79,7 +79,7 @@ assert_lifecycle_metrics() {
 }
 
 lifecycle_start() {
-	integration_huatuo_bamai_start write_config_bamai_snapshot_lifecycle --region e2e --log-debug \
+	integration_huatuo_bamai_start write_config_bamai_snapshot_lifecycle --region e2e --log-level debug \
 		--bpf-dir "${ROOT_DIR}/_output/bpf"
 	if [[ ${lifecycle_mode} != blacklist ]]; then
 		wait_until 30 0.1 go_snapshot_watch_is_ready || fatal "limit watch not registered"

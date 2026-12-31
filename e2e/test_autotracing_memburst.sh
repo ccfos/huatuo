@@ -98,7 +98,7 @@ write_config_bamai_container_memburst() {
  DumpProcessMaxNum = 10
 CONFIG
 }
-integration_huatuo_bamai_start write_config_bamai_container_memburst --region e2e --disable-kubelet --log-debug
+integration_huatuo_bamai_start write_config_bamai_container_memburst --region e2e --disable-kubelet --log-level debug
 assert_memsnapshot_tracing_metrics memburst e2e 1
 memsnapshot_wait_memburst_samples 0 2
 memburst_triggered_at=$(date -u '+%Y-%m-%dT%H:%M:%S.%NZ')

@@ -141,7 +141,7 @@ awk -v size="${METRICS_PAGE_SIZE}" '
 cp -a "${HUATUO_BAMAI_TEST_FIXTURES}" "${METRICS_FIXTURE_ROOT}"
 integration_huatuo_bamai_start write_config_bamai_default \
 	--region dev --procfs-prefix "${METRICS_FIXTURE_ROOT}" \
-	--disable-storage --disable-kubelet --log-debug
+	--disable-storage --disable-kubelet --log-level debug
 
 huatuo_bamai_await_metrics
 
@@ -210,6 +210,6 @@ assert_expected_metrics "${HUATUO_BAMAI_TEST_EXPECTED}/test_xfs.txt"
 huatuo_bamai_stop
 integration_huatuo_bamai_start write_config_bamai_default \
 	--region dev --procfs-prefix "${METRICS_FIXTURE_ROOT}" \
-	--disable-storage --disable-kubelet --log-debug
+	--disable-storage --disable-kubelet --log-level debug
 huatuo_bamai_await_metrics
 assert_expected_metrics "${HUATUO_BAMAI_TEST_EXPECTED}/test_xfs.txt"

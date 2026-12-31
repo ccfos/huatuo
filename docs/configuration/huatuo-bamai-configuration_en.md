@@ -61,25 +61,25 @@ The configuration file explicitly disables these modules:
 ### 3. Logging
 
 ```toml
-# Log Configuration
+# Process logging
 [Log]
-    # - Level
-    # The log level for huatuo-bamai: Debug, Info, Warn, Error, Panic.
-    # Default: Info
-    #
-    # - File
-    # Store logs to where the logging file is. If it is empty, don't write log
-    # to any file.
-    # Default: empty
-    #
+    # Levels: Debug, Info, Warn, Error, Panic (case-insensitive).
     # Level = "Info"
+    # Empty uses stdout. A file path appends logs; "stderr" uses stderr.
     # File = ""
+    # Size in MiB; 0 disables file rotation.
+    # RotationSizeMiB = 100
 ```
 
 | Field | Description |
 | --- | --- |
-| `Level` | Log level. Default: `Info`. Options: `Debug`, `Info`, `Warn`, `Error`, and `Panic`. Use `Info` or `Warn` in production; `Debug` produces more output and is intended for troubleshooting. |
-| `File` | Log file path. Default: `""`, which disables file output. Set this field to write logs to a file. |
+| `Level` | Default `info`. TOML accepts Debug, Info, Warn, Error and Panic, case-insensitively. |
+| `File` | Empty uses stdout. Use `stderr` or an append-only file destination. Startup fails if the file cannot be opened or points to the loaded TOML file, including through a symbolic or hard link. After logging starts, service failures are reported on stderr and recorded in the log file at error level. Rotation follows symbolic links and keeps the archive beside the target. |
+| `RotationSizeMiB` | File rotation threshold in MiB, default 100. Set to 0 to disable rotation. |
+
+Explicit `--log-level`, `--log-file` and `--log-size` override the corresponding TOML fields independently. CLI levels are trace, debug, info, warn and error. An explicit size requires a file destination.
+
+If rotation cannot preserve the log owner, the process reports the error on stderr and keeps appending to the original file. Give the service ownership of the log to let rotation resume.
 
 ### 4. Resource limits
 
@@ -1386,7 +1386,9 @@ huatuo-bamai --region <region> [options]
 | `--disable-storage` | Disable storage backends | `false` |
 | `--enable-cgroup` | Enable resource limits in Huatuo's own cgroup (disabled by default) | `false` |
 | `--disable-tracing` | Disable a specified tracer; may be repeated | - |
-| `--log-debug` | Force the log level to Debug | `false` |
+| `--log-level LEVEL` | Override Log.Level with trace, debug, info, warn or error | unset |
+| `--log-file PATH` | Override Log.File | unset |
+| `--log-size MiB` | Override Log.RotationSizeMiB | unset |
 | `--dry-run` | Test loading only; exit gracefully after startup | `false` |
 | `--procfs-prefix` | Procfs mount prefix | - |
 
@@ -1394,7 +1396,7 @@ huatuo-bamai --region <region> [options]
 
 Explicit configuration assignments override built-in defaults; comments are not loaded. Command-line options apply according to their own semantics rather than universally overriding the configuration file.
 
-- **Log level**: `--log-debug` forces `Debug`. Otherwise, `Log.Level` is used, with `Info` as the default when omitted.
+- **Log level**: `--log-level debug` forces `Debug`. Otherwise, `Log.Level` is used, with `Info` as the default when omitted.
 - **Tracing blacklist**: `--disable-tracing` is merged with the configuration file's `BlackList`.
 - **Independent switches**: `--disable-kubelet` and `--disable-storage` disable Pod synchronization and storage backends, respectively. They have no same-named TOML fields, and enabling them does not bypass configuration validation.
 

@@ -198,7 +198,7 @@ jq -n --arg path "${KUBELET_SYNC_WORKDIR}" --arg build "$(realpath "${ROOT_DIR}/
 		containers:[{name:"agent",image:$image,securityContext:{privileged:true},
 			env:[{name:"KUBELET_HOST",valueFrom:{fieldRef:{fieldPath:$hostField}}}],
 			command:["sh","-ec","exec \"$@\" > /test-logs/agent.log 2>&1","agent",
-				"/build/bin/huatuo-bamai","--region","dev","--disable-storage","--log-debug",
+				"/build/bin/huatuo-bamai","--region","dev","--disable-storage","--log-level","debug",
 				"--bpf-dir","/build/bpf","--config-dir","/test","--config","bamai.conf"],
 			volumeMounts:(($mounts | map({name:.[0],mountPath:.[2],readOnly:(.[0]=="test" or .[0]=="build")}))
 				+ [{name:"test",mountPath:"/test-logs",subPath:"logs"}])}],

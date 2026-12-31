@@ -344,7 +344,7 @@ run_iotracing_case() {
 		--region dev \
 		--procfs-prefix "${IOTRACING_FIXTURE_ROOT}" \
 		--disable-kubelet \
-		--log-debug
+		--log-level debug
 	pid=$(< "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo-bamai.pid")
 	iotracing_case_phase_ready() {
 		kill -0 "${pid}" 2> /dev/null || fatal "${scenario}: daemon exited before observation completed"

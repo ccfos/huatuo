@@ -90,7 +90,7 @@ assert_removed_profile_route_is_not_registered() {
 }
 
 integration_huatuo_apiserver_start write_config_apiserver_base \
-	--log-debug
+	--log-level debug
 assert_profile_routes_require_authentication
 assert_profile_api_without_storage \
 	"/v1/profiling" \

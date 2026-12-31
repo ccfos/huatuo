@@ -20,14 +20,15 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/urfave/cli/v2"
+
 	"github.com/ccfos/huatuo/cmd/huatuo-bamai/config"
 	"github.com/ccfos/huatuo/internal/bpf"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
-
-	"github.com/urfave/cli/v2"
 )
 
 const (
@@ -40,13 +41,12 @@ const (
 	cliFlagDisableKubelet = "disable-kubelet"
 	cliFlagDisableStorage = "disable-storage"
 	cliFlagDisableTracing = "disable-tracing"
-	cliFlagLogDebug       = "log-debug"
 	cliFlagDryRun         = "dry-run"
 	cliFlagProcfsPrefix   = "procfs-prefix"
 )
 
 // Options holds all CLI-derived configuration. Populated by FromContext
-// during app.Before so downstream code reads only from Options and stays
+// during command startup so downstream code reads only from Options and stays
 // decoupled from the urfave/cli framework.
 type Options struct {
 	ConfigFile     string
@@ -58,7 +58,6 @@ type Options struct {
 	DisableKubelet bool
 	DisableStorage bool
 	DisableTracing []string
-	LogDebug       bool
 	DryRun         bool
 	ProcfsPrefix   string
 	VersionInfo    version.Info
@@ -72,14 +71,28 @@ func buildCommand(seed version.Seed) *cli.App {
 	opts.AddFlags(app)
 	opts.VersionInfo = version.Wire(app, seed)
 
-	app.Before = func(ctx *cli.Context) error {
+	app.Action = func(ctx *cli.Context) (returnErr error) {
 		if err := opts.FromContext(ctx); err != nil {
 			return err
 		}
-		return configureRuntime(opts)
-	}
+		configPath := filepath.Join(opts.ConfigDir, opts.ConfigFile)
+		if err := loadConfig(opts, configPath); err != nil {
+			return err
+		}
+		finishLog, err := toolcli.ConfigureServiceLogging(ctx, config.Get().Log, configPath)
+		if err != nil {
+			return err
+		}
+		defer finishLog(&returnErr)
 
-	app.Action = func(ctx *cli.Context) error {
+		source := "config file"
+		if ctx.IsSet(toolcli.LogLevelFlagName) {
+			source = "--log-level"
+		}
+		log.Infof("log level set to %q from %s", log.GetLevel(), source)
+		if err := configureRuntime(opts); err != nil {
+			return err
+		}
 		if ctx.NArg() > 0 {
 			return fmt.Errorf("unexpected positional arguments: %v", ctx.Args().Slice())
 		}
@@ -91,7 +104,8 @@ func buildCommand(seed version.Seed) *cli.App {
 
 // AddFlags registers every CLI flag onto app.Flags.
 func (o *Options) AddFlags(app *cli.App) {
-	app.Flags = []cli.Flag{
+	app.Flags = append(
+		toolcli.LogFlags(),
 		&cli.StringFlag{
 			Name:  cliFlagConfig,
 			Value: "huatuo-bamai.conf",
@@ -136,10 +150,6 @@ func (o *Options) AddFlags(app *cli.App) {
 			Usage: "disable modules in addition to BlackList; ignored when EnabledModules is nonempty",
 		},
 		&cli.BoolFlag{
-			Name:  cliFlagLogDebug,
-			Usage: "force debug-level logging; overrides Log.Level from config file",
-		},
-		&cli.BoolFlag{
 			Name:  cliFlagDryRun,
 			Usage: "for loading tests, exit gracefully",
 		},
@@ -147,7 +157,7 @@ func (o *Options) AddFlags(app *cli.App) {
 			Name:  cliFlagProcfsPrefix,
 			Usage: "procfs prefix for default mountpoint e.g. /proc /sys and /dev",
 		},
-	}
+	)
 }
 
 // FromContext copies parsed flag values from urfave/cli into Options.
@@ -158,7 +168,6 @@ func (o *Options) FromContext(ctx *cli.Context) error {
 	o.DisableStorage = ctx.Bool(cliFlagDisableStorage)
 	o.EnableCgroup = ctx.Bool(cliFlagEnableCgroup)
 	o.DisableTracing = ctx.StringSlice(cliFlagDisableTracing)
-	o.LogDebug = ctx.Bool(cliFlagLogDebug)
 	o.DryRun = ctx.Bool(cliFlagDryRun)
 	o.ProcfsPrefix = ctx.String(cliFlagProcfsPrefix)
 
@@ -198,43 +207,20 @@ func resolveOptionDir(ctx *cli.Context, name string) (string, error) {
 	return filepath.Join(filepath.Dir(executable), "../", dir), nil
 }
 
-// configureRuntime applies process-global side effects derived from Options:
-// config file load, log level/file, tracer blacklist merge, procfs prefix.
-// Runs once from app.Before so subsequent code can read config.Get() freely.
-func configureRuntime(opts *Options) error {
+func loadConfig(opts *Options, configPath string) error {
 	bpf.DefaultObjDir = opts.BPFObjDir
 	internalconfig.CoreBinDir = opts.ToolBinDir
 
-	if err := config.Load(filepath.Join(opts.ConfigDir, opts.ConfigFile), config.Options{
+	if err := config.Load(configPath, config.Options{
 		DisableStorage: opts.DisableStorage,
 	}); err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	// Log level: CLI --log-debug overrides config file; config file overrides
-	// the built-in default (Info).
-	switch {
-	case opts.LogDebug:
-		log.SetLevel("Debug")
-		log.Infof("log level set to %q from --log-debug", log.GetLevel())
-	case config.Get().Log.Level != "":
-		log.SetLevel(config.Get().Log.Level)
-		log.Infof("log level set to %q from config file", log.GetLevel())
-	default:
-		log.SetLevel("Info")
-	}
+	return nil
+}
 
-	if logFile := config.Get().Log.File; logFile != "" {
-		// File handle is kept open for the process lifetime as the log sink.
-		file, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
-		if err != nil {
-			log.SetOutput(os.Stdout)
-			log.Warnf("open log file %q failed, falling back to stdout: %v", logFile, err)
-		} else {
-			log.SetOutput(file)
-		}
-	}
-
+func configureRuntime(opts *Options) error {
 	if len(opts.DisableTracing) > 0 {
 		bl := config.Get().BlackList
 		merged := make([]string, 0, len(bl)+len(opts.DisableTracing))

@@ -47,7 +47,7 @@ integration_huatuo_bamai_start \
 	write_config_bamai_net_rx_latency \
 	--region dev \
 	--procfs-prefix "${HUATUO_BAMAI_TEST_FIXTURES}" \
-	--disable-kubelet --log-debug
+	--disable-kubelet --log-level debug
 
 # HTTP readiness precedes the asynchronous network probe attachment.
 wait_until "${WAIT_HUATUO_BAMAI_TIMEOUT}" "${WAIT_HUATUO_BAMAI_INTERVAL}" \

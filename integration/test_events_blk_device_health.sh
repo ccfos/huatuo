@@ -162,7 +162,7 @@ PY
 		|| skip "IO health event test requires block_rq_complete"
 
 	io_test_start_bamai write_config_bamai_blk_device_health \
-		--region dev --disable-kubelet --log-debug
+		--region dev --disable-kubelet --log-level debug
 	assert_blk_device_health_bpf_ready 'block/block_rq_error|block_rq_complete' \
 		|| fatal "block error collection is not ready; no fault was injected"
 
@@ -299,7 +299,7 @@ test_md_health_events() {
 	cp "${md_sysfs}/md/dev-${failed_member}/state" "${MD_WORK}/member.before"
 	cp "${md_sysfs}/md/degraded" "${MD_WORK}/degraded.before"
 
-	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-debug
+	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-level debug
 	blk_device_health_md_probe_observer "${MD_EVENT}" || fatal "MD observer is not ready for fault injection"
 	blk_device_health_md_wait_udev || fatal "udev did not settle before member fault injection"
 	blk_device_health_md_array_is_healthy || fatal "RAID1 is not healthy and writable before fault; inspect ${MD_WORK}/array-health.txt"
@@ -473,7 +473,7 @@ test_scsi_health_events() {
 	}
 	run_scsi_read baseline
 	assert_scsi_read_succeeded baseline || fatal "owned SCSI disk did not complete the baseline read"
-	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-debug
+	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-level debug
 	assert_blk_device_health_bpf_ready scsi/scsi_dispatch_cmd_timeout \
 		|| fatal "SCSI timeout collection is not ready; no fault was injected"
 	scsi_fixture_hostname=$(< /proc/sys/kernel/hostname)

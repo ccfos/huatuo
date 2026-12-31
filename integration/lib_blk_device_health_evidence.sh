@@ -425,6 +425,6 @@ start_case() {
 		"${evidence_case_dir}/tools" "${evidence_case_dir}" "${EVIDENCE_BAMAI}" > "${evidence_case_dir}/bamai"
 	chmod +x "${evidence_case_dir}/bamai"
 	HUATUO_BAMAI_BIN="${evidence_case_dir}/bamai"
-	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-debug
+	io_test_start_bamai write_config_bamai_blk_device_health --region dev --disable-kubelet --log-level debug
 	blk_device_health_md_probe_observer "${EVIDENCE_EVENT}" || fatal "MD observer is not ready for evidence injection"
 }

@@ -375,7 +375,7 @@ for container_wait_collector in "${collectors[@]}"; do
 		fi
 	fi
 	mkdir -p "${WAIT_WORK}/${container_wait_collector}"
-	io_test_start_bamai write_config_bamai_io_container_wait --region dev --disable-storage --log-debug
+	io_test_start_bamai write_config_bamai_io_container_wait --region dev --disable-storage --log-level debug
 	assert_container_io_ready "${container_wait_collector}/distinct" 0 1
 	container_wait_control 0 || fatal "cannot disable owned IO controls for the baseline"
 	start_wait_jobs "${WAIT_WORK}/${container_wait_collector}/baseline"
@@ -386,7 +386,7 @@ for container_wait_collector in "${collectors[@]}"; do
 			huatuo_bamai_stop
 			io_container_set_labels shared
 			container_wait_refresh_groups
-			io_test_start_bamai write_config_bamai_io_container_wait --region dev --disable-storage --log-debug
+			io_test_start_bamai write_config_bamai_io_container_wait --region dev --disable-storage --log-level debug
 			assert_container_io_ready "${container_wait_collector}/shared" 0 1
 		fi
 		if ! container_wait_control 1; then
