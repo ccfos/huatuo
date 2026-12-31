@@ -59,7 +59,7 @@ write_config_blacklist_except() {
 		hungtask blk_device_health blk_iocost blk_iotrace iotracing \
 		irqtracing loadavg memburst memory_buddyinfo memory_events \
 		memory_free memory_oom_kill memory_others memory_reclaim memory_reclaim_events \
-		memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
+		iluvatar_gpu memory_threshold_snapshot memory_vmstat metax_gpu mountpoint_perm mthreads_gpu \
 		mthreads_xid net_conntrack net_rx_latency netdev netdev_bonding_lacp \
 		netdev_dcb netdev_events netdev_hw netdev_qdisc netdev_rdma_link \
 		netdev_txqueue_timeout netstat ras runqlat sched_blame \
@@ -175,6 +175,22 @@ EOF
 write_config_bamai_default() {
 	write_config_enabled_modules arp memory_buddyinfo loadavg mountpoint_perm \
 		netdev netstat sockstat tcp_memory memory_vmstat xfs
+	write_config_bamai_auth
+}
+
+write_config_bamai_iluvatar_gpu() {
+	write_config_enabled_modules iluvatar_gpu
+	write_config_bamai_auth
+}
+
+write_config_bamai_iluvatar_gpu_blacklist() {
+	printf 'EnabledModules = []\n'
+	write_config_blacklist_except loadavg
+	write_config_bamai_auth
+}
+
+write_config_bamai_iluvatar_gpu_other_modules() {
+	write_config_enabled_modules loadavg
 	write_config_bamai_auth
 }
 
