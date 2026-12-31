@@ -16,6 +16,7 @@ package golang
 
 import (
 	"debug/elf"
+	"debug/gosym"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,7 +25,28 @@ import (
 	"testing"
 )
 
-func TestBuildSymbolizerStrippedExecutable(t *testing.T) {
+// Use the standard library only as an independent source of test PCs.
+func referenceTable(t *testing.T, file *elf.File) *gosym.Table {
+	t.Helper()
+	section := file.Section(".gopclntab")
+	if section == nil {
+		section = file.Section(".data.rel.ro.gopclntab")
+	}
+	if section == nil {
+		t.Fatal("missing pclntab")
+	}
+	data, err := section.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := gosym.NewTable(nil, gosym.NewLineTable(data, file.Section(".text").Addr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+func TestSnapshotSymbolsStrippedExecutable(t *testing.T) {
 	executable := strippedRuntimeExecutable(t)
 	file, err := elf.NewFile(executable)
 	if err != nil {
@@ -39,24 +61,27 @@ func TestBuildSymbolizerStrippedExecutable(t *testing.T) {
 			layout:   runtimeLayout{byteOrder: file.ByteOrder},
 		},
 	}
-	first, err := reader.buildSymbolizer(t.Context())
+	fn := referenceTable(t, file).LookupFunc("runtime.MemProfile")
+	if fn == nil {
+		t.Fatal("runtime.MemProfile missing from reference table")
+	}
+	first, err := reader.snapshotSymbols(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := reader.buildSymbolizer(t.Context())
+	second, err := reader.snapshotSymbols(t.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if first.lines != second.lines {
+		t.Fatal("snapshot rebuilt pclntab")
 	}
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	// Each parser owns copied metadata and must survive the executable closing.
+	// Shared metadata must survive the executable closing.
 	for _, symbols := range []*symbolizer{first, second} {
-		fn := symbols.table.LookupFunc("runtime.MemProfile")
-		if fn == nil {
-			t.Fatal("runtime.MemProfile is missing from the stripped executable")
-		}
 		var stack [programCounterBytes]byte
 		file.ByteOrder.PutUint64(stack[:], fn.Entry+reader.runtime.loadBias+1)
 		name, resolved := symbols.resolveStack(stack[:], file.ByteOrder)
@@ -66,12 +91,13 @@ func TestBuildSymbolizerStrippedExecutable(t *testing.T) {
 			t.Fatalf("stripped stack after closing executable = %q, %v", name, resolved)
 		}
 	}
-	if symbols, err := reader.buildSymbolizer(t.Context()); symbols != nil || err == nil {
+	reader.runtime.pcln = nil
+	if symbols, err := reader.snapshotSymbols(t.Context()); symbols != nil || err == nil {
 		t.Fatalf("closed executable construction = %v, %v; want no symbolizer and a read error", symbols, err)
 	}
 }
 
-func TestBuildSymbolizerSourceLocations(t *testing.T) {
+func TestSnapshotSymbolsSourceLocations(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "source, files")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
@@ -108,12 +134,12 @@ func main() { runtime.KeepAlive(allocate()) }
 			}
 			t.Cleanup(func() { _ = file.Close() })
 			reader := &processReader{elfFile: file, runtime: &runtimeInfo{loadBias: 0x100000}}
-			symbols, err := reader.buildSymbolizer(t.Context())
+			symbols, err := reader.snapshotSymbols(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
 			// Query the allocation statement, not the function's declaration line.
-			pc, _, err := symbols.table.LineToPC(source, 5)
+			pc, _, err := referenceTable(t, file).LineToPC(source, 5)
 			if err != nil {
 				t.Fatal(err)
 			}

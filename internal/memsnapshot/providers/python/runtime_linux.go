@@ -35,8 +35,6 @@ const (
 	maxRuntimeModules      = 64
 	maxRuntimeModuleMaps   = 1024
 	maxRuntimeFailureBytes = 4096
-	maxELFMetadataBytes    = 32 << 20
-	maxELFSymbols          = 1 << 20
 )
 
 type image struct {
@@ -57,7 +55,7 @@ func dynamicSymbols(ctx context.Context, file *elf.File, names ...string) (map[s
 		wanted[name] = struct{}{}
 	}
 	symbols, err := symbol.ReadELFSymbols(ctx, file, elf.SHT_DYNSYM,
-		maxELFMetadataBytes, maxELFSymbols, func(name string) bool {
+		symbol.MaxDynamicNameToAddrBytes, func(name string) bool {
 			_, ok := wanted[name]
 			return ok
 		})

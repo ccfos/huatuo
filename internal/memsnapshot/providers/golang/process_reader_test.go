@@ -45,11 +45,11 @@ func TestProcessReaderRetainsExecutable(t *testing.T) {
 	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	symbols, err := reader.buildSymbolizer(t.Context())
+	symbols, err := reader.snapshotSymbols(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	fn := symbols.table.LookupFunc("runtime.GC")
+	fn := referenceTable(t, reader.elfFile).LookupFunc("runtime.GC")
 	if fn == nil {
 		t.Fatal("runtime.GC is missing from pinned executable")
 	}
@@ -58,7 +58,7 @@ func TestProcessReaderRetainsExecutable(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := reader.buildSymbolizer(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := reader.snapshotSymbols(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
 	}
 	if err := reader.Close(); err != nil {

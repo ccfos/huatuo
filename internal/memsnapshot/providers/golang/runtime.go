@@ -21,16 +21,11 @@ package golang
 import (
 	"context"
 	"debug/elf"
-	"debug/gosym"
 	"errors"
 	"fmt"
 
 	"github.com/ccfos/huatuo/internal/symbol"
-)
-
-const (
-	maxELFMetadataBytes = 64 << 20
-	maxELFSymbols       = 1 << 20
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
 )
 
 var errUnsupportedRuntime = errors.New("Go runtime is unsupported")
@@ -43,6 +38,8 @@ type runtimeInfo struct {
 	memProfileRate int64 // Negative means unavailable; zero means disabled.
 	loadBias       uint64
 	layout         runtimeLayout
+	symtab         *symbol.GoSymtab
+	pcln           *addr2line.GoPCLN // Reuse stripped runtime lookups for allocation stacks.
 }
 
 func (r *runtimeInfo) readMemProfileRate(pid int, address uint64) int64 {
@@ -58,7 +55,6 @@ func (r *runtimeInfo) readMemProfileRate(pid int, address uint64) int64 {
 	return rate
 }
 
-// newRuntimeInfo keeps fallback symbols local to runtime address recovery.
 func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion string) (*runtimeInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -68,44 +64,37 @@ func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion s
 		return nil, err
 	}
 
-	var symbolTable *gosym.Table
-	loadSymbolTable := func() (*gosym.Table, error) {
-		if symbolTable != nil {
-			return symbolTable, nil
-		}
-		if elfFile.Machine != elf.EM_X86_64 {
-			return nil, fmt.Errorf("stripped %s binaries are unsupported", elfFile.Machine)
-		}
-		table, tableErr := symbol.ReadGoTable(ctx, elfFile)
-		if tableErr == nil {
-			symbolTable = table
-		}
-		return table, tableErr
-	}
 	runtimeSymbols, symbolErr := lookupRuntimeSymbols(ctx, elfFile)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	mbucketsSym := runtimeSymbols.mbuckets
-	if !runtimeSymbols.hasMBuckets {
-		table, tableErr := loadSymbolTable()
-		if tableErr != nil {
-			err = fmt.Errorf("%w: %w", errMBucketsSymbolNotFound, tableErr)
+	var pcln *addr2line.GoPCLN
+	var pclnErr error
+	if !runtimeSymbols.hasMBuckets || !runtimeSymbols.hasMemProfileRate {
+		if elfFile.Machine != elf.EM_X86_64 {
+			pclnErr = fmt.Errorf("stripped %s binaries are unsupported", elfFile.Machine)
 		} else {
-			mbucketsSym, err = lookupStrippedMBuckets(elfFile, table)
+			anchors := append([]string{flushAnchor}, rateAnchors...)
+			pcln, pclnErr = symbol.ReadGoPCLN(ctx, elfFile, runtimeSymbols.symtab, anchors...)
 		}
 	}
-	if err != nil {
-		return nil, errors.Join(symbolErr, err)
+	mbucketsSym := runtimeSymbols.mbuckets
+	if !runtimeSymbols.hasMBuckets {
+		if pclnErr != nil {
+			err = fmt.Errorf("%w: %w", errMBucketsSymbolNotFound, pclnErr)
+		} else {
+			mbucketsSym, err = lookupStrippedMBuckets(elfFile, pcln)
+		}
+		if err != nil {
+			return nil, errors.Join(symbolErr, err)
+		}
 	}
 	rateSym := runtimeSymbols.memProfileRate
 	var rateError error
 	if !runtimeSymbols.hasMemProfileRate {
-		table, tableErr := loadSymbolTable()
-		if tableErr != nil {
-			rateError = tableErr
-		} else {
-			rateSym, rateError = lookupStrippedRate(elfFile, table)
+		rateError = pclnErr
+		if pclnErr == nil {
+			rateSym, rateError = lookupStrippedRate(elfFile, pcln)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -115,7 +104,12 @@ func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion s
 		version:        goVersion,
 		memProfileRate: -1,
 		layout:         layout,
+		pcln:           pcln,
 	}
+	if pcln == nil {
+		info.symtab = runtimeSymbols.symtab
+	}
+
 	loadBias, err := resolveExecutableLoadBias(ctx, pid, elfFile)
 	if err != nil {
 		return nil, err
@@ -149,6 +143,7 @@ func newRuntimeInfo(ctx context.Context, pid int, elfFile *elf.File, goVersion s
 }
 
 type runtimeSymbolAddresses struct {
+	symtab            *symbol.GoSymtab
 	mbuckets          uint64
 	memProfileRate    uint64
 	hasMBuckets       bool
@@ -159,16 +154,17 @@ func lookupRuntimeSymbols(ctx context.Context, file *elf.File) (runtimeSymbolAdd
 	var failures []error
 	addresses := runtimeSymbolAddresses{}
 	collect := func(symbols []elf.Symbol) {
-		for _, symbol := range symbols {
-			switch symbol.Name {
+		for i := range symbols {
+			sym := &symbols[i]
+			switch sym.Name {
 			case "runtime.mbuckets":
 				if !addresses.hasMBuckets {
-					addresses.mbuckets = symbol.Value
+					addresses.mbuckets = sym.Value
 					addresses.hasMBuckets = true
 				}
 			case "runtime.MemProfileRate":
 				if !addresses.hasMemProfileRate {
-					addresses.memProfileRate = symbol.Value
+					addresses.memProfileRate = sym.Value
 					addresses.hasMemProfileRate = true
 				}
 			}
@@ -181,8 +177,15 @@ func lookupRuntimeSymbols(ctx context.Context, file *elf.File) (runtimeSymbolAdd
 		return name == "runtime.mbuckets" || name == "runtime.MemProfileRate"
 	}
 	for _, typ := range []elf.SectionType{elf.SHT_SYMTAB, elf.SHT_DYNSYM} {
-		if symbols, err := symbol.ReadELFSymbols(ctx, file, typ,
-			maxELFMetadataBytes, maxELFSymbols, wanted); err == nil {
+		var symbols []elf.Symbol
+		var err error
+		if typ == elf.SHT_SYMTAB {
+			addresses.symtab = symbol.ReadGoSymtab(ctx, file, wanted)
+			symbols, err = addresses.symtab.Symbols, addresses.symtab.Err
+		} else {
+			symbols, err = symbol.ReadELFSymbols(ctx, file, typ, symbol.MaxGoNameToAddrBytes, wanted)
+		}
+		if err == nil {
 			collect(symbols)
 		} else if !errors.Is(err, elf.ErrNoSymbols) {
 			if ctx.Err() != nil {

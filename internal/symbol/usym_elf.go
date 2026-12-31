@@ -20,14 +20,33 @@ import (
 	"debug/elf"
 	"fmt"
 	"io"
-	"strings"
 )
 
-// ReadELFSymbols reads only the requested symbols. It deliberately does not
-// decode GNU symbol versions: runtime address lookup does not use them.
-// Budgets cover raw tables, retained symbols, and repeated name scanning.
+const (
+	// MaxGoNameToAddrBytes leaves room for large statically linked programs.
+	// A lookup can copy both .symtab and .strtab to find one runtime address.
+	MaxGoNameToAddrBytes = 64 << 20
+	// MaxDynamicNameToAddrBytes is for Java and Python snapshots. They
+	// only scan .dynsym and its strings, typically much smaller than .symtab.
+	MaxDynamicNameToAddrBytes = 32 << 20
+
+	// Cap short-name scans independently of bytes. Runtime queries keep
+	// few results (24 observed for HotSpot), but duplicates count separately.
+	maxNameToAddrEntries = 1 << 20
+	maxNameToAddrMatches = 4096
+	// Unrelated mangled names over 4 KiB turn up before filtering. Allow
+	// up to 8 KiB including the NUL without copying a larger string table.
+	maxNameToAddrScanWindowBytes = 8 << 10
+)
+
+// ReadELFSymbols scans a full symbol table and its strings to locate the
+// runtime symbols selected by wanted. GNU symbol versions are ignored.
+//
+// maxLookupBytes covers both tables and the estimated cost of matches.
+// It separately limits bytes scanned across all names, including repeats.
+// A limit failure rejects the lookup, even if some matches were found.
 func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
-	maxBytes, maxSymbols uint64, wanted func(string) bool,
+	maxLookupBytes uint64, wanted func(string) bool,
 ) ([]elf.Symbol, error) {
 	section := file.SectionByType(typ)
 	if section == nil {
@@ -39,21 +58,27 @@ func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
 	} else if file.Class != elf.ELFCLASS64 {
 		return nil, fmt.Errorf("unsupported ELF symbol class")
 	}
-	if section.Size%entrySize != 0 || section.Size/entrySize > maxSymbols ||
-		section.Entsize != entrySize || int(section.Link) >= len(file.Sections) {
+	// Count the null entry for the full table read.
+	if entries := section.Size / entrySize; entries > maxNameToAddrEntries {
+		return nil, fmt.Errorf("%s has %d entries, limit %d", typ, entries, maxNameToAddrEntries)
+	}
+	if section.Size%entrySize != 0 ||
+		section.Entsize != entrySize || uint64(section.Link) >= uint64(len(file.Sections)) {
 		return nil, fmt.Errorf("invalid or oversized ELF symbol table")
 	}
 	names := file.Sections[section.Link]
 	if names.Type != elf.SHT_STRTAB {
 		return nil, fmt.Errorf("ELF symbols do not link to a string table")
 	}
-	remaining := maxBytes
+	remainingLookupBytes := maxLookupBytes
 	for _, table := range []*elf.Section{section, names} {
-		if table.Flags&elf.SHF_COMPRESSED != 0 ||
-			strings.HasPrefix(table.Name, ".zdebug") || table.Size > remaining {
-			return nil, fmt.Errorf("ELF symbol tables exceed metadata budget or are compressed")
+		if isCompressedELFSection(table) {
+			return nil, fmt.Errorf("cannot scan compressed ELF section %q for runtime symbols", table.Name)
 		}
-		remaining -= table.Size
+		if table.Size > remainingLookupBytes {
+			return nil, fmt.Errorf("%s and its string table exceed %d bytes", typ, maxLookupBytes)
+		}
+		remainingLookupBytes -= table.Size
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -67,7 +92,7 @@ func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
 		return nil, err
 	}
 	var result []elf.Symbol
-	scanRemaining := maxBytes
+	remainingNameScanBytes := maxLookupBytes
 	for offset := entrySize; offset < uint64(len(data)); offset += entrySize {
 		if offset/entrySize%128 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -80,23 +105,28 @@ func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
 			return nil, fmt.Errorf("invalid ELF symbol name offset")
 		}
 		window := stringsData[nameOffset:]
-		if len(window) > 4096 {
-			window = window[:4096]
-		}
+		window = window[:min(len(window), maxNameToAddrScanWindowBytes)]
 		length := bytes.IndexByte(window, 0)
-		if length < 0 || uint64(length+1) > scanRemaining {
-			return nil, fmt.Errorf("ELF symbol names exceed metadata budget")
+		if length < 0 {
+			return nil, fmt.Errorf("%s symbol at name offset %d has no NUL within %d bytes", typ, nameOffset, len(window))
 		}
-		scanRemaining -= uint64(length + 1)
+		if uint64(length+1) > remainingNameScanBytes {
+			return nil, fmt.Errorf("%s name scan exceeds %d bytes", typ, maxLookupBytes)
+		}
+		remainingNameScanBytes -= uint64(length + 1)
 		name := string(window[:length])
 		if !wanted(name) {
 			continue
 		}
-		cost := uint64(length + 128)
-		if len(result) >= 4096 || cost > remaining {
-			return nil, fmt.Errorf("retained ELF symbols exceed metadata budget")
+		// Charge the name plus an allowance for the symbol and slice growth.
+		estimatedSymbolBytes := uint64(length + 128)
+		if len(result) >= maxNameToAddrMatches {
+			return nil, fmt.Errorf("%s lookup exceeds %d matching symbols", typ, maxNameToAddrMatches)
 		}
-		remaining -= cost
+		if estimatedSymbolBytes > remainingLookupBytes {
+			return nil, fmt.Errorf("%s tables and matches exceed %d bytes", typ, maxLookupBytes)
+		}
+		remainingLookupBytes -= estimatedSymbolBytes
 		symbol := elf.Symbol{Name: name}
 		if file.Class == elf.ELFCLASS64 {
 			symbol.Info, symbol.Other = raw[4], raw[5]
@@ -114,6 +144,10 @@ func ReadELFSymbols(ctx context.Context, file *elf.File, typ elf.SectionType,
 
 // ReadELFVirtualRange reads a bounded, file-backed virtual address range.
 func ReadELFVirtualRange(file *elf.File, address, size, maxBytes uint64) ([]byte, error) {
+	return readELFVirtualRange(file, address, size, maxBytes, nil)
+}
+
+func readELFVirtualRange(file *elf.File, address, size, maxBytes uint64, mapping []byte) ([]byte, error) {
 	if size > maxBytes {
 		return nil, fmt.Errorf("ELF virtual range exceeds metadata safety limit")
 	}
@@ -121,6 +155,14 @@ func ReadELFVirtualRange(file *elf.File, address, size, maxBytes uint64) ([]byte
 		if program.Type != elf.PT_LOAD || address < program.Vaddr || size > program.Filesz ||
 			address-program.Vaddr > program.Filesz-size {
 			continue
+		}
+		if mapping != nil {
+			delta := address - program.Vaddr
+			if program.Off > uint64(len(mapping)) || program.Filesz > uint64(len(mapping))-program.Off {
+				return nil, fmt.Errorf("ELF load segment at %#x exceeds mapped file", program.Off)
+			}
+			start := program.Off + delta
+			return mapping[start : start+size : start+size], nil
 		}
 		reader := program.Open()
 		if _, err := reader.Seek(int64(address-program.Vaddr), io.SeekStart); err != nil {
