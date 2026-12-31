@@ -138,12 +138,12 @@ For the node and CLI upgrade procedure, see [Upgrading remote profiling](continu
 
 ### Grafana
 
-The **CPU → irqtracing** section in **HuaTuo AutoTracing Event** shows the count,
-trend, and details of automatic IRQ events for the selected region, node, and
-time range. Counts include events whose profile publication failed. Find
+In **HuaTuo AutoTracing Event**, open **CPU → irqtracing** to see the **count**
+and **trend** of automatic IRQ events for the selected region, node, and time
+range. Counts include events whose profile publication failed. Find
 profiles from manual API or CLI captures through the profiling API.
 
-In **IRQ autotracing details**, click **Open flame graph** in the **Flame graph**
+In the **events** table, click **Open flame graph** in the **Flame graph**
 column once `profile_status` is `ready`. The link opens the host profile using
 the event's `started_timestamp` and `uploaded_timestamp`. Flame graph weights
 count stack samples. A nonzero `dropped_samples` value in the profile indicates

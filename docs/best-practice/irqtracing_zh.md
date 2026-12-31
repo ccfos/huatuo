@@ -138,10 +138,10 @@ sudo ./_output/bin/irqtracing \
 ### Grafana
 
 在 **HuaTuo AutoTracing Event** 的 **CPU → irqtracing** 分组查看所选区域、节点和时间范围内的
-IRQ 自动追踪事件数量、趋势和明细。统计包含 profile 发布失败的事件。
+IRQ 自动追踪事件数量（**count**）和趋势（**trend**）。统计包含 profile 发布失败的事件。
 通过 API 或命令行手动采集的 profile 可在 profiling API 中查询。
 
-在 **IRQ autotracing details** 中，`profile_status` 为 `ready` 时，点击 **Flame graph**
+在 **events** 表中，`profile_status` 为 `ready` 时，点击 **Flame graph**
 列中的 **Open flame graph**。链接使用事件的 `started_timestamp` 和
 `uploaded_timestamp` 打开宿主机火焰图。火焰图权重为栈样本数，profile 中的
 `dropped_samples` 非零表示采集存在丢样。

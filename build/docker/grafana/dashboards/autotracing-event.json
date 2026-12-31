@@ -3073,7 +3073,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -3332,7 +3332,7 @@
               ]
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "merge",
@@ -3710,7 +3710,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -3993,7 +3993,7 @@
               ]
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "merge",
@@ -4190,7 +4190,7 @@
           "transparent": true,
           "type": "text",
           "title": "loadavg",
-          "description": "Captures kernel stacks when container D-state load exceeds its threshold (default 5). Debug mode samples all task states on cgroup v1 or v2. Open published profiles from **details**."
+          "description": "Captures kernel stacks when container D-state load exceeds its threshold (default 5). Debug mode samples all task states on cgroup v1 or v2. Open published profiles from the **events** table."
         },
         {
           "datasource": {
@@ -4415,7 +4415,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -4665,7 +4665,7 @@
               ]
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "merge",
@@ -5001,7 +5001,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -5128,7 +5128,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -5284,7 +5284,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "IRQ autotracing events",
+          "title": "count",
           "transformations": [],
           "type": "stat",
           "description": "Number of stored IRQ profiling windows in the selected time range."
@@ -5394,7 +5394,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "IRQ autotracing trend",
+          "title": "trend",
           "transformations": [],
           "type": "timeseries",
           "description": "Stored profiling windows per time bucket, not individual interrupt events."
@@ -5662,7 +5662,7 @@
               ]
             }
           ],
-          "title": "IRQ autotracing details",
+          "title": "events",
           "transformations": [
             {
               "id": "merge",
@@ -5999,7 +5999,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -6161,7 +6161,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -6459,7 +6459,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -6593,7 +6593,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -6899,7 +6899,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -7040,7 +7040,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -7351,7 +7351,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -7600,7 +7600,7 @@
               ]
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "merge",
@@ -7958,7 +7958,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -8100,7 +8100,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -8158,15 +8158,33 @@
           "type": "table"
         },
         {
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 43
+          },
+          "id": 203,
+          "options": {
+            "content": "",
+            "mode": "markdown"
+          },
+          "pluginVersion": "12.0.3",
+          "transparent": true,
+          "type": "text",
+          "title": "tcp_retransmit",
+          "description": "Stored TCP retransmission events, including loss probes when enabled."
+        },
+        {
           "datasource": {
             "type": "elasticsearch",
             "uid": "huatuo-bamai-es"
           },
           "gridPos": {
             "h": 7,
-            "w": 5,
+            "w": 3,
             "x": 0,
-            "y": 43
+            "y": 44
           },
           "id": 195,
           "targets": [
@@ -8197,7 +8215,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "TCP retransmit events",
+          "title": "count",
           "type": "stat",
           "options": {
             "reduceOptions": {
@@ -8207,8 +8225,7 @@
               "fields": "",
               "values": false
             }
-          },
-          "description": "Stored TCP retransmission events, including loss probes when enabled."
+          }
         },
         {
           "datasource": {
@@ -8217,9 +8234,9 @@
           },
           "gridPos": {
             "h": 7,
-            "w": 19,
-            "x": 5,
-            "y": 43
+            "w": 21,
+            "x": 3,
+            "y": 44
           },
           "id": 196,
           "targets": [
@@ -8250,7 +8267,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "TCP retransmit event trend",
+          "title": "trend",
           "type": "timeseries"
         },
         {
@@ -8262,7 +8279,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 50
+            "y": 51
           },
           "id": 197,
           "targets": [
@@ -8287,7 +8304,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "TCP retransmit details",
+          "title": "events",
           "type": "table",
           "description": "tcp_reason classifies the retransmission. correlation_reason and drop fields describe optional local drop correlation.",
           "transformations": [
@@ -8383,7 +8400,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 61
+            "y": 62
           },
           "id": 165,
           "options": {
@@ -8422,7 +8439,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 62
+            "y": 63
           },
           "id": 106,
           "options": {
@@ -8572,7 +8589,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 62
+            "y": 63
           },
           "id": 65,
           "options": {
@@ -8620,7 +8637,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -8710,7 +8727,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 69
+            "y": 70
           },
           "id": 66,
           "options": {
@@ -8754,7 +8771,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -8836,7 +8853,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 81
+            "y": 82
           },
           "id": 166,
           "options": {
@@ -8875,7 +8892,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 82
+            "y": 83
           },
           "id": 137,
           "options": {
@@ -8989,7 +9006,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 82
+            "y": 83
           },
           "id": 131,
           "options": {
@@ -9036,7 +9053,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "type": "timeseries"
         },
         {
@@ -9090,7 +9107,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 89
+            "y": 90
           },
           "id": 143,
           "options": {
@@ -9129,7 +9146,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -9185,7 +9202,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 100
+            "y": 101
           },
           "id": 167,
           "options": {
@@ -9224,7 +9241,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 101
+            "y": 102
           },
           "id": 139,
           "options": {
@@ -9338,7 +9355,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 101
+            "y": 102
           },
           "id": 133,
           "options": {
@@ -9385,7 +9402,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "type": "timeseries"
         },
         {
@@ -9434,7 +9451,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 108
+            "y": 109
           },
           "id": 145,
           "options": {
@@ -9472,7 +9489,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -9526,7 +9543,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 119
+            "y": 120
           },
           "id": 168,
           "options": {
@@ -9565,7 +9582,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 120
+            "y": 121
           },
           "id": 141,
           "options": {
@@ -9679,7 +9696,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 120
+            "y": 121
           },
           "id": 135,
           "options": {
@@ -9726,7 +9743,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "type": "timeseries"
         },
         {
@@ -9792,7 +9809,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 127
+            "y": 128
           },
           "id": 147,
           "options": {
@@ -9831,7 +9848,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -10141,7 +10158,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -10335,7 +10352,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -10630,7 +10647,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -10776,7 +10793,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -11066,7 +11083,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -11212,7 +11229,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -11502,7 +11519,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -11649,7 +11666,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",
@@ -11944,7 +11961,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "time series",
+          "title": "trend",
           "transformations": [
             {
               "id": "organize",
@@ -12091,7 +12108,7 @@
               "timeField": "uploaded_timestamp"
             }
           ],
-          "title": "details",
+          "title": "events",
           "transformations": [
             {
               "id": "organize",

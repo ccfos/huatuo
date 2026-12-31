@@ -45,13 +45,26 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 			and (query("hostname") | fromjson
 				| (.field == "hostname.keyword" and (.query | split(" AND ") | index("region.keyword:" + $region) != null))
 				or error("hostname must filter on region.keyword:\($region)"));
+		def below($upper): .gridPos.y == $upper.gridPos.y + $upper.gridPos.h;
+		def event_group($section):
+			. as [$heading, $count, $trend, $events]
+			| (map(.type) == ["text", "stat", "timeseries", "table"] and ($heading.title | length > 0)
+				and [$count.title, $trend.title, $events.title] == ["count", "trend", "events"]
+				or error("expected a heading, count, trend and events in \($section), got \(map([.type, .title]))"))
+			and ($heading.gridPos.h == 1 and ($count | below($heading)) and ($trend | below($heading))
+				and map([.gridPos.x, .gridPos.w]) == [[0, 24], [0, 3], [3, 21], [0, 24]]
+				and ($events | below($count)) and ($events | below($trend))
+				or error("expected a one-row heading, 3/21-column charts and a full-width table for \($section) / \($heading.title)"))
+			and (($heading.description | length > 0) and all(.[]; (.description // "" | test("\\p{Han}") | not))
+				or error("use English descriptions for \($section) / \($heading.title)"));
 		def event_layout:
-			[.panels[] | select(.type == "row") | .panels
-				| .[] as $heading | select($heading.type == "text" and $heading.title)
-				| (map(select(.gridPos.y == $heading.gridPos.y + 1).type) | sort) as $charts
-				| ($heading.gridPos.h == 1 and $charts == ["stat", "timeseries"])
-					or error("expected a one-row heading directly above both charts for \($heading.title)")]
-			| length > 0 or error("missing event headings");
+			[.panels[] | select(.type == "row" and any(.panels[]; .type == "text"))
+				| .panels |= sort_by(.gridPos.y, .gridPos.x)] as $rows
+			| (any($rows[].panels[]; .type == "text" and .title == "tcp_retransmit")
+				or error("missing tcp_retransmit heading"))
+			and all($rows[];
+				.title as $section | .panels as $panels
+				| all(range(0; $panels | length; 4); $panels[.:. + 4] | event_group($section)));
 		def expressions:
 			[.panels | .. | objects | .expr? // empty]
 			| if length == 0 then error("missing PromQL queries") else . end;

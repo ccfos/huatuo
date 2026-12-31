@@ -184,7 +184,7 @@ Example of a cgroup v1 event with some common fields omitted:
 
 The dload event and flame graph use the same stack capture and share the event's `tracer_task_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
 
-Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → details** and select the link in the first column, **Flame graph**, to open **HuaTuo Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
+Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → events** and select the link in the first column, **Flame graph**, to open **HuaTuo Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
 | Field | Meaning |
 | --- | --- |
@@ -211,7 +211,7 @@ Flame graph widths count usable stack records. Container collection reads the cg
 
 ### Host IRQ
 
-The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_task_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → IRQ autotracing details** to view the selected CPU's usage and open the flame graph after publication.
+The `irqtracing` tracer reads `/proc/stat` to detect spikes or sustained high host CPU usage from hardware and software interrupts. The event records the trigger and the separate profile contains stack samples. Both share a `tracer_task_id`. In **HuaTuo AutoTracing Event**, find **CPU → irqtracing → events** to view the selected CPU's usage and open the flame graph after publication.
 
 | `tracer_data` field | Meaning |
 | --- | --- |
