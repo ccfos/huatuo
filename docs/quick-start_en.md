@@ -6,21 +6,23 @@ type: docs
 weight: 1
 ---
 
-Choose one of three paths: [view the demo](#view-the-demo), [run containers](#run-containers), or [build from source](#build-from-source). Running the collector locally requires Linux. Container deployment also requires Docker and the permissions used in the examples.
+You can [try HuaTuo online](#try-huatuo-online), [run containers](#run-containers), or [build from source](#build-from-source). Running the collector locally requires Linux. Container deployment also requires Docker and the permissions used in the examples.
 
-## View the Demo
+## Try HuaTuo Online
 
-Log in to the [demo site](http://console.huatuo.tech) to view kernel metrics, abnormal events, and flame graphs. The demo username is `huatuo` and the password is `huatuo1024`.
+Visit [console.huatuo.tech:3000](http://console.huatuo.tech:3000) to see HuaTuo in action. Explore host and container kernel metrics, abnormal events, and flame graphs.
 
-- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/huatuo-autotracing-and-events)
+Sign in with Grafana's default username `admin` and password `admin`.
+
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech:3000/d/huatuo-autotracing-and-events)
 
   ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [HuaTuo Host Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-hosts)
+- [HuaTuo Host Metrics](http://console.huatuo.tech:3000/d/huatuo-metrics-for-hosts)
 
   ![HuaTuo Host Metrics](/docs/img/quickstart-metrics-host.png)
 
-- [HuaTuo Container Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-containers)
+- [HuaTuo Container Metrics](http://console.huatuo.tech:3000/d/huatuo-metrics-for-containers)
 
   ![HuaTuo Container Metrics](/docs/img/quickstart-metrics-container.png)
 

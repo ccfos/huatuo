@@ -240,10 +240,10 @@ Docker Compose 会自动加载仓库内置仪表盘。外部 Grafana 按以下�
 
 也可以从 HUATUO 控制台导出仪表盘：
 
-1. 访问 `http://console.huatuo.tech/dashboards`
-2. 登录并选择仪表盘
+1. 打开[仪表盘列表](http://console.huatuo.tech:3000/dashboards)
+2. 使用[在线体验](/docs/quick-start_zh.md#在线体验)中的账号登录并选择仪表盘
 3. 点击 **Export** -> **Export as JSON**
 4. 勾选 "Export the dashboard to use in another instance"
 5. 复制 JSON 并导入目标 Grafana
 
-控制台登录凭证由部署管理员提供，不应保存在公开文档中。
+自建 Grafana 的登录凭证由部署管理员提供，不应保存在公开文档中。

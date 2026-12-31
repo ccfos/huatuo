@@ -244,10 +244,10 @@ Docker Compose loads the repository's dashboards automatically. For an external 
 
 You can also export dashboards from the HUATUO console:
 
-1. Visit `http://console.huatuo.tech/dashboards`.
-2. Log in and select a dashboard.
+1. Open the [dashboard list](http://console.huatuo.tech:3000/dashboards).
+2. Sign in with the credentials in [Try HuaTuo Online](/docs/quick-start_en.md#try-huatuo-online) and select a dashboard.
 3. Click **Export** -> **Export as JSON**.
 4. Select "Export the dashboard to use in another instance".
 5. Copy the JSON and import it into the target Grafana instance.
 
-Console credentials are provided by the deployment administrator and should not be stored in public documentation.
+For self-hosted Grafana instances, obtain credentials from the deployment administrator and keep them out of public documentation.

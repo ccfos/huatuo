@@ -6,21 +6,23 @@ type: docs
 weight: 1
 ---
 
-本文提供三条使用路径：[查看示例](#查看示例)、[运行容器](#运行容器)和[源码构建](#源码构建)。在本机运行采集器需要 Linux 环境；容器方式还需安装 Docker，并具备示例所需的权限。
+你可以选择[在线体验](#在线体验)、[运行容器](#运行容器)或[源码构建](#源码构建)。在本机运行采集器需要 Linux 环境。容器方式还需安装 Docker，并具备示例所需的权限。
 
-## 查看示例
+## 在线体验
 
-登录[示例网站](http://console.huatuo.tech)查看内核指标、异常事件和火焰图。示例账户为 `huatuo`，密码为 `huatuo1024`。
+访问 [console.huatuo.tech:3000](http://console.huatuo.tech:3000)，在线体验 HuaTuo 的实际运行效果，查看主机和容器的内核指标、异常事件及火焰图。
 
-- [HuaTuo AutoTracing Event](http://console.huatuo.tech/d/huatuo-autotracing-and-events)
+使用 Grafana 默认账号登录，用户名为 `admin`，密码为 `admin`。
+
+- [HuaTuo AutoTracing Event](http://console.huatuo.tech:3000/d/huatuo-autotracing-and-events)
 
   ![HuaTuo AutoTracing Event](/docs/img/quickstart-autotracing-event.png)
 
-- [HuaTuo Host Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-hosts)
+- [HuaTuo Host Metrics](http://console.huatuo.tech:3000/d/huatuo-metrics-for-hosts)
 
   ![HuaTuo Host Metrics](/docs/img/quickstart-metrics-host.png)
 
-- [HuaTuo Container Metrics](http://console.huatuo.tech/d/huatuo-metrics-for-containers)
+- [HuaTuo Container Metrics](http://console.huatuo.tech:3000/d/huatuo-metrics-for-containers)
 
   ![HuaTuo Container Metrics](/docs/img/quickstart-metrics-container.png)
 
