@@ -123,7 +123,7 @@ func (p *nativeSampleProcessor) appendSymbolizedSample(
 	if !ok {
 		var action batchCacheAction
 		var err error
-		kernel, action, err = p.stacks.resolveKernelFrames(base.Kernstack)
+		kernel, action, err = p.stacks.resolveFrames(stackKey{stackID: base.Kernstack})
 		if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 			return err
 		}

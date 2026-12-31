@@ -262,7 +262,7 @@ func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipel
 		kernel := kernelCache[event.Base.Kernstack]
 		if kernel == nil {
 			var action batchCacheAction
-			kernel, action, err = stacks.resolveKernelFrames(event.Base.Kernstack)
+			kernel, action, err = stacks.resolveFrames(stackKey{stackID: event.Base.Kernstack})
 			if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 				return err
 			}
