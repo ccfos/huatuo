@@ -683,12 +683,12 @@ process_exited() {
 }
 
 # Call in the shell that started the daemon to verify its actual exit status.
-# assert_daemon_shutdown_with_signal <pid_file> <TERM|KILL> [sent] [timeout_seconds]
+# assert_daemon_shutdown_with_signal <pid_file> <TERM|KILL> [sent] [timeout_seconds] [expected_term_status]
 assert_daemon_shutdown_with_signal() {
 	local pid_file=$1 signal=$2 already_sent=${3:-} timeout=${4:-65}
 	local pid status=0 expected
 	case ${signal} in
-	TERM) expected=0 ;;
+	TERM) expected=${5:-0} ;;
 	KILL) expected=137 ;;
 	*) fatal "unsupported daemon stop signal: ${signal}" ;;
 	esac
