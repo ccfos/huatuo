@@ -3,7 +3,7 @@
 # Copyright 2026 The HuaTuo Authors
 # SPDX-License-Identifier: Apache-2.0
 
-# Check provisioned filters and Compose defaults without starting Grafana or its data sources.
+# Check dashboard filters, event layout and Compose defaults without starting Grafana or its data sources.
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
@@ -45,6 +45,13 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 			and (query("hostname") | fromjson
 				| (.field == "hostname.keyword" and (.query | split(" AND ") | index("region.keyword:" + $region) != null))
 				or error("hostname must filter on region.keyword:\($region)"));
+		def event_layout:
+			[.panels[] | select(.type == "row") | .panels
+				| .[] as $heading | select($heading.type == "text" and $heading.title)
+				| (map(select(.gridPos.y == $heading.gridPos.y + 1).type) | sort) as $charts
+				| ($heading.gridPos.h == 1 and $charts == ["stat", "timeseries"])
+					or error("expected a one-row heading directly above both charts for \($heading.title)")]
+			| length > 0 or error("missing event headings");
 		def expressions:
 			[.panels | .. | objects | .expr? // empty]
 			| if length == 0 then error("missing PromQL queries") else . end;
@@ -88,9 +95,9 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 				and label_values("hostname"; ["region"]; [])
 				and metric("huatuo_bamai_sockstat_TCP_tw")
 				and all(expressions[]; matches_labels(["region", "hostname"]; []))
-			else es_hostname("$region") end
+			else es_hostname("$region") and event_layout end
 		end
-	' "$GRAFANA_SOURCE/$grafana_name.json" > /dev/null || fatal "unexpected dashboard filters in $grafana_name.json"
+	' "$GRAFANA_SOURCE/$grafana_name.json" > /dev/null || fatal "unexpected dashboard filters or layout in $grafana_name.json"
 done
 
 if ! docker compose version > /dev/null 2>&1; then
