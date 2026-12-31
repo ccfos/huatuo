@@ -17,7 +17,6 @@
 package collector
 
 import (
-	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,11 +32,6 @@ import (
 
 const metricsPerDevice = 8
 
-const (
-	XFS_SB_MAGIC = 0x58465342
-	XFSLABEL_MAX = 12
-)
-
 // xfsDevLogSizes stores the maximum log size (in bytes) for each XFS device
 var (
 	xfsLogSizeMap map[string]float64
@@ -45,23 +39,6 @@ var (
 
 type xfsCollector struct {
 	deviceMetrics map[string][]*metric.Data
-}
-
-// Only the magic number, block size and log block count are named;
-// unused superblock fields remain padding.
-type xfsSuperBlock struct {
-	SbMagicnum  uint32
-	SbBlocksize uint32
-	_           [16]byte
-	_           [7]uint64
-	_           [4]uint32
-	SbLogblocks uint32
-	_           [6]uint16
-	_           [XFSLABEL_MAX]byte
-	_           [12]uint8
-	_           [8]uint64
-	_           [12]uint32
-	_           [16]byte
 }
 
 func init() {
@@ -193,8 +170,9 @@ func getXFSLogMaxSize(statsList []*xfs.Stats) map[string]float64 {
 
 	for _, stats := range statsList {
 		name := stats.Name
-		size, err := xfsLogSize(dev.Path(name))
+		size, err := xfs.LogSize(dev.Path(name))
 		if err != nil {
+			log.Infof("read XFS log size of %s failed: %v", name, err)
 			continue
 		}
 
@@ -202,32 +180,6 @@ func getXFSLogMaxSize(statsList []*xfs.Stats) map[string]float64 {
 	}
 
 	return logMaxSizeMap
-}
-
-// Calculate the Xlog size from superblock
-func xfsLogSize(path string) (float64, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		log.Infof("open failed: %v", err)
-		return -1, err
-	}
-	defer file.Close()
-
-	var sb xfsSuperBlock
-	err = binary.Read(file, binary.BigEndian, &sb)
-	if err != nil {
-		log.Infof("read superblock failed: err%v", err)
-		return -1, err
-	}
-
-	// Check Magic Number of Super Block
-	if sb.SbMagicnum != XFS_SB_MAGIC {
-		log.Infof("Not a valid XFS superblock (Magic: 0x%x)", sb.SbMagicnum)
-		return -1, fmt.Errorf("invalid XFS superblock magic: 0x%x", sb.SbMagicnum)
-	}
-
-	xlogBytes := float64(sb.SbLogblocks * sb.SbBlocksize)
-	return xlogBytes, nil
 }
 
 // devXLogFreeBytes returns the available xlog space (in bytes) for each XFS device
