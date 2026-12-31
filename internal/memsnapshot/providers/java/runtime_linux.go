@@ -31,12 +31,6 @@ import (
 	"github.com/ccfos/huatuo/internal/procfs"
 )
 
-const (
-	maxProcMapEntries   = 1 << 18
-	maxELFMetadataBytes = 32 << 20
-	maxELFSymbols       = 1 << 20
-)
-
 type addressRange struct {
 	start uint64
 	end   uint64
@@ -79,7 +73,7 @@ func discoverVM(ctx context.Context, procRoot string, pid int) (*vmImage, error)
 		procRoot = "/proc"
 	}
 	mapsPath := filepath.Join(procRoot, strconv.Itoa(pid), "maps")
-	mappings, err := memsnapshot.ReadProcMapsContext(ctx, mapsPath, maxProcMapEntries)
+	mappings, err := memsnapshot.ReadProcMapsContext(ctx, mapsPath, memsnapshot.DefaultMaxProcMaps)
 	if err != nil {
 		return nil, fmt.Errorf("read HotSpot maps: %w", err)
 	}
@@ -87,11 +81,6 @@ func discoverVM(ctx context.Context, procRoot string, pid int) (*vmImage, error)
 	for _, mapping := range mappings {
 		if !strings.HasPrefix(mapping.Perms, "r") {
 			continue
-		}
-		if len(readable) >= maxProcMapEntries {
-			return nil, unsupportedHotSpot(
-				"readable mapping count exceeds safety limit",
-			)
 		}
 		readable = append(readable, addressRange{
 			start: mapping.Start, end: mapping.End,
@@ -138,7 +127,7 @@ func discoverVM(ctx context.Context, procRoot string, pid int) (*vmImage, error)
 		return nil, fmt.Errorf("determine libjvm.so load bias: %w", err)
 	}
 	dynamicSymbols, err := symbol.ReadELFSymbols(ctx, file, elf.SHT_DYNSYM,
-		maxELFMetadataBytes, maxELFSymbols, func(name string) bool {
+		symbol.MaxDynamicNameToAddrBytes, func(name string) bool {
 			return strings.HasPrefix(name, "gHotSpotVM")
 		})
 	if err != nil {

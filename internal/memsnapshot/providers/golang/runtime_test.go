@@ -86,30 +86,95 @@ func TestNewRuntimeInfoUnsupportedVersion(t *testing.T) {
 	}
 }
 
+func startRuntimeExecutable(t testing.TB, file *os.File) int {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), file.Name())
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = command.Wait() })
+	var ready [1]byte
+	if _, err := io.ReadFull(stdout, ready[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	return command.Process.Pid
+}
+
+func TestSnapshotSymbolsReuseRuntimeSymtab(t *testing.T) {
+	executable := runtimeExecutable(t, false)
+	pid := startRuntimeExecutable(t, executable)
+	file, err := elf.NewFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	fn := referenceTable(t, file).LookupFunc("runtime.MemProfile")
+	if fn == nil {
+		t.Fatal("missing runtime.MemProfile")
+	}
+	// Model a linker that merges pclntab into a larger section.
+	for _, section := range file.Sections {
+		if section.Name == ".gopclntab" || section.Name == ".data.rel.ro.gopclntab" {
+			section.Name = ""
+		}
+	}
+
+	info, err := newRuntimeInfo(t.Context(), pid, file, runtime.Version())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.pcln != nil {
+		t.Fatal("loaded pclntab before the snapshot needed stack frames")
+	}
+
+	// A second symbol lookup cannot see the original table.
+	symtab := file.SectionByType(elf.SHT_SYMTAB)
+	symtab.Type = elf.SHT_NULL
+	reader := processReader{
+		elfFile: file,
+		runtime: info,
+	}
+	symbols, err := reader.snapshotSymbols(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := symbols.resolve(fn.Entry + info.loadBias + 1); got != fn.Name {
+		t.Fatalf("resolved function = %q, want %q", got, fn.Name)
+	}
+
+	// Dynamic symbols can locate runtime variables, but not merged pclntab.
+	if dynamic := file.SectionByType(elf.SHT_DYNSYM); dynamic != nil {
+		dynamic.Type = elf.SHT_NULL
+	}
+	symtab.Type = elf.SHT_DYNSYM
+	reader.runtime, err = newRuntimeInfo(t.Context(), pid, file, runtime.Version())
+	if err != nil {
+		t.Fatalf("dynamic runtime lookup: %v", err)
+	}
+	symtab.Type = elf.SHT_SYMTAB
+	if _, err := reader.snapshotSymbols(t.Context()); !errors.Is(err, elf.ErrNoSymbols) {
+		t.Fatalf("missing static table: %v", err)
+	}
+}
+
 func BenchmarkNewRuntimeInfo(b *testing.B) {
 	for _, unsupported := range []bool{false, true} {
 		b.Run(fmt.Sprintf("unsupported=%t", unsupported), func(b *testing.B) {
 			file := runtimeExecutable(b, unsupported)
-			command := exec.CommandContext(b.Context(), file.Name())
-			stdin, err := command.StdinPipe()
-			if err != nil {
-				b.Fatal(err)
-			}
-			stdout, err := command.StdoutPipe()
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := command.Start(); err != nil {
-				b.Fatal(err)
-			}
-			b.Cleanup(func() { _ = stdin.Close(); _ = command.Wait() })
-			var ready [1]byte
-			if _, err := io.ReadFull(stdout, ready[:]); err != nil {
-				b.Fatal(err)
-			}
+			pid := startRuntimeExecutable(b, file)
 			b.ReportAllocs()
 			for b.Loop() {
-				_, err := runtimeInfoFromTestExecutable(b.Context(), command.Process.Pid, file)
+				_, err := runtimeInfoFromTestExecutable(b.Context(), pid, file)
 				if unsupported {
 					if !errors.Is(err, errUnsupportedRuntime) {
 						b.Fatal(err)
@@ -151,7 +216,7 @@ func TestNewRuntimeInfoStrippedAMD64(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer parsed.Close()
-	table, err := symbol.ReadGoTable(t.Context(), parsed)
+	table, err := symbol.ReadGoPCLN(t.Context(), parsed, nil, flushAnchor)
 	if err != nil {
 		t.Fatal(err)
 	}

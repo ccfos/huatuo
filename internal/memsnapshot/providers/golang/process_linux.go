@@ -109,7 +109,7 @@ func resolveExecutableLoadBias(ctx context.Context, pid int, file *elf.File) (ui
 		return 0, err
 	}
 	mappings, err := memsnapshot.ReadProcMapsContext(ctx,
-		filepath.Join(defaultProcRoot, strconv.Itoa(pid), "maps"), 1<<18)
+		filepath.Join(defaultProcRoot, strconv.Itoa(pid), "maps"), memsnapshot.DefaultMaxProcMaps)
 	if err != nil {
 		return 0, err
 	}

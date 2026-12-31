@@ -1147,3 +1147,33 @@ func BenchmarkELFSymbolIndex(b *testing.B) {
 		})
 	}
 }
+
+func TestReadELFSymbolsLongNameBeforeTarget(t *testing.T) {
+	// The lookup must pass an unrelated mangled name before finding target.
+	for _, size := range []int{4612, maxNameToAddrScanWindowBytes, maxNameToAddrScanWindowBytes + 1} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			image := readELFFixture(t, "symbols64.elf")
+			symtab := openELFFixture(t, image).SectionByType(elf.SHT_SYMTAB)
+			order := binary.LittleEndian
+			// Replace the linked string table and point the second symbol at target.
+			names := "\x00" + strings.Repeat("x", size-1) + "\x00target\x00"
+			header := order.Uint64(image[40:]) + uint64(symtab.Link)*uint64(order.Uint16(image[58:]))
+			order.PutUint64(image[header+24:], uint64(len(image)))
+			order.PutUint64(image[header+32:], uint64(len(names)))
+			order.PutUint32(image[symtab.Offset+2*elf.Sym64Size:], uint32(size+1))
+			file := openELFFixture(t, append(image, names...))
+
+			got, err := ReadELFSymbols(t.Context(), file, elf.SHT_SYMTAB, MaxGoNameToAddrBytes,
+				func(name string) bool { return name == "target" })
+			if size > maxNameToAddrScanWindowBytes {
+				if err == nil || len(got) != 0 {
+					t.Fatalf("accepted oversized name, got %v, err %v", got, err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || got[0].Name != "target" || got[0].Value != 0x1010 {
+				t.Fatalf("lookup after %d bytes got %v, err %v", size, got, err)
+			}
+		})
+	}
+}

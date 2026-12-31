@@ -29,9 +29,11 @@ import (
 )
 
 const (
-	maxProcMapsBytes   = 16 << 20
-	maxProcMapsLine    = 64 << 10
-	defaultMaxProcMaps = 1 << 18
+	maxProcMapsBytes = 16 << 20
+	maxProcMapsLine  = 64 << 10
+
+	// DefaultMaxProcMaps limits the number of mappings read for one process.
+	DefaultMaxProcMaps = 1 << 18
 )
 
 // ReadProcessInstanceID reads the process identity from the default procfs mount.
@@ -79,7 +81,7 @@ type ProcMap struct {
 // ReadProcMaps reads and parses one process maps file. Malformed lines are
 // ignored so a single racing or unknown mapping does not hide valid modules.
 func ReadProcMaps(path string) ([]ProcMap, error) {
-	return ReadProcMapsContext(context.Background(), path, defaultMaxProcMaps)
+	return ReadProcMapsContext(context.Background(), path, DefaultMaxProcMaps)
 }
 
 // ReadProcMapsContext streams a bounded maps file and stops promptly between

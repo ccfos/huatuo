@@ -16,7 +16,6 @@ package golang
 
 import (
 	"context"
-	"debug/gosym"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -25,24 +24,34 @@ import (
 	"time"
 
 	"github.com/ccfos/huatuo/internal/memsnapshot"
+	"github.com/ccfos/huatuo/internal/symbol/addr2line"
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-func TestBuildEntries(t *testing.T) {
-	table := &gosym.Table{Funcs: []gosym.Func{
-		{Entry: 0x100, End: 0x200, Sym: &gosym.Sym{Name: "runtime.alloc"}},
-		{Entry: 0x200, End: 0x300, Sym: &gosym.Sym{Name: "main.allocate"}},
-	}}
-	for i := range table.Funcs {
-		table.Funcs[i].Obj = &gosym.Obj{}
-		table.Funcs[i].LineTable = &gosym.LineTable{}
+type testLocations map[uint64]types.ProfileFrame
+
+func (l testLocations) Resolve(pc uint64) (addr2line.SourceLines, error) {
+	f, ok := l[pc]
+	if !ok {
+		return addr2line.SourceLines{}, addr2line.ErrSourceLineNotFound
 	}
+	return addr2line.SourceLines{Frames: []types.ProfileFrame{f}}, nil
+}
+
+func (testLocations) Close() error { return nil }
+
+func TestBuildEntries(t *testing.T) {
+	lines := testLocations{0x1ff: {Name: "runtime.alloc"}, 0x200: {Name: "main.allocate"}}
 	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
 		raw := make([]byte, 40)
 		order.PutUint64(raw, 0x1200)
 		order.PutUint64(raw[8:], 0x1201)
 		order.PutUint64(raw[24:], 0x9999)
 		input := []allocation{{key: string(raw), inuseBytes: 256, inuseObjects: 2}}
-		entries, err := buildEntries(t.Context(), input, order, &symbolizer{table: table, loadBias: 0x1000})
+		entries, err := buildEntries(t.Context(), input, order, &symbolizer{
+			lines:    lines,
+			loadBias: 0x1000,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,28 +95,25 @@ func TestBuildEntriesSourceLocations(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			table := &gosym.Table{Funcs: []gosym.Func{
-				{
-					Entry: 0x100, End: 0x200, Sym: &gosym.Sym{Name: "runtime.alloc"},
-					Obj: &gosym.Obj{}, LineTable: &gosym.LineTable{},
+			lines := testLocations{
+				0x1ff: {Name: "runtime.alloc"},
+				0x2ff: {Name: "internal/runtime/maps.newTable"},
+				0x300: {
+					Name: test.function,
+					File: test.file,
+					Line: int64(test.line),
 				},
-				{
-					Entry: 0x200, End: 0x300, Sym: &gosym.Sym{Name: "internal/runtime/maps.newTable"},
-					Obj: &gosym.Obj{}, LineTable: &gosym.LineTable{},
-				},
-				{
-					Entry: 0x300, End: 0x400, Sym: &gosym.Sym{Name: test.function},
-					Obj:       &gosym.Obj{Paths: []gosym.Sym{{Name: test.file, Value: 1}}},
-					LineTable: &gosym.LineTable{Line: test.line},
-				},
-			}}
+			}
 			var raw [3 * programCounterBytes]byte
 			binary.LittleEndian.PutUint64(raw[:], 0x1200)
 			binary.LittleEndian.PutUint64(raw[programCounterBytes:], 0x1300)
 			binary.LittleEndian.PutUint64(raw[2*programCounterBytes:], 0x1301)
 			input := []allocation{{key: string(raw[:]), inuseBytes: 256, inuseObjects: 2}}
 			entries, err := buildEntries(t.Context(), input, binary.LittleEndian,
-				&symbolizer{table: table, loadBias: 0x1000})
+				&symbolizer{
+					lines:    lines,
+					loadBias: 0x1000,
+				})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -75,7 +75,7 @@ func (p *Provider) Snapshot(ctx context.Context,
 		return result, nil
 	}
 
-	symbols, symbolErr := reader.buildSymbolizer(ctx)
+	symbols, symbolErr := reader.snapshotSymbols(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -86,6 +86,13 @@ func (p *Provider) Snapshot(ctx context.Context,
 	entries, err := buildEntries(ctx, scan.allocations, reader.runtime.layout.byteOrder, symbols)
 	if err != nil {
 		return nil, err
+	}
+	if symbols.lineErr != nil {
+		result.Status = memsnapshot.SnapshotStatusPartial
+		if result.StatusReason != "" {
+			result.StatusReason += "; "
+		}
+		result.StatusReason += symbols.lineErr.Error()
 	}
 	result.Entries = entries
 	return result, nil
