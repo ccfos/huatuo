@@ -116,7 +116,7 @@ func TestCLIProfileTypeAndRemovedFlags(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			app := &cli.App{
-				Flags:         appFlags,
+				Flags:         appFlags(),
 				Before:        prepareTestOutput,
 				AllowExtFlags: true,
 				Writer:        io.Discard,
@@ -378,7 +378,7 @@ func TestValidateNumericOptions(t *testing.T) {
 func newValidationCLIContext(t *testing.T, args ...string) *cli.Context {
 	t.Helper()
 	set := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
-	for _, appFlag := range appFlags {
+	for _, appFlag := range appFlags() {
 		require.NoError(t, appFlag.Apply(set))
 	}
 	require.NoError(t, set.Parse(args))
@@ -652,7 +652,7 @@ func TestCLITargetFilters(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			actionCalled := false
 			app := &cli.App{
-				Flags:     appFlags,
+				Flags:     appFlags(),
 				Before:    prepareTestOutput,
 				Writer:    io.Discard,
 				ErrWriter: io.Discard,
@@ -730,7 +730,7 @@ func TestCLIOutputOptions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			actionCalled := false
 			app := &cli.App{
-				Flags:     appFlags,
+				Flags:     appFlags(),
 				Before:    prepareTestOutput,
 				Writer:    io.Discard,
 				ErrWriter: io.Discard,
@@ -756,7 +756,11 @@ func prepareTestOutput(ctx *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	return runBefore(ctx, &out)
+	closeLog, err := runBefore(ctx, &out)
+	if err != nil {
+		return err
+	}
+	return closeLog()
 }
 
 func testProfileOutput(t *testing.T, ctx *cli.Context) toolcli.OutputOptions {

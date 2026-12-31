@@ -64,7 +64,7 @@ PROFILER_TARGET_PID=$!
 	--output-format collapsed \
 	--output-path "${WORK_DIR}" \
 	--aggr-interval 5 \
-	--verbose > "${PROFILER_STDOUT}" 2> "${PROFILER_STDERR}" &
+	--log-level debug > "${PROFILER_STDOUT}" 2> "${PROFILER_STDERR}" &
 PROFILER_SELFPID=$!
 
 sleep 2

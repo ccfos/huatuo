@@ -76,7 +76,7 @@ run_case() {
 		--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 		--output-format collapsed \
 		--output-path "${case_dir}" \
-		--verbose \
+		--log-level debug \
 		"${thread_group_arg[@]}" \
 		> "${tool_out}" 2> "${tool_err}") &
 	PROFILER_PID=$!

@@ -89,7 +89,7 @@ log_info "running profiler for ${PROFILER_DURATION}s with --memory-mode virtual_
 	--output-format collapsed \
 	--output-path "${WORK_DIR}" \
 	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
-	--verbose \
+	--log-level debug \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}") &
 PROFILER_PID=$!
 kill -0 "${PROFILER_PID}" 2> /dev/null || fatal "failed to launch profiler"
@@ -173,7 +173,7 @@ mkdir -p "${WORK_DIR}/final"
 TARGET_PID=$!
 "${TOOL_BIN}" --type memory --language c --memory-mode virtual_alloc \
 	--pid "${TARGET_PID}" --duration 30 --aggr-interval 30 \
-	--output-format collapsed --output-path "${WORK_DIR}/final/result.folded" --verbose \
+	--output-format collapsed --output-path "${WORK_DIR}/final/result.folded" --log-level debug \
 	> "${WORK_DIR}/final/profiler.out" 2> "${WORK_DIR}/final/profiler.err" &
 PROFILER_PID=$!
 wait_until 15 0.01 profiler_read_loop_started "${WORK_DIR}/final/profiler.err" \

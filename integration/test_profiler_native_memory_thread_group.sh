@@ -58,7 +58,7 @@ kill -0 "${TARGET_PID}" 2> /dev/null || fatal "fixture exited immediately (pid=$
 	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 	--output-format collapsed \
 	--output-path "${WORK_DIR}" \
-	--verbose \
+	--log-level debug \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}") &
 PROFILER_PID=$!
 

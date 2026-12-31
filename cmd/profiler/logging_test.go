@@ -31,129 +31,56 @@ import (
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
-func TestValidateLoggingOptions(t *testing.T) {
-	tests := []struct {
-		name       string
-		opts       loggingOptions
-		logSizeSet bool
-		wantError  string
-	}{
-		{
-			name: "defaults",
-			opts: loggingOptions{level: "error", file: "stderr", size: 100},
-		},
-		{
-			name:       "unlimited file",
-			opts:       loggingOptions{level: "info", file: "/tmp/profiler.log", size: 0},
-			logSizeSet: true,
-		},
-		{
-			name: "verbose overrides level",
-			opts: loggingOptions{verbose: true, level: "invalid", file: "stderr", size: 100},
-		},
-		{
-			name:      "invalid level",
-			opts:      loggingOptions{level: "fatal", file: "stderr", size: 100},
-			wantError: `invalid --log-level "fatal"; allowed: trace, debug, info, warn, error`,
-		},
-		{
-			name:      "empty file",
-			opts:      loggingOptions{level: "info", file: "", size: 100},
-			wantError: "--log-file must be a file path or stderr",
-		},
-		{
-			name:       "negative size",
-			opts:       loggingOptions{level: "info", file: "/tmp/profiler.log", size: -1},
-			logSizeSet: true,
-			wantError:  "--log-size must be at least 0 MB",
-		},
-		{
-			name:       "explicit size with stderr",
-			opts:       loggingOptions{level: "info", file: "stderr", size: 1},
-			logSizeSet: true,
-			wantError:  "--log-size applies only when --log-file is a file path",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := validateLoggingOptions(tt.opts, tt.logSizeSet)
-			if tt.wantError != "" {
-				require.EqualError(t, err, tt.wantError)
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
-}
-
 func TestLoggingFlagDefaults(t *testing.T) {
 	ctx := newValidationCLIContext(t)
-	require.Equal(t, "error", ctx.String("log-level"))
-	require.Equal(t, "stderr", ctx.String("log-file"))
-	require.Equal(t, 100, ctx.Int("log-size"))
+	require.Equal(t, log.DefaultLevel, ctx.String("log-level"))
+	require.Empty(t, ctx.String("log-file"))
+	require.Equal(t, log.DefaultRotationSizeMiB, ctx.Int("log-size"))
+}
+
+func TestLoggingFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		message string
+	}{
+		{[]string{"--log-level", "fatal"}, "invalid --log-level"},
+		{[]string{"--log-file", ""}, "file path or stderr"},
+		{[]string{"--log-size", "-1"}, "--log-size"},
+		{[]string{"--log-size", "8796093022208", "--log-file", "never-opened.log"}, "--log-size"},
+		{[]string{"--log-file", "stderr", "--log-size", "0"}, "only when"},
+		{[]string{"--log-file", filepath.Join(t.TempDir(), "missing", "run.log")}, "open log file"},
+	} {
+		ctx := newValidationCLIContext(t, tc.args...)
+		closeLog, err := toolcli.ConfigureLogging(ctx, log.DefaultConfig(), io.Discard, nil)
+		require.Nil(t, closeLog)
+		require.ErrorContains(t, err, tc.message)
+	}
+	for _, level := range []string{"trace", "debug", "info", "warn", "error"} {
+		ctx := newValidationCLIContext(t, "--log-level", level)
+		closeLog, err := toolcli.ConfigureLogging(ctx, log.DefaultConfig(), io.Discard, nil)
+		require.NoError(t, err)
+		want, err := logrus.ParseLevel(level)
+		require.NoError(t, err)
+		require.Equal(t, want, log.GetLevel())
+		require.NoError(t, closeLog())
+	}
+	t.Cleanup(func() { log.SetLevel("info") })
 }
 
 func TestSetupLoggingWritesFileWithoutRotation(t *testing.T) {
-	log.SetOutput(io.Discard)
-	log.SetLevel("info")
-	t.Cleanup(func() {
-		log.SetOutput(io.Discard)
-		log.SetLevel("info")
-	})
-
 	path := filepath.Join(t.TempDir(), "profiler.log")
-	closer, err := setupLogging(loggingOptions{
-		verbose: true,
-		level:   "info",
-		file:    path,
-		size:    0,
-	})
+	ctx := newValidationCLIContext(t, "--type", "cpu", "--language", "c", "--log-level", "debug", "--log-file", path, "--log-size", "0")
+	out := testProfileOutput(t, ctx)
+	closeLog, err := runBefore(ctx, &out)
 	require.NoError(t, err)
-	require.NotNil(t, closer)
-
 	log.Debug("unlimited log ", strings.Repeat("x", 1024*1024+1))
-	require.NoError(t, closer.Close())
-
+	require.NoError(t, closeLog())
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(content), "[profiler] unlimited log")
 	files, err := os.ReadDir(filepath.Dir(path))
 	require.NoError(t, err)
 	require.Len(t, files, 1)
-}
-
-func TestSetupLoggingConfiguresLevels(t *testing.T) {
-	t.Cleanup(func() {
-		log.SetOutput(io.Discard)
-		log.SetLevel("info")
-	})
-
-	for _, level := range []string{"trace", "debug", "info", "warn", "error"} {
-		t.Run(level, func(t *testing.T) {
-			closer, err := setupLogging(loggingOptions{
-				level: level,
-				file:  "stderr",
-				size:  100,
-			})
-			require.NoError(t, err)
-			require.Nil(t, closer)
-			want, err := logrus.ParseLevel(level)
-			require.NoError(t, err)
-			require.Equal(t, want, log.GetLevel())
-		})
-	}
-}
-
-func TestSetupLoggingRejectsUnwritablePath(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing", "profiler.log")
-	closer, err := setupLogging(loggingOptions{
-		level: "info",
-		file:  path,
-		size:  100,
-	})
-	require.Nil(t, closer)
-	require.ErrorContains(t, err, "open log file")
 }
 
 func TestOutputPathsRejectFileAliases(t *testing.T) {
@@ -177,7 +104,6 @@ func TestOutputPathsRejectFileAliases(t *testing.T) {
 	require.ErrorContains(t, toolcli.CheckOutputPaths(link, path), "same destination")
 	require.ErrorContains(t, toolcli.CheckOutputPaths(link, childLink+"/../new/../profile"), "same destination")
 	require.NoError(t, toolcli.CheckOutputPaths(path, filepath.Join(dir, "log")))
-	require.ErrorContains(t, validateLoggingOptions(loggingOptions{level: "info", file: "stdout"}, false), "file path or stderr")
 }
 
 func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
@@ -204,10 +130,11 @@ func TestOutputFileIdentityAfterLogSetup(t *testing.T) {
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 				"--log-file", diagnostic, "--log-size", size, "--output-path", path)
 			out := testProfileOutput(t, ctx)
-			require.NoError(t, runBefore(ctx, &out))
+			closeLog, err := runBefore(ctx, &out)
+			require.NoError(t, err)
 			t.Cleanup(func() {
 				log.SetOutput(io.Discard)
-				require.NoError(t, closeLogging(ctx))
+				require.NoError(t, closeLog())
 			})
 			format := output.JSON
 			if tt.atomic {
@@ -263,10 +190,11 @@ func TestProfilerProtectsRenamedActiveLogAfterRotation(t *testing.T) {
 	ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu",
 		"--log-file", diagnostic, "--log-size", "1", "--log-level", "info", "--output-path", result)
 	out := testProfileOutput(t, ctx)
-	require.NoError(t, runBefore(ctx, &out))
+	closeLog, err := runBefore(ctx, &out)
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		log.SetOutput(io.Discard)
-		require.NoError(t, closeLogging(ctx))
+		require.NoError(t, closeLog())
 	})
 	log.Info("first diagnostic after size rotation")
 	active, err := os.Stat(diagnostic)
@@ -310,8 +238,9 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 			require.NoError(t, os.WriteFile(result, []byte(sample), 0o600))
 			ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "1", "--output-path", result)
 			out := testProfileOutput(t, ctx)
-			require.NoError(t, runBefore(ctx, &out))
-			t.Cleanup(func() { log.SetOutput(io.Discard); require.NoError(t, closeLogging(ctx)) })
+			closeLog, err := runBefore(ctx, &out)
+			require.NoError(t, err)
+			t.Cleanup(func() { log.SetOutput(io.Discard); require.NoError(t, closeLog()) })
 			dest, err := profilefmt.NewLocalDestination(profilefmt.Config{
 				Destination: result,
 				Format:      output.JSON,
@@ -323,20 +252,16 @@ func TestProfilerRotationKeepsActiveResult(t *testing.T) {
 			require.NoError(t, err)
 			_, err = io.WriteString(w, sample)
 			require.NoError(t, err)
-			logger := ctx.App.Metadata[loggingCloserKey].(io.Writer)
+
 			if tc.rebind {
 				require.NoError(t, os.Rename(path, path+".old"))
 				require.NoError(t, os.Rename(result, path))
 				result = path
-				_, err = io.WriteString(logger, "diagnostic\n")
-				require.ErrorContains(t, err, "same destination")
+				log.Info("diagnostic")
 			} else {
-				_, err = io.WriteString(logger, "first log\n")
-				require.NoError(t, err)
-				_, err = logger.Write(bytes.Repeat([]byte{'x'}, 1<<20))
-				require.NoError(t, err)
-				_, err = io.WriteString(logger, "third log\n")
-				require.NoError(t, err)
+				log.Info("first log")
+				log.Info(strings.Repeat("x", (1<<20)-512))
+				log.Info(strings.Repeat("y", 1024))
 				names, err := os.ReadDir(dir)
 				require.NoError(t, err)
 				require.Len(t, names, 3)
@@ -354,17 +279,18 @@ func TestLoggingStandardStreams(t *testing.T) {
 	for _, path := range []string{"stderr", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"} {
 		ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path)
 		require.NoError(t, prepareTestOutput(ctx))
-		require.NoError(t, closeLogging(ctx))
+
 		_, err := os.Stderr.Stat()
 		require.NoError(t, err, "closing profiler logs must leave stderr open")
 		ctx = newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path, "--log-size", "0")
 		require.ErrorContains(t, prepareTestOutput(ctx), "--log-size applies only")
 	}
 	for _, path := range []string{"stdout", "-", "/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"} {
-		require.ErrorContains(t, validateLoggingOptions(loggingOptions{level: "info", file: path}, false), "file path or stderr")
+		ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", path)
+		require.ErrorContains(t, prepareTestOutput(ctx), "file path or stderr")
 	}
 	ctx := newValidationCLIContext(t, "--language", "c", "--type", "cpu", "--log-file", "./stderr", "--log-size", "0")
 	require.NoError(t, prepareTestOutput(ctx))
-	require.NoError(t, closeLogging(ctx))
+
 	require.FileExists(t, "stderr")
 }

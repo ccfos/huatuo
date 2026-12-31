@@ -19,128 +19,110 @@ import (
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
 
-var appFlags = append(
-	toolcli.OutputFlags(toolcli.ProfileOutput),
-	toolcli.TracerStartedTimestampFlag(),
-	&cli.StringFlag{
-		Name:    "type",
-		Aliases: []string{"t"},
-		Usage:   "Profiling type: cpu|memory",
-	},
-	&cli.StringFlag{
-		Name:    "language",
-		Aliases: []string{"l"},
-		Usage:   "Target language: java|go|python|c|c++",
-	},
-	&cli.StringFlag{
-		Name:  "memory-mode",
-		Usage: "Memory mode; Java: object_alloc|object_usage; native: virtual_alloc|physical_alloc|physical_usage",
-	},
-	&cli.StringFlag{
-		Name:    "pid",
-		Aliases: []string{"p"},
-		Usage:   "Target PID(s), comma-separated for Java and Python; native supports one PID",
-	},
-	&cli.StringFlag{
-		Name:  "cpu-list",
-		Usage: "CPU IDs to profile: comma-separated list and ranges (e.g., 1,3,5-10). Empty for all CPUs",
-	},
-	&cli.StringFlag{
-		Name:  "cpu-mode",
-		Usage: "Native CPU profiling mode: oncpu|offcpu",
-		Value: "oncpu",
-	},
-	&cli.StringFlag{
-		Name:  "offcpu-phase",
-		Usage: "Off-CPU phase to attribute: all|blocked|runqueue",
-		Value: "all",
-	},
-	&cli.Uint64Flag{
-		Name:  "offcpu-min-duration-us",
-		Usage: "Minimum off-CPU phase duration to record in microseconds",
-		Value: 1000,
-	},
-	&cli.BoolFlag{
-		Name:  "offcpu-stats",
-		Usage: "Enable off-CPU diagnostics",
-	},
-	&cli.StringFlag{
-		Name:  "container-id",
-		Usage: "Target container ID",
-	},
-	&cli.BoolFlag{
-		Name:  "thread-group",
-		Usage: "Profile the target thread group; supported only by native profiling",
-	},
-	&cli.IntFlag{
-		Name:    "freq",
-		Aliases: []string{"F"},
-		Usage:   "The number of samples to collect per second",
-		Value:   99,
-	},
-	toolcli.FileNameLineWithKernelFlag(),
-	&cli.BoolFlag{
-		Name:  "with-hardware-pmu",
-		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",
-	},
-	&cli.UintFlag{
-		Name:  "physical-memory-probability",
-		Usage: "Native physical-memory sampling probability, from 1 to 100 percent",
-		Value: 100,
-	},
-	&cli.IntFlag{
-		Name:  "max-concurrent-procs",
-		Usage: "Maximum concurrent profiler subprocesses; 0 means unlimited",
-	},
-	&cli.IntFlag{
-		Name:  "aggr-interval",
-		Usage: "aggregation interval in seconds (capped at 1 second for native OnCPU stream output)",
-		Value: 10,
-	},
-	&cli.IntFlag{
-		Name:    "duration",
-		Aliases: []string{"d"},
-		Usage:   "Collection duration in seconds",
-		Value:   10,
-	},
-	profcli.TUIOpenFlag(),
-	&cli.StringFlag{
-		Name:  "log-level",
-		Usage: "Log level: trace|debug|info|warn|error",
-		Value: "error",
-	},
-	&cli.StringFlag{
-		Name:  "log-file",
-		Usage: "Log output destination: file path for rotating logs, or \"stderr\" for diagnostics",
-		Value: output.Stderr,
-	},
-	&cli.IntFlag{
-		Name:  "log-size",
-		Usage: "Log rotation size in MB; 0 disables rotation",
-		Value: 100,
-	},
-	&cli.BoolFlag{
-		Name:  "log-bpf-debug",
-		Usage: "Log bpf_dbg events (native profiler only)",
-	},
-	&cli.BoolFlag{
-		Name:  "verbose",
-		Usage: "Enable debug diagnostics",
-	},
-	&cli.BoolFlag{
-		Name:  "enable-pprof",
-		Usage: "Serve Go runtime profiles on port 6000",
-	},
-	&cli.StringFlag{
-		Name:  "tool-path",
-		Usage: "Tool directory containing bin/asprof and lib/libasyncProfiler.so for Java, or py-spy for Python",
-	},
-	&cli.StringFlag{
-		Name:  "binary-match-path",
-		Usage: "Binary path used to match target processes",
-	},
-	toolcli.TracerTaskIDFlag(),
-)
+func appFlags() []cli.Flag {
+	return append(
+		append(toolcli.OutputFlags(toolcli.ProfileOutput), toolcli.LogFlags()...),
+		toolcli.TracerStartedTimestampFlag(),
+		&cli.StringFlag{
+			Name:    "type",
+			Aliases: []string{"t"},
+			Usage:   "Profiling type: cpu|memory",
+		},
+		&cli.StringFlag{
+			Name:    "language",
+			Aliases: []string{"l"},
+			Usage:   "Target language: java|go|python|c|c++",
+		},
+		&cli.StringFlag{
+			Name:  "memory-mode",
+			Usage: "Memory mode; Java: object_alloc|object_usage; native: virtual_alloc|physical_alloc|physical_usage",
+		},
+		&cli.StringFlag{
+			Name:    "pid",
+			Aliases: []string{"p"},
+			Usage:   "Target PID(s), comma-separated for Java and Python; native supports one PID",
+		},
+		&cli.StringFlag{
+			Name:  "cpu-list",
+			Usage: "CPU IDs to profile: comma-separated list and ranges (e.g., 1,3,5-10). Empty for all CPUs",
+		},
+		&cli.StringFlag{
+			Name:  "cpu-mode",
+			Usage: "Native CPU profiling mode: oncpu|offcpu",
+			Value: "oncpu",
+		},
+		&cli.StringFlag{
+			Name:  "offcpu-phase",
+			Usage: "Off-CPU phase to attribute: all|blocked|runqueue",
+			Value: "all",
+		},
+		&cli.Uint64Flag{
+			Name:  "offcpu-min-duration-us",
+			Usage: "Minimum off-CPU phase duration to record in microseconds",
+			Value: 1000,
+		},
+		&cli.BoolFlag{
+			Name:  "offcpu-stats",
+			Usage: "Enable off-CPU diagnostics",
+		},
+		&cli.StringFlag{
+			Name:  "container-id",
+			Usage: "Target container ID",
+		},
+		&cli.BoolFlag{
+			Name:  "thread-group",
+			Usage: "Profile the target thread group; supported only by native profiling",
+		},
+		&cli.IntFlag{
+			Name:    "freq",
+			Aliases: []string{"F"},
+			Usage:   "The number of samples to collect per second",
+			Value:   99,
+		},
+		toolcli.FileNameLineWithKernelFlag(),
+		&cli.BoolFlag{
+			Name:  "with-hardware-pmu",
+			Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",
+		},
+		&cli.UintFlag{
+			Name:  "physical-memory-probability",
+			Usage: "Native physical-memory sampling probability, from 1 to 100 percent",
+			Value: 100,
+		},
+		&cli.IntFlag{
+			Name:  "max-concurrent-procs",
+			Usage: "Maximum concurrent profiler subprocesses; 0 means unlimited",
+		},
+		&cli.IntFlag{
+			Name:  "aggr-interval",
+			Usage: "aggregation interval in seconds (capped at 1 second for native OnCPU stream output)",
+			Value: 10,
+		},
+		&cli.IntFlag{
+			Name:    "duration",
+			Aliases: []string{"d"},
+			Usage:   "Collection duration in seconds",
+			Value:   10,
+		},
+		profcli.TUIOpenFlag(),
+		&cli.BoolFlag{
+			Name:  "log-bpf-debug",
+			Usage: "Log bpf_dbg events (native profiler only)",
+		},
+		&cli.BoolFlag{
+			Name:  "enable-pprof",
+			Usage: "Serve Go runtime profiles on port 6000",
+		},
+		&cli.StringFlag{
+			Name:  "tool-path",
+			Usage: "Tool directory containing bin/asprof and lib/libasyncProfiler.so for Java, or py-spy for Python",
+		},
+		&cli.StringFlag{
+			Name:  "binary-match-path",
+			Usage: "Binary path used to match target processes",
+		},
+		toolcli.TracerTaskIDFlag(),
+	)
+}

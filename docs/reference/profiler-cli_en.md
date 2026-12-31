@@ -113,10 +113,9 @@ When the hardware PMU event or sampling is unsupported, the command exits with c
 
 | Parameter | Default | Description |
 | --- | --- | --- |
-| `--log-level` | `error` | `trace`, `debug`, `info`, `warn`, or `error` |
+| `--log-level` | `info` | `trace`, `debug`, `info`, `warn`, or `error` |
 | `--log-file` | `stderr` | Log file path or any stderr alias listed above. Use `./stderr` for a file named `stderr` |
-| `--log-size` | `100` | Log rotation size in MB; `0` disables rotation. File output only |
-| `--verbose` | `false` | Set the log level to debug and use the configured log destination. |
+| `--log-size` | `100` | Log rotation size in MiB; `0` disables rotation. File output only |
 
 Use separate files for results and diagnostics. For example, `--output-path profile.json 2>>profile.json` fails because both outputs refer to the same file.
 

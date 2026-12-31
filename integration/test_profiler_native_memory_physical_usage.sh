@@ -96,7 +96,7 @@ run_profile_case() {
 		--output-path "${out_dir}" \
 		--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
 		--physical-memory-probability 100 \
-		--verbose \
+		--log-level debug \
 		> "${profiler_out}" 2> "${profiler_err}" &
 	PROFILER_PID=$!
 	kill -0 "${PROFILER_PID}" 2> /dev/null || fatal "failed to launch profiler mode=${mode}"

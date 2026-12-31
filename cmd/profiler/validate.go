@@ -21,6 +21,7 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/pod"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/symbol"
@@ -30,105 +31,50 @@ import (
 	"github.com/ccfos/huatuo/pkg/profiling"
 )
 
-func runBefore(ctx *cli.Context, out *toolcli.OutputOptions) error {
+func runBefore(ctx *cli.Context, out *toolcli.OutputOptions) (func() error, error) {
 	if ctx.Args().Len() > 0 {
-		return fmt.Errorf("invalid config: cannot specify two or more values(e.g., --pid pid1 instead of: --pid pid1 pid2)")
-	}
-
-	loggingOpts := loggingOptions{
-		verbose: ctx.Bool("verbose"),
-		level:   ctx.String("log-level"),
-		file:    ctx.String("log-file"),
-		size:    ctx.Int("log-size"),
-	}
-	if err := validateLoggingOptions(loggingOpts, ctx.IsSet("log-size")); err != nil {
-		return err
+		return nil, fmt.Errorf("invalid config: cannot specify two or more values(e.g., --pid pid1 instead of: --pid pid1 pid2)")
 	}
 
 	if ctx.String("type") == "" || ctx.String("language") == "" {
-		return fmt.Errorf("missing required flags: --type and --language")
+		return nil, fmt.Errorf("missing required flags: --type and --language")
 	}
 
 	typ, err := profiling.ParseType(ctx.String("type"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	lang, err := profiling.ParseLanguage(ctx.String("language"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !profiling.IsSupported(lang, typ) {
-		return fmt.Errorf("language %s does not support profiling type %s", lang, typ)
+		return nil, fmt.Errorf("language %s does not support profiling type %s", lang, typ)
 	}
 	if err := validatePythonProfileOptions(lang, typ, ctx.Int("duration"), ctx.Int("aggr-interval")); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateMemoryMode(lang, typ, ctx.String("memory-mode")); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateProfilerFlagCompatibility(ctx, lang, typ); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := validateLanguageOptions(ctx, lang, typ); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := validateCommonOptions(ctx, *out); err != nil {
-		return err
+		return nil, err
 	}
 
-	if !output.IsStderr(loggingOpts.file) {
-		if err := toolcli.CheckOutputPaths(out.Path, loggingOpts.file); err != nil {
-			return err
-		}
-		var files toolcli.OutputFiles
-		result := &toolcli.OutputFile{Path: out.Path}
-		diagnostic := &toolcli.OutputFile{Path: loggingOpts.file}
-		stdout := &toolcli.OutputFile{Path: output.Stdout}
-		loggingOpts.checkFile = files.Check(diagnostic, result, stdout)
-		loggingOpts.checkArchive = files.Check(nil, result, stdout)
-		out.CheckFile = files.Check(result, diagnostic)
-	} else if out.Format != output.Stream {
-		out.CheckFile, err = stderrOutputCheck(out.Path)
-		if err != nil {
-			return err
-		}
-	}
-
-	closer, err := setupLogging(loggingOpts)
+	closeLog, err := toolcli.ConfigureLogging(ctx, log.DefaultConfig(), ctx.App.ErrWriter, out)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if closer != nil {
-		if ctx.App.Metadata == nil {
-			ctx.App.Metadata = make(map[string]any)
-		}
-		ctx.App.Metadata[loggingCloserKey] = closer
-	}
-	return nil
-}
-
-func validateLoggingOptions(opts loggingOptions, logSizeSet bool) error {
-	if opts.verbose {
-		opts.level = "debug"
-	}
-
-	switch opts.level {
-	case "trace", "debug", "info", "warn", "error":
-	default:
-		return fmt.Errorf("invalid --log-level %q; allowed: trace, debug, info, warn, error", opts.level)
-	}
-	if opts.file == "" || output.IsStdout(opts.file) {
-		return fmt.Errorf("--log-file must be a file path or stderr")
-	}
-	if opts.size < 0 {
-		return fmt.Errorf("--log-size must be at least 0 MB")
-	}
-	if logSizeSet && output.IsStderr(opts.file) {
-		return fmt.Errorf("--log-size applies only when --log-file is a file path")
-	}
-	return nil
+	setProfilerLogFormatter()
+	return closeLog, nil
 }
 
 func validateLanguageOptions(ctx *cli.Context, lang profiling.Language, typ profiling.Type) error {

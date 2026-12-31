@@ -46,9 +46,8 @@ func main() {
 		Name:          profilerToolName,
 		Usage:         "Sample CPU and memory profiles for a process or container, with eBPF-based userland and Linux kernel stack collection",
 		AllowExtFlags: true,
-		Flags:         appFlags,
-		After:         closeLogging,
-		Action: func(cliCtx *cli.Context) error {
+		Flags:         appFlags(),
+		Action: func(cliCtx *cli.Context) (returnErr error) {
 			if cliCtx.IsSet(profcli.TUIOpenFlagName) {
 				return profcli.RunTUIOpen(cliCtx)
 			}
@@ -57,9 +56,15 @@ func main() {
 			if err != nil {
 				return err
 			}
-			if err := runBefore(cliCtx, &out); err != nil {
+			closeLog, err := runBefore(cliCtx, &out)
+			if err != nil {
 				return err
 			}
+			defer func() {
+				if err := closeLog(); err != nil {
+					returnErr = errors.Join(returnErr, err)
+				}
+			}()
 			return runAction(cliCtx, signalLog, out)
 		},
 	}

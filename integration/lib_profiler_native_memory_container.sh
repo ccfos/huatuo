@@ -83,7 +83,7 @@ native_container_memory_collect() {
 	start_piped_process "${TOOL_WORK_DIR}/profiler" "${TOOL_BIN}" \
 		--type memory --language c --memory-mode virtual_alloc --container-id "${native_container_id}" \
 		--duration 30 --aggr-interval 30 \
-		--output-format collapsed --output-path "${TOOL_WORK_DIR}/result.folded" --verbose
+		--output-format collapsed --output-path "${TOOL_WORK_DIR}/result.folded" --log-level debug
 	profiler_pid=${PROCESS_PID}
 	exec {PROCESS_OUTPUT_FD}<&-
 	exec {PROCESS_INPUT_FD}>&-

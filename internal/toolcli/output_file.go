@@ -54,8 +54,7 @@ func CheckOutputPaths(outputPath string, diagnostics ...string) error {
 			}
 			absolute = dir + string(os.PathSeparator) + path //nolint:gocritic // Join collapses ".." before following a symlink.
 		}
-		// An inaccessible path has no observable identity. Its owner handles
-		// the open error (standalone logging can fall back to stderr).
+		// Opening the destination reports access errors against the actual path.
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			// Resolve existing parents so two names for a new file cannot mix logs and results.

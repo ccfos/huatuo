@@ -77,7 +77,7 @@ if ! "${TOOL_BIN}" \
 	--aggr-interval "${CPP_SYMBOL_AGGR_INTERVAL}" \
 	--output-format collapsed \
 	--output-path "${CPP_SYMBOL_WORK_DIR}" \
-	--verbose \
+	--log-level debug \
 	> "${TOOL_OUT}" 2> "${TOOL_ERR}"; then
 	fatal "profiler exited non-zero (see ${TOOL_ERR})"
 fi
