@@ -19,16 +19,20 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
+	"strconv"
+	"unicode/utf8"
+
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type frame struct {
-	Children      []frame
-	childIndex    map[string]int
-	Name          string
-	SampleCount   int64
-	Depth         int     // 0 = outermost frame
-	LeftPercent   float32 // absolute left-edge position as % of image width
-	SamplePercent float32
+	types.ProfileFrame
+	Children    []frame
+	childIndex  map[types.ProfileFrame]int
+	SampleCount int64
+	Depth       int   // 0 = outermost frame
+	LeftSamples int64 // absolute offset in the whole profile
 }
 
 // Style controls the visual appearance of the SVG flame graph.
@@ -95,15 +99,17 @@ func (ew *errWriter) println(s string) {
 type renderer struct {
 	style         Style
 	maxFrameDepth int
+	totalSamples  int64
 }
 
 //go:embed svg.js
 var javascript string
 
-func newRenderer(style Style, maxFrameDepth int) renderer {
+func newRenderer(style Style, maxFrameDepth int, totalSamples int64) renderer {
 	return renderer{
 		style:         style,
 		maxFrameDepth: maxFrameDepth,
+		totalSamples:  totalSamples,
 	}
 }
 
@@ -195,43 +201,56 @@ func (r *renderer) DrawFrame(root *frame, ew *errWriter) {
 	}
 }
 
+func (r *renderer) frameX(samples int64) float64 {
+	margin := float64(r.style.XMargin)
+	return margin + float64(samples)/float64(r.totalSamples)*(float64(r.style.ImageWidth)-2*margin)
+}
+
+// Keep the established ".0" for whole pixels. Search and zoom need the
+// unrounded coordinates of frames narrower than a pixel.
+func svgCoordinate(value float64) string {
+	precision := -1
+	if value == math.Trunc(value) {
+		precision = 1
+	}
+	return strconv.FormatFloat(value, 'f', precision, 64)
+}
+
 func (r *renderer) drawFrame(f *frame, ew *errWriter) {
 	title := fmt.Sprintf(
 		"%s (%d samples, %.2f%%)",
 		f.Name,
 		f.SampleCount,
-		f.SamplePercent,
+		float64(f.SampleCount)/float64(r.totalSamples)*100,
 	)
 	color := r.style.Color(f.Name)
 
-	usableWidth := float32(r.style.ImageWidth) - r.style.XMargin*2
-
-	w := f.SamplePercent / 100 * usableWidth
+	x := r.frameX(f.LeftSamples)
+	w := r.frameX(f.LeftSamples+f.SampleCount) - x
 	h := r.style.FrameHeight
-	x := r.style.XMargin + (f.LeftPercent / 100 * usableWidth)
 	y := r.style.FramesYOffset + (r.maxFrameDepth-f.Depth-1)*r.style.FrameHeight
 
 	// Keep symbol data out of JavaScript source. XML entities are decoded
 	// before event handlers run, so escaping a quote inside s('...') would not
 	// prevent a crafted symbol from terminating that string.
-	attributeTitle := html.EscapeString(title)
+	escapedTitle := html.EscapeString(title)
 
 	ew.printf(
 		`<g class="func_g" data-title="%s" onmouseover="s(this.getAttribute('data-title'))" `+
 			`onmouseout="c()" onclick="zoom(this)">`+"\n",
-		attributeTitle,
+		escapedTitle,
 	)
-	ew.printf("  <title>%s</title>\n", html.EscapeString(title))
+	ew.printf("  <title>%s</title>\n", escapedTitle)
 	ew.printf(
-		`  <rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" rx="2" ry="2"/>`+"\n",
-		x,
+		`  <rect x="%s" y="%d" width="%s" height="%d" fill="%s" rx="2" ry="2"/>`+"\n",
+		svgCoordinate(x),
 		y,
-		w,
+		svgCoordinate(w),
 		h,
 		color,
 	)
 
-	text := r.fitText(f.Name, w)
+	text := r.fitText(f.Name, float32(w))
 
 	ew.printf(
 		`  <text text-anchor="" x="%.1f" y="%.1f" font-size="%d" font-family="%s" fill="rgb(0,0,0)">%s</text>`+"\n",
@@ -267,14 +286,18 @@ func (r *renderer) fitText(text string, width float32) string {
 		return html.EscapeString(text)
 	}
 
-	return html.EscapeString(text[:avail-2]) + ".."
+	end := avail - 2
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return html.EscapeString(text[:end]) + ".."
 }
 
 func (proc *processor) render(out io.Writer, style Style) error {
-	proc.Finalize()
+	total := proc.Finalize()
 
 	frames, maxDepth := proc.Result()
-	render := newRenderer(style, maxDepth)
+	render := newRenderer(style, maxDepth, total)
 	ew := &errWriter{w: out}
 
 	render.Start(ew)

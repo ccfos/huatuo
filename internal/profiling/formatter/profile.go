@@ -136,44 +136,46 @@ func SoftIRQVectorName(vector string) string {
 // WalkWindow creates display frames without changing shared frame identities.
 func WalkWindow(ctx context.Context, w *types.AggregationWindow, visit func([]string, int64) error) error {
 	var path []string
-	return WalkSamples(ctx, &w.Aggregated, func(frames []string, labels []types.ProfileLabel, weight int64) error {
-		path = append(DisplayLabels(path[:0], labels), frames...)
+	return WalkSamples(ctx, &w.Aggregated, func(
+		frames []types.ProfileFrame,
+		_ int,
+		labels []types.ProfileLabel,
+		weight int64,
+	) error {
+		path = DisplayLabels(path[:0], labels)
+		for i := range frames {
+			path = append(path, frames[i].Name)
+		}
 		return visit(path, weight)
 	})
 }
 
-// WalkSamples passes each root-first stack separately from its labels. The
-// callback borrows frames and labels only for the duration of the call.
+// WalkSamples passes each root-first stack separately from its labels.
+// frames[kernelStart:] contains the kernel frames, marked with "_[k]".
+// The callback may edit the frame copy and must not retain either slice.
 func WalkSamples(
 	ctx context.Context,
 	a *types.AggregatedProfile,
-	visit func([]string, []types.ProfileLabel, int64) error,
+	visit func(frames []types.ProfileFrame, kernelStart int, labels []types.ProfileLabel, weight int64) error,
 ) error {
-	var frames []string
+	var frames []types.ProfileFrame
 	for i := range a.Samples {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
 		sample := &a.Samples[i]
-		frames = frames[:0]
-		if sample.UserStack != 0 {
-			for _, id := range a.Stacks[sample.UserStack-1] {
-				frames = append(frames, a.Frames[id].Name)
-			}
+		var kernelStart int
+		frames, kernelStart = window.AppendFrames(frames[:0], a, sample)
+		for j := kernelStart; j < len(frames); j++ {
+			frames[j].Name += "_[k]"
 		}
-
-		if sample.KernelStack != 0 {
-			for _, id := range a.Stacks[sample.KernelStack-1] {
-				frames = append(frames, a.Frames[id].Name+"_[k]")
-			}
-		}
-
 		if sample.UserStack == 0 && sample.KernelStack == 0 {
-			frames = append(frames, "[unknown]")
+			frames = append(frames, types.ProfileFrame{Name: "[unknown]"})
+			kernelStart = len(frames)
 		}
 
-		if err := visit(frames, window.Labels(a, sample), sample.Value[0]); err != nil {
+		if err := visit(frames, kernelStart, window.Labels(a, sample), sample.Value[0]); err != nil {
 			return err
 		}
 	}

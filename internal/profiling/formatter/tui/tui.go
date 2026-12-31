@@ -133,9 +133,72 @@ func (f *tuiFormatter) Complete(ctx context.Context) error {
 	return nil
 }
 
+// viewerFrames formats source locations once for all groupings without
+// changing the frames saved in the report.
+func viewerFrames(ctx context.Context, frames []types.ProfileFrame) ([]types.ProfileFrame, error) {
+	var display []types.ProfileFrame
+	for i := range frames {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f := &frames[i]
+		if f.File == "" || f.Line <= 0 {
+			continue
+		}
+		if display == nil {
+			display = slices.Clone(frames)
+		}
+		display[i].Name = fmt.Sprintf("%s (%s:%d)", f.Name, f.File, f.Line)
+	}
+	if display == nil {
+		return frames, nil
+	}
+
+	// Reserve literal names first. Both the tree and the top table use the
+	// displayed name as their key, and a symbol can look like a location.
+	names := make(map[string]int, len(display))
+	for i := range frames {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if display[i].Name == frames[i].Name {
+			names[frames[i].Name] = i
+			// WalkSamples appends the marker after locations have been formatted.
+			if base, ok := strings.CutSuffix(frames[i].Name, "_[k]"); ok {
+				names[base] = i
+			}
+		}
+	}
+
+	for i := range display {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		name := display[i].Name
+		if name == frames[i].Name {
+			continue
+		}
+		for n := 2; ; n++ {
+			if j, found := names[name]; !found || frames[i] == frames[j] {
+				break
+			}
+			name = fmt.Sprintf("%s [%d]", display[i].Name, n)
+		}
+		names[name] = i
+		display[i].Name = name
+	}
+
+	return display, nil
+}
+
 func buildViewerModel(ctx context.Context, profile *tuiProfile) (*flamegraphtui.Model, error) {
-	aggregated := &profile.Aggregated
-	tree, err := buildProfileTree(ctx, aggregated, nil)
+	aggregated := profile.Aggregated
+	frames, err := viewerFrames(ctx, aggregated.Frames)
+	if err != nil {
+		return nil, err
+	}
+	aggregated.Frames = frames
+	tree, err := buildProfileTree(ctx, &aggregated, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -159,14 +222,9 @@ func buildViewerModel(ctx context.Context, profile *tuiProfile) (*flamegraphtui.
 			summary = " | incomplete: " + strings.Join(counts, ", ")
 		}
 	}
-	return tree.BuildProfileModel(
-		profile.SampleType.Unit,
-		summary,
-		labelNames,
-		func(ctx context.Context, groupLabelNames []string) (*flamegraphtui.StackTree, error) {
-			return buildProfileTree(ctx, aggregated, groupLabelNames)
-		},
-	)
+	return tree.BuildProfileModel(profile.SampleType.Unit, summary, labelNames, func(ctx context.Context, groupLabelNames []string) (*flamegraphtui.StackTree, error) {
+		return buildProfileTree(ctx, &aggregated, groupLabelNames)
+	})
 }
 
 func buildProfileTree(
@@ -176,17 +234,21 @@ func buildProfileTree(
 ) (*flamegraphtui.StackTree, error) {
 	tree := flamegraphtui.NewStackTree(ctx)
 	var path []string
-	err := profilefmt.WalkSamples(ctx, aggregated, func(frames []string, labels []types.ProfileLabel, weight int64) error {
+	err := profilefmt.WalkSamples(ctx, aggregated, func(
+		frames []types.ProfileFrame,
+		_ int,
+		labels []types.ProfileLabel,
+		weight int64,
+	) error {
 		if weight == 0 {
 			return nil
 		}
 
-		stack := frames
-		if len(groupLabelNames) > 0 {
-			path = append(appendGroupLabels(path[:0], labels, groupLabelNames), frames...)
-			stack = path
+		path = appendGroupLabels(path[:0], labels, groupLabelNames)
+		for i := range frames {
+			path = append(path, frames[i].Name)
 		}
-		return tree.Add(stack, weight)
+		return tree.Add(path, weight)
 	})
 	if err != nil {
 		return nil, err

@@ -105,6 +105,67 @@ func TestTUICompletionPreservesFrames(t *testing.T) {
 	require.Nil(t, f.aggregator)
 }
 
+func TestViewerSourceLocations(t *testing.T) {
+	profile := tuiProfile{
+		SampleType: types.SampleType{Type: "samples", Unit: "samples"},
+		Aggregated: types.AggregatedProfile{
+			Frames: []types.ProfileFrame{
+				{Name: "main"},
+				{
+					Name: "leaf",
+					File: "/src/spin.c",
+					Line: 3,
+				},
+				{
+					Name: "leaf",
+					File: "/src/spin.c",
+					Line: 5,
+				},
+			},
+			Stacks: [][]uint32{{0, 1}, {0, 2}},
+			Samples: []types.AggregatedSample{{
+				UserStack: 1,
+				Value:     []int64{2},
+			}, {
+				UserStack: 2,
+				Value:     []int64{3},
+			}},
+		},
+	}
+	model, err := buildViewerModel(t.Context(), &profile)
+	require.NoError(t, err)
+	require.Contains(t, model.View(), "children: 2")
+	require.Contains(t, model.View(), "leaf (/src/spin.c:3)")
+	require.Contains(t, model.View(), "leaf (/src/spin.c:5)")
+	require.Equal(t, "leaf", profile.Aggregated.Frames[1].Name)
+
+	frames, err := viewerFrames(t.Context(), []types.ProfileFrame{
+		{
+			Name: "work",
+			File: "/a/io.c",
+			Line: 7,
+		},
+		{
+			Name: "work",
+			File: "/b/io.c",
+			Line: 7,
+		},
+		{
+			Name: "work",
+			File: "io.c",
+		},
+		{Name: "work (/a/io.c:7)_[k]"},
+		{Name: "work (/a/io.c:7) [2]"},
+	})
+	require.NoError(t, err)
+	// Appending the kernel marker must not merge the first frame with a literal.
+	require.Equal(t, "work (/a/io.c:7) [3]", frames[0].Name)
+	require.Equal(t, "work (/b/io.c:7)", frames[1].Name)
+	require.Equal(t, "work", frames[2].Name)
+	require.Equal(t, "work (/a/io.c:7)_[k]", frames[3].Name)
+	require.Equal(t, "work (/a/io.c:7) [2]", frames[4].Name)
+}
+
 func TestTUIGobReplay(t *testing.T) {
 	profile := tuiProfile{
 		Version:     tuiGobVersion,

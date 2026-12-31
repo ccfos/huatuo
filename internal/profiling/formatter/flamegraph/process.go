@@ -15,16 +15,17 @@
 package flamegraph
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// Stack represents a single stack trace with an aggregate sample weight.
+// Stack holds a root-to-leaf call stack and its aggregate weight.
 type Stack struct {
-	// Names holds function names from outermost (index 0) to innermost.
-	Names []string
-	// Samples holds the aggregate weight in the profile's selected unit.
-	Samples int64
+	Frames  []types.ProfileFrame
+	Samples int64 // Measured in the profile's selected unit.
 }
 
 var foldedReplacer = strings.NewReplacer(
@@ -38,7 +39,7 @@ var foldedReplacer = strings.NewReplacer(
 
 type processor struct {
 	frames   []frame
-	index    map[string]int
+	index    map[types.ProfileFrame]int
 	maxDepth int
 }
 
@@ -47,38 +48,34 @@ func (p *processor) Process(stack Stack) {
 	index := &p.index
 
 	depth := 0
-	for _, name := range stack.Names {
+	for _, key := range stack.Frames {
 		// Preserve folded output normalization without encoding and splitting stacks.
-		name = strings.TrimSpace(foldedReplacer.Replace(name))
-		if name == "" {
+		key.Name = strings.TrimSpace(foldedReplacer.Replace(key.Name))
+		if key.Name == "" && key.File == "" {
 			continue
+		}
+
+		if key.File == "" || key.Line <= 0 {
+			key.File, key.Line = "", 0
 		}
 
 		// Small fan-outs avoid a map allocation; wide trees use indexed lookup.
 		if *index == nil && len(*frames) > 8 {
-			*index = make(map[string]int, len(*frames))
+			*index = make(map[types.ProfileFrame]int, len(*frames))
 			for i := range *frames {
-				(*index)[(*frames)[i].Name] = i
+				(*index)[(*frames)[i].ProfileFrame] = i
 			}
 		}
 
-		var fr *frame
-		if *index != nil {
-			if i, ok := (*index)[name]; ok {
-				fr = &(*frames)[i]
-			}
-		} else {
-			fr = findFrame(*frames, name)
-		}
-
+		fr := findFrame(*frames, *index, key)
 		if fr == nil {
 			f := frame{
-				Name:  name,
-				Depth: depth,
+				ProfileFrame: key,
+				Depth:        depth,
 			}
 			*frames = append(*frames, f)
 			if *index != nil {
-				(*index)[name] = len(*frames) - 1
+				(*index)[key] = len(*frames) - 1
 			}
 
 			fr = &(*frames)[len(*frames)-1]
@@ -95,57 +92,64 @@ func (p *processor) Process(stack Stack) {
 	}
 }
 
-func (p *processor) Finalize() {
-	p.sort(p.frames)
-
+func (p *processor) Finalize() int64 {
 	var total int64
 	for i := range p.frames {
 		total += p.frames[i].SampleCount
 	}
 
-	p.calcPcts(p.frames, total, 0)
+	p.layout(p.frames, p.index, 0)
+	p.index = nil
+	return total
 }
 
 func (p *processor) Result() (frames []frame, maxDepth int) {
 	return p.frames, p.maxDepth
 }
 
-func (p *processor) sort(frames []frame) {
-	sort.Slice(frames, func(i, j int) bool {
-		return frames[i].Name < frames[j].Name
-	})
-
+func (p *processor) layout(frames []frame, index map[types.ProfileFrame]int, left int64) {
+	// A literal sibling can already have the name of a formatted location.
+	// Keep literal names intact, including those that look like our suffix.
 	for i := range frames {
-		p.sort(frames[i].Children)
+		f := &frames[i]
+		if f.File == "" {
+			continue
+		}
+
+		name := displayName(f.ProfileFrame)
+		label := name
+		for n := 1; findFrame(frames, index, types.ProfileFrame{Name: label}) != nil; n++ {
+			label = fmt.Sprintf("%s [source %d]", name, n)
+		}
+		f.ProfileFrame = types.ProfileFrame{Name: label}
+	}
+
+	if len(frames) > 1 {
+		sort.Slice(frames, func(i, j int) bool {
+			return frames[i].Name < frames[j].Name
+		})
+	}
+
+	// Accumulate weights exactly so adjacent frames share a pixel boundary.
+	for i := range frames {
+		f := &frames[i]
+		f.LeftSamples = left
+		p.layout(f.Children, f.childIndex, left)
+		f.childIndex = nil
+		left += f.SampleCount
 	}
 }
 
-// calcPcts expresses every frame as a share of the whole profile, because the
-// renderer turns SamplePercent/LeftPercent into absolute pixel offsets. Summing
-// one level at a time stretches children across the parent's full span and makes
-// the "N samples, P%" title disagree with its own sample count.
-func (p *processor) calcPcts(frames []frame, total int64, leftPct float32) {
-	if total == 0 {
-		return
-	}
-
-	d := leftPct
-
-	for i := range frames {
-		pct := float32(frames[i].SampleCount) / float32(total) * 100
-		frames[i].SamplePercent = pct
-		frames[i].LeftPercent = d
-		d += pct
+func findFrame(frames []frame, index map[types.ProfileFrame]int, key types.ProfileFrame) *frame {
+	if index != nil {
+		if i, ok := index[key]; ok {
+			return &frames[i]
+		}
+		return nil
 	}
 
 	for i := range frames {
-		p.calcPcts(frames[i].Children, total, frames[i].LeftPercent)
-	}
-}
-
-func findFrame(frames []frame, name string) *frame {
-	for i := range frames {
-		if frames[i].Name == name {
+		if frames[i].ProfileFrame == key {
 			return &frames[i]
 		}
 	}
