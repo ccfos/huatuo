@@ -259,7 +259,7 @@ cpu_stat_target() {
 		  ExpectedCPU: $expected_cpu, ExpectedWait: $expected_wait}'
 }
 
-assert_cpu_stat_samples() {
+cpu_stat_samples_valid() {
 	local file=$1 concurrent=${2:-false}
 	jq -e --arg host "$(hostname)" --argjson concurrent "${concurrent}" "${CPU_METRICS_JQ}"'
   .Options as $o | .Targets as $targets | .Samples as $all |
@@ -286,7 +286,11 @@ assert_cpu_stat_samples() {
 	else true end)
       end
      end)))
- ' "${file}" > /dev/null || fatal "cpu_stat metric labels, availability, counter bracket or settled equality is invalid; inspect ${file}"
+ ' "${file}" > /dev/null
+}
+
+assert_cpu_stat_samples() {
+	cpu_stat_samples_valid "$@" || fatal "cpu_stat metric labels, availability, counter bracket or settled equality is invalid; inspect $1"
 }
 
 cpu_stat_log_samples() {
@@ -374,6 +378,56 @@ cpu_stat_single_phase() {
 	cpu_stat_target "${CPU_STAT_POD_A}" "${expected_cpu}" "${expected_wait}" | jq -s '.' > "${CPU_STAT_DIR}/targets.json"
 	cpu_stat_measure "${phase}" "${CPU_STAT_DIR}/targets.json" "$@"
 }
+
+# Keep the service inputs local to this check. The cAdvisor counter is
+# captured before the scrape but can be timestamped after it returns.
+cpu_stat_check_closing_sample() (
+	local dir="${CPU_STAT_DIR}/closing-$1" key=$2 initial=$3 final=$4
+	local SYSBENCH_BIN=cpu_stat_empty_wait captured
+	mkdir -p "${dir}"
+	if [[ $1 == v2 ]]; then
+		touch "${dir}/cpu.max"
+	fi
+	printf 'nr_throttled 2\n%s %s\n' "${key}" "${initial}" > "${dir}/cpu.stat"
+	jq -n --arg path "${dir}" '[{CPUPath:$path,ID:"id",Pod:"pod",Container:"worker",Namespace:"ns"}]' > "${dir}/targets.json"
+
+	captured=$(awk '$1 == "throttled_time" {print $2} $1 == "throttled_usec" {print $2 * 1000}' "${dir}/cpu.stat")
+	cpu_stat_empty_wait() { echo '[{"Fields":{}}]'; }
+	cpu_reference_stats() {
+		# A late timestamp cannot make this 8000 ns reading current.
+		jq -n --argjson ns "${captured}" --arg at "$(date -u +%FT%T.%NZ)" \
+			'[{timestamp:$at,cpu:{cfs:{throttled_periods:2,throttled_time:$ns}}}]' > "$2"
+	}
+	cpu_metrics_read() {
+		jq --arg host "$(hostname)" "${CPU_METRICS_JQ}"'
+		 def gauge($labels;$v): {type:"GAUGE",help:"cpu_stat",samples:[{labels:$labels,value:$v}]};
+		 container_labels(.[0];$host) as $labels |
+		 {huatuo_bamai_scrape_collector_success:gauge({collector:"cpu_stat"};1),
+		  huatuo_bamai_cpu_stat_container_nr_throttled:gauge($labels;2),
+		  huatuo_bamai_cpu_stat_container_throttled_time:gauge($labels;10000)}
+		' "${dir}/targets.json" > "$1"
+		printf 'nr_throttled 2\n%s %s\n' "${key}" "${final}" > "${dir}/cpu.stat"
+	}
+
+	cpu_stat_snapshot "${dir}/targets.json" "${dir}/scrape" concurrent
+	jq --slurpfile targets "${dir}/targets.json" \
+		'{Targets:$targets[0],Options:{Wait:false},Samples:[.,.]}' "${dir}/scrape/sample.json" > "${dir}/samples.json"
+	assert_cpu_stat_samples "${dir}/samples.json" true
+	jq -e '.Samples[0].Raw[0].Fields == {nr_throttled:2,throttled_time:11000}' "${dir}/samples.json" > /dev/null
+
+	local edit
+	for edit in 'del(.Raw[0].Fields.throttled_time)' \
+		'del(.Families.huatuo_bamai_cpu_stat_container_nr_throttled)' \
+		'.Families.huatuo_bamai_cpu_stat_container_throttled_time.samples[0].value = 11002'; do
+		jq ".Samples[0] |= (${edit})" "${dir}/samples.json" > "${dir}/invalid.json"
+		if cpu_stat_samples_valid "${dir}/invalid.json" true 2> "${dir}/invalid.log"; then
+			fatal "cpu_stat accepted an invalid $1 scrape: ${edit}"
+		fi
+	done
+)
+
+cpu_stat_check_closing_sample v1 throttled_time 8000 11000
+cpu_stat_check_closing_sample v2 throttled_usec 8 11
 
 cpu_stat_restart_daemon
 readonly CPU_STAT_POD_A="${CPU_STAT_PREFIX}-a" CPU_STAT_POD_B="${CPU_STAT_PREFIX}-b"
