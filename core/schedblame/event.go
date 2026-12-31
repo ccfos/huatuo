@@ -12,22 +12,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package autotracing
+package schedblame
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/cgroups"
-	"github.com/ccfos/huatuo/internal/cgroups/subsystem"
 	"github.com/ccfos/huatuo/internal/log"
-	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/timeutil"
-	"github.com/ccfos/huatuo/internal/tracing"
+	"github.com/ccfos/huatuo/internal/utils/kernaddr"
+	"github.com/ccfos/huatuo/pkg/observation"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -40,26 +39,42 @@ const (
 	schedBlamePercentScale                       = 100.0
 )
 
-type SchedBlameExternalData struct {
-	TargetContainerID                  string                             `json:"target_container_id"`
-	TargetContainerName                string                             `json:"target_container_name"`
-	IntervalSecs                       int                                `json:"interval_secs"`
-	SliceDropPercent                   uint32                             `json:"slice_drop_percent"`
-	CurrentExternalContentionPercent   float64                            `json:"current_external_contention_percent"`
-	CurrentInternalContentionPercent   *float64                           `json:"current_internal_contention_percent"`
-	HistoricalP99Percent               float64                            `json:"historical_p99_percent"`
-	ExternalAnomalyK                   float64                            `json:"external_anomaly_k"`
-	ExternalContentionThresholdPercent float64                            `json:"external_contention_threshold_percent"`
-	TargetRuntimeNs                    uint64                             `json:"target_runtime_ns"`
-	InternalContentionNs               uint64                             `json:"internal_contention_ns"`
-	ExternalContentionNs               uint64                             `json:"external_contention_ns"`
-	ThrottledTimeNs                    uint64                             `json:"throttled_time_ns"`
-	TopExternalCompetitors             []schedBlameExternalCompetitorItem `json:"top_external_competitors"`
+type Observation struct {
+	TracerName        string             `json:"tracer_name"`
+	ContainerID       string             `json:"container_id,omitempty"`
+	ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
+	TracerData        Contention         `json:"tracer_data"`
+}
+type Contention struct {
+	BootID     string `json:"boot_id,omitempty"`
+	CPUCSSAddr string `json:"cpu_css_addr"`
+	CgroupID   string `json:"cgroup_id"`
+	CgroupPath string `json:"cgroup_path,omitempty"`
+
+	TargetContainerID                  string       `json:"target_container_id,omitempty"`
+	TargetContainerName                string       `json:"target_container_name,omitempty"`
+	IntervalSecs                       int          `json:"interval_secs"`
+	SliceDropPercent                   uint32       `json:"slice_drop_percent"`
+	CurrentExternalContentionPercent   float64      `json:"current_external_contention_percent"`
+	CurrentInternalContentionPercent   *float64     `json:"current_internal_contention_percent"`
+	HistoricalP99Percent               float64      `json:"historical_p99_percent"`
+	ExternalContentionP99Factor        float64      `json:"external_contention_p99_factor"`
+	ExternalContentionThresholdPercent float64      `json:"external_contention_threshold_percent"`
+	TargetRuntimeNs                    uint64       `json:"target_runtime_ns"`
+	InternalContentionNs               uint64       `json:"internal_contention_ns"`
+	ExternalContentionNs               uint64       `json:"external_contention_ns"`
+	ThrottledTimeNs                    uint64       `json:"throttled_time_ns"`
+	TopExternalCompetitors             []Competitor `json:"top_external_competitors"`
 }
 
-type schedBlameExternalCompetitorItem struct {
-	ContainerID   string `json:"container_id"`
-	ContainerName string `json:"container_name"`
+type Competitor struct {
+	CgroupPath string                `json:"cgroup_path,omitempty"`
+	CPUCSSAddr string                `json:"cpu_css_addr"`
+	CgroupID   string                `json:"cgroup_id"`
+	Metadata   *observation.Metadata `json:"metadata,omitempty"`
+
+	ContainerID   string `json:"container_id,omitempty"`
+	ContainerName string `json:"container_name,omitempty"`
 	ChargeNs      uint64 `json:"charge_ns"`
 }
 
@@ -101,7 +116,7 @@ type schedBlameExternalEvent struct {
 	currentInternalContentionRatio   float64
 	internalSampleValid              bool
 	historicalP99                    float64
-	externalAnomalyK                 float64
+	externalContentionP99Factor      float64
 	externalContentionRatioThreshold float64
 	targetRuntimeNs                  uint64
 	internalContentionNs             uint64
@@ -112,12 +127,6 @@ type schedBlameExternalEvent struct {
 
 func schedBlameRatioToPercent(value float64) float64 {
 	return value * schedBlamePercentScale
-}
-
-func schedBlameHighlightContainerMatches(selector, containerID, name string) bool {
-	selector = strings.TrimSpace(selector)
-	return selector != "" && (selector == name || selector == containerID ||
-		strings.HasPrefix(containerID, selector))
 }
 
 func schedBlameSuperMonitorLogFields(
@@ -144,12 +153,12 @@ func (state *schedBlameState) logExternalContentionRatio(
 	targetIndex int,
 	runtime, internal, external, throttled uint64,
 	currentExternal, currentInternal, historicalP99, threshold float64,
-	externalAnomalyK float64,
+	externalContentionP99Factor float64,
 	historySamples int,
 	externalSampleValid, internalSampleValid, ready, emitted bool,
 	superMonitorSample *schedBlameSuperMonitorSample,
 ) {
-	if !config.highlightConfigured() ||
+	if !config.diagnostic ||
 		targetIndex != schedBlameHighlightIndex {
 		return
 	}
@@ -172,7 +181,7 @@ func (state *schedBlameState) logExternalContentionRatio(
 		schedBlameRatioLogValue(currentInternal, internalSampleValid),
 		historySamples,
 		schedBlameRatioLogValue(historicalP99, ready),
-		externalAnomalyK,
+		externalContentionP99Factor,
 		schedBlameRatioLogValue(threshold, ready),
 		runtime,
 		internal,
@@ -186,7 +195,9 @@ func (state *schedBlameState) logExternalContentionRatio(
 func (state *schedBlameState) topExternalCompetitors(
 	targetIndex int,
 ) []schedBlameExternalCompetitorCharge {
-	chargeByRef := make(map[cgroups.CSSRef]uint64)
+	retired := state.retiredChargeNs[targetIndex]
+	chargeByRef := make(map[cgroups.CSSRef]uint64, len(retired))
+	maps.Copy(chargeByRef, retired)
 	for competitorCSSID := 0; competitorCSSID < schedBlameMaxCSSIDs; competitorCSSID++ {
 		if !state.cssKnown[competitorCSSID] {
 			continue
@@ -229,46 +240,38 @@ func (state *schedBlameState) topExternalCompetitors(
 }
 
 func (state *schedBlameState) evaluateExternalContentionRatios() []schedBlameExternalEvent {
-	config := schedBlameRuntimeConfigSnapshot()
+	config := DefaultConfig().runtime()
 	events, _ := state.evaluateExternalContentionRatiosWithDebug(
 		time.Time{},
 		nil,
 		nil,
 		nil,
 		&config,
-		nil,
 	)
 	return events
 }
 
-type schedBlameLiveContainersResolver func() (
-	map[uint64]string,
-	map[string]*pod.Container,
-)
-
 func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 	occurredAt time.Time,
-	debugWriter *schedBlameExternalRatioDebugWriter,
+	writeIntervals func(*IntervalBatch) error,
 	superMonitorSamples map[uint64]schedBlameSuperMonitorSample,
 	uploader *schedBlameUploader,
 	config *schedBlameRuntimeConfig,
-	resolveLiveContainers schedBlameLiveContainersResolver,
 ) ([]schedBlameExternalEvent, error) {
 	var scratch [schedBlameExternalContentionRatioHistorySize]float64
-	externalAnomalyK := config.externalAnomalyK
+	externalContentionP99Factor := config.externalContentionP99Factor
 	externalEvents := make([]schedBlameExternalEvent, 0)
 	var debugSamples []schedBlameExternalRatioDebugSample
-	if debugWriter != nil {
+	if writeIntervals != nil {
 		debugSamples = make([]schedBlameExternalRatioDebugSample, 0,
 			state.activeTargetCount())
 	}
-	var contentionSnapshot *schedBlameContentionSnapshot
+	var contentionSnapshot *Snapshot
 	if state.contentionMetrics != nil {
-		contentionSnapshot = new(schedBlameContentionSnapshot)
-		*contentionSnapshot = make(schedBlameContentionSnapshot, 0, state.activeTargetCount())
+		contentionSnapshot = new(Snapshot)
+		*contentionSnapshot = make(Snapshot, 0, state.activeTargetCount())
 	}
-	var liveCSS map[uint64]string
-	var liveContainerByID map[string]*pod.Container
+
 	for targetIndex := range state.targets {
 		if !state.activeTargetBitmap.contains(targetIndex) {
 			continue
@@ -282,7 +285,7 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 		externalDemand := runtime + external
 		history := &state.externalContentionRatioHistory[targetIndex]
 		historicalP99, ready := history.p99(&scratch)
-		externalContentionRatioThreshold := historicalP99 * externalAnomalyK
+		externalContentionRatioThreshold := historicalP99 * externalContentionP99Factor
 		externalSampleValid := externalDemand != 0
 		internalSampleValid := runtime != 0
 		currentExternalContentionRatio := 0.0
@@ -296,11 +299,11 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 				float64(runtime)
 		}
 		if contentionSnapshot != nil && externalSampleValid {
-			*contentionSnapshot = append(*contentionSnapshot, schedBlameContentionSample{
-				container:       target.container,
-				externalPercent: schedBlameRatioToPercent(currentExternalContentionRatio),
-				internalPercent: schedBlameRatioToPercent(currentInternalContentionRatio),
-				internalValid:   internalSampleValid,
+			*contentionSnapshot = append(*contentionSnapshot, MetricSample{
+				Ref:             cgroups.CSSRef{CSSAddr: target.cssAddr, CgroupID: target.cgroupID},
+				ExternalPercent: schedBlameRatioToPercent(currentExternalContentionRatio),
+				InternalPercent: schedBlameRatioToPercent(currentInternalContentionRatio),
+				InternalValid:   internalSampleValid,
 			})
 		}
 		breached := externalSampleValid && ready && historicalP99 > 0 &&
@@ -314,7 +317,7 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 				currentInternalContentionRatio:   currentInternalContentionRatio,
 				internalSampleValid:              internalSampleValid,
 				historicalP99:                    historicalP99,
-				externalAnomalyK:                 externalAnomalyK,
+				externalContentionP99Factor:      externalContentionP99Factor,
 				externalContentionRatioThreshold: externalContentionRatioThreshold,
 				targetRuntimeNs:                  runtime,
 				internalContentionNs:             internal,
@@ -324,18 +327,10 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 			}
 			externalEvents = append(externalEvents, externalEvent)
 			if uploader != nil {
-				if liveCSS == nil {
-					if resolveLiveContainers == nil {
-						resolveLiveContainers = schedBlameLiveContainers
-					}
-					liveCSS, liveContainerByID = resolveLiveContainers()
-				}
 				emitted = state.enqueueExternalEvent(
 					&externalEvent,
 					occurredAt,
 					uploader,
-					liveCSS,
-					liveContainerByID,
 					config.sliceDropPercent,
 				)
 			}
@@ -351,7 +346,7 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 			currentInternalContentionRatio,
 			historicalP99,
 			externalContentionRatioThreshold,
-			externalAnomalyK,
+			externalContentionP99Factor,
 			history.count,
 			externalSampleValid,
 			internalSampleValid,
@@ -359,7 +354,7 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 			emitted,
 			&superMonitorSample,
 		)
-		if debugWriter != nil {
+		if writeIntervals != nil {
 			debugSamples = append(
 				debugSamples,
 				state.newExternalRatioDebugSample(
@@ -372,11 +367,12 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 					currentInternalContentionRatio,
 					historicalP99,
 					externalContentionRatioThreshold,
-					externalAnomalyK,
+					externalContentionP99Factor,
 					history.count,
 					externalSampleValid,
 					internalSampleValid,
 					ready,
+					breached,
 					emitted,
 					&superMonitorSample,
 				),
@@ -388,11 +384,12 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 		}
 	}
 	if contentionSnapshot != nil {
-		state.contentionMetrics.latest.Store(contentionSnapshot)
+		state.contentionMetrics(contentionSnapshot)
 	}
 	var debugWriteErr error
-	if debugWriter != nil && len(debugSamples) != 0 {
-		debugWriteErr = debugWriter.writeBatch(schedBlameExternalRatioDebugBatch{
+	if writeIntervals != nil && len(debugSamples) != 0 {
+		debugWriteErr = writeIntervals(&IntervalBatch{
+			bootID:    state.bootID,
 			timestamp: occurredAt,
 			samples:   debugSamples,
 		})
@@ -403,6 +400,7 @@ func (state *schedBlameState) evaluateExternalContentionRatiosWithDebug(
 	clear(state.externalContentionNsByTarget[:])
 	clear(state.throttledTimeNsByTarget[:])
 	clear((*state.externalChargeNsMatrix)[:])
+	clear(state.retiredChargeNs[:])
 	return externalEvents, debugWriteErr
 }
 
@@ -413,39 +411,8 @@ func schedBlameShortID(value string) string {
 	return value[:schedBlameContainerIDPrefixLength]
 }
 
-var schedBlameContainerIDByCSSRef = pod.ContainerIDByCSSRef
-
-func schedBlameResolveCSSAddr(
-	ref cgroups.CSSRef,
-	css map[uint64]string,
-	containers map[string]*pod.Container,
-) (string, string) {
-	containerID, err := schedBlameContainerIDByCSSRef(ref, css, subsystem.SubsystemCPU)
-	if err != nil || containerID == "" {
-		label := fmt.Sprintf("css-%016x-%016x", ref.CSSAddr, ref.CgroupID)
-		return label, label
-	}
-	name := containerID
-	if container, exists := containers[containerID]; exists {
-		name = container.Hostname
-	}
-	return schedBlameShortID(containerID), name
-}
-
-func schedBlameLiveContainers() (
-	map[uint64]string,
-	map[string]*pod.Container,
-) {
-	containers, err := pod.Containers()
-	if err != nil {
-		log.Warnf("sched-blame: Containers: %v", err)
-		containers = make(map[string]*pod.Container)
-	}
-	return pod.BuildCssContainersID(containers, subsystem.SubsystemCPU), containers
-}
-
 type schedBlameUpload struct {
-	request *tracing.WriteRequest
+	request *Observation
 }
 
 type schedBlameUploader struct {
@@ -454,13 +421,13 @@ type schedBlameUploader struct {
 	done         chan struct{}
 	ctx          context.Context
 	cancel       context.CancelFunc
-	write        schedBlameEventWriter
+	write        func(context.Context, *Observation) error
 	drainTimeout time.Duration
 	dropped      atomic.Uint64
 }
 
 func newSchedBlameUploader(
-	write schedBlameEventWriter,
+	write func(context.Context, *Observation) error,
 ) *schedBlameUploader {
 	ctx, cancel := context.WithCancel(context.Background())
 	uploader := &schedBlameUploader{
@@ -530,6 +497,9 @@ func (uploader *schedBlameUploader) close() error {
 }
 
 func (uploader *schedBlameUploader) stats() (int, int, uint64) {
+	if uploader == nil {
+		return 0, 0, 0
+	}
 	return len(uploader.queue), cap(uploader.queue), uploader.dropped.Load()
 }
 
@@ -537,29 +507,30 @@ func (state *schedBlameState) enqueueExternalEvent(
 	externalEvent *schedBlameExternalEvent,
 	occurredAt time.Time,
 	uploader *schedBlameUploader,
-	css map[uint64]string,
-	containers map[string]*pod.Container,
 	sliceDropPercent uint32,
 ) bool {
 	targetIndex := int(externalEvent.targetIndex)
-	if targetIndex >= schedBlameMaxTargets ||
+	if targetIndex >= MaxGroups ||
 		!state.activeTargetBitmap.contains(targetIndex) {
 		return false
 	}
 	target := state.targets[targetIndex]
 
-	items := make([]schedBlameExternalCompetitorItem, 0,
+	items := make([]Competitor, 0,
 		len(externalEvent.externalCompetitors))
 	for _, competitor := range externalEvent.externalCompetitors {
-		id, name := schedBlameResolveCSSAddr(
-			competitor.ref,
-			css,
-			containers,
-		)
-		items = append(items, schedBlameExternalCompetitorItem{
-			ContainerID:   id,
-			ContainerName: name,
-			ChargeNs:      competitor.chargeNs,
+		var path string
+		for i := range state.targets {
+			candidate := &state.targets[i]
+			if candidate.cssAddr == competitor.ref.CSSAddr && candidate.cgroupID == competitor.ref.CgroupID {
+				path = candidate.cgroupPath
+				break
+			}
+		}
+		items = append(items, Competitor{
+			CgroupPath: path,
+			CPUCSSAddr: kernaddr.Format(competitor.ref.CSSAddr), CgroupID: kernaddr.Format(competitor.ref.CgroupID),
+			ChargeNs: competitor.chargeNs,
 		})
 	}
 	var currentInternalContentionPercent *float64
@@ -569,7 +540,8 @@ func (state *schedBlameState) enqueueExternalEvent(
 		)
 		currentInternalContentionPercent = &value
 	}
-	payload := &SchedBlameExternalData{
+	payload := Contention{
+		BootID: state.bootID, CPUCSSAddr: kernaddr.Format(target.cssAddr), CgroupID: kernaddr.Format(target.cgroupID), CgroupPath: target.cgroupPath,
 		TargetContainerID:   schedBlameShortID(target.containerID),
 		TargetContainerName: target.name,
 		IntervalSecs:        1,
@@ -581,7 +553,7 @@ func (state *schedBlameState) enqueueExternalEvent(
 		HistoricalP99Percent: schedBlameRatioToPercent(
 			externalEvent.historicalP99,
 		),
-		ExternalAnomalyK: externalEvent.externalAnomalyK,
+		ExternalContentionP99Factor: externalEvent.externalContentionP99Factor,
 		ExternalContentionThresholdPercent: schedBlameRatioToPercent(
 			externalEvent.externalContentionRatioThreshold,
 		),
@@ -592,12 +564,11 @@ func (state *schedBlameState) enqueueExternalEvent(
 		TopExternalCompetitors: items,
 	}
 	return uploader.enqueue(schedBlameUpload{
-		request: &tracing.WriteRequest{
+		request: &Observation{
 			TracerName:        types.TracerNameSchedBlameExternal,
 			ContainerID:       target.containerID,
 			ObservedTimestamp: timeutil.Timestamp{Time: occurredAt},
 			TracerData:        payload,
-			TracerRunType:     types.TracerRunTypeEvent,
 		},
 	})
 }

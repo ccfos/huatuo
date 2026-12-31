@@ -59,7 +59,7 @@ def verify(args):
     with args.phases.open(newline="") as file:
         phases = list(csv.DictReader(file, delimiter="\t"))
     expected_phases = [
-        "baseline", "competing", "recovered", "replacement"
+        "baseline", "competing", "recovered"
     ]
     actual_phases = [phase["phase"] for phase in phases]
     require(actual_phases == expected_phases,
@@ -78,8 +78,8 @@ def verify(args):
         runtime = external = 0
         for row in rows:
             context = f"{phase['phase']} at {row['time']}"
-            require(row["target_container_name"] == args.target,
-                    f"{context}: expected target {args.target!r}, got {row['target_container_name']!r}")
+            require(row["boot_id"] and row["cpu_css_addr"] and row["cgroup_id"] and row["cgroup_path"],
+                    f"{context}: missing kernel identity")
             require(row["target_dense_id"] == "0",
                     f"{context}: expected highlight dense ID 0, got {row['target_dense_id']!r}")
             require(0 <= int(row["target_css_id"]) < 4096,
@@ -109,19 +109,6 @@ def verify(args):
             f"expected competing percent >= baseline + 5, got competing={ratios['competing']:.2f}, baseline={ratios['baseline']:.2f}")
     require(ratios["competing"] >= ratios["recovered"] + 5,
             f"expected competing percent >= recovered + 5, got competing={ratios['competing']:.2f}, recovered={ratios['recovered']:.2f}")
-    old_id, new_id = phases[0]["container_id"], phases[-1]["container_id"]
-    require(old_id != new_id,
-            f"target recreation did not replace container {old_id}")
-    new_rows = [row for row in samples if row["target_container_id"] == new_id]
-    require(new_rows and new_rows[0]["history_samples"] == "0",
-            f"expected replacement history 0, got {new_rows[0]['history_samples'] if new_rows else 'no samples'}")
-    for row in samples:
-        if row["target_container_name"] == args.target and (
-            sample_timestamp(row["time"]) >= float(phases[-1]["start"])
-        ):
-            require(row["target_container_id"] == new_id,
-                    f"expected replacement container {new_id}, got {row['target_container_id']} at {row['time']}")
-
     log = args.log.read_text()
     batches = [int(value) for value in re.findall(r"\bslice_batch_records=(\d+)", log)]
     require(any(batches), f"expected positive slice_batch_records, got {batches}")
@@ -140,15 +127,25 @@ def main():
     ready.add_argument("csv", type=Path)
     ready.add_argument("container_id")
     ready.add_argument("start", type=float)
+    fixed = commands.add_parser("fixed")
+    fixed.add_argument("csv", type=Path)
+    fixed.add_argument("container")
+    fixed.add_argument("after", type=float)
     check = commands.add_parser("verify")
     check.add_argument("csv", type=Path)
     check.add_argument("phases", type=Path)
     check.add_argument("log", type=Path)
-    check.add_argument("target")
     args = parser.parse_args()
     if args.command == "ready":
         rows = interval_samples(read_samples(args.csv), args.container_id, args.start)
         return 0 if len({row["time"] for row in rows}) >= MIN_SAMPLES else 1
+    if args.command == "fixed":
+        rows = read_samples(args.csv)
+        if not any(sample_timestamp(r["time"]) >= args.after for r in rows):
+            return 1
+        require({r["target_container_id"] for r in rows} == {args.container}, "target set changed")
+        require(len({(r["boot_id"], r["cpu_css_addr"], r["cgroup_id"]) for r in rows}) == 1, "target instance changed")
+        return 0
     verify(args)
     return 0
 

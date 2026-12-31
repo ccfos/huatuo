@@ -19,11 +19,10 @@ To capture data without starting the daemon, use the
 
 ## Chart SchedBlame Ratios
 
-Enable recording in the Huatuo configuration:
+Capture the observation windows for this run with the standalone command.
 
-```toml
-[AutoTracing.SchedBlame]
-    ExternalRatioDebugFile = "/tmp/sched-blame-ratios.csv"
+```bash
+sudo ./_output/bin/sched-blame --output-format csv --output-path /tmp/sched-blame-ratios.csv
 ```
 
 Generate a chart from the current CSV format:
@@ -38,8 +37,8 @@ The chart has a container selector and shows:
 - External contention: `E / (R + E) * 100`.
 - Internal contention: `I / R * 100`.
 - Historical external P99 and its anomaly threshold.
-- Emitted external anomaly markers.
-- Aligned SuperMonitor waitrate when the highlighted container has valid samples.
+- Threshold crossings (open circles) and events queued for output (filled markers). Standalone CSV records threshold crossings even when no event output is configured.
+- Aligned SuperMonitor waitrate when a single container selected with `--container-id` has valid samples.
 
 `R` is target runtime, `E` is estimated external contention time, and `I` is
 estimated internally contended runtime. Internal contention overlaps runtime.
@@ -58,8 +57,8 @@ python3 integration/testdata/sched_contention.py chart /tmp/sched-blame-ratios.c
 ```
 
 Large recordings are read in two passes and reduced into time buckets per
-container. Each bucket retains its endpoints, external/internal/SuperMonitor
-extrema, representative gaps, and its first and last emitted anomaly markers.
+instance. Each bucket retains its endpoints, external/internal/SuperMonitor
+extrema, representative gaps, and the first and last markers of each kind.
 `--max-buckets` controls the number of buckets, not an exact point limit:
 
 ```bash
@@ -68,8 +67,7 @@ python3 integration/testdata/sched_contention.py chart /tmp/sched-blame-ratios.c
 ```
 
 The default is 4000 buckets. More buckets preserve more detail at the cost of
-larger HTML and greater browser memory use. Container IDs identify series, so
-reusing a dense target slot does not combine different containers.
+larger HTML and greater browser memory use. The boot ID, CPU CSS address and cgroup ID identify each series when all three are available. Otherwise the chart groups by container ID.
 
 ## Record SuperMonitor Waitrate
 
@@ -116,9 +114,10 @@ python3 integration/testdata/sched_contention.py compare \
 
 The two CSV arguments may appear in either order. The script identifies their
 formats and selects the full container ID from the SuperMonitor recording.
-The SchedBlame recording may contain other containers; only the matching
-container is plotted. An unsupported format or missing matching container
-produces an error. `--max-buckets`, `--connect-gaps`, and `-q` also apply here.
+For that container, the command plots the SchedBlame instance whose first-to-last
+sample range overlaps the SuperMonitor recording. If none overlap, check the
+recording times. If several overlap, the error lists their identities. Select the
+intended instance’s rows in the SchedBlame CSV and rerun the comparison. `--max-buckets`, `--connect-gaps`, and `-q` also apply here.
 
 ## Tests
 

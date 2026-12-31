@@ -44,7 +44,7 @@ SCHED_BLAME_HEADER = [
     "current_external_contention_percent",
     "current_internal_contention_percent",
     "historical_p99_percent",
-    "external_anomaly_k",
+    "external_contention_p99_factor",
     "external_contention_threshold_percent",
     "history_samples",
     "ready",
@@ -53,10 +53,24 @@ SCHED_BLAME_HEADER = [
     "internal_contention_ns",
     "external_contention_ns",
     "throttled_time_ns",
+    "boot_id",
+    "cpu_css_addr",
+    "cgroup_id",
+    "cgroup_path",
+    "breached",
 ]
 
 
 class SchedContentionTest(unittest.TestCase):
+    def test_group_key_tracks_kernel_instance(self):
+        row = {"target_container_id": "", "target_container_name": "", "cgroup_path": "/jobs/api",
+               "boot_id": "boot-a", "cpu_css_addr": "0xf00", "cgroup_id": "0x100"}
+        self.assertEqual(contention.sched_blame_display_name(row), "/jobs/api")
+        original = contention.sched_blame_group(row)
+        for field in ("boot_id", "cpu_css_addr", "cgroup_id"):
+            self.assertNotEqual(original, contention.sched_blame_group({**row, field: "replacement"}))
+        self.assertEqual(contention.sched_blame_group({"target_container_id": "legacy"}), "legacy")
+
     def write_sched_blame_csv(
         self,
         path: Path,
@@ -82,11 +96,12 @@ class SchedContentionTest(unittest.TestCase):
                     "20",
                     "60",
                     "true",
-                    "true",
+                    "false",
                     "300",
                     "150",
                     "100",
                     "25",
+                    "boot-a", "0x100", "0x200", f"/kubepods/{container_id}", "true",
                 ]
             )
             writer.writerow(
@@ -111,6 +126,7 @@ class SchedContentionTest(unittest.TestCase):
                     "0",
                     "0",
                     "100",
+                    "boot-a", "0x100", "0x200", f"/kubepods/{container_id}", "false",
                 ]
             )
 
@@ -226,13 +242,13 @@ class SchedContentionTest(unittest.TestCase):
             self.write_sched_blame_csv(csv_path, first_id)
             with csv_path.open(newline="", encoding="utf-8") as stream:
                 rows = list(csv.DictReader(stream))
-            rows[1]["target_container_id"] = second_id
+            rows[1].update(target_container_id=second_id, cpu_css_addr="0x101", cgroup_id="0x201")
             with csv_path.open("w", newline="", encoding="utf-8") as stream:
                 writer = csv.DictWriter(stream, fieldnames=SCHED_BLAME_HEADER)
                 writer.writeheader()
                 writer.writerows(rows)
             _labels, series = contention.load_sched_blame_series(csv_path, 10)
-            self.assertEqual({first_id, second_id}, set(series))
+            self.assertEqual({"boot-a/0x100/0x200", "boot-a/0x101/0x201"}, set(series))
 
     def test_invalid_supermonitor_samples(self) -> None:
         previous = contention.SuperMonitorCounters(100, 20, 10, 1_000)
@@ -366,28 +382,20 @@ class SchedContentionTest(unittest.TestCase):
                 supermonitor_html.read_text(encoding="utf-8"),
             )
 
-    def test_bucket_preserves_emitted_sample(self) -> None:
+    def test_bucket_preserves_breaches_and_emitted_events(self) -> None:
         bucket = contention.Bucket()
-        for timestamp, current, emitted in (
-            (1, 10.0, False),
-            (2, 20.0, True),
-            (3, 30.0, False),
-        ):
-            bucket.add(
-                contention.ChartPoint(
-                    timestamp,
-                    str(timestamp),
-                    current,
-                    None,
-                    None,
-                    None,
-                    None,
-                    emitted,
-                    (),
-                )
-            )
-        timestamps = [point.timestamp_ns for point in bucket.points()]
-        self.assertIn(2, timestamps)
+        for timestamp in range(1, 7):
+            bucket.add(contention.ChartPoint(
+                timestamp_ns=timestamp, timestamp=str(timestamp), current_percent=20.0,
+                internal_percent=None, p99_percent=None, threshold_percent=None,
+                supermonitor_percent=None, breached=2 <= timestamp <= 5,
+                emitted=timestamp in (3, 4), details=(),
+            ))
+        points = bucket.points()
+        self.assertEqual([1, 2, 3, 4, 5, 6], [point.timestamp_ns for point in points])
+        data, = contention.series_chart_data({"a": "first"}, {"a": points}, "sched-blame")
+        self.assertEqual([None, 20, 20, 20, 20, None], data["breached"])
+        self.assertEqual([None, None, 20, 20, None, None], data["emitted"])
 
     def test_bucket_preserves_supermonitor_spike(self) -> None:
         bucket = contention.Bucket()
@@ -406,6 +414,7 @@ class SchedContentionTest(unittest.TestCase):
                     None,
                     supermonitor,
                     False,
+                    False,
                     (),
                 )
             )
@@ -423,6 +432,7 @@ class SchedContentionTest(unittest.TestCase):
                 p99_percent=None,
                 threshold_percent=None,
                 supermonitor_percent=None,
+                breached=False,
                 emitted=False,
                 details=(),
             ))
@@ -450,9 +460,40 @@ class SchedContentionTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual("", result.stdout)
                 document = html_path.read_text(encoding="utf-8")
+                self.assertIn("Threshold exceeded", document)
+                self.assertIn('"breached":[25.0,null]', document)
+                self.assertIn('"emitted":[null,null]', document)
                 self.assertIn("SchedBlame internal", document)
                 self.assertIn("connectgaps: true", document)
                 self.assertIn("Time (UTC+8)", document)
+
+    def test_compare_selects_instance_by_time_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sched, monitor, chart = root / "sched.csv", root / "monitor.csv", root / "chart.html"
+            container = "a" * 64
+            self.write_sched_blame_csv(sched, container)
+            self.write_supermonitor_csv(monitor, container)
+            with sched.open(newline="", encoding="utf-8") as stream:
+                first, last = csv.DictReader(stream)
+
+            def compare(rows):
+                with sched.open("w", newline="", encoding="utf-8") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=SCHED_BLAME_HEADER)
+                    writer.writeheader()
+                    writer.writerows(rows)
+                contention.generate_comparison(sched, monitor, chart, 1, False, True)
+
+            previous = dict(first, boot_id="boot-old", time="2026-07-28T17:00:00+08:00")
+            # One endpoint touches the recording, and the input is out of order.
+            compare([dict(last, time="2026-07-30T17:00:00+08:00"), previous, dict(first, time=last["time"])])
+            document = chart.read_text(encoding="utf-8")
+            self.assertIn('"key":"boot-a/0x100/0x200"', document)
+            self.assertNotIn("boot-old", document)
+            with self.assertRaisesRegex(ValueError, "no SchedBlame instance.*overlaps"):
+                compare([previous])
+            with self.assertRaisesRegex(ValueError, "multiple.*boot-a/0x100/0x200.*boot-old/0x100/0x200"):
+                compare([first, last, dict(first, boot_id="boot-old")])
 
     def test_compare_rejects_unmatched_container(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

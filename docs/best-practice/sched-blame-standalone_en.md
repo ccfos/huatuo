@@ -7,121 +7,89 @@ date: 2026-10-26
 weight: 8
 ---
 
-The `sched-blame` command runs its own scheduler probe. It discovers containers locally through kubelet and cgroup BPF probes. File output works independently of huatuo-bamai. Remote output uses the daemon’s toolstream socket.
+The command observes a fixed set of kubelet container CPU cgroups on the local host. It starts
+from command-line options and reads the local cgroup filesystem. It can run
+with kubelet and huatuo-bamai stopped.
 
-## Build
+## Build and run
 
-The normal build discovers `cmd/sched-blame` automatically:
-
-```bash
-make build
-```
-
-The executable is `_output/bin/sched-blame`. Build all three objects for the target architecture. The default `_output/bpf/` directory contains `sched_blame.o` for scheduling, `cgroup_css_sync.o` for existing cgroups, and `cgroup_css_events.o` for lifecycle changes.
-
-If the BPF objects are already built, compile just the command with:
+Run `make build` and install `sched_blame.o` and `cgroup_css_sync.o` in the
+sibling `bpf/` directory. The tracer supports Linux 4.18 through 6.5 with
+`CONFIG_FAIR_GROUP_SCHED=y` and `CONFIG_CFS_BANDWIDTH=y`. Run with privileges
+to load BPF and inspect the selected hierarchy.
 
 ```bash
-go build -o _output/bin/sched-blame ./cmd/sched-blame
+sudo ./_output/bin/sched-blame --container-id 89abcdef0123 --duration 180 \
+    --output-format json --output-path anomalies.jsonl
+sudo ./_output/bin/sched-blame --output-format csv --output-path contention.csv
 ```
 
-The tracer supports Linux 4.18 through 6.5 with `CONFIG_FAIR_GROUP_SCHED=y` and
-`CONFIG_CFS_BANDWIDTH=y`. Run with the privileges needed to load BPF and inspect
-container cgroups.
+Repeat `--container-id` to select several containers. Supply a full ID or a
+unique local prefix of 12 to 64 hex characters. Each selection uses the same
+startup snapshot of the CPU hierarchy. With no IDs, the command takes the
+first 84 usable containers in path order. A single explicit target also gets
+SuperMonitor counters when the kernel exposes them.
 
-## Run
+The scan covers the standard `kubepods` and `kubepods.slice` hierarchies.
+A container must be a direct child of a Pod. Its leaf is the full 64-character
+lowercase hex ID on cgroupfs, or `docker-<id>.scope` or
+`cri-containerd-<id>.scope` on systemd. This selects targets only.
+Contention from other groups still contributes to their observations.
+
+The command briefly attaches the CSS probe to identify the selected instances.
+On v2 each target requires a local CPU controller and readable `memory.current`.
+Restart collection to observe a new container or a replacement at the same path.
+The daemon's `sched_blame` autotracer follows container changes and applies
+its configured type and QoS filters.
+
+## Output
+
+Text (default) and JSON Lines report anomalies. After 60 valid windows and a
+positive historical P99, an event includes the target and competitor CPU CSS
+addresses and full cgroup IDs, charge times, contention percentages and the
+observed path when available. Local container display fields are optional.
+An unavailable internal percentage is displayed as `N/A`.
+
+Use `--output-format stream --output-path SOCKET` to send raw anomalies to
+huatuo-bamai. The receiver matches the boot ID and each full CPU CSS identity
+against its current container cache, adds verified container metadata and
+stores the observation. An expired or unknown identity remains visible in the
+stored document. Stream supports `--output-sync-mode sync|async` and the
+standard tracing session options.
+
+CSV records each active group every evaluation, including normal windows.
+`breached` records threshold crossings and `emitted` records successful event
+enqueue. In standalone CSV mode, use `breached` to find anomalies; `emitted`
+stays false because CSV is the sole output. Empty metadata and unavailable counters have empty fields. Empty
+files receive a header. Appending requires a matching header. Use a new file
+for a different CSV schema.
 
 ```bash
-sudo ./_output/bin/sched-blame \
-    --config ./huatuo-bamai.conf \
-    --output-path ./sched-blame-events.log \
-    --log-debug
-```
-
-Configure kubelet access under `Pod.KubeletSync` in the file passed to `--config`.
-The command reads the same `Pod`, `Log`, and `AutoTracing.SchedBlame` settings as huatuo-bamai.
-
-```toml
-[Pod.KubeletSync]
-    Mode = "ClientCertificate"
-    CredentialFile = "/path/client.pem,/path/client-key.pem"
-
-[AutoTracing.SchedBlame]
-    TargetContainerScope = "normal"
-    SliceDropPercent = 0
-    ExternalAnomalyK = 1.0
-    SliceBatchSize = 128
-    PerfEventPerCPUBufferBytes = 524288
-    PerfEventWatermarkBytes = 8192
-    PerfEventQueueRecords = 8192
-    PollIntervalMs = 100
-```
-
-The default is text on stdout. Choose JSON for one structured anomaly per line or stream for a Unix socket.
-Toolstream output also accepts `--tracer-task-id`. Use `--duration` to set the collection time in seconds (zero runs until stopped).
-Each local JSON record contains `observed_timestamp`, `tracer_name`, the full `container_id`, and `tracer_data`.
-Appending to a nonempty JSON file requires read access to check the last record boundary.
-Events include the target identity, external and
-internal contention percentages, historical P99, anomaly threshold, runtime,
-contention and throttle durations, and the top external competitors.
-An unavailable internal percentage is `N/A`; a valid zero is `0.0000%`.
-Anomalies require at least 60 valid previous external-ratio samples and a
-positive P99 baseline. The event file is therefore not a per-second recording.
-
-Operational logs and highlighted-container diagnostics use the normal Huatuo
-logger on stderr, or `Log.File` when configured for local output. Anomaly events use the selected output destination. `--log-debug` enables debug logging.
-
-The command runs until SIGHUP, SIGQUIT, SIGINT, or SIGTERM. Normal shutdown uses
-the tracer's final drain and event-upload queue to finish pending accounting
-and file writes.
-
-## Options
-
-| Option | Meaning |
-| --- | --- |
-| `--config PATH` | TOML file; defaults to `../conf/huatuo-bamai.conf` relative to the executable directory. |
-| `--bpf-path-dir DIR` | Object directory, defaults to `../bpf` relative to the executable directory. |
-| `--bpf-path FILE` | Override only `sched_blame.o`. The two cgroup objects are read from the default object directory. Mutually exclusive with `--bpf-path-dir`. |
-| `--output-format` | text (default), json, or stream. |
-| `--output-path PATH` | stdout (default), named file, directory, or a Unix socket for stream. Event files are appended. |
-| `--output-sync-mode` | Stream only: sync (default) or async. |
-| `--highlight-container VALUE` | Overrides `HighlightContainer` with a container ID, unique prefix, or hostname. |
-| `--ratio-debug-file PATH` | Overrides `ExternalRatioDebugFile` with a per-second CSV path. |
-| `--log-debug` | Enables debug logs and the configured highlight's diagnostics. |
-| `--pprof-addr ADDRESS` | Optional HTTP listener for Go runtime profiles; disabled by default. |
-
-See the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths) for standard stream aliases and filenames such as `./stderr`.
-
-Highlighting is optional. When configured, it must resolve at startup to one
-container with a usable CPU cgroup. It reserves dense target slot zero and
-bypasses the candidate scope and QoS filters. The remaining slots are selected
-normally. Without a highlight, all slots remain available for normal selection.
-
-All paths should be supplied through named options. Positional arguments are
-rejected.
-
-## Ratio Charts
-
-To record ratios and show one container's debug diagnostics:
-
-```bash
-sudo ./_output/bin/sched-blame \
-    --config ./huatuo-bamai.conf \
-    --output-path ./sched-blame-events.log \
-    --highlight-container CONTAINER_ID \
-    --ratio-debug-file ./ratios.csv --log-debug
-```
-
-The CSV records all active targets each second. The highlight also includes
-SuperMonitor waitrate when its custom kernel counters are available. Missing
-counters produce unavailable SuperMonitor values while SchedBlame continues.
-
-```bash
+sudo ./_output/bin/sched-blame --container-id 89abcdef0123 \
+    --output-format csv --output-path ratios.csv --log-level debug
 python3 integration/testdata/sched_contention.py chart ratios.csv --html ratios.html
 ```
 
-See [SchedBlame Analysis](sched-blame-analysis_en.md) for recording and comparison
-options.
+Each invocation writes one result format. Logs go to stderr by default. Anomaly output
+and window data follow the [shared output path rules](/docs/reference/profiler-cli_en.md#observation-output-paths).
+
+## Capture options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--duration` | 0 | Seconds to capture. Zero runs until a termination signal. |
+| `--slice-drop-percent` | 0 | Percentage of slices to discard, from 0 to 99. |
+| `--external-contention-p99-factor` | 1 | Multiplier on historical P99. |
+| `--slice-batch-max-size` | 128 | Maximum slices per BPF batch, from 1 to 128. |
+| `--perf-per-cpu-buffer-bytes` | 524288 | Per-CPU perf ring size. |
+| `--perf-wakeup-watermark-bytes` | 8192 | Wakeup watermark. |
+| `--perf-queue-max-records` | 8192 | User-space queue capacity. |
+| `--perf-queue-drain-interval-ms` | 100 | Interval between scheduled drains of the userspace perf queue, from 1 to 1000 ms. |
+| `--log-level` | info | trace, debug, info, warn or error. |
+| `--log-file` | stderr | Diagnostic log file or stderr. |
+| `--log-size` | 100 | File rotation threshold in MiB. Zero disables rotation. |
+| `--bpf-path-dir` | sibling bpf directory | Directory containing both objects. |
+| `--bpf-path` | scheduler object in the default directory | Override the scheduler object only. |
 
 ## CPU Profiling
 

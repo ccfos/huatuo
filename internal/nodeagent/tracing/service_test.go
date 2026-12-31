@@ -158,7 +158,7 @@ func TestStartUsesToolExitStatus(t *testing.T) {
 
 func TestManagedArgumentsCannotOverrideNode(t *testing.T) {
 	service := newTestService(t, []string{"dropwatch"})
-	for _, args := range [][]string{{"--tracer-started-timestamp=2026-01-01T00:00:00Z"}, {"--tracer-started-timestamp", "2026-01-01T00:00:00Z"}, {"--tracer-type=event"}, {"--tracer-type", "autotracing"}, {"--output-sync-mode=async"}, {"--output-sync-mode", "async"}, {"--"}, {"--output-format=text"}, {"--output-path=/tmp/other"}, {"--bpf-path", "/tmp/other"}, {"--bpf-path-dir=/tmp"}, {"--config=/tmp/other"}, {"--version"}, {"help"}, {"h"}, {"--h=true"}, {"--v"}, {"-o", "/tmp/other"}} {
+	for _, args := range [][]string{{"--tracer-started-timestamp=2026-01-01T00:00:00Z"}, {"--tracer-started-timestamp", "2026-01-01T00:00:00Z"}, {"--tracer-type=event"}, {"--tracer-type", "autotracing"}, {"--output-sync-mode=async"}, {"--output-sync-mode", "async"}, {"--"}, {"--output-format=text"}, {"--output-path=/tmp/other"}, {"--bpf-path", "/tmp/other"}, {"--bpf-path-dir=/tmp"}, {"--config=/tmp/other"}, {"--container-id", "abc"}, {"--container-id=abc"}, {"--log-file", "run.log"}, {"--log-size=1"}, {"--version"}, {"help"}, {"h"}, {"--h=true"}, {"--v"}, {"-o", "/tmp/other"}} {
 		_, _, err := service.Start(t.Context(), &StartRequest{
 			RequestID:        "job",
 			ExecutionTimeout: time.Second,

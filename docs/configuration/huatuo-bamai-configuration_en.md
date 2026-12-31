@@ -834,44 +834,47 @@ at startup.
 
 ```toml
 [AutoTracing.SchedBlame]
-    # TargetContainerScope = "normal"
-    # TargetQos = []
-    # HighlightContainer = ""
+    # PriorityContainer = ""
     # SliceDropPercent = 0
-    # ExternalAnomalyK = 1.0
-    # SliceBatchSize = 128
-    # PerfEventPerCPUBufferBytes = 524288
-    # PerfEventWatermarkBytes = 8192
-    # PerfEventQueueRecords = 8192
-    # PollIntervalMs = 100
-    # ExternalRatioDebugFile = ""
+    # ExternalContentionP99Factor = 1.0
+    # SliceBatchMaxSize = 128
+    # PerfPerCPUBufferBytes = 524288
+    # PerfWakeupWatermarkBytes = 8192
+    # PerfQueueMaxRecords = 8192
+    # PerfQueueDrainIntervalMs = 100
 ```
 
-- **TargetContainerScope**: `normal` selects normal application containers;
-  `all` selects every discovered container. Default `normal`.
-- **TargetQos**: Optional candidate QoS filter. Values are case-insensitive
-  `guaranteed`, `burstable`, or `besteffort`; an empty list accepts all QoS
-  classes. Default `[]`.
-- **HighlightContainer**: Optional hostname, full container ID, or unique ID
-  prefix for one target's debug log, ratio CSV, and SuperMonitor comparison.
-  Default empty.
+- **PriorityContainer** reserves one slot independently of the candidate filter. Specify a hostname, full container ID, or unique ID prefix. The default is empty.
 - **SliceDropPercent**: Percentage of completed scheduler slices discarded
   before transport. Valid range `0..99`; default `0`.
-- **ExternalAnomalyK**: Nonnegative multiplier applied to the target's
+- **ExternalContentionP99Factor**: Nonnegative multiplier applied to the target's
   historical P99 external-contention ratio. Default `1.0`.
-- **SliceBatchSize**: Maximum slices per perf record. Valid range `1..128`;
+- **SliceBatchMaxSize**: Maximum slices per perf record. Valid range `1..128`;
   default `128`.
-- **PerfEventPerCPUBufferBytes**: Requested perf-ring data capacity per CPU.
+- **PerfPerCPUBufferBytes**: Requested perf-ring data capacity per CPU.
   Default `524288`.
-- **PerfEventWatermarkBytes**: Positive reader wakeup watermark, smaller than
+- **PerfWakeupWatermarkBytes**: Positive reader wakeup watermark, smaller than
   the effective per-CPU ring capacity. Default `8192`.
-- **PerfEventQueueRecords**: Shared decoded-record queue capacity. Default
+- **PerfQueueMaxRecords**: Shared decoded-record queue capacity. Default
   `8192`.
-- **PollIntervalMs**: Interval for bounded queue draining and evaluation
+- **PerfQueueDrainIntervalMs**: Interval for bounded queue draining and evaluation
   checks. Valid range `1..1000`; default `100`.
-- **ExternalRatioDebugFile**: Optional CSV path for per-target one-second
-  ratio diagnostics. Default empty. See [SchedBlame Analysis](../best-practice/sched-blame-analysis_en.md)
-  for interactive charts and SuperMonitor comparisons.
+
+SchedBlame applies the container rules in `Filter.Included` and `Filter.Excluded` to automatically selected candidates. With no `container_type` rule, candidates are limited to normal containers, even when a QoS rule is present. With no QoS rule, all QoS classes are eligible.
+
+To select Guaranteed or Burstable containers of **any type**, including sidecars, use both rules below. All included rules must match. The first pattern accepts every type. The second matches either QoS class exactly and excludes BestEffort containers.
+
+```toml
+[[AutoTracing.SchedBlame.Filter.Included]]
+    Field = "container_type"
+    Pattern = ".*"
+
+[[AutoTracing.SchedBlame.Filter.Included]]
+    Field = "container_qos"
+    Pattern = "^(guaranteed|burstable)$"
+```
+
+For per-window CSV, run `sched-blame --output-format csv --output-path contention.csv`. See [SchedBlame Analysis](../best-practice/sched-blame-analysis_en.md).
 
 #### 7.9 Known issue labeling
 

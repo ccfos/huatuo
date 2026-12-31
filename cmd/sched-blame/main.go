@@ -22,35 +22,27 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/ccfos/huatuo/core/autotracing"
+	"github.com/ccfos/huatuo/core/schedblame"
 	"github.com/ccfos/huatuo/internal/bpf"
-	internalconfig "github.com/ccfos/huatuo/internal/config"
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
-	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
-	"github.com/ccfos/huatuo/internal/tracing"
 	"github.com/ccfos/huatuo/internal/version"
 	tracingdomain "github.com/ccfos/huatuo/pkg/tracing"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 const (
-	schedBlameToolName     = "sched-blame"
-	flagConfig             = "config"
-	flagHighlightContainer = "highlight-container"
-	flagRatioDebugFile     = "ratio-debug-file"
-	flagLogDebug           = "log-debug"
-	flagPprofAddr          = "pprof-addr"
+	schedBlameToolName = "sched-blame"
+	flagPprofAddr      = "pprof-addr"
 )
 
 // Populated by the shared Makefile's linker flags.
@@ -62,12 +54,13 @@ var (
 
 func newApp() *cli.App {
 	app := cli.NewApp()
+	app.DisableSliceFlagSeparator = true
 	app.Name = schedBlameToolName
-	app.Usage = "Trace cgroup CPU scheduling contention and report contention anomalies"
+	app.Usage = "Report CPU contention anomalies (text, JSON, stream) or every sample window (CSV)"
 	app.Before = toolcli.ValidateRootArgs
 	app.Action = mainAction
 	app.Flags = append(
-		toolcli.OutputFlags(toolcli.EventOutput),
+		toolcli.OutputFlags(schedOutput),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		toolcli.TracerTaskIDFlag(),
@@ -75,30 +68,13 @@ func newApp() *cli.App {
 			Name:  "duration",
 			Usage: "stop after this many seconds; zero runs until stopped",
 		},
-		&cli.StringFlag{
-			Name:  flagConfig,
-			Value: filepath.Join(filepath.Dir(internalconfig.CoreBinDir), "conf", "huatuo-bamai.conf"),
-			Usage: "path to the Huatuo TOML configuration",
-		},
-		toolcli.BPFPathFlag(),
-		toolcli.BPFPathDirFlag(),
-		&cli.StringFlag{
-			Name:  flagHighlightContainer,
-			Usage: "override HighlightContainer with an ID, unique prefix, or hostname",
-		},
-		&cli.StringFlag{
-			Name:  flagRatioDebugFile,
-			Usage: "override ExternalRatioDebugFile with a ratio CSV path",
-		},
-		&cli.BoolFlag{
-			Name:  flagLogDebug,
-			Usage: "enable debug logging and highlighted-container diagnostics",
-		},
+		toolcli.BPFPathFlag(), toolcli.BPFPathDirFlag(),
 		&cli.StringFlag{
 			Name:  flagPprofAddr,
 			Usage: "serve Go runtime profiles at this address, for example 127.0.0.1:6060",
 		},
 	)
+	app.Flags = append(app.Flags, engineFlags(schedblame.DefaultConfig())...)
 	version.Wire(app, version.Seed{
 		Name:      schedBlameToolName,
 		Version:   AppVersion,
@@ -129,53 +105,23 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 	if duration < 0 || duration > int64((1<<63-1)/time.Second) {
 		return errors.New("--duration is outside the supported range")
 	}
-	out, err := toolcli.ParseOutput(cliCtx, toolcli.EventOutput)
+	out, err := toolcli.ParseOutput(cliCtx, schedOutput)
 	if err != nil {
 		return err
 	}
-	config, err := loadStandaloneConfig(cliCtx)
+	cfg, err := parseConfig(cliCtx)
 	if err != nil {
 		return err
 	}
-	if config.Pod.KubeletSync.Mode == pod.KubeletSyncDisabled {
-		return errors.New("sched-blame requires container discovery: enable Pod.KubeletSync.Mode in the configuration")
-	}
-	if out.Format == output.Stream {
-		config.Log.File = ""
-		config.AutoTracing.SchedBlame.ExternalRatioDebugFile = ""
-	}
-	var files toolcli.OutputFiles
-	resultFile := &toolcli.OutputFile{Path: out.Path}
-	logFile := &toolcli.OutputFile{Path: config.Log.File}
-	ratioFile := &toolcli.OutputFile{Path: config.AutoTracing.SchedBlame.ExternalRatioDebugFile}
-	stdout := &toolcli.OutputFile{Path: output.Stdout}
-	if err := toolcli.CheckOutputPaths(resultFile.Path, logFile.Path, ratioFile.Path); err != nil {
+	closeLog, err := toolcli.ConfigureLogging(cliCtx, log.DefaultConfig(), cliCtx.App.ErrWriter, &out)
+	if err != nil {
 		return err
 	}
-	log.SetOutput(cliCtx.App.ErrWriter)
-	autotracing.Set(&config.AutoTracing)
-	log.SetLevel(config.Log.Level)
-	if cliCtx.Bool(flagLogDebug) {
-		log.SetLevel("Debug")
-	}
-	if config.Log.File != "" {
-		file, err := os.OpenFile(config.Log.File, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
-		if err != nil {
-			logFile.Path = ""
-			log.Warnf("failed to open log file %q, using stderr: %v", config.Log.File, err)
-		} else {
-			checkLog := files.Check(logFile, resultFile, ratioFile, stdout)
-			if err := checkLog.CheckOpened(file); err != nil {
-				return errors.Join(err, file.Close())
-			}
-			log.SetOutput(file)
-			defer func() {
-				log.SetOutput(cliCtx.App.ErrWriter)
-				returnErr = errors.Join(returnErr, file.Close())
-			}()
+	defer func() {
+		if err := closeLog(); err != nil {
+			returnErr = errors.Join(returnErr, err)
 		}
-	}
-
+	}()
 	signalCtx, stop := signal.NotifyContext(cliCtx.Context,
 		syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -199,8 +145,7 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		log.Infof("sched-blame: pprof listening on %s", listener.Addr())
 	}
 
-	var write func(context.Context, *tracing.WriteRequest) error
-	var checkRatioFile localfile.FileCheck
+	opts := schedblame.Options{Config: cfg, BPFPath: toolcli.BPFObjectPath(cliCtx, "sched_blame.o")}
 	if out.Format == output.Stream {
 		id, err := toolcli.TaskIDForStream(tracerType, cliCtx.String(toolcli.TracerTaskIDFlagName))
 		if err != nil {
@@ -231,41 +176,35 @@ func mainAction(cliCtx *cli.Context) (returnErr error) {
 		defer func() {
 			returnErr = finishStream(signalCtx, stream, out.SyncMode, returnErr)
 		}()
-		write = func(ctx context.Context, event *tracing.WriteRequest) error {
+		opts.WriteObservation = func(ctx context.Context, event *schedblame.Observation) error {
 			return stream.Send(ctx, event, toolstream.SendOptions{})
 		}
+	} else if out.Format == output.CSV {
+		file, writer, err := schedblame.OpenCSV(out.Path, cliCtx.App.Writer, out.CheckFile)
+		if err != nil {
+			return err
+		}
+		defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+		opts.WriteIntervals = writer.Write
 	} else {
-		if ratioFile.Path != "" || logFile.Path != "" {
-			out.CheckFile = files.Check(resultFile, logFile, ratioFile)
-		}
-		if ratioFile.Path != "" {
-			checkRatioFile = files.Check(ratioFile, resultFile, logFile, stdout)
-		}
 		w, closeOutput, err := out.OpenLocal(cliCtx.App.Writer, schedBlameToolName, localfile.Append)
 		if err != nil {
 			return err
 		}
 		defer func() { returnErr = errors.Join(returnErr, closeOutput()) }()
-		write = localEventWriter(w, out.Format)
+		opts.WriteObservation = localEventWriter(w, out.Format)
 	}
+
 	bpf.DefaultObjDir = cliCtx.String(toolcli.BPFPathDirFlagName)
 	if err := bpf.Init(&bpf.Option{}); err != nil {
 		return fmt.Errorf("initialize BPF: %w", err)
 	}
 	defer bpf.Shutdown()
-	if err := pod.InitManager(config.Pod); err != nil {
-		return fmt.Errorf("initialize container discovery: %w", err)
+	opts.Initial, err = selectGroups(ctx, cliCtx)
+	if err != nil {
+		return err
 	}
-	defer pod.ReleaseManager()
-
-	bpfPath := toolcli.BPFObjectPath(cliCtx, "sched_blame.o")
-	log.Infof("sched-blame standalone: config=%s bpf=%s output=%s", cliCtx.String(flagConfig), bpfPath, out.Path)
-	err = autotracing.RunSchedBlame(ctx, autotracing.SchedBlameOptions{
-		CheckRatioFile:       checkRatioFile,
-		BPFPath:              bpfPath,
-		RequireDrainedOutput: true,
-		Write:                write,
-	})
+	err = schedblame.Run(ctx, &opts)
 	if ctx.Err() != nil && (err == types.ErrExitByCancelCtx || err == ctx.Err()) { //nolint:errorlint // Joined collection failures must propagate.
 		if ctx.Err() != context.DeadlineExceeded || signalCtx.Err() != nil {
 			if out.SyncMode == toolstream.SyncModeSync {

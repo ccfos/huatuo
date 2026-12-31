@@ -28,17 +28,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
 
-	"github.com/ccfos/huatuo/core/autotracing"
+	"github.com/ccfos/huatuo/core/schedblame"
+	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolcli"
-	"github.com/ccfos/huatuo/internal/tracing"
 )
 
 func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events", "contention.txt")
-	var eventData autotracing.SchedBlameExternalData
+	var eventData schedblame.Contention
 	require.NoError(t, json.Unmarshal([]byte(`{
 "target_container_id":"0123456789abc",
 "target_container_name":"target workload",
@@ -46,7 +47,7 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 "current_external_contention_percent":75,
 "current_internal_contention_percent":50,
 "historical_p99_percent":20,
-"external_anomaly_k":1.2,
+"external_contention_p99_factor":1.2,
 "external_contention_threshold_percent":24,
 "target_runtime_ns":100,
 "internal_contention_ns":50,
@@ -56,11 +57,11 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 "container_id":"fedcba9876543","container_name":"competitor","charge_ns":300
 }]
 }`), &eventData))
-	request := &tracing.WriteRequest{
+	request := &schedblame.Observation{
 		TracerName:        "sched-blame-external",
 		ContainerID:       "0123456789abcdef",
 		ObservedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 10, 23, 8, 0, 1, 2, time.UTC)},
-		TracerData:        &eventData,
+		TracerData:        eventData,
 	}
 	for range 2 {
 		w, closeOutput, err := (toolcli.OutputOptions{Format: "text", Path: path}).OpenLocal(io.Discard, "sched-blame", localfile.Append)
@@ -83,11 +84,11 @@ func TestStandaloneEventFileInternalRatioAvailability(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.txt")
 	w, closeOutput, err := (toolcli.OutputOptions{Format: "text", Path: path}).OpenLocal(io.Discard, "sched-blame", localfile.Append)
 	require.NoError(t, err)
-	eventData := &autotracing.SchedBlameExternalData{}
-	request := &tracing.WriteRequest{TracerData: eventData}
+	eventData := schedblame.Contention{}
+	request := &schedblame.Observation{TracerData: eventData}
 	require.NoError(t, localEventWriter(w, "text")(context.Background(), request))
 	zero := 0.0
-	eventData.CurrentInternalContentionPercent = &zero
+	request.TracerData.CurrentInternalContentionPercent = &zero
 	require.NoError(t, localEventWriter(w, "text")(context.Background(), request))
 	require.NoError(t, closeOutput())
 	raw, err := os.ReadFile(path)
@@ -102,10 +103,8 @@ func TestStandaloneEventFileRejectsCancelledAndInvalidWrites(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	request := &tracing.WriteRequest{TracerData: &autotracing.SchedBlameExternalData{}}
+	request := &schedblame.Observation{TracerData: schedblame.Contention{}}
 	require.ErrorIs(t, localEventWriter(w, "text")(ctx, request), context.Canceled)
-	request.TracerData = "invalid data"
-	require.ErrorContains(t, localEventWriter(w, "text")(context.Background(), request), "unexpected sched-blame event data type")
 	require.NoError(t, closeOutput())
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -115,9 +114,9 @@ func TestStandaloneEventFileRejectsCancelledAndInvalidWrites(t *testing.T) {
 func TestStandaloneJSONMatchesFile(t *testing.T) {
 	var stdout bytes.Buffer
 	path := filepath.Join(t.TempDir(), "events.jsonl")
-	event := &tracing.WriteRequest{
+	event := &schedblame.Observation{
 		ObservedTimestamp: timeutil.Now(), TracerName: "sched-blame-external", ContainerID: strings.Repeat("a", 64),
-		TracerData: &autotracing.SchedBlameExternalData{IntervalSecs: 1}, TracerRunType: "event",
+		TracerData: schedblame.Contention{IntervalSecs: 1},
 	}
 	for _, target := range []string{"stdout", path} {
 		w, closeOutput, err := (toolcli.OutputOptions{Format: "json", Path: target}).OpenLocal(&stdout, "sched-blame", localfile.Append)
@@ -201,4 +200,24 @@ func TestStandaloneOutputDirectoryNamedStdout(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "{}\n", string(data))
 	}
+}
+
+func TestStandaloneCSVRejectsRenamedLogBeforeHeader(t *testing.T) {
+	dir := t.TempDir()
+	diagnostic, path := filepath.Join(dir, "run.log"), filepath.Join(dir, "windows.csv")
+	app := newApp()
+	app.Action = func(ctx *cli.Context) error {
+		out, err := toolcli.ParseOutput(ctx, schedOutput)
+		require.NoError(t, err)
+		closeLog, err := toolcli.ConfigureLogging(ctx, log.DefaultConfig(), io.Discard, &out)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, closeLog()) }()
+		require.NoError(t, os.Rename(diagnostic, path))
+		_, _, err = schedblame.OpenCSV(out.Path, ctx.App.Writer, out.CheckFile)
+		return err
+	}
+	require.ErrorContains(t, app.Run([]string{"sched-blame", "--output-format", "csv", "--output-path", path, "--log-file", diagnostic}), "same destination")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Empty(t, data)
 }

@@ -338,15 +338,46 @@ func TestLoadRepositoryConfig(t *testing.T) {
 func TestLoadSchedBlameDefaults(t *testing.T) {
 	config := loadConfigDefaults(t).AutoTracing.SchedBlame
 
-	if config.TargetContainerScope != "normal" ||
+	if config.Filter != nil ||
 		config.SliceDropPercent != 0 ||
-		config.ExternalAnomalyK != 1 ||
-		config.SliceBatchSize != 128 ||
-		config.PerfEventPerCPUBufferBytes != 524288 ||
-		config.PerfEventWatermarkBytes != 8192 ||
-		config.PerfEventQueueRecords != 8192 ||
-		config.PollIntervalMs != 100 {
+		config.ExternalContentionP99Factor != 1 ||
+		config.SliceBatchMaxSize != 128 ||
+		config.PerfPerCPUBufferBytes != 524288 ||
+		config.PerfWakeupWatermarkBytes != 8192 ||
+		config.PerfQueueMaxRecords != 8192 ||
+		config.PerfQueueDrainIntervalMs != 100 {
 		t.Fatalf("unexpected SchedBlame defaults: %#v", config)
+	}
+}
+
+func TestSchedBlameFilterConfigRoundTrip(t *testing.T) {
+	const example = `
+[AutoTracing.SchedBlame]
+    ExternalContentionP99Factor = 0.0
+    PerfQueueMaxRecords = 321
+[[AutoTracing.SchedBlame.Filter.Included]]
+    Field = "container_type"
+    Pattern = ".*"
+[[AutoTracing.SchedBlame.Filter.Included]]
+    Field = "container_qos"
+    Pattern = "^(guaranteed|burstable)$"
+`
+	path := writeConfigFile(t, t.TempDir(), "huatuo-bamai.conf", example)
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := internalconfig.Sync(path, Get()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Load(path, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	c := Get().AutoTracing.SchedBlame
+	if c.ExternalContentionP99Factor != 0 || c.PerfQueueMaxRecords != 321 || c.PerfQueueDrainIntervalMs != 100 {
+		t.Fatalf("unexpected engine options after reload: %+v", c.Config)
+	}
+	if c.Filter == nil || len(c.Filter.Included) != 2 || c.Filter.Included[1].Pattern != "^(guaranteed|burstable)$" {
+		t.Fatalf("unexpected included rules after reload: %+v", c.Filter)
 	}
 }
 
@@ -551,9 +582,9 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "invalid sched-blame queue capacity",
 			mutate: func(cfg *Config) {
-				cfg.AutoTracing.SchedBlame.PerfEventQueueRecords = 0
+				cfg.AutoTracing.SchedBlame.PerfQueueMaxRecords = 0
 			},
-			wantErr: "validating sched-blame config: perf event queue records",
+			wantErr: "validating sched-blame config: perf queue max records",
 		},
 		{
 			name: "invalid scheduler tick threshold",

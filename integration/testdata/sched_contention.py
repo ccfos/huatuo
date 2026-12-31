@@ -47,7 +47,7 @@ SCHED_BLAME_REQUIRED_COLUMNS = {
     "current_external_contention_percent",
     "current_internal_contention_percent",
     "historical_p99_percent",
-    "external_anomaly_k",
+    "external_contention_p99_factor",
     "external_contention_threshold_percent",
     "history_samples",
     "ready",
@@ -105,12 +105,13 @@ class ChartPoint(NamedTuple):
     p99_percent: Optional[float]
     threshold_percent: Optional[float]
     supermonitor_percent: Optional[float]
+    breached: bool
     emitted: bool
     details: Tuple[object, ...]
 
 
 class Bucket:
-    """Retain line shape, invalid gaps, and emitted markers."""
+    """Retain line shape, invalid gaps, threshold crossings and emitted events."""
 
     def __init__(self) -> None:
         self.first = None  # type: Optional[ChartPoint]
@@ -124,6 +125,8 @@ class Bucket:
         self.supermonitor_minimum = None  # type: Optional[ChartPoint]
         self.supermonitor_maximum = None  # type: Optional[ChartPoint]
         self.supermonitor_invalid = None  # type: Optional[ChartPoint]
+        self.first_breached = None  # type: Optional[ChartPoint]
+        self.last_breached = None  # type: Optional[ChartPoint]
         self.first_emitted = None  # type: Optional[ChartPoint]
         self.last_emitted = None  # type: Optional[ChartPoint]
 
@@ -131,6 +134,10 @@ class Bucket:
         if self.first is None:
             self.first = point
         self.last = point
+        if point.breached:
+            if self.first_breached is None:
+                self.first_breached = point
+            self.last_breached = point
         if point.emitted:
             if self.first_emitted is None:
                 self.first_emitted = point
@@ -190,6 +197,8 @@ class Bucket:
             self.supermonitor_minimum,
             self.supermonitor_maximum,
             self.supermonitor_invalid,
+            self.first_breached,
+            self.last_breached,
             self.first_emitted,
             self.last_emitted,
             self.last,
@@ -255,10 +264,17 @@ def detect_schema(path: Path) -> str:
     raise ValueError(f"{path}: unsupported CSV schema")
 
 
+def sched_blame_group(row: Dict[str, str]) -> str:
+    identity = [row.get(field, "") for field in ("boot_id", "cpu_css_addr", "cgroup_id")]
+    return "/".join(identity) if all(identity) else row["target_container_id"]
+
+
 def sched_blame_display_name(row: Dict[str, str]) -> str:
     name = row["target_container_name"]
     container_id = row["target_container_id"]
-    return f"{name} ({container_id[:13]})"
+    if name and container_id:
+        return f"{name} ({container_id[:13]})"
+    return container_id[:13] or row.get("cgroup_path") or sched_blame_group(row)
 
 
 def sched_blame_point(row: Dict[str, str]) -> ChartPoint:
@@ -287,6 +303,7 @@ def sched_blame_point(row: Dict[str, str]) -> ChartPoint:
         if ready
         else None,
         supermonitor_percent=optional_float(row["supermonitor_waitrate_percent"]),
+        breached=is_true(row.get("breached", row["emitted"])),
         emitted=is_true(row["emitted"]),
         details=(
             int(row["target_runtime_ns"]),
@@ -300,41 +317,48 @@ def sched_blame_point(row: Dict[str, str]) -> ChartPoint:
 def scan_sched_blame(
     path: Path,
     container_id: Optional[str] = None,
+    window: Optional[Tuple[int, int]] = None,
 ) -> Tuple[int, int, Dict[str, str]]:
     require_columns(path, SCHED_BLAME_REQUIRED_COLUMNS)
-    minimum = None  # type: Optional[int]
-    maximum = None  # type: Optional[int]
+    spans = {}  # type: Dict[str, Tuple[int, int]]
     labels = {}  # type: Dict[str, str]
     with path.open(newline="", encoding="utf-8") as stream:
         for row in csv.DictReader(stream):
             if container_id is not None and row["target_container_id"] != container_id:
                 continue
             timestamp_ns = parse_rfc3339_ns(row["time"])
-            minimum = timestamp_ns if minimum is None else min(
-                minimum,
-                timestamp_ns,
-            )
-            maximum = timestamp_ns if maximum is None else max(
-                maximum,
-                timestamp_ns,
-            )
-            labels[row["target_container_id"]] = sched_blame_display_name(row)
-    if minimum is None or maximum is None:
+            key = sched_blame_group(row)
+            start, end = spans.get(key, (timestamp_ns, timestamp_ns))
+            spans[key] = min(start, timestamp_ns), max(end, timestamp_ns)
+            labels[key] = sched_blame_display_name(row)
+    if not spans:
         if container_id is None:
             raise ValueError(f"{path}: contains no SchedBlame samples")
         raise ValueError(
             f"{path}: contains no SchedBlame samples for container "
             f"{container_id}"
         )
-    return minimum, maximum, labels
+    if window is not None:
+        start, end = window
+        matches = [key for key, (first, last) in spans.items() if first <= end and start <= last]
+        if not matches:
+            raise ValueError(f"{path}: no SchedBlame instance for container {container_id} "
+                             f"overlaps the SuperMonitor recording")
+        if len(matches) > 1:
+            raise ValueError(f"{path}: multiple SchedBlame instances overlap the SuperMonitor recording "
+                             f"for container {container_id}: {', '.join(sorted(matches))}")
+        key = matches[0]
+        return spans[key][0], spans[key][1], {key: labels[key]}
+    return min(start for start, _ in spans.values()), max(end for _, end in spans.values()), labels
 
 
 def load_sched_blame_series(
     path: Path,
     max_buckets: int,
     container_id: Optional[str] = None,
+    window: Optional[Tuple[int, int]] = None,
 ) -> Tuple[Dict[str, str], Dict[str, List[ChartPoint]]]:
-    minimum, maximum, labels = scan_sched_blame(path, container_id)
+    minimum, maximum, labels = scan_sched_blame(path, container_id, window)
     bucket_width = max(
         1,
         math.ceil((maximum - minimum + 1) / max_buckets),
@@ -344,8 +368,10 @@ def load_sched_blame_series(
         for row in csv.DictReader(stream):
             if container_id is not None and row["target_container_id"] != container_id:
                 continue
+            key = sched_blame_group(row)
+            if key not in labels:
+                continue
             point = sched_blame_point(row)
-            key = row["target_container_id"]
             index = (point.timestamp_ns - minimum) // bucket_width
             buckets.setdefault(key, {}).setdefault(index, Bucket()).add(point)
     series = {}  # type: Dict[str, List[ChartPoint]]
@@ -370,6 +396,7 @@ def supermonitor_point(row: Dict[str, str]) -> ChartPoint:
         p99_percent=None,
         threshold_percent=None,
         supermonitor_percent=None,
+        breached=False,
         emitted=False,
         details=(
             int(row["delta_external_wait_ns"]),
@@ -414,7 +441,7 @@ def scan_supermonitor(path: Path) -> Tuple[int, int, str, str]:
 def load_supermonitor_series(
     path: Path,
     max_buckets: int,
-) -> Tuple[Dict[str, str], Dict[str, List[ChartPoint]], str]:
+) -> Tuple[Dict[str, str], Dict[str, List[ChartPoint]], str, Tuple[int, int]]:
     minimum, maximum, container_id, _cgroup_path = scan_supermonitor(path)
     bucket_width = max(
         1,
@@ -432,7 +459,7 @@ def load_supermonitor_series(
         for point in buckets[index].points()
     ]
     labels = {container_id: f"SuperMonitor.waitrate ({container_id[:13]})"}
-    return labels, {container_id: points}, container_id
+    return labels, {container_id: points}, container_id, (minimum, maximum)
 
 
 def series_chart_data(
@@ -459,6 +486,10 @@ def series_chart_data(
                 ],
                 "supermonitor_percent": [
                     point.supermonitor_percent for point in points
+                ],
+                "breached": [
+                    point.current_percent if point.breached else None
+                    for point in points
                 ],
                 "emitted": [
                     point.current_percent if point.emitted else None
@@ -535,6 +566,8 @@ def chart_document(
           line: {{ color: "#bd5b00", width: 1.2, dash: "dot" }} }},
         {{ ...common, y: item.supermonitor_percent, name: "SuperMonitor.waitrate",
           line: {{ color: "#c62828", width: 1.5 }} }},
+        {{ x: item.x, y: item.breached, type: "scattergl", mode: "markers",
+          name: "Threshold exceeded", marker: {{ color: "#bd5b00", size: 10, symbol: "circle-open" }} }},
         {{ x: item.x, y: item.emitted, type: "scattergl", mode: "markers",
           name: "Emitted event", marker: {{ color: "#6a1b9a", size: 6 }},
           hovertemplate:
@@ -653,6 +686,8 @@ def comparison_document(
         mode: "lines", name: "SchedBlame anomaly threshold",
         visible: "legendonly", connectgaps: {connect_gaps_js},
         line: {{ color: "#bd5b00", width: 1.2, dash: "dot" }} }},
+      {{ x: sched.x, y: sched.breached, type: "scattergl", mode: "markers",
+        name: "Threshold exceeded", marker: {{ color: "#bd5b00", size: 10, symbol: "circle-open" }} }},
       {{ x: sched.x, y: sched.emitted, type: "scattergl", mode: "markers",
         name: "SchedBlame emitted event",
         marker: {{ color: "#6a1b9a", size: 6 }} }}
@@ -697,7 +732,7 @@ def generate_chart(
         labels, series = load_sched_blame_series(csv_path, max_buckets)
         title = "SchedBlame contention"
     else:
-        labels, series, _container_id = load_supermonitor_series(
+        labels, series, _, _ = load_supermonitor_series(
             csv_path,
             max_buckets,
         )
@@ -734,7 +769,7 @@ def generate_comparison(
     if max_buckets < 1:
         raise ValueError("--max-buckets must be at least 1")
     sched_path, supermonitor_path = comparison_inputs(first, second)
-    supermonitor_labels, supermonitor_series, container_id = load_supermonitor_series(
+    supermonitor_labels, supermonitor_series, container_id, window = load_supermonitor_series(
         supermonitor_path,
         max_buckets,
     )
@@ -742,6 +777,7 @@ def generate_comparison(
         sched_path,
         max_buckets,
         container_id,
+        window,
     )
     sched_data = series_chart_data(
         sched_labels,
@@ -749,8 +785,6 @@ def generate_comparison(
         "sched-blame",
     )
     supermonitor_data = series_chart_data(supermonitor_labels, supermonitor_series, "supermonitor")
-    if len(sched_data) != 1 or len(supermonitor_data) != 1:
-        raise ValueError("comparison inputs did not resolve to one series")
     write_document(
         html_path,
         comparison_document(

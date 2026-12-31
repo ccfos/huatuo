@@ -26,6 +26,7 @@ import (
 	"github.com/ccfos/huatuo/core/autotracing"
 	"github.com/ccfos/huatuo/core/events"
 	collector "github.com/ccfos/huatuo/core/metrics"
+	"github.com/ccfos/huatuo/core/schedblame"
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	nodetracing "github.com/ccfos/huatuo/internal/nodeagent/tracing"
 	"github.com/ccfos/huatuo/internal/pod"
@@ -139,6 +140,7 @@ type Options struct {
 // Load loads the config file and updates module level configs.
 func Load(path string, startup Options) error {
 	loaded := &Config{}
+	loaded.AutoTracing.SchedBlame.Config = schedblame.DefaultConfig()
 	if err := internalconfig.Load(path, loaded); err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}

@@ -12,16 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package autotracing
+package schedblame
 
 import (
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/utils/parseutil"
 )
 
@@ -62,13 +64,14 @@ type schedBlameSuperMonitorBaseline struct {
 }
 
 type schedBlameSuperMonitorSampler struct {
-	root      string
-	baselines map[string]schedBlameSuperMonitorBaseline
+	root        string
+	directoryID func(*os.File) (uint64, error)
+	baselines   map[string]schedBlameSuperMonitorBaseline
 }
 
 func newSchedBlameSuperMonitorSampler() *schedBlameSuperMonitorSampler {
 	return &schedBlameSuperMonitorSampler{
-		root:      cgroups.RootfsDefaultPath(),
+		root: cgroups.RootfsDefaultPath(), directoryID: cgroups.DirectoryID,
 		baselines: make(map[string]schedBlameSuperMonitorBaseline),
 	}
 }
@@ -76,6 +79,9 @@ func newSchedBlameSuperMonitorSampler() *schedBlameSuperMonitorSampler {
 func (sampler *schedBlameSuperMonitorSampler) resolveFiles(
 	cgroupPath string,
 ) (schedBlameSuperMonitorFiles, error) {
+	if strings.HasPrefix(cgroupPath, sampler.root+string(filepath.Separator)) || cgroupPath == sampler.root {
+		return schedBlameSuperMonitorFiles{cpuStat: filepath.Join(cgroupPath, schedBlameSuperMonitorCPUStatFile), usage: filepath.Join(cgroupPath, schedBlameSuperMonitorCPUUsageFile)}, nil
+	}
 	relativePath := strings.TrimPrefix(
 		filepath.Clean(cgroupPath),
 		string(filepath.Separator),
@@ -198,6 +204,26 @@ func calculateSchedBlameSuperMonitorSample(
 	return sample
 }
 
+func (sampler *schedBlameSuperMonitorSampler) read(files schedBlameSuperMonitorFiles, ref cgroups.CSSRef) (schedBlameSuperMonitorCounters, error) {
+	dir, err := os.Open(filepath.Dir(files.cpuStat))
+	if err != nil {
+		return schedBlameSuperMonitorCounters{}, err
+	}
+	defer dir.Close()
+	if sampler.directoryID != nil {
+		id, err := sampler.directoryID(dir)
+		if err != nil {
+			return schedBlameSuperMonitorCounters{}, err
+		}
+		if id != ref.CgroupID {
+			return schedBlameSuperMonitorCounters{}, fmt.Errorf("cgroup instance changed at %q", dir.Name())
+		}
+	}
+	// Keep both accounting reads on the same directory across deletion and recreation.
+	base := procfs.Path("self/fd", strconv.FormatUint(uint64(dir.Fd()), 10))
+	return readSchedBlameSuperMonitorCounters(schedBlameSuperMonitorFiles{cpuStat: filepath.Join(base, schedBlameSuperMonitorCPUStatFile), usage: filepath.Join(base, schedBlameSuperMonitorCPUUsageFile)})
+}
+
 func (sampler *schedBlameSuperMonitorSampler) sample(
 	containerID, cgroupPath string,
 	cssRef cgroups.CSSRef,
@@ -211,7 +237,7 @@ func (sampler *schedBlameSuperMonitorSampler) sample(
 				invalidReason: "resolve_cgroup: " + err.Error(),
 			}
 		}
-		current, err := readSchedBlameSuperMonitorCounters(files)
+		current, err := sampler.read(files, cssRef)
 		if err != nil {
 			delete(sampler.baselines, containerID)
 			return schedBlameSuperMonitorSample{
@@ -227,7 +253,7 @@ func (sampler *schedBlameSuperMonitorSampler) sample(
 		return schedBlameSuperMonitorSample{invalidReason: "baseline"}
 	}
 
-	current, err := readSchedBlameSuperMonitorCounters(baseline.files)
+	current, err := sampler.read(baseline.files, cssRef)
 	if err != nil {
 		delete(sampler.baselines, containerID)
 		return schedBlameSuperMonitorSample{

@@ -15,108 +15,167 @@
 package main
 
 import (
-	"io"
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 
-	"github.com/ccfos/huatuo/internal/pod"
+	"github.com/ccfos/huatuo/core/schedblame"
+	"github.com/ccfos/huatuo/internal/cgroups"
+	"github.com/ccfos/huatuo/internal/cgroups/css"
 )
 
-func loadConfigForTest(t *testing.T, content string, flags ...string) (*standaloneConfig, error) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	app := newApp()
-	app.Writer, app.ErrWriter = io.Discard, io.Discard
-	var config *standaloneConfig
-	app.Action = func(ctx *cli.Context) error {
-		var err error
-		config, err = loadStandaloneConfig(ctx)
-		return err
+func TestStandaloneConfig(t *testing.T) {
+	overrides := schedblame.Config{
+		ExternalContentionP99Factor: 0,
+		SliceDropPercent:            30,
+		SliceBatchMaxSize:           32,
+		PerfPerCPUBufferBytes:       65536,
+		PerfWakeupWatermarkBytes:    2048,
+		PerfQueueMaxRecords:         17,
+		PerfQueueDrainIntervalMs:    25,
 	}
-	args := []string{schedBlameToolName, "--config", path, "--output-path", "events.txt"}
-	err := app.Run(append(args, flags...))
-	return config, err
-}
-
-func TestStandaloneConfigDefaults(t *testing.T) {
-	config, err := loadConfigForTest(t, "")
-	require.NoError(t, err)
-	assert.Equal(t, "Info", config.Log.Level)
-	assert.Equal(t, pod.KubeletSyncDisabled, config.Pod.KubeletSync.Mode)
-	assert.Equal(t, "1.24", config.Pod.DockerAPIVersion)
-	assert.Equal(t, "normal", config.AutoTracing.SchedBlame.TargetContainerScope)
-	assert.Equal(t, 1.0, config.AutoTracing.SchedBlame.ExternalAnomalyK)
-	assert.Equal(t, uint32(128), config.AutoTracing.SchedBlame.SliceBatchSize)
-	assert.Equal(t, uint32(524288), config.AutoTracing.SchedBlame.PerfEventPerCPUBufferBytes)
-	assert.Equal(t, uint32(8192), config.AutoTracing.SchedBlame.PerfEventWatermarkBytes)
-	assert.Equal(t, 8192, config.AutoTracing.SchedBlame.PerfEventQueueRecords)
-	assert.Equal(t, uint32(100), config.AutoTracing.SchedBlame.PollIntervalMs)
-}
-
-func TestStandaloneConfigAcceptsDaemonSections(t *testing.T) {
-	config, err := loadConfigForTest(t, `
-[Storage.Elasticsearch]
-Address = "unused"
-[HTTPServer.Auth]
-BearerToken = "unused"
-[Pod.KubeletSync]
-Mode = "ClientCertificate"
-KubeletAddress = "10.20.30.40:12345"
-CredentialFile = "client.pem, client-key.pem"
-[AutoTracing.SchedBlame]
-SliceDropPercent = 0
-ExternalAnomalyK = 0.0
-HighlightContainer = "configured"
-ExternalRatioDebugFile = "configured.csv"
-`)
-	require.NoError(t, err)
-	assert.Equal(t, pod.KubeletSyncClientCertificate, config.Pod.KubeletSync.Mode)
-	assert.Equal(t, "10.20.30.40:12345", config.Pod.KubeletSync.KubeletAddress)
-	assert.Equal(t, "client.pem, client-key.pem", config.Pod.KubeletSync.CredentialFile)
-	assert.Zero(t, config.AutoTracing.SchedBlame.SliceDropPercent)
-	assert.Zero(t, config.AutoTracing.SchedBlame.ExternalAnomalyK)
-	assert.Equal(t, "configured", config.AutoTracing.SchedBlame.HighlightContainer)
-	assert.Equal(t, "configured.csv", config.AutoTracing.SchedBlame.ExternalRatioDebugFile)
-}
-
-func TestStandaloneConfigCLIOverrides(t *testing.T) {
-	const content = `
-[AutoTracing.SchedBlame]
-HighlightContainer = "configured"
-ExternalRatioDebugFile = "configured.csv"
-`
-	config, err := loadConfigForTest(t, content,
-		"--highlight-container", "selected", "--ratio-debug-file", "selected.csv")
-	require.NoError(t, err)
-	assert.Equal(t, "selected", config.AutoTracing.SchedBlame.HighlightContainer)
-	assert.Equal(t, "selected.csv", config.AutoTracing.SchedBlame.ExternalRatioDebugFile)
-	config, err = loadConfigForTest(t, content,
-		"--highlight-container=", "--ratio-debug-file=")
-	require.NoError(t, err)
-	assert.Empty(t, config.AutoTracing.SchedBlame.HighlightContainer)
-	assert.Empty(t, config.AutoTracing.SchedBlame.ExternalRatioDebugFile)
-}
-
-func TestStandaloneConfigRejectsInvalidSettings(t *testing.T) {
-	for _, test := range []struct {
-		content string
-		error   string
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		want      schedblame.Config
+		wantError string
 	}{
-		{"[AutoTracing.SchedBlame]\nSliceDropPercent = 100", "slice drop percent"},
-		{"[AutoTracing.SchedBlame]\nPerfEventQueueRecords = 0", "queue records"},
-		{"[AutoTracing.SchedBlame]\nPollIntervalMs = 1001", "poll interval"},
-		{"[Pod.KubeletSync]\nKubeletAddress = 'https://10.0.0.1'", "invalid KubeletAddress"},
-		{"[Pod.KubeletSync]\nKubeletAddress = 'node:65536'", "invalid KubeletAddress port"},
-		{"[Log]\nLevel = 'invalid'", "invalid log level"},
-		{"[AutoTracing.SchedBlame", "decode config"},
+		{name: "defaults", want: schedblame.DefaultConfig()},
+		{
+			name: "overrides",
+			args: []string{
+				"--external-contention-p99-factor", "0",
+				"--slice-drop-percent", "30",
+				"--slice-batch-max-size", "32",
+				"--perf-per-cpu-buffer-bytes", "65536",
+				"--perf-wakeup-watermark-bytes", "2048",
+				"--perf-queue-max-records", "17",
+				"--perf-queue-drain-interval-ms", "25",
+			},
+			want: overrides,
+		},
+		{name: "invalid drop percent", args: []string{"--slice-drop-percent", "100"}, wantError: "slice drop percent"},
 	} {
-		_, err := loadConfigForTest(t, test.content)
-		require.ErrorContains(t, err, test.error)
+		t.Run(tc.name, func(t *testing.T) {
+			app := newApp()
+			var got schedblame.Config
+			app.Action = func(c *cli.Context) error {
+				var err error
+				got, err = parseConfig(c)
+				return err
+			}
+			err := app.Run(append([]string{"sched-blame"}, tc.args...))
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+type directoryProbe map[string]cgroups.CSSRef
+
+func (p directoryProbe) readCPU(path string) (cgroups.CSSRef, error) {
+	if ref, ok := p[path]; ok {
+		return ref, nil
+	}
+	return cgroups.CSSRef{}, os.ErrNotExist
+}
+
+const podUID = "12345678-abcd-abcd-abcd-123456789abc"
+
+func TestStandaloneSelection(t *testing.T) {
+	root := t.TempDir()
+	a, b, c := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	fs := filepath.Join("kubepods", "burstable", "pod"+podUID)
+	systemd := filepath.Join("kubepods.slice", "kubepods-besteffort.slice", "kubepods-besteffort-pod"+strings.ReplaceAll(podUID, "-", "_")+".slice")
+	mkdir := func(rel string) string {
+		p := filepath.Join(root, rel)
+		require.NoError(t, os.MkdirAll(p, 0o750))
+		return p
+	}
+	for _, invalid := range []string{
+		filepath.Join("docker", a), filepath.Join("kubepods", "pod-not-a-uid", a),
+		filepath.Join(fs, "nested", a), filepath.Join(fs, strings.ToUpper(a)), filepath.Join(fs, "docker-"+a+".scope"),
+		filepath.Join(fs, a+"extra"), filepath.Join(fs, strings.Repeat("x", 64)), filepath.Join(systemd, a), filepath.Join(systemd, "cri-o-"+a+".scope"),
+		filepath.Join(systemd, "docker-"+a+".scope.bak"), filepath.Join("kubepods.slice", "system.slice", a),
+	} {
+		mkdir(invalid)
+	}
+	probe := directoryProbe{}
+	_, err := selectPaths(t.Context(), root, nil, probe.readCPU)
+	require.ErrorContains(t, err, "no kubelet container")
+	pa, pb, pc := mkdir(filepath.Join(fs, a)), mkdir(filepath.Join(systemd, "docker-"+b+".scope")), mkdir(filepath.Join(systemd, "cri-containerd-"+c+".scope"))
+	for i, path := range []string{pa, pb, pc} {
+		probe[path] = cgroups.CSSRef{CSSAddr: uint64(i + 1), CgroupID: uint64(i + 7)}
+	}
+	s, err := selectPaths(t.Context(), root, nil, probe.readCPU)
+	require.NoError(t, err)
+	require.Len(t, s.Groups, 3)
+	require.Zero(t, s.DiagnosticRef)
+	s, err = selectPaths(t.Context(), root, []string{strings.ToUpper(a[:12]), a}, func(path string) (cgroups.CSSRef, error) { require.Equal(t, pa, path); return probe.readCPU(path) })
+	require.NoError(t, err)
+	require.Len(t, s.Groups, 1)
+	require.Equal(t, probe[pa], s.DiagnosticRef)
+	_, err = selectPaths(t.Context(), root, []string{"abc"}, probe.readCPU)
+	require.ErrorContains(t, err, "12-64")
+	_, err = selectPaths(t.Context(), root, []string{strings.Repeat("d", 12)}, probe.readCPU)
+	require.ErrorContains(t, err, "no kubelet container matches")
+	mkdir(filepath.Join("kubepods", "pod"+strings.Repeat("e", 32), a))
+	_, err = selectPaths(t.Context(), root, []string{a}, probe.readCPU)
+	require.ErrorContains(t, err, "matches both")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = selectPaths(ctx, root, nil, probe.readCPU)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestStandaloneTargetCapacity(t *testing.T) {
+	root := t.TempDir()
+	probe := directoryProbe{}
+	var ids []string
+	for i := 1; i <= schedblame.MaxGroups+2; i++ {
+		id := fmt.Sprintf("%064x", i)
+		path := filepath.Join(root, "kubepods", "pod"+podUID, id)
+		require.NoError(t, os.MkdirAll(path, 0o750))
+		ids = append(ids, id)
+		probe[path] = cgroups.CSSRef{CSSAddr: uint64(i), CgroupID: uint64(i)}
+	}
+	_, err := selectPaths(t.Context(), root, ids, probe.readCPU)
+	require.ErrorContains(t, err, "84")
+	noCPU := func(path string) (cgroups.CSSRef, error) { return cgroups.CSSRef{}, css.ErrControllerUnavailable }
+	_, err = selectPaths(t.Context(), root, ids[:1], noCPU)
+	require.ErrorIs(t, err, css.ErrControllerUnavailable)
+	calls := 0
+	s, err := selectPaths(t.Context(), root, nil, func(path string) (cgroups.CSSRef, error) {
+		calls++
+		switch calls {
+		case 1:
+			require.NoError(t, os.Remove(path))
+			return cgroups.CSSRef{}, os.ErrNotExist
+		case 2:
+			return noCPU(path)
+		}
+		return probe.readCPU(path)
+	})
+	require.NoError(t, err)
+	require.Len(t, s.Groups, schedblame.MaxGroups)
+	require.Equal(t, ids[2], s.Groups[0].ContainerID)
+	s, err = selectPaths(t.Context(), root, nil, probe.readCPU)
+	require.NoError(t, err)
+	require.Len(t, s.Groups, schedblame.MaxGroups)
+	require.Equal(t, ids[schedblame.MaxGroups], s.Groups[len(s.Groups)-1].ContainerID)
+	for _, failure := range []error{os.ErrPermission, os.ErrNotExist, errors.New("perf transport failure")} {
+		_, err = selectPaths(t.Context(), root, nil, func(string) (cgroups.CSSRef, error) { return cgroups.CSSRef{}, failure })
+		require.ErrorIs(t, err, failure)
 	}
 }

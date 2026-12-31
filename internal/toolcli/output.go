@@ -128,6 +128,10 @@ func ParseOutput(c *cli.Context, spec OutputSpec) (OutputOptions, error) {
 // OpenLocal binds the tool's naming and append policy to the selected destination.
 func (o OutputOptions) OpenLocal(stdout io.Writer, tool string, mode localfile.WriteMode) (io.Writer, func() error, error) {
 	ext := ".txt"
+	if o.Format == output.CSV {
+		ext = ".csv"
+		mode = localfile.AppendLines
+	}
 	if o.Format == output.JSON {
 		ext = ".jsonl"
 		if mode == localfile.Append {

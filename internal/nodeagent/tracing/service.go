@@ -165,9 +165,9 @@ func validateToolArgs(args []string) error {
 		}
 		switch name {
 		case "--" + toolcli.SyncModeFlagName, "--output", "--" + toolcli.FormatFlag, "--" + toolcli.PathFlag, "--output-storage", "--output-file",
-			"--tracer-task-id", "--tracer-type", "--tracer-started-timestamp", "--container-id", "--highlight-container", "--pid",
+			"--tracer-task-id", "--tracer-type", "--tracer-started-timestamp", "--container-id", "--pid",
 			"--bpf-path", "--bpf-dir", "--bpf-path-dir", "--tool-path", "--config", "--config-dir",
-			"--log-file", "--ratio-debug-file", "--pprof-addr", "--enable-pprof", "--tui":
+			"--" + toolcli.LogFileFlagName, "--" + toolcli.LogSizeFlagName, "--pprof-addr", "--enable-pprof", "--tui":
 			return fmt.Errorf("%w: argument %s is managed by the node", ErrInvalidRequest, name)
 		}
 	}

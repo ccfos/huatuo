@@ -17,6 +17,7 @@ package autotracing
 import (
 	"sync/atomic"
 
+	"github.com/ccfos/huatuo/core/schedblame"
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/pkg/metric"
 )
@@ -55,4 +56,14 @@ func (collector *schedBlameMetricCollector) Update() ([]*metric.Data, error) {
 		}
 	}
 	return data, nil
+}
+
+func (collector *schedBlameMetricCollector) publish(samples *schedblame.Snapshot) {
+	snapshot := make(schedBlameContentionSnapshot, 0, len(*samples))
+	for _, s := range *samples {
+		if c, ok := schedBlameLookup(s.Ref, "cpu"); ok {
+			snapshot = append(snapshot, schedBlameContentionSample{container: c, externalPercent: s.ExternalPercent, internalPercent: s.InternalPercent, internalValid: s.InternalValid})
+		}
+	}
+	collector.latest.Store(&snapshot)
 }

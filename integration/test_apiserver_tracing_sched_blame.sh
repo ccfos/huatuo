@@ -33,17 +33,8 @@ start_tracing_stack sched-blame
 	wait_until 90 1 sched_blame_container_ready "${target_container_id}" \
 		|| fatal "huatuo-bamai did not discover container ${target_container_id}"
 	touch "${WORK_DIR}/compete"
-	mkdir -p "${TRACING_TOOLS_DIR%/bin}/conf"
-	write_config_bamai_kubelet 10250 "${KUBELET_CERT}" "${KUBELET_KEY}" > "${TRACING_TOOLS_DIR%/bin}/conf/huatuo-bamai.conf"
-	cat >> "${TRACING_TOOLS_DIR%/bin}/conf/huatuo-bamai.conf" << CONFIG
-[AutoTracing.SchedBlame]
-HighlightContainer = "${TARGET_POD}"
-TargetQos = ["integration-highlight-only"]
-SliceDropPercent = 0
-ExternalAnomalyK = 0.1
-CONFIG
 	# The detector needs at least 60 one-second samples with a positive historical p99.
-	tracing_create sched-blame '["--duration","165"]' 210
+	tracing_create sched-blame '["--duration","165","--external-contention-p99-factor","0.1"]' 210
 	wait_until 215 1 tracing_status_is "${tracing_job_id}" completed || fatal "sched-blame did not complete: $(< "${TRACING_STATUS}")"
 	tracing_request GET "/v1/tracing/${tracing_job_id}/raw" 200
 	jq -e --arg id "${tracing_job_id}" --arg container "${target_container_id}" 'any(.data.items[];

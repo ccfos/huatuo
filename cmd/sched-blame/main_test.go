@@ -20,7 +20,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -67,19 +66,16 @@ func TestStandalonePprofListenFailure(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
-	configPath := filepath.Join(t.TempDir(), "config.toml")
-	require.NoError(t, os.WriteFile(configPath, []byte("[Pod.KubeletSync]\nMode = 'ReadOnly'\n[Log]\nFile = '"+filepath.Join(configPath, "invalid.log")+"'\nLevel = 'Debug'"), 0o600))
 	app := newApp()
 	var stdout, stderr bytes.Buffer
 	app.Writer, app.ErrWriter = &stdout, &stderr
 	err = app.Run([]string{
-		schedBlameToolName, "--config", configPath,
+		schedBlameToolName,
 		"--output-path", filepath.Join(t.TempDir(), "events.txt"),
 		"--pprof-addr", listener.Addr().String(),
 	})
 	require.ErrorContains(t, err, "listen for pprof")
 	assert.Empty(t, stdout.String())
-	assert.Contains(t, stderr.String(), "using stderr")
 }
 
 func TestStandaloneSyncRequiresRemoteOutput(t *testing.T) {
@@ -88,14 +84,12 @@ func TestStandaloneSyncRequiresRemoteOutput(t *testing.T) {
 	require.ErrorContains(t, app.Run([]string{schedBlameToolName, "--output-sync-mode", "sync", "--output-path", "events.txt"}), "--output-sync-mode requires --output-format stream")
 }
 
-func TestStandaloneRequiresLocalContainerDiscovery(t *testing.T) {
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.toml")
-	require.NoError(t, os.WriteFile(configPath, []byte("[Pod.KubeletSync]\nMode = 'Disabled'"), 0o600))
-	output := filepath.Join(dir, "events.txt")
-	err := newApp().Run([]string{schedBlameToolName, "--config", configPath, "--output-path", output})
-	require.ErrorContains(t, err, "enable Pod.KubeletSync.Mode")
-	require.NoFileExists(t, output)
+func TestStandaloneRejectsRemovedFlags(t *testing.T) {
+	for _, name := range []string{"config", "diagnostic-container-id", "cgroup-path", "contention-series-path", "ratio-debug-file", "highlight-container"} {
+		app := newApp()
+		app.Writer, app.ErrWriter = io.Discard, io.Discard
+		require.ErrorContains(t, app.Run([]string{schedBlameToolName, "--" + name, "value"}), "flag provided but not defined")
+	}
 }
 
 func TestStandaloneStreamFinalization(t *testing.T) {

@@ -21,31 +21,19 @@ import (
 	"io"
 	"time"
 
-	"github.com/ccfos/huatuo/core/autotracing"
-	"github.com/ccfos/huatuo/internal/timeutil"
+	"github.com/ccfos/huatuo/core/schedblame"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
-	"github.com/ccfos/huatuo/internal/tracing"
 )
 
-func localEventWriter(w io.Writer, format output.Format) func(context.Context, *tracing.WriteRequest) error {
-	encode := func(event *tracing.WriteRequest) error { return writeEventText(w, event) }
+func localEventWriter(w io.Writer, format output.Format) func(context.Context, *schedblame.Observation) error {
+	encode := func(event *schedblame.Observation) error { return writeEventText(w, event) }
 	if format == output.JSON {
 		enc := json.NewEncoder(w)
-		encode = func(event *tracing.WriteRequest) error {
-			return enc.Encode(struct {
-				ObservedTimestamp timeutil.Timestamp `json:"observed_timestamp"`
-				TracerName        string             `json:"tracer_name"`
-				ContainerID       string             `json:"container_id"`
-				TracerData        any                `json:"tracer_data"`
-			}{
-				ObservedTimestamp: event.ObservedTimestamp,
-				TracerName:        event.TracerName,
-				ContainerID:       event.ContainerID,
-				TracerData:        event.TracerData,
-			})
+		encode = func(event *schedblame.Observation) error {
+			return enc.Encode(event)
 		}
 	}
-	return func(ctx context.Context, event *tracing.WriteRequest) error {
+	return func(ctx context.Context, event *schedblame.Observation) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -53,29 +41,26 @@ func localEventWriter(w io.Writer, format output.Format) func(context.Context, *
 	}
 }
 
-func writeEventText(w io.Writer, request *tracing.WriteRequest) error {
-	data, ok := request.TracerData.(*autotracing.SchedBlameExternalData)
-	if !ok {
-		return fmt.Errorf("unexpected sched-blame event data type %T", request.TracerData)
-	}
+func writeEventText(w io.Writer, request *schedblame.Observation) error {
+	data := &request.TracerData
 	internalPercent := "N/A"
 	if data.CurrentInternalContentionPercent != nil {
 		internalPercent = fmt.Sprintf("%.4f%%", *data.CurrentInternalContentionPercent)
 	}
 	event := fmt.Appendf(
 		nil,
-		"time=%s tracer=%s target_name=%q target_id=%s target_short_id=%s interval=%ds slice_drop_percent=%d%% current_external_contention_percent=%.4f%% current_internal_contention_percent=%s historical_p99_percent=%.4f%% external_anomaly_k=%.3f external_contention_threshold_percent=%.4f%% target_runtime_ns=%d internal_contention_ns=%d external_contention_ns=%d throttled_time_ns=%d\n",
+		"time=%s tracer=%s boot_id=%s cpu_css_addr=%s cgroup_id=%s cgroup_path=%q target_name=%q target_id=%s target_short_id=%s interval=%ds slice_drop_percent=%d%% current_external_contention_percent=%.4f%% current_internal_contention_percent=%s historical_p99_percent=%.4f%% external_contention_p99_factor=%.3f external_contention_threshold_percent=%.4f%% target_runtime_ns=%d internal_contention_ns=%d external_contention_ns=%d throttled_time_ns=%d\n",
 		request.ObservedTimestamp.Format(time.RFC3339Nano),
-		request.TracerName, data.TargetContainerName, request.ContainerID,
+		request.TracerName, data.BootID, data.CPUCSSAddr, data.CgroupID, data.CgroupPath, data.TargetContainerName, request.ContainerID,
 		data.TargetContainerID, data.IntervalSecs, data.SliceDropPercent,
 		data.CurrentExternalContentionPercent, internalPercent,
-		data.HistoricalP99Percent, data.ExternalAnomalyK,
+		data.HistoricalP99Percent, data.ExternalContentionP99Factor,
 		data.ExternalContentionThresholdPercent, data.TargetRuntimeNs,
 		data.InternalContentionNs, data.ExternalContentionNs, data.ThrottledTimeNs,
 	)
 	for _, competitor := range data.TopExternalCompetitors {
-		event = fmt.Appendf(event, "  competitor_name=%q competitor_id=%s charge_ns=%d\n",
-			competitor.ContainerName, competitor.ContainerID, competitor.ChargeNs)
+		event = fmt.Appendf(event, "  cpu_css_addr=%s cgroup_id=%s cgroup_path=%q competitor_name=%q competitor_id=%s charge_ns=%d\n",
+			competitor.CPUCSSAddr, competitor.CgroupID, competitor.CgroupPath, competitor.ContainerName, competitor.ContainerID, competitor.ChargeNs)
 	}
 	event = append(event, '\n')
 	_, err := w.Write(event)

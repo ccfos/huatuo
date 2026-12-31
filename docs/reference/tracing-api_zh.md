@@ -44,7 +44,7 @@ weight: 6
 
 请求只接受业务长选项。节点注入 `--tracer-type tracing`、`--output-sync-mode sync`、`--output-format stream`、`--output-path` 和 `--tracer-task-id`。API 调用者不能覆盖这些选项，也不能指定可执行文件、BPF 和配置路径、作用域、交互或诊断服务选项。自定义 CLI 必须将原有 JSON 输出发送到 tracing_store_service，并在最终存储 ACK 失败时非零退出，不回退 stdout。旧 tracing `type`、`duration_seconds` 和 capabilities 接口已移除。
 
-将工具安装在 `bin/` 下，在同级的 `bpf/` 放置对象文件或链接到实际对象目录。每个工具按自身可执行文件的位置查找对象。sched-blame 读取 `conf/huatuo-bamai.conf` 中的 `Pod.KubeletSync` 配置，在本机发现容器。使用远端输出时，sched-blame 和接收端 huatuo-bamai 都需要配置 kubelet 访问权限。接收端会从自己的容器缓存中补全事件信息。启动采集前，可通过接收端的 `GET /v1/containers/{container_id}` 确认它已发现目标容器。请在对象目录中放置 `sched_blame.o`、`cgroup_css_events.o` 和 `cgroup_css_sync.o`。手动执行时可用 `--bpf-path-dir` 指定目录，或用 `--bpf-path` 指定单个对象。
+将工具安装在 `bin/` 下，将 `sched_blame.o` 和 `cgroup_css_sync.o` 放在同级 `bpf/` 目录。sched-blame 启动时从本机 kubepods 层级选择容器 CPU cgroup。接收端 huatuo-bamai 在缓存确认观测实例的身份后写入容器元数据。
 
 ## 状态与结果
 

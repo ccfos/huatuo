@@ -18,6 +18,7 @@ package output
 type Format string
 
 const (
+	CSV         Format = "csv"
 	Text        Format = "text"
 	JSON        Format = "json"
 	Stream      Format = "stream"

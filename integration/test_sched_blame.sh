@@ -65,31 +65,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 [[ -x ${SCHED_BLAME_BIN} ]] || fatal "Missing ${SCHED_BLAME_BIN}; run make build"
-for object in sched_blame.o cgroup_css_events.o cgroup_css_sync.o; do
+for object in sched_blame.o cgroup_css_sync.o; do
 	[[ -r ${BPF_DIR}/${object} ]] || fatal "Missing ${BPF_DIR}/${object}; run make build"
 done
 prepare_sched_blame_workload
 
-cat > "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" << EOF
-[Log]
-    Level = "debug"
-[Pod.KubeletSync]
-    Mode = "ClientCertificate"
-    CredentialFile = "${KUBELET_CERT},${KUBELET_KEY}"
-[AutoTracing.SchedBlame]
-    TargetContainerScope = "normal"
-    SliceDropPercent = 0
-    ExternalAnomalyK = 1.0
-    SliceBatchSize = 128
-    PerfEventPerCPUBufferBytes = 524288
-    PollIntervalMs = 100
-    PerfEventWatermarkBytes = 8192
-    PerfEventQueueRecords = 8192
-EOF
-"${SCHED_BLAME_BIN}" --config "${HUATUO_BAMAI_TEST_TMPDIR}/sched-blame.conf" \
-	--bpf-path-dir "${BPF_DIR}" --output-path "${HUATUO_BAMAI_TEST_TMPDIR}/events.txt" \
-	--highlight-container "${TARGET_POD}" --ratio-debug-file "${RATIO_FILE}" --log-debug \
-	> "${TRACER_LOG}" 2>&1 &
+"${SCHED_BLAME_BIN}" --container-id "${target_container_id}" \
+	--bpf-path-dir "${BPF_DIR}" --output-format csv \
+	--output-path "${RATIO_FILE}" --log-level debug > "${TRACER_LOG}" 2>&1 &
 tracer_pid=$!
 
 tracer_started() {
@@ -119,26 +102,20 @@ capture_phase recovered "${target_container_id}"
 
 kubectl --request-timeout=40s -n "${TEST_NAMESPACE}" delete pod "${TARGET_POD}" \
 	--wait=true --timeout=30s
-wait_until 70 1 grep -Fq \
-	"removed target dense_id=0 container=${TARGET_POD} id=${target_container_id:0:13}" "${TRACER_LOG}" \
-	|| fatal "sched-blame did not remove the deleted highlighted target"
-# Immediate slot reuse accepts late records. Check identity and history reset,
-# not exact charges in the first replacement interval.
 start_workload "${TARGET_POD}" target
 replacement_container_id=${workload_container_id}
 [[ ${replacement_container_id} != "${target_container_id}" ]] \
 	|| fatal "recreated pod retained the old container ID"
-# Kubelet discovery can lag Pod readiness. Start sampling after assignment.
-wait_until 70 1 grep -Fq \
-	"assigned target dense_id=0 container=${TARGET_POD} id=${replacement_container_id:0:13}" "${TRACER_LOG}" \
-	|| fatal "sched-blame did not assign the replacement container ${replacement_container_id:0:13}"
-capture_phase replacement "${replacement_container_id}"
+# Wait for an evaluation after recreation and verify the original identity.
+after_recreation=$(date +%s.%N)
+wait_until 10 1 python3 "${CHECKER}" fixed "${RATIO_FILE}" "${target_container_id}" "${after_recreation}" \
+	|| fatal "standalone capture changed its selected cgroup after recreation"
 
 assert_process_shutdown_by_pid "${tracer_pid}" 15 || fatal "sched-blame did not shut down cleanly"
 tracer_pid=""
 assert_log_has_no_failure "${TRACER_LOG}" sched-blame
-[[ -f ${HUATUO_BAMAI_TEST_TMPDIR}/events.txt ]] || fatal "command did not create its output file"
-python3 "${CHECKER}" verify "${RATIO_FILE}" "${PHASE_FILE}" "${TRACER_LOG}" "${TARGET_POD}"
+[[ -s ${RATIO_FILE} ]] || fatal "command did not create its output file"
+python3 "${CHECKER}" verify "${RATIO_FILE}" "${PHASE_FILE}" "${TRACER_LOG}"
 log_info "sched-blame live collection verified"
 
 write_config_bamai_sched_blame_metrics() {
@@ -149,9 +126,11 @@ write_config_bamai_sched_blame_metrics() {
 	cat << EOF
 
 [AutoTracing.SchedBlame]
-    HighlightContainer = "${TARGET_POD}"
-    # A nonmatching QoS excludes every candidate except the highlight.
-    TargetQos = ["integration-highlight-only"]
+    PriorityContainer = "${TARGET_POD}"
+    # Only the independently selected priority container should be observed.
+    [[AutoTracing.SchedBlame.Filter.Included]]
+        Field = "container_qos"
+        Pattern = "^integration-priority-only$"
 EOF
 }
 

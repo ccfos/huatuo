@@ -44,7 +44,7 @@ The execution budget includes output commit and differs from the tool's collecti
 
 Only business long options are accepted. The node supplies `--tracer-type tracing`, `--output-sync-mode sync`, `--output-format stream`, `--output-path`, and `--tracer-task-id`. API callers cannot override these options or set executable, BPF, configuration, scope, interactive, or diagnostic-server options. Custom tools must send JSON to tracing_store_service and exit nonzero on a failed commit; unsupported output fails without stdout fallback. The old tracing `type`, `duration_seconds`, and capabilities endpoint are removed.
 
-Install tools in `bin/` with a sibling `bpf/` directory (or a link to the installed objects). Each tool resolves its own objects relative to its executable. sched-blame reads `Pod.KubeletSync` from `conf/huatuo-bamai.conf` and discovers containers locally. For remote output, configure kubelet access for both sched-blame and the receiving huatuo-bamai. The receiver uses its own container cache to enrich each event. Before starting collection, verify that its `GET /v1/containers/{container_id}` returns the target container. Install `cgroup_css_events.o` and `cgroup_css_sync.o` alongside `sched_blame.o` in the object directory. Manual CLI invocations may override the object directory with `--bpf-path-dir` or a single object with `--bpf-path`.
+Install tools in `bin/` and `sched_blame.o` and `cgroup_css_sync.o` in the sibling `bpf/` directory. sched-blame selects local kubelet container CPU cgroups at startup. The receiving huatuo-bamai adds container metadata when its cache verifies the observed kernel identity.
 
 ## Status and results
 

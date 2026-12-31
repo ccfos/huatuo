@@ -12,15 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package autotracing
+package schedblame
 
 import (
 	"strconv"
 	"testing"
 	"time"
-
-	"github.com/ccfos/huatuo/internal/pod"
-	"github.com/ccfos/huatuo/pkg/observation"
 )
 
 func BenchmarkDecodeSchedBlameBatch(b *testing.B) {
@@ -79,19 +76,13 @@ func BenchmarkSchedBlameHandlePackedSlice(b *testing.B) {
 }
 
 func BenchmarkSchedBlameContentionMetrics(b *testing.B) {
-	var targets [schedBlameMaxTargets]schedBlameTarget
+	var targets [MaxGroups]schedBlameTarget
 	for index := range targets {
 		id := strconv.Itoa(index)
 		targets[index] = schedBlameTarget{
 			cssAddr:     uint64(index + 1),
 			cgroupID:    uint64(index + 1),
 			containerID: id,
-			container: &pod.Container{
-				ID: id,
-				Labels: map[string]any{
-					observation.FieldContainerNamespace: "default",
-				},
-			},
 		}
 	}
 	for _, scenario := range []struct {
@@ -104,10 +95,10 @@ func BenchmarkSchedBlameContentionMetrics(b *testing.B) {
 		b.Run(scenario.name, func(b *testing.B) {
 			state := newSchedBlameState(0)
 			if scenario.publish {
-				state.contentionMetrics = &schedBlameMetricCollector{}
+				state.contentionMetrics = func(*Snapshot) {}
 			}
 			state.setTargets(&targets)
-			config := schedBlameRuntimeConfig{externalAnomalyK: 1}
+			config := schedBlameRuntimeConfig{externalContentionP99Factor: 1}
 			b.ReportAllocs()
 			for b.Loop() {
 				for index := range targets {
@@ -116,7 +107,7 @@ func BenchmarkSchedBlameContentionMetrics(b *testing.B) {
 					state.internalContentionNsByTarget[index] = 375
 				}
 				_, err := state.evaluateExternalContentionRatiosWithDebug(
-					time.Time{}, nil, nil, nil, &config, nil,
+					time.Time{}, nil, nil, nil, &config,
 				)
 				if err != nil {
 					b.Fatal(err)
@@ -124,24 +115,4 @@ func BenchmarkSchedBlameContentionMetrics(b *testing.B) {
 			}
 		})
 	}
-	b.Run("scrape_snapshot", func(b *testing.B) {
-		collector := &schedBlameMetricCollector{}
-		snapshot := make(schedBlameContentionSnapshot, len(targets))
-		for index := range targets {
-			snapshot[index] = schedBlameContentionSample{
-				container:       targets[index].container,
-				externalPercent: 25,
-				internalPercent: 50,
-				internalValid:   true,
-			}
-		}
-		collector.latest.Store(&snapshot)
-		b.ReportAllocs()
-		for b.Loop() {
-			data, err := collector.Update()
-			if err != nil || len(data) != 2*schedBlameMaxTargets {
-				b.Fatalf("scrape: got %d samples, error %v", len(data), err)
-			}
-		}
-	})
 }
