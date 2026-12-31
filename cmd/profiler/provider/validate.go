@@ -17,6 +17,7 @@ package provider
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ccfos/huatuo/internal/process"
@@ -34,12 +35,12 @@ func validateExpectedExecPath(pids []int, execPath string) error {
 		return nil
 	}
 	for _, pid := range pids {
-		actualPath, err := process.Executable(pid)
+		paths, err := process.ExecutablePaths(pid)
 		if err != nil {
 			return err
 		}
-		if actualPath != execPath {
-			return fmt.Errorf("PID %d executable %q, want %q", pid, actualPath, execPath)
+		if !slices.Contains(paths, execPath) {
+			return fmt.Errorf("PID %d executable %q, want %q", pid, paths[0], execPath)
 		}
 	}
 	return nil
@@ -62,16 +63,19 @@ func validateMaxProfilerProcesses(profilerName string, pids []int, maximum int) 
 
 func validateProcessExecutables(profilerName, executablePrefix string, pids []int) error {
 	for _, pid := range pids {
-		path, err := process.Executable(pid)
+		// A trailing marker cannot change the interpreter prefix. Exact
+		// path checks still require a verified target inode.
+		exe, err := process.Executable(pid)
 		if err != nil {
 			return err
 		}
-		if !hasExecutablePrefix(filepath.Base(path), executablePrefix) {
+		name := filepath.Base(exe)
+		if !hasExecutablePrefix(name, executablePrefix) {
 			return fmt.Errorf(
-				"%s PID %d executable %q, want prefix %q",
+				"%s PID %d executable name %q, want prefix %q",
 				profilerName,
 				pid,
-				path,
+				name,
 				executablePrefix,
 			)
 		}
@@ -79,6 +83,8 @@ func validateProcessExecutables(profilerName, executablePrefix string, pids []in
 	return nil
 }
 
+// hasExecutablePrefix reports whether name is the executable of the requested
+// runtime. Callers pass the executable basename.
 func hasExecutablePrefix(name, prefix string) bool {
 	if strings.HasPrefix(name, prefix) {
 		return true

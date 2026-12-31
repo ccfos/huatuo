@@ -20,10 +20,13 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/ccfos/huatuo/internal/cgroups"
 	"github.com/ccfos/huatuo/internal/pod"
+	hostprocess "github.com/ccfos/huatuo/internal/process"
 	"github.com/ccfos/huatuo/internal/procfs"
 )
 
@@ -100,15 +103,29 @@ func findProcessesInCgroups(cgroupSuffix string, filter executableFilter) (map[i
 	if err != nil {
 		return nil, err
 	}
-	procFS, err := procfs.NewDefaultFS()
+	return findProcesses(pids, filter)
+}
+
+// findProcesses resolves PIDs through the default procfs mount.
+func findProcesses(pids []int32, filter executableFilter) (map[int][]int, error) {
+	procRoot := procfs.DefaultPath()
+	procFS, err := procfs.NewFS(procRoot)
 	if err != nil {
 		return nil, fmt.Errorf("open procfs: %w", err)
 	}
 
-	return findProcesses(pids, procFS, filter)
+	return findProcessesInFS(pids, procFS, procRoot, filter)
 }
 
-func findProcesses(pids []int32, procFS procfs.FS, filter executableFilter) (map[int][]int, error) {
+// findProcessesInFS is the test seam. The executable link and the inode check
+// share one root, so a caller that mounts procfs elsewhere keeps both lookups
+// in the same tree.
+func findProcessesInFS(
+	pids []int32,
+	procFS procfs.FS,
+	procRoot string,
+	filter executableFilter,
+) (map[int][]int, error) {
 	targetProcs := make([]procInfo, 0, len(pids))
 	for _, rawPID := range pids {
 		pid := int(rawPID)
@@ -131,21 +148,14 @@ func findProcesses(pids []int32, procFS procfs.FS, filter executableFilter) (map
 		if resolvedExecutable == "" {
 			continue
 		}
-		// The kernel's unlinked-file marker does not change executable identity.
-		resolvedExecutable = procfs.TrimDeletedMarker(resolvedExecutable)
-
-		if !filter.matchesName(filepath.Base(resolvedExecutable)) {
-			continue
-		}
-
-		pathMatches, err := executablePathMatches(proc, resolvedExecutable, filter.ExecutablePath)
+		matches, err := filter.matchesProcess(proc, resolvedExecutable, filepath.Join(procRoot, strconv.Itoa(pid), "exe"))
 		if processNoLongerExists(err) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read cmdline for PID %d: %w", pid, err)
+			return nil, fmt.Errorf("match executable for PID %d: %w", pid, err)
 		}
-		if !pathMatches {
+		if !matches {
 			continue
 		}
 
@@ -195,25 +205,49 @@ func groupProcessesByRoot(processes []procInfo) (map[int][]int, error) {
 	return result, nil
 }
 
-// executablePathMatches handles interpreters launched indirectly, where
-// /proc/<pid>/exe differs from the requested executable path.
-func executablePathMatches(proc procfs.Proc, resolvedExecutable, executablePath string) (bool, error) {
-	if executablePath == "" || resolvedExecutable == executablePath {
-		return true, nil
+// matchesProcess keeps command-line arguments as an alternative path match
+// for interpreters. Rule out unrelated paths before inspecting the target root.
+func (f executableFilter) matchesProcess(proc procfs.Proc, raw, exeLink string) (bool, error) {
+	trimmed := strings.TrimSuffix(raw, procfs.DeletedMarker)
+	rawName := f.matchesName(filepath.Base(raw))
+	shortName := f.matchesName(filepath.Base(trimmed))
+	if !rawName && !shortName {
+		return false, nil
 	}
 
-	cmdline, err := proc.CmdLine()
+	path := f.ExecutablePath
+	var args []string
+	if path != "" && path != raw && path != trimmed {
+		var err error
+		args, err = proc.CmdLine()
+		if err != nil {
+			return false, fmt.Errorf("read cmdline: %w", err)
+		}
+		if !slices.Contains(args, path) {
+			return false, nil
+		}
+		path = "" // An exact argument already satisfies the path filter.
+	}
+	if rawName == shortName && (path == "" || raw == trimmed) {
+		return true, nil
+	}
+	paths, err := hostprocess.ResolveExecutablePaths(raw, exeLink)
 	if err != nil {
 		return false, err
 	}
-
-	for _, arg := range cmdline {
-		if arg == executablePath {
-			return true, nil
-		}
+	if !slices.ContainsFunc(paths, func(candidate string) bool { return f.matchesName(filepath.Base(candidate)) }) {
+		return false, nil
 	}
-
-	return false, nil
+	if path == "" || slices.Contains(paths, path) {
+		return true, nil
+	}
+	if args == nil {
+		args, err = proc.CmdLine()
+	}
+	if err != nil {
+		return false, fmt.Errorf("read cmdline: %w", err)
+	}
+	return slices.Contains(args, path), nil
 }
 
 func processNoLongerExists(err error) bool {
