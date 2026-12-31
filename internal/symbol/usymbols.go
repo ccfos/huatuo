@@ -17,6 +17,7 @@ package symbol
 import (
 	"debug/elf"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,6 +42,7 @@ type elfSymbolCache struct {
 type processELF struct {
 	cacheKey cacheKey
 	path     string
+	module   string // executable pathname paired with the cached process maps
 }
 
 type cacheKey struct {
@@ -150,18 +152,30 @@ type pendingELFPCs struct {
 }
 
 func (r *UsymResolver) resolveAddrs(pid uint32, addrs []uint64) []string {
+	if len(addrs) == 0 {
+		return []string{}
+	}
 	result := slices.Repeat([]string{failFrame("elf-load-fail", "")}, len(addrs))
 	cache, err := r.loadElfCaches(pid)
 	if err != nil {
 		return result
 	}
 
+	process := r.processes[pid]
+	path := process.path
+	module := process.module
+	if module == "" {
+		module = strings.TrimPrefix(path, procfs.Path(fmt.Sprintf("%d/root", pid)))
+		if cache.typ == elf.ET_DYN && path == procfs.Path(fmt.Sprintf("%d/exe", pid)) {
+			// Keep the executable identity and its mappings in the same snapshot.
+			_ = r.loadProcMaps(pid, true)
+			module = r.processes[pid].module
+		}
+	}
 	groups := make(map[string]*pendingELFPCs)
 	for index, addr := range addrs {
-		path := r.processes[pid].path
-		module := strings.TrimPrefix(path, procfs.Path(fmt.Sprintf("%d/root", pid)))
 		if cache.typ == elf.ET_DYN && module != "" {
-			if err = r.loadProcMaps(pid); err == nil {
+			if err = r.loadProcMaps(pid, false); err == nil {
 				if m := r.procmaps[pid].find(addr); m != nil && m.Pathname == module {
 					baseAddr := uint64(m.StartAddr) - uint64(m.Offset)
 					addPendingELFPC(groups, path, &cache.symbols, addr-baseAddr, index, failFrame("elf-no-sym", ""))
@@ -174,7 +188,7 @@ func (r *UsymResolver) resolveAddrs(pid uint32, addrs []uint64) []string {
 			continue
 		}
 
-		if err = r.loadProcMaps(pid); err != nil {
+		if err = r.loadProcMaps(pid, false); err != nil {
 			result[index] = failFrame("procmap-fail", "")
 			continue
 		}
@@ -342,15 +356,37 @@ func (r *UsymResolver) loadElfCaches(pid uint32) (*executableCache, error) {
 	return cache, nil
 }
 
-func (r *UsymResolver) loadProcMaps(pid uint32) error {
-	_, ok := r.procmaps[pid]
-	if ok {
+// loadProcMaps can pair the procfs executable pathname with fresh maps.
+func (r *UsymResolver) loadProcMaps(pid uint32, withExecutable bool) error {
+	if _, ok := r.procmaps[pid]; ok && (!withExecutable || r.processes[pid].module != "") {
 		return nil
+	}
+
+	var process processELF
+	var module string
+	if withExecutable {
+		process = r.processes[pid]
+		var err error
+		module, err = os.Readlink(process.path)
+		if err != nil {
+			return err
+		}
 	}
 
 	maps, err := parseMaps(pid)
 	if err != nil {
 		return err
+	}
+	if withExecutable {
+		// Maps-only callers may have preloaded an old pathname. Publish the
+		// refreshed maps and executable identity only when they agree.
+		if !slices.ContainsFunc(maps, func(m *procfs.ProcMap) bool {
+			return m.Pathname == module
+		}) {
+			return fmt.Errorf("executable pathname missing from process %d maps", pid)
+		}
+		process.module = module
+		r.processes[pid] = process
 	}
 	r.procmaps[pid] = maps
 	return nil
@@ -387,16 +423,11 @@ func (r *UsymResolver) loadLibCache(pid uint32, libPath string) (*elfSymbolCache
 }
 
 func (r *UsymResolver) exePath(pid uint32) (string, error) {
-	proc, err := procfs.NewProc(int(pid))
-	if err != nil {
+	if _, err := procfs.NewProc(int(pid)); err != nil {
 		return "", fmt.Errorf("procfs.NewProc %d: %w", pid, err)
 	}
-	bin, err := proc.Executable()
-	if err != nil {
-		return "", fmt.Errorf("proc.Executable %d: %w", pid, err)
-	}
-	rootDir := procfs.Path(fmt.Sprintf("%d/root", pid))
-	return filepath.Join(rootDir, bin), nil
+	// The proc link retains the running ELF after its pathname is replaced.
+	return procfs.Path(fmt.Sprintf("%d/exe", pid)), nil
 }
 
 func (r *UsymResolver) exeCacheKey(pid uint32, path string) (cacheKey, error) {
@@ -439,6 +470,16 @@ func (r *UsymResolver) mountKeyForPID(pid uint32, hostPath string) (string, erro
 	inContainer, err := process.IsInContainer(int(pid))
 	if err != nil {
 		return "", err
+	}
+	if !inContainer && hostPath == procfs.Path(fmt.Sprintf("%d/exe", pid)) {
+		proc, err := procfs.NewProc(int(pid))
+		if err != nil {
+			return "", err
+		}
+		hostPath, err = proc.Executable()
+		if err != nil {
+			return "", err
+		}
 	}
 	if !inContainer {
 		return matchXfsMount(hostPath, mounts), nil
