@@ -88,7 +88,7 @@ func (k *kernelSymbolizer) symbolize(_ uint32, lookupPCs, sampledPCs []uint64) (
 		f.LineErr = ErrSampleIdentityUnavailable
 		if f.Symbol != nil && f.Symbol.Module == "[kernel]" {
 			if lineResolver == nil {
-				lineResolver = k.newLineResolver(table)
+				lineResolver = k.newVmlinuxLineResolver(table)
 				if lineResolver.initErr != nil {
 					k.warnLineFailure(lineResolver.initErr)
 				}
@@ -158,7 +158,7 @@ func kernelTextRange(table symbols) (KsymbolRange, error) {
 	}, nil
 }
 
-func (k *kernelSymbolizer) newLineResolver(table symbols) *fileLineResolver {
+func (k *kernelSymbolizer) newVmlinuxLineResolver(table symbols) *fileLineResolver {
 	return k.lineState.open("vmlinux", func() (addr2line.LineResolver, error) {
 		id, paths, err := addr2line.KernelDebugCandidates()
 		if err != nil {

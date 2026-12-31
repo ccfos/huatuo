@@ -26,12 +26,15 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/symbol"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
 type dropwatchOptions struct {
+	kernelLineMode        symbol.KernelLineMode
 	bpfPath               string
 	filterExpression      string
 	device                string
@@ -56,6 +59,8 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		return nil
 	}
 
+	resolver := symbol.NewResolver(options.kernelLineMode)
+	defer func() { returnErr = errors.Join(returnErr, resolver.Close()) }()
 	names, err := dropwatch.LoadReasonNames()
 	if err != nil {
 		log.WithError(err).Warn("kernel drop-reason names unavailable; using numeric drop reasons")
@@ -132,7 +137,7 @@ func mainAction(ctx context.Context, options *dropwatchOptions) (returnErr error
 		log.Warn("devlink trap tracepoint unsupported; hardware drop tracing disabled")
 	}
 
-	return streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names)
+	return streamDropwatchEvents(runCtx, tracer.ReadInto, sink, names, resolver)
 }
 
 func streamDropwatchEvents(
@@ -140,12 +145,9 @@ func streamDropwatchEvents(
 	readInto func(*abi.DropwatchPacketEvent) error,
 	sink writer,
 	names dropwatch.ReasonNames,
+	resolver *symbol.Resolver,
 ) error {
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
-
+	for ctx.Err() == nil {
 		var ev abi.DropwatchPacketEvent
 		if err := readInto(&ev); err != nil {
 			if err == types.ErrExitByCancelCtx { //nolint:errorlint // Only the direct stop marker is expected; joined failures must propagate.
@@ -158,12 +160,16 @@ func streamDropwatchEvents(
 			return fmt.Errorf("read event: %w", err)
 		}
 
-		event, err := formatEvent(&ev, names)
+		observedTimestamp := timeutil.Now()
+		event, err := formatEvent(&ev, names, observedTimestamp)
 		if err != nil {
 			return err
 		}
+
+		event.Stack = resolver.Symbolize(0, ev.Stack[:], int64(ev.StackSize)).FormatFramesByPC()
 		if err := sink.Write(event); err != nil {
 			return fmt.Errorf("write event: %w", err)
 		}
 	}
+	return nil
 }

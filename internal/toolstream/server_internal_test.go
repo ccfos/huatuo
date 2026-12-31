@@ -115,7 +115,10 @@ func TestRequestDecodeFailureDiscardsPartialData(t *testing.T) {
 
 // Measure dispatch and native sample decoding for each wire representation.
 func BenchmarkTracingToolDecode(b *testing.B) {
-	benchmarkToolDecode(b, "dropwatch", types.DropWatchTracing{ContainerID: "container", Stack: "net_rx_action;do_softirq"})
+	benchmarkToolDecode(b, "dropwatch", types.DropWatchTracing{
+		ContainerID: "container",
+		Stack:       [][]types.ProfileFrame{{{Name: "net_rx_action"}}, {{Name: "do_softirq"}}},
+	})
 	benchmarkToolDecode(b, "tcpshark", types.TCPRetransmitTracing{ContainerID: "container", DropStack: "kfree_skb", CorrelationReason: types.CorrelationWarmup})
 }
 

@@ -187,7 +187,9 @@ func TestDropwatchNoiseFilterUsesTracerType(t *testing.T) {
 	cfg.IssuesList = [][]string{{"noisy drop", "noisy_frame"}}
 	Set(cfg)
 	sample := &types.DropWatchTracing{
-		ContainerID: "container", Stack: "noisy_frame", ObservedTimestamp: timeutil.Now(),
+		ContainerID:       "container",
+		ObservedTimestamp: timeutil.Now(),
+		Stack:             [][]types.ProfileFrame{{{Name: "noisy_frame"}}},
 	}
 	for _, kind := range []string{types.TracerRunTypeEvent, types.TracerRunTypeTracing} {
 		out, err := prepareDropwatch(tracing.OutputMeta{TracerType: kind}, sample)

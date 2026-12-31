@@ -141,8 +141,10 @@ assert_iotracing_stacks() {
 			(.cpu | type == "number" and . >= 0 and floor == .) and
 			(.comm | type == "string" and length > 0) and
 			(.schedule_latency_us | type == "number" and . >= ($threshold * 1000)) and
+			(has("stack_locations") | not) and
 			(.stack | type == "array" and length > 0) and
-			all(.stack[]; type == "string" and length > 0))
+			all(.stack[]; type == "array" and length > 0 and
+				all(.[]; .name | type == "string" and length > 0)))
 	' "${output}" > /dev/null || fatal "T06 ${name}: stack fields, threshold or nonempty entry limit violated"
 
 	# A small global ring may retain another task. Attribution is checked in

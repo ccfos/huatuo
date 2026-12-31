@@ -141,6 +141,7 @@ dropwatch [flags]
 | `--filter <expr>` | None | tcpdump-style filter expression |
 | `--device <names>` | None | Device allowlist: collect drops only on these comma-separated devices, such as `eth0,eth1` |
 | `--device-excluded <names>` | None | Device denylist; mutually exclusive with `--device` |
+| `--file-name-line-with-kernel <n>` | `0` | For the main kernel, `0` resolves symbols only, `1` adds file names and line numbers, and `2` also expands available inline frames. Source lookup requires an x86-64 kernel and a local `vmlinux` with the same GNU Build ID. Other architectures retain symbols or raw addresses. |
 | `--duration <n>` | 0 | Exit after N seconds; 0 runs until Ctrl-C |
 | `--output-format` | `text` | Observation format: `text`, `json` or `stream`. |
 | `--output-path` | `stdout` | File, directory or stdout. Stream requires an explicit Unix socket. |
@@ -208,13 +209,13 @@ sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --dura
 sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --duration 60 --output-format stream --output-path /var/run/huatuo-toolstream.sock
 
 # Collect JSON for 10 seconds, excluding stacks containing ip_finish_output
-sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select([.stack[]? | .[-1].name] | join("\n") | test("ip_finish_output") | not)'
 
 # Collect JSON for 10 seconds and print all fields except stack
 sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
 ```
 
-`jq -c` writes each matching event as one JSON line for NDJSON storage or further piping. `test("ip_finish_output")` matches that regular expression against `stack`, and `not` negates the result. The command therefore excludes stacks containing `ip_finish_output`. Remove `| not` to retain only those events.
+Filters match the last name in each group, joined by newlines. This example excludes physical stacks containing `ip_finish_output`. Remove `| not` to keep only matching events.
 
 `del(.stack)` removes `stack` only from jq output, letting you inspect time, device, process, `packet_*` metadata, and `layers` fields. To filter stacks in user space before storage, configure `EventTracing.IssuesList` in huatuo-bamai (see "huatuo-bamai Integration").
 
@@ -245,7 +246,11 @@ Each drop event is an NDJSON object (`types.DropWatchTracing`).
 | `packet_eth_proto` | string | Raw EtherType in hexadecimal, such as `0x0800` |
 | `packet_len_bytes` | uint32 | Snapshot of kernel `skb->len`; the logical SKB length may differ from the on-wire frame length |
 | `layers` | object | Decoded protocol layers; unavailable layers are omitted |
-| `stack` | string | Kernel stack, separated by newlines |
+| `stack` | array of arrays | One group per sampled PC, innermost first. The `name` of the last frame in each group gives the physical function name or address. Frames without source contain only `name`. The field is omitted for empty stacks. |
+
+The `stack` field changed from a string to an array of frame groups, one per sampled address. Upgrade `dropwatch` and `huatuo-bamai` together. Older events retain the original type.
+
+Switch all writers together to a fresh index on upgrade. Existing text mappings for `tracer_data.stack` and `tracer_data.io_schedule_timeout_stacks.stack` reject object arrays. Dropwatch and `sched_tick` now share the grouped stack format. Dload uses `task_stacks`. Keep the old index for historical queries.
 
 For hardware events, `stack` shows where the driver called the devlink trap reporting interface, not the actual discard location inside the ASIC. Investigate hardware causes using `drop_reason_group`, `drop_reason`, device details, and driver documentation.
 
@@ -282,11 +287,15 @@ dropwatch \
 
 ```toml
 [EventTracing]
-    # Optional stack filtering. dropwatch discards events whose stacks match configured regexes.
+    # huatuo-bamai builds the physical stack by joining the last frame's name from each nonempty stack group with newlines.
+    # It drops events whose physical stack matches a regular expression in IssuesList. Standalone dropwatch does not apply these rules.
     # Default: []
     IssuesList = []
 
 [EventTracing.Dropwatch]
+    # For the main kernel, 0 (default) resolves symbols only, 1 adds files and lines, and 2 also expands available inline frames.
+    KernelLineMode = 0
+
     # tcpdump filter for standalone dropwatch.
     # Default: "tcp"
     Filter = "tcp"

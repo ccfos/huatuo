@@ -64,7 +64,7 @@ weight: 3
         "comm": "***-agent",
         "pid": 688073,
         "cpu": 1,
-        "stack": "scheduler_tick/..."
+        "stack": [[{"name": "scheduler_tick/+12 [kernel]"}]]
     },
     "observed_timestamp": "2025-06-11T16:05:16.251+08:00",
     "tracer_type": "event",
@@ -76,7 +76,7 @@ weight: 3
 | 字段 | 说明 |
 | --- | --- |
 | `comm` | 上报 tick 所中断任务的进程名称 |
-| `stack` | 延迟结束后的首个调度 tick 上采集的内核调用栈 |
+| `stack` | 延迟后首个调度 tick 的内核栈，叶帧在前。每个采样地址对应一组帧，最后一帧是物理函数或地址。旧索引若将此字段映射为文本，升级时请切换到新索引。 |
 | `tick_interval_ns` | 相邻调度 tick 的总间隔（纳秒） |
 | `cpu` | 发生事件的 CPU 编号 |
 | `tick_interval_threshold_ns` | 调度 tick 间隔阈值（纳秒），达到该值则记录事件 |
@@ -241,7 +241,7 @@ weight: 3
 
 检测内核网络协议栈中的丢包行为，输出丢包时的内核调用栈、网络五元组、TCP 状态等信息。可通过可选的调用栈过滤器抑制经本机验证的噪声模式。`type` 字段为兼容 TCP 丢包类型而预留，当前未赋值。
 
-示例（省略部分公共字段）：
+下例展示了将 `EventTracing.Dropwatch.KernelLineMode` 设为 `2` 且有匹配的内核调试信息时的内联调用。默认模式 `0` 只显示函数名或地址。示例省略了部分公共字段。
 
 ```json
 {
@@ -274,7 +274,13 @@ weight: 3
                 "sk_state": "ESTABLISHED"
             }
         },
-        "stack": "kfree_skb/..."
+        "stack": [
+            [
+                {"name": "inline_drop", "file": "net/core/skbuff.c", "line": 42},
+                {"name": "kfree_skb/+12 [kernel]"}
+            ],
+            [{"name": "0xffffffff81000000"}]
+        ]
     }
 }
 ```
@@ -296,7 +302,9 @@ weight: 3
 | `layers.tcp.sport` / `layers.tcp.dport` | 源端口和目的端口 |
 | `layers.tcp.seq` / `layers.tcp.ack_seq` | TCP 序列号和确认序列号 |
 | `layers.tcp.sk_state` | 丢包时 TCP 连接状态 |
-| `stack` | 丢包发生时的内核调用栈 |
+| `stack` | 丢包时的内核调用栈，按采样 PC 分组。每组从最内层帧开始，最后一帧保留实际函数名或地址。没有源码位置的帧只含 `name`。栈为空时省略此字段。 |
+
+`stack` 的类型从字符串改为按采样地址分组的二维帧数组。请同步升级 `dropwatch` 和 `huatuo-bamai`。历史事件仍使用原来的类型。
 
 ### 接收延迟
 

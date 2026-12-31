@@ -26,6 +26,7 @@ import (
 
 	serverpprof "github.com/ccfos/huatuo/internal/httpserver/pprof"
 	"github.com/ccfos/huatuo/internal/log"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
 )
@@ -81,6 +82,7 @@ func main() {
 		}
 
 		return mainAction(c.Context, &dropwatchOptions{
+			kernelLineMode:        symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)),
 			bpfPath:               toolcli.BPFObjectPath(c, "net_dropwatch.o"),
 			filterExpression:      c.String(cliFlagFilter),
 			device:                c.String(cliFlagDevice),

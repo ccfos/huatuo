@@ -31,6 +31,7 @@ import (
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/packet"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/internal/toolstream/transport"
@@ -61,12 +62,19 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		DropSource:        dropwatch.SourceSoftware,
 		DropReason:        "SKB_DROP_REASON_TCP_CSUM",
 		DropLocation:      "0xffffffff81000000",
-
-		Comm:           "worker thread",
-		PID:            1420,
-		NetdevName:     "eth0",
-		PacketSkbAddr:  "0xffff888012345678",
-		PacketLenBytes: 1500,
+		Comm:              "worker thread",
+		PID:               1420,
+		NetdevName:        "eth0",
+		PacketSkbAddr:     "0xffff888012345678",
+		PacketLenBytes:    1500,
+		Stack: [][]types.ProfileFrame{{
+			{
+				Name: "inline_drop",
+				File: "net/core/skbuff.c",
+				Line: 42,
+			},
+			{Name: "kfree_skb/+12 [kernel]"},
+		}},
 		Layers: &packet.Packet{
 			Label: "IPv4/TCP",
 			IPv4: &packet.IPv4{
@@ -93,22 +101,51 @@ func TestTextWriterFormatsAllEventFields(t *testing.T) {
 		"IPv4/TCP 10.0.0.1:12345 > 10.0.0.2:443 [ACK|PSH] seq=123 ack=456 win=4096 sk=ESTABLISHED " +
 		"reason=SKB_DROP_REASON_TCP_CSUM drop_source=software drop_location=0xffffffff81000000 " +
 		"len=1500 dev=eth0 pid=1420[worker thread] " +
-		"addr=0xffff888012345678\n"
+		"addr=0xffff888012345678\n" +
+		"\t#0   kfree_skb/+12 [kernel]\n" +
+		"\t  #0 \"inline_drop\" \"net/core/skbuff.c\":42\n"
 	if got := output.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
 
-func TestFormatHardwareEvent(t *testing.T) {
-	ev := abi.DropwatchPacketEvent{}
-	ev.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
-	ev.Meta.SKBAddr = 0xffff888012345678
-	copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
-	copy(ev.Meta.TrapGroupName[:], "l2_drops")
-
-	got, err := formatEvent(&ev, nil)
-	if err != nil {
+func TestStreamHardwareEvent(t *testing.T) {
+	resolver := symbol.NewResolver(symbol.KernelLinesDisabled)
+	defer func() {
+		if err := resolver.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var out bytes.Buffer
+	sent := false
+	read := func(ev *abi.DropwatchPacketEvent) error {
+		if sent {
+			return types.ErrExitByCancelCtx
+		}
+		sent = true
+		ev.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
+		ev.Meta.SKBAddr = 0xffff888012345678
+		ev.StackSize = 8
+		ev.Stack[0], ev.Stack[1] = 1, 2
+		copy(ev.Meta.TrapName[:], "ingress_vlan_filter")
+		copy(ev.Meta.TrapGroupName[:], "l2_drops")
+		return nil
+	}
+	if err := streamDropwatchEvents(t.Context(), read, &jsonWriter{w: &out}, nil, resolver); err != nil {
 		t.Fatal(err)
+	}
+	var got types.DropWatchTracing
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ObservedTimestamp.IsZero() {
+		t.Error("missing userspace observation timestamp")
+	}
+	if chains := got.Stack; len(chains) != 1 || len(chains[0]) != 1 || chains[0][0].Name == "" || chains[0][0].File != "" || chains[0][0].Line != 0 {
+		t.Fatalf("expected one name-only frame, got %+v", chains)
+	}
+	if bytes.Contains(out.Bytes(), []byte(`"stack_locations":`)) {
+		t.Error("unexpected stack_locations field")
 	}
 	if got.DropSource != dropwatch.SourceHardware {
 		t.Errorf("DropSource = %q, want %q", got.DropSource, dropwatch.SourceHardware)
@@ -129,6 +166,7 @@ func TestFormatHardwareEvent(t *testing.T) {
 
 func TestJSONWriterObservationTimestamps(t *testing.T) {
 	const kernelObservedNS uint64 = 12_345_678_901_234_567
+	observedTimestamp := timeutil.Timestamp{Time: time.Date(2026, 8, 4, 1, 2, 3, 456789123, time.UTC)}
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(kernelObservedNS)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +181,7 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			record.Meta.KernelObservedNS = kernelObservedNS
 			record.Meta.DropSource = uint32(source)
 			var output bytes.Buffer
-			event, err := formatEvent(&record, nil)
+			event, err := formatEvent(&record, nil, observedTimestamp)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,8 +195,11 @@ func TestJSONWriterObservationTimestamps(t *testing.T) {
 			if got["kernel_observed_timestamp"] != kernelObservedTimestamp.FormatUTC() {
 				t.Fatalf("kernel_observed_timestamp = %v, want %s", got["kernel_observed_timestamp"], kernelObservedTimestamp.FormatUTC())
 			}
-			if got["observed_timestamp"] != event.ObservedTimestamp.FormatUTC() {
-				t.Fatalf("observed_timestamp = %v, want %s", got["observed_timestamp"], event.ObservedTimestamp.FormatUTC())
+			if got["observed_timestamp"] != observedTimestamp.FormatUTC() {
+				t.Fatalf("observed_timestamp = %v, want %s", got["observed_timestamp"], observedTimestamp.FormatUTC())
+			}
+			if _, exists := got["stack"]; exists {
+				t.Error("stack should be omitted when the stack is empty")
 			}
 			if _, exists := got["kernel_observed_ns"]; exists {
 				t.Error("internal clock kernel_observed_ns leaked into JSON")
@@ -250,7 +291,9 @@ func BenchmarkTextWriterWithStack(b *testing.B) {
 		PacketLenBytes:          1500,
 		NetdevName:              "eth0",
 	}
-	event.Stack = strings.Repeat("kernel_frame_name+0x14/0xc0\n", 16)
+	for range 16 {
+		event.Stack = append(event.Stack, []types.ProfileFrame{{Name: "kernel_frame_name+0x14/0xc0"}})
+	}
 	w := &textWriter{w: io.Discard}
 
 	b.ReportAllocs()
@@ -267,7 +310,7 @@ func BenchmarkJSONWriter(b *testing.B) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceHardware)
 	copy(record.Meta.TrapName[:], "ingress_vlan_filter")
 	copy(record.Meta.TrapGroupName[:], "l2_drops")
-	event, err := formatEvent(&record, nil)
+	event, err := formatEvent(&record, nil, timeutil.Now())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -291,7 +334,7 @@ func TestKernelObservationUsesEventTime(t *testing.T) {
 	}
 	record := abi.DropwatchPacketEvent{}
 	record.Meta.KernelObservedNS = monotonicNS - uint64(time.Second)
-	event, err := formatEvent(&record, nil)
+	event, err := formatEvent(&record, nil, timeutil.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +354,7 @@ func TestFormatSoftwareReason(t *testing.T) {
 	record.Meta.DropSource = uint32(abi.DropwatchDropSourceSoftware)
 	record.Meta.DropReason = 5
 	names := dropwatch.ReasonNames{5: "SKB_DROP_REASON_TCP_CSUM"}
-	got, err := formatEvent(&record, names)
+	got, err := formatEvent(&record, names, timeutil.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +397,9 @@ func TestSocketOutputCancellation(t *testing.T) {
 	}
 	message.Release()
 	done := make(chan error, 1)
-	go func() { done <- sink.Write(&types.DropWatchTracing{Stack: strings.Repeat("x", 1<<20)}) }()
+	go func() {
+		done <- sink.Write(&types.DropWatchTracing{Stack: [][]types.ProfileFrame{{{Name: strings.Repeat("x", 1<<20)}}}})
+	}()
 	var first [1]byte
 	if _, err := io.ReadFull(peer, first[:]); err != nil {
 		t.Fatal(err)
@@ -441,7 +486,9 @@ func TestSocketOutputCancellationKeepsFinalFrames(t *testing.T) {
 	}
 	message.Release()
 	done := make(chan error, 1)
-	go func() { done <- sink.Write(&types.DropWatchTracing{Stack: strings.Repeat("x", 1<<20)}) }()
+	go func() {
+		done <- sink.Write(&types.DropWatchTracing{Stack: [][]types.ProfileFrame{{{Name: strings.Repeat("x", 1<<20)}}}})
+	}()
 	select {
 	case err := <-done:
 		t.Fatalf("large write completed without a reader: %v", err)

@@ -44,10 +44,10 @@ dload_verify_flamegraph() {
 	# Select a ready event that captured the same known worker in both scopes.
 	jq -e --slurpfile blocked "${dload_work}/blocked.json" '
 		first(.[] | select(.tracer_data.profile_status == "ready") |
-			(.tracer_data.stack | split("stacktrace of D task in host:")) as $parts |
-			select(($parts | length) == 2 and any($blocked[0].tasks[] | select(.state == "D");
-				"Comm: stress-ng-hdd\tPid: \(.tid)\n" as $worker |
-				all($parts[]; contains($worker)))))
+			.tracer_data.task_stacks as $tasks |
+			select(any($blocked[0].tasks[] | select(.state == "D"); (.tid|tonumber) as $tid |
+				all(("container", "host"); . as $scope |
+					any($tasks[]; .scope == $scope and .comm == "stress-ng-hdd" and .tid == $tid)))))
 	' "${dload_work}/blocked-events.json" > "$event" \
 		|| fatal "no matching ready dload event has the known worker in both scopes; inspect blocked-events.json"
 
@@ -61,10 +61,10 @@ dload_verify_flamegraph() {
 
 	# Count task records from the event. Frame ordering and pprof encoding are covered by Go tests.
 	jq '
-		def tasks: split("\n") | map(select(startswith("Comm: "))) | length;
-		.container_hostname as $pod | (.tracer_data.stack | split("stacktrace of D task in host:")) as $parts |
-		{("[stack_scope=container,container=" + $pod + "]"): ($parts[0] | tasks),
-		 "[stack_scope=host]": ($parts[1] | tasks)}
+		def tasks($scope): [.tracer_data.task_stacks[] | select(.scope == $scope and (.stack | length > 0))] | length;
+		.container_hostname as $pod |
+		{("[stack_scope=container,container=" + $pod + "]"): tasks("container"),
+		 "[stack_scope=host]": tasks("host")}
 	' "$event" > "$weights"
 	for mode in all container host; do
 		expected=$(jq -c --arg mode "$mode" 'with_entries(select($mode == "all" or

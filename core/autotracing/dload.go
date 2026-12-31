@@ -81,12 +81,22 @@ type DloadLoadStats struct {
 	DLoadAvg          float64 `json:"dload_avg"`
 }
 
+// DloadTask keeps thread identity and capture scope alongside its leaf-first stack.
+type DloadTask struct {
+	Scope observation.Scope      `json:"scope"`
+	TID   int32                  `json:"tid"`
+	Comm  string                 `json:"comm"`
+	Stack [][]types.ProfileFrame `json:"stack"`
+	// Keep the diagnostic even when the raw trace exceeds profile limits.
+	RawStack string `json:"raw_stack,omitempty"`
+}
+
 // DloadTracingData contains task stacks and any available load statistics.
 type DloadTracingData struct {
 	*DloadLoadStats
-	Threshold  uint64 `json:"threshold"`
-	KnownIssue string `json:"known_issue"`
-	Stack      string `json:"stack"`
+	Threshold  uint64      `json:"threshold"`
+	KnownIssue string      `json:"known_issue"`
+	TaskStacks []DloadTask `json:"task_stacks"`
 
 	ProfileType   string             `json:"profile_type"`
 	ProfileStatus dloadProfileStatus `json:"profile_status"`
@@ -234,18 +244,46 @@ type dloadTaskStack struct {
 	eventName string
 	comm      string
 	raw       string
+	// Shared by the event and the optional profile for this snapshot only.
+	frames []types.ProfileFrame
 }
 
-func formatDloadTaskStacks(scope observation.Scope, tasks []dloadTaskStack) string {
+func (t *dloadTaskStack) kernelFrames() ([]types.ProfileFrame, error) {
+	if t.frames == nil {
+		frames, err := dloadKernelFrames(t.raw)
+		if err != nil {
+			return nil, err
+		}
+		t.frames = frames
+	}
+	return t.frames, nil
+}
+
+func (d *DloadTracingData) appendTasks(scope observation.Scope, tasks []dloadTaskStack) {
+	for i := range tasks {
+		t := &tasks[i]
+		task := DloadTask{Scope: scope, TID: t.tid, Comm: t.eventName}
+		frames, err := t.kernelFrames()
+		if err != nil {
+			task.RawStack = t.raw
+		} else {
+			// procfs gives one line per physical frame. The profile stores them root first.
+			task.Stack = make([][]types.ProfileFrame, len(frames))
+			for j := range frames {
+				task.Stack[len(frames)-1-j] = frames[j : j+1 : j+1]
+			}
+		}
+		d.TaskStacks = append(d.TaskStacks, task)
+	}
+}
+
+// Keep the container text format expected by existing issue patterns.
+func dloadMatcherText(tasks []dloadTaskStack) string {
 	if len(tasks) == 0 {
 		return ""
 	}
 	var stacks bytes.Buffer
-	if scope == observation.ScopeTypeHost {
-		stacks.WriteString("\nstacktrace of D task in host:\n")
-	} else {
-		stacks.WriteString("\nstacktrace of D task in cgroup:\n")
-	}
+	stacks.WriteString("\nstacktrace of D task in cgroup:\n")
 	for i := range tasks {
 		task := &tasks[i]
 		fmt.Fprintf(&stacks, "Comm: %s\tPid: %d\n%s\n", task.eventName, task.tid, task.raw)
@@ -293,20 +331,21 @@ func (d *dloadTracing) publishAndSaveDloadEvent(
 ) error {
 	containerMetadata := container.ObservationMetadata()
 	taskID := observation.NewID()
-	cgroupStack := formatDloadTaskStacks(observation.ScopeTypeContainer, cgroupTasks)
-	hostStack := formatDloadTaskStacks(observation.ScopeTypeHost, hostTasks)
 
 	data := &DloadTracingData{
 		DloadLoadStats: loadStats,
 		Threshold:      uint64(d.threshold.load),
-		Stack:          cgroupStack + hostStack,
+		TaskStacks:     make([]DloadTask, 0, len(cgroupTasks)+len(hostTasks)),
 		ProfileType:    profiling.ProfileTypeID(profiling.ProfileNameDload, profiling.DloadTasks),
 		ProfileStatus:  dloadProfileDisabled,
 	}
 
+	data.appendTasks(observation.ScopeTypeContainer, cgroupTasks)
+	data.appendTasks(observation.ScopeTypeHost, hostTasks)
+
 	// Check if this is caused by known issues.
 	cfg := configSnapshot()
-	knownIssue, _ := matcher.Classify(cfg.IssuesList, cgroupStack)
+	knownIssue, _ := matcher.Classify(cfg.IssuesList, dloadMatcherText(cgroupTasks))
 	data.KnownIssue = knownIssue
 
 	if profileSocketPath != "" {

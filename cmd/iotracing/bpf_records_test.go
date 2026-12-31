@@ -209,6 +209,8 @@ func (r *reportTestReader) ReadInto(data any) error {
 	event.TID = 2
 	event.CPU = 3
 	event.DurationNS = 2500
+	event.StackSize = 8
+	event.Stack[0], event.Stack[1] = 1, 2
 	copy(event.Comm[:], "init")
 	return nil
 }
@@ -395,6 +397,9 @@ func TestTraceFinalization(t *testing.T) {
 			}
 			if test.wantStalls != 0 {
 				stall := got.StallStacks[0]
+				if chains := stall.Stack; len(chains) != 1 || len(chains[0]) != 1 || chains[0][0].Name == "" || chains[0][0].File != "" || chains[0][0].Line != 0 {
+					t.Fatalf("expected one name-only frame, got %+v", chains)
+				}
 				if stall.PID != 1 || stall.Comm != "init" || stall.ScheduleLatencyUS != 2 ||
 					stall.TID != 2 || stall.CPU != 3 {
 					t.Fatalf("reported stall = %+v", stall)
@@ -906,4 +911,32 @@ func TestIOProfilePublishesBeforeAdvertising(t *testing.T) {
 			assert.ElementsMatch(t, []uint64{42, 43}, ids)
 		})
 	}
+}
+
+func TestStallStacksInReportOutput(t *testing.T) {
+	snapshot := types.IOTracingSnapshot{
+		Processes: []types.ProcessFileIOStats{{Comm: "worker"}},
+	}
+	var tables, text, data bytes.Buffer
+	assert.NoError(t, (&textWriter{w: &tables}).Write(&snapshot))
+
+	frame := types.ProfileFrame{
+		Name: "submit_bio",
+		File: "bio.c",
+		Line: 42,
+	}
+	snapshot.StallStacks = []types.IOScheduleEvent{{
+		Stack: [][]types.ProfileFrame{{frame}},
+	}}
+	assert.NoError(t, (&textWriter{w: &text}).Write(&snapshot))
+	assert.Contains(t, text.String(), "worker")
+	assert.Equal(t, tables.String(), text.String())
+
+	assert.NoError(t, (&jsonWriter{w: &data}).Write(&snapshot))
+	var got types.IOTracingSnapshot
+	if err := json.Unmarshal(data.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	assert.Equal(t, snapshot.StallStacks, got.StallStacks)
 }

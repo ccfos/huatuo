@@ -24,7 +24,6 @@ import (
 	"strings"
 
 	"github.com/ccfos/huatuo/internal/storage/localfile"
-	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -154,12 +153,32 @@ func (s *textWriter) Write(ev *types.TCPRetransmitTracing) error {
 	}
 	line = append(line, '\n')
 
-	line = symbol.AppendStackLines(line, ev.DropStack)
+	line = appendDropStack(line, ev.DropStack)
 	n, err := s.w.Write(line)
 	if err == nil && n != len(line) {
 		return io.ErrShortWrite
 	}
 	return err
+}
+
+// appendDropStack keeps a multiline event together in a single destination write.
+func appendDropStack(dst []byte, stack string) []byte {
+	i := 0
+	for frame := range strings.SplitSeq(stack, "\n") {
+		if frame == "" {
+			continue
+		}
+		dst = append(dst, "\t#"...)
+		dst = strconv.AppendInt(dst, int64(i), 10)
+		if i < 10 {
+			dst = append(dst, ' ')
+		}
+		dst = append(dst, "  "...)
+		dst = append(dst, frame...)
+		dst = append(dst, '\n')
+		i++
+	}
+	return dst
 }
 
 type jsonWriter struct{ w io.Writer }

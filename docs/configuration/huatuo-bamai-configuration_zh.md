@@ -324,6 +324,20 @@ Java 使用 `ToolDir` 下的 `bin/asprof` 和 `lib/libasyncProfiler.so`，Python
 
 自动追踪根据资源使用情况和配置阈值触发性能采集。
 
+IOTracing、IRQTracing 和 Dropwatch 各自使用整数配置 `KernelLineMode`。主内核默认只查符号（`0`）。`1` 补充文件和行号。`2` 再展开可用的 DWARF 内联帧。IOTracing 和 Dropwatch 只采集内核栈。
+
+通过 Node API 更新 `KernelLineMode` 不会重启正在运行的追踪器。IOTracing 在注册时读取配置，修改后需重启 `huatuo-bamai` 才能生效。IRQTracing 和 Dropwatch 在各自的追踪器下次启动时读取新值。Node API 不支持单独重启追踪器。
+
+CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。所有模式下，用户态 C/C++ 都会查询源码行并尝试展开 DWARF 内联帧。Go 程序通过 `pclntab` 查询，每个地址最多返回一个源码位置。
+
+工具按 PID 缓存进程映射。栈中有地址不在任何已缓存映射内时，工具可为该栈补读一次 `/proc/<pid>/maps`。进程启动时间和可执行文件均匹配且缓存有余量时，工具只补充与旧映射不重叠的代码映射。补查若确认进程启动时间或可执行文件已变，本次用户栈只显示原始地址。已有映射在采集期间不刷新。PID 复用、进程执行新程序或地址重映射可能导致用户态符号和行号缺失或指向旧代码。重新采集会读取当前映射。
+
+开发版配置中的 `EnableLine` 改名为 `KernelLineMode`，数值保持不变。旧版 `SourceLines` 为 `true` 时改用 `KernelLineMode = 2`，为 `false` 时改用 `KernelLineMode = 0`。
+
+主内核和原生用户程序的 DWARF 解析仅支持 x86-64 ELF。其他架构保留符号名或地址。用户态缺少函数名时，`ELF` 表示文件中的虚拟地址，`PC` 表示运行时地址。通过 `pclntab` 查询 Go 源码不受此限制。
+
+查询主内核源码时，工具从 `/sys/kernel/notes` 读取运行内核的 GNU Build ID。工具依次检查 `/usr/lib/debug/.build-id/xx/rest.debug`（`xx` 为 ID 的前两位十六进制数字，`rest` 为剩余部分）、`/usr/lib/debug/boot/vmlinux-<release>` 和 `/usr/lib/debug/lib/modules/<release>/vmlinux`。工具使用首个 Build ID 匹配、必要的 DWARF 调试节可用且 `.text` 大小与运行内核的代码区间长度一致的文件。找不到可用文件时，栈中保留可用的内核符号或原始地址。
+
 `AutoTracing.CPUIdle.ToolName` 和 `AutoTracing.CPUSys.ToolName` 可分别设为 `perf` 或 `profiler`，缺省为 `perf`；空字符串及其他值无效。配置更新后，下一次触发使用新工具，运行中的采集不变。
 
 - `perf` 使用 `huatuo-bamai-infinity-auto-flamegraph` 数据源按文档 ID 读取事件中的 `flamedata`。当事件的 `profile_tool=perf` 且 `flamedata` 为非空数组时，Grafana 和 MCP 提供火焰图链接。Grafana 可独立于 huatuo-apiserver 展示。Elasticsearch 地址或凭据变更时，同步更新该数据源。
@@ -615,6 +629,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 # Default: 5
 #
 [AutoTracing.IOTracing]
+    # KernelLineMode = 0
     # WbpsThreshold = 1500
     # RbpsThreshold = 2000
     # UtilThreshold = 90
@@ -633,6 +648,7 @@ UsageThreshold/DeltaUsageThreshold（默认 90/55），与 CPUIdle 独立配置�
 | `RunTracingToolTimeout` | IO 追踪工具执行超时，单位秒，默认 `10`。 |
 | `MaxProcDump` | IO 追踪结果中最多显示的进程数，默认 `10`。 |
 | `MaxFilesPerProcDump` | 每个进程最多显示的文件数，默认 `5`。 |
+| `KernelLineMode` | 主内核栈默认只查符号（`0`）。`1` 补充文件和行号，`2` 再展开可用的内联帧。 |
 
 #### 7.5 宿主机匿名内存突增
 
@@ -764,6 +780,7 @@ LocalFile 不足以保存该结果。
 # PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
+    # KernelLineMode = 0
     # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
@@ -783,6 +800,7 @@ LocalFile 不足以保存该结果。
 | `MaxEventsPerSecond` | 被跟踪 CPU 上每秒采集的 source 与 victim 栈样本总上限，默认 `1000`，范围 `2–8589934590`。额度尽量均分给 `softirq_raise` 和 `softirq_entry`，默认各 `500` 条/秒。 |
 | `CPUsThreshold`、`PercentDeltaThreshold` 和 `RelativeIncreaseThreshold` | 控制多 CPU irq+softirq 利用率突增规则；两个阈值分别表示利用率增加的百分点和相对上一采样值的增长百分比。 |
 | `SampleThreshold` 和 `PercentThreshold` | 控制单 CPU irq+softirq 持续高利用率规则的连续采样次数和利用率阈值。 |
+| `KernelLineMode` | 主内核默认只查符号（`0`）。`1` 补充文件和行号。`2` 再展开可用的 DWARF 内联帧。 |
 
 #### 7.8 SchedBlame CPU 竞争归因
 
@@ -969,6 +987,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 # CIDR prefix length notation (e.g. /24) is not supported for subnet masks;
 # use dotted-decimal notation instead (e.g. mask 255.255.255.0)
 [EventTracing.Dropwatch]
+    # KernelLineMode = 0
     Filter = "tcp"
 ```
 
@@ -977,6 +996,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 | `Filter` | 独立 `dropwatch` 追踪器使用的 tcpdump 风格过滤表达式，默认 `"tcp"`。TCP 重传关联使用 `TCPRetransmit.Filter`。 |
 | `MaxEventsPerSecond` | BPF 每秒最多输出的 dropwatch 事件数，默认 `100`，设为 `0` 表示不限速。 |
 | `ExcludeContainers` | 预留的容器排除列表，默认 `[]`，当前配置后不生效。按调用栈抑制丢包事件应使用 `EventTracing.IssuesList`。 |
+| `KernelLineMode` | 主内核栈默认只查符号（`0`）。`1` 补充文件和行号，`2` 再展开可用的内联帧。 |
 
 #### 8.6 TCP 重传
 

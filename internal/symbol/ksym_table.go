@@ -46,15 +46,6 @@ var (
 	ksymUnknown     = &symbol{Name: "[unknown]"}
 )
 
-const (
-	// KsymStackMinDepth is the minimum supported kernel stack depth.
-	KsymStackMinDepth = 16
-	// KsymStackMaxDepth is the maximum supported kernel stack depth.
-	KsymStackMaxDepth = 127
-	// KsymPerfStackDepth is the default perf kernel stack depth.
-	KsymPerfStackDepth = 20
-)
-
 // KsymbolRange contains an address and the available kernel symbol range end.
 type KsymbolRange struct {
 	Start uint64
@@ -72,26 +63,6 @@ const (
 	// KsymbolLookupRange additionally resolves kernel symbol range ends.
 	KsymbolLookupRange
 )
-
-// KsymStackBytes resolves kernel stack addresses into byte frames (innermost first).
-func KsymStackBytes(kstack []uint64, kstackSize int) [][]byte {
-	return dumpKernelBackTrace(kstack, kstackSize, outTypeBytes, false).bytes
-}
-
-// KsymStackStrs resolves kernel stack addresses into string frames (innermost first).
-func KsymStackStrs(kstack []uint64, kstackSize int) []string {
-	return dumpKernelBackTrace(kstack, kstackSize, outTypeString, false).strings
-}
-
-// KsymStackBytesReversed resolves kernel stack addresses into byte frames (outermost first).
-func KsymStackBytesReversed(kstack []uint64, kstackSize int) [][]byte {
-	return dumpKernelBackTrace(kstack, kstackSize, outTypeBytes, true).bytes
-}
-
-// KsymStackStrsReversed resolves kernel stack addresses into string frames (outermost first).
-func KsymStackStrsReversed(kstack []uint64, kstackSize int) []string {
-	return dumpKernelBackTrace(kstack, kstackSize, outTypeString, true).strings
-}
 
 // KsymbolSearchAddr returns addresses for the requested symbols.
 // The default mode retains ordinary lookups. Data and range lookups read the
@@ -184,33 +155,6 @@ func KsymbolSearchAddr(names []string, mode KsymbolLookupMode) (map[string]Ksymb
 		}
 	}
 	return result, nil
-}
-
-// dumpKernelBackTrace resolves kernel addresses into stackFrames up to maxDepth frames.
-// reversed=true returns outermost frame first (original BPF order reversed);
-// reversed=false returns innermost frame first (top-of-stack first).
-func dumpKernelBackTrace(stack []uint64, maxDepth int, out outType, reversed bool) stackFrames {
-	if len(stack) > maxDepth {
-		stack = stack[:maxDepth]
-	}
-	// Keep stack output best-effort: a failed load resolves to unknown.
-	table, _ := ensureKsymsLoaded(true)
-	frames := resolveStack(stack, func(addr uint64) string {
-		sym := table.floorSym(addr)
-		if sym == nil {
-			return failFrame("ksym-not-found", "")
-		}
-		return fmt.Sprintf("%s/+%d %s", sym.Name, addr-sym.Addr, sym.Module)
-	}, out)
-
-	if reversed {
-		if out == outTypeBytes {
-			slices.Reverse(frames.bytes)
-		} else {
-			slices.Reverse(frames.strings)
-		}
-	}
-	return frames
 }
 
 // Publish only a complete immutable table. Failed loads remain retryable;

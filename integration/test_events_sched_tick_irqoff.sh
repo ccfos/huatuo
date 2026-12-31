@@ -90,9 +90,8 @@ sched_tick_event_is_valid() {
 			and (.tracer_data.cpu | type == "number")
 			and (.tracer_data | has("now") | not)
 			and (.tracer_data | has("kernel_observed_ns") | not)
-			and (.tracer_data.stack | type == "string")
-			and (.tracer_data.stack | startswith("stack:\n"))
-			and ((.tracer_data.stack | ltrimstr("stack:\n") | length) > 0)
+			and (.tracer_data.stack | type == "array" and length > 0 and
+				all(.[]; type == "array" and length > 0 and all(.[]; .name | type == "string" and length > 0)))
 		))
 	' "${SCHED_TICK_EVENT}" > "${VALID_SCHED_TICK_EVENT}" 2> /dev/null
 }
@@ -101,9 +100,9 @@ assert_sched_tick_stack_symbols() {
 	log_info "valid sched_tick event:"
 	jq '.' "${VALID_SCHED_TICK_EVENT}"
 
-	# A string can still contain raw addresses or unresolved-frame placeholders.
+	# The last frame in each group identifies the physical function.
 	jq -e '
-		.tracer_data.stack | ltrimstr("stack:\n") | split("\n") |
+		.tracer_data.stack | map(.[-1].name) |
 		length > 0 and all(.[];
 			test("^[A-Za-z_][A-Za-z0-9_.$]*/\\+[0-9]+ \\[[^]\\s]+\\]$")
 			and (split("/")[0] | test("^(0[xX][0-9a-fA-F]+|[0-9a-fA-F]{8,16})$") | not)
