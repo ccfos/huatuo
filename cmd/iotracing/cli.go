@@ -25,6 +25,7 @@ import (
 	"github.com/urfave/cli/v2"
 
 	"github.com/ccfos/huatuo/internal/profiling/profile"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
@@ -56,6 +57,7 @@ const (
 func appFlags() []cli.Flag {
 	return append(
 		toolcli.OutputFlags(toolcli.EventOutput),
+		toolcli.FileNameLineWithKernelFlag(),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
@@ -111,6 +113,9 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context) error {
+	if err := symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)).Validate(); err != nil {
+		return fmt.Errorf("--%s: %w", toolcli.FileNameLineWithKernelFlagName, err)
+	}
 	if err := toolcli.ValidateRootArgs(c); err != nil {
 		return err
 	}
@@ -122,6 +127,7 @@ func validateFlags(c *cli.Context) error {
 // it out of ioConfig avoids accidental mutation by the data layer.
 func loadConfig(c *cli.Context) (ioConfig, map[string]any, error) {
 	cfg := ioConfig{
+		kernelLineMode:     symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)),
 		maxStack:           c.Uint64(cliFlagMaxStack),
 		maxProcess:         c.Uint64(cliFlagMaxProcess),
 		maxFilesPerProcess: c.Uint64(cliFlagMaxFilesPerPid),

@@ -32,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/procfs/blockdevice"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
@@ -111,6 +112,7 @@ func newIOTracing() (*tracing.EventTracingAttr, error) {
 }
 
 type ioTracing struct {
+	kernelLineMode          symbol.KernelLineMode
 	thresholds              ioThresholds
 	samplingIntervalSeconds uint64
 	runDurationSeconds      uint64
@@ -497,6 +499,7 @@ func newIOTracer(config *Config) (*ioTracing, error) {
 	}
 
 	return &ioTracing{
+		kernelLineMode:          config.IOTracing.KernelLineMode,
 		thresholds:              thresholds,
 		samplingIntervalSeconds: iotracingSamplingIntervalSeconds,
 		runDurationSeconds:      config.IOTracing.RunTracingToolTimeout,
@@ -543,6 +546,9 @@ func (i *ioTracing) Start(ctx context.Context) error {
 		"--max-files-per-process", strconv.Itoa(i.maxFilesPerProcess),
 	}
 
+	if i.kernelLineMode.KernelLinesEnabled() {
+		args = append(args, "--"+toolcli.FileNameLineWithKernelFlagName, strconv.Itoa(int(i.kernelLineMode)))
+	}
 	result, runErr := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, iotracingToolName),
 		Args: args,

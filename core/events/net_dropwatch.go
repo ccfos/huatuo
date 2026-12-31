@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"path"
 	"strconv"
+	"strings"
 
 	internalconfig "github.com/ccfos/huatuo/internal/config"
 	"github.com/ccfos/huatuo/internal/executil"
@@ -63,20 +64,20 @@ func (c *dropWatchTracing) Start(ctx context.Context) error {
 		"--tracer-type", types.TracerRunTypeEvent,
 	}
 
+	if cfg.Dropwatch.KernelLineMode.KernelLinesEnabled() {
+		args = append(args, "--"+toolcli.FileNameLineWithKernelFlagName, strconv.Itoa(int(cfg.Dropwatch.KernelLineMode)))
+	}
 	result, err := executil.Run(ctx, executil.Spec{
 		Path: path.Join(internalconfig.CoreBinDir, "dropwatch"),
 		Args: args,
 	})
-	if err != nil {
-		if errors.Is(err, executil.ErrRunCanceled) {
-			return nil
-		}
-		if len(result.Stderr) > 0 {
-			return fmt.Errorf("run dropwatch: %w; stderr: %s", err, result.Stderr)
-		}
-		return fmt.Errorf("run dropwatch: %w", err)
+	if err == nil || errors.Is(err, executil.ErrRunCanceled) {
+		return nil
 	}
-	return nil
+	if len(result.Stderr) > 0 {
+		return fmt.Errorf("run dropwatch: %w; stderr: %s", err, result.Stderr)
+	}
+	return fmt.Errorf("run dropwatch: %w", err)
 }
 
 func prepareDropwatch(meta tracing.OutputMeta, ev *types.DropWatchTracing) (tracing.PreparedOutput, error) {
@@ -113,14 +114,22 @@ func prepareDropwatch(meta tracing.OutputMeta, ev *types.DropWatchTracing) (trac
 
 // ignoreDropwatch returns true for configured noisy events that should not be forwarded.
 func ignoreDropwatch(data *types.DropWatchTracing) bool {
-	// Operator-configured stack-frame noise rules (e.g. bnxt_tx_int,
-	// neigh_invalidate). Patterns live in events.IssuesList; see
-	// net_rx_latency.go for the same pattern. Match against data.Stack
-	// (frames joined by '\n').
-	cfg := configSnapshot()
-	if _, found := matcher.Classify(cfg.IssuesList, data.Stack); found {
-		return true
+	rules := configSnapshot().IssuesList
+	if len(rules) == 0 {
+		return false
 	}
 
-	return false
+	// Rules can span multiple physical frames. Inline names must not match.
+	var stack strings.Builder
+	for _, chain := range data.Stack {
+		if len(chain) == 0 {
+			continue
+		}
+		if stack.Len() > 0 {
+			stack.WriteByte('\n')
+		}
+		stack.WriteString(chain[len(chain)-1].Name)
+	}
+	_, found := matcher.Classify(rules, stack.String())
+	return found
 }

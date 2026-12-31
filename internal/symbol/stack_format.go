@@ -25,15 +25,6 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// failFrame returns a diagnostic frame string for unresolvable addresses.
-func failFrame(reason, path string) string {
-	if reason == "" && path == "" {
-		return "unknown"
-	}
-
-	return "unknown " + reason + path
-}
-
 // formatName returns the symbol name, the outermost source function name,
 // or an address, in that order. Stack filters rely on kernel offsets and modules.
 // Unnamed user frames show the translated ELF address when available,
@@ -210,7 +201,7 @@ func (s ResolvedStack) FormatFramesByPC() [][]types.ProfileFrame {
 	if len(s.PCs) == 0 {
 		return nil
 	}
-	locations := make([][]types.ProfileFrame, 0, len(s.PCs))
+	stack := make([][]types.ProfileFrame, 0, len(s.PCs))
 	frames := make([]types.ProfileFrame, 0, len(s.PCs))
 	for i, pc := range s.PCs {
 		if pc == 0 {
@@ -228,14 +219,14 @@ func (s ResolvedStack) FormatFramesByPC() [][]types.ProfileFrame {
 			}
 		}
 		// Appending to one chain must not overwrite the next PC's frames.
-		locations = append(locations, frames[start:len(frames):len(frames)])
+		stack = append(stack, frames[start:len(frames):len(frames)])
 	}
-	return locations
+	return stack
 }
 
-// WriteStackLocations prints physical frames followed by source chains at the same indices.
-func WriteStackLocations(w io.Writer, locations [][]types.ProfileFrame) error {
-	for i, chain := range locations {
+// WriteStack prints physical frames followed by source chains at the same indices.
+func WriteStack(w io.Writer, stack [][]types.ProfileFrame) error {
+	for i, chain := range stack {
 		if len(chain) == 0 {
 			continue
 		}
@@ -243,7 +234,7 @@ func WriteStackLocations(w io.Writer, locations [][]types.ProfileFrame) error {
 			return err
 		}
 	}
-	for i, chain := range locations {
+	for i, chain := range stack {
 		for _, frame := range chain {
 			if !hasSourcePosition(frame) {
 				continue
@@ -257,7 +248,7 @@ func WriteStackLocations(w io.Writer, locations [][]types.ProfileFrame) error {
 }
 
 // FormatKernelText formats one physical frame per line, leaf first.
-// Scheduler tick and TCP retransmit events distinguish addresses below the
+// TCP retransmit events distinguish addresses below the
 // first kernel symbol from failures to read the symbol table.
 func (s ResolvedStack) FormatKernelText() string {
 	var text strings.Builder

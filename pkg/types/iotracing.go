@@ -67,13 +67,14 @@ type IOTracingSnapshot struct {
 // IOScheduleEvent records one task that spent longer than the configured
 // threshold in io_schedule, with the kernel stack captured at the stall.
 type IOScheduleEvent struct {
-	PID               uint32   `json:"pid"`
-	TID               uint32   `json:"tid"`
-	CPU               uint32   `json:"cpu"`
-	Comm              string   `json:"comm"`
-	ContainerHostname string   `json:"container_hostname"`
-	ScheduleLatencyUS uint64   `json:"schedule_latency_us"`
-	Stack             []string `json:"stack"`
+	PID               uint32 `json:"pid"`
+	TID               uint32 `json:"tid"`
+	CPU               uint32 `json:"cpu"`
+	Comm              string `json:"comm"`
+	ContainerHostname string `json:"container_hostname"`
+	ScheduleLatencyUS uint64 `json:"schedule_latency_us"`
+	// Stack groups frames by PC, innermost first. Each group ends with the physical function or address.
+	Stack [][]ProfileFrame `json:"stack,omitempty"`
 }
 
 // ProcessFileIOStats aggregates one process's IO over the trace window.

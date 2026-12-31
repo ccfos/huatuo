@@ -622,9 +622,28 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			}
 			data := saved.TracerData.(*DloadTracingData)
 			wantText := "\nstacktrace of D task in cgroup:\nComm: kube-controller-manager\tPid: 7\n" + target[0].raw + "\n"
-			if data.Stack != wantText || data.NrUninterruptible != 1 || data.ProfileStatus != state ||
+			if dloadMatcherText(target) != wantText || len(data.TaskStacks) != 1 || data.NrUninterruptible != 1 || data.ProfileStatus != state ||
 				data.ProfileType != "dload:tasks:count:tasks:count" {
 				t.Fatalf("saved data = %+v", data)
+			}
+			task := &data.TaskStacks[0]
+			if task.TID != 7 || task.Scope != observation.ScopeTypeContainer || task.Comm != target[0].eventName {
+				t.Fatalf("wrong task: %+v", task)
+			}
+			switch state {
+			case dloadProfileDisabled:
+				if task.RawStack != target[0].raw || len(task.Stack) != 0 {
+					t.Fatal("lost oversized diagnostic")
+				}
+			case dloadProfileEmpty:
+				if len(task.Stack) != 0 {
+					t.Fatal("unexpected frames")
+				}
+			default:
+				want := [][]types.ProfileFrame{{{Name: "[<0>] leaf+0x1/0x2"}}, {{Name: "[<0>] root+0x3/0x4"}}}
+				if !reflect.DeepEqual(task.Stack, want) {
+					t.Fatalf("event stack = %v", task.Stack)
+				}
 			}
 			if received != nil {
 				if len(received) != 2 {
@@ -660,6 +679,10 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if err != nil || strings.Contains(string(encoded), "secret") {
 				t.Fatalf("unsafe event error: %s, %v", encoded, err)
 			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &fields); err != nil || fields["stack"] != nil || fields["task_stacks"] == nil {
+				t.Fatalf("expected task_stacks without the legacy text stack: %v", err)
+			}
 			if !strings.Contains(string(encoded), `"nr_running":0`) {
 				t.Fatalf("missing measured zero in load statistics: %s", encoded)
 			}
@@ -667,13 +690,17 @@ func TestDloadTextAndEventPublication(t *testing.T) {
 			if err := json.Unmarshal(encoded, &decoded); err != nil {
 				t.Fatal(err)
 			}
-			if decoded.DloadLoadStats == nil || decoded.NrUninterruptible != 1 {
+			if !reflect.DeepEqual(decoded.TaskStacks, data.TaskStacks) || decoded.DloadLoadStats == nil || decoded.NrUninterruptible != 1 {
 				t.Fatalf("decoded load statistics = %+v, want one uninterruptible task", decoded.DloadLoadStats)
 			}
 		})
 	}
-	if got := formatDloadTaskStacks(observation.ScopeTypeHost, []dloadTaskStack{{tid: 8, eventName: "host", raw: "raw\n"}}); got != "\nstacktrace of D task in host:\nComm: host\tPid: 8\nraw\n\n" {
-		t.Fatalf("host text changed: %q", got)
+	var data DloadTracingData
+	tasks := []dloadTaskStack{{tid: 8, eventName: "worker", raw: "raw\n"}}
+	data.appendTasks(observation.ScopeTypeContainer, tasks)
+	data.appendTasks(observation.ScopeTypeHost, tasks)
+	if len(data.TaskStacks) != 2 || data.TaskStacks[0].Scope != observation.ScopeTypeContainer || data.TaskStacks[1].Scope != observation.ScopeTypeHost || data.TaskStacks[1].TID != 8 {
+		t.Fatalf("lost task scope: %+v", data.TaskStacks)
 	}
 }
 
@@ -700,7 +727,7 @@ func TestDloadSavesCapturedMetadataAfterPublishing(t *testing.T) {
 	data := event.TracerData.(*DloadTracingData)
 	if event.ContainerID != container.ID || event.ContainerHostname != container.Hostname ||
 		event.ContainerNamespace != "test" || data.ProfileStatus != dloadProfileFailed ||
-		!strings.Contains(data.Stack, "kernel_frame") {
+		len(data.TaskStacks) != 1 || !reflect.DeepEqual(data.TaskStacks[0].Stack, [][]types.ProfileFrame{{{Name: "kernel_frame"}}}) {
 		t.Fatalf("saved event lost the captured data: %+v, %+v", event, data)
 	}
 	want := "dload profile connect: check bamai Toolstream and Elasticsearch profiling storage"
@@ -895,6 +922,10 @@ func BenchmarkDloadProfile(b *testing.B) {
 							if phase == "json" {
 								encoded, err = json.Marshal(w)
 							} else {
+								// Each capture starts with new procfs text.
+								for i := range tasks {
+									tasks[i].frames = nil
+								}
 								w, err = buildDloadProfile(b.Context(), "target", "redis-cache", started, tasks, tasks)
 							}
 							if err != nil {

@@ -15,13 +15,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
@@ -47,7 +47,7 @@ type writer interface {
 type textWriter struct{ w io.Writer }
 
 func (s *textWriter) Write(ev *types.DropWatchTracing) error {
-	line := make([]byte, 0, 256+len(ev.Stack)+6*strings.Count(ev.Stack, "\n"))
+	line := make([]byte, 0, 256+32*len(ev.Stack))
 	line = append(line, ev.ObservedTimestamp.FormatUTC()...)
 	if ev.KernelObservedTimestamp != nil {
 		line = append(line, " kernel_observed_timestamp="...)
@@ -80,7 +80,14 @@ func (s *textWriter) Write(ev *types.DropWatchTracing) error {
 	line = append(line, "] addr="...)
 	line = append(line, ev.PacketSkbAddr...)
 	line = append(line, '\n')
-	line = symbol.AppendStackLines(line, ev.Stack)
+	if len(ev.Stack) != 0 {
+		// Submit the header and all stack lines as one event.
+		buf := bytes.NewBuffer(line)
+		if err := symbol.WriteStack(buf, ev.Stack); err != nil {
+			return err
+		}
+		line = buf.Bytes()
+	}
 	n, err := s.w.Write(line)
 	if err == nil && n != len(line) {
 		return io.ErrShortWrite
@@ -180,8 +187,11 @@ func newWriter(runCtx context.Context, stdout io.Writer, options *writerOptions)
 	return &textWriter{w: w}, cleanup, nil
 }
 
-func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames) (*types.DropWatchTracing, error) {
-	observedTimestamp := timeutil.Now()
+func formatEvent(
+	ev *abi.DropwatchPacketEvent,
+	names dropwatch.ReasonNames,
+	observedTimestamp timeutil.Timestamp,
+) (*types.DropWatchTracing, error) {
 	kernelObservedTimestamp, err := timeutil.KtimeToTimestamp(ev.Meta.KernelObservedNS)
 	if err != nil {
 		return nil, fmt.Errorf("convert dropwatch kernel observation time: %w", err)
@@ -191,8 +201,6 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames) (*ty
 		log.WithError(err).Debug("parse dropwatch packet")
 	}
 
-	frames := symbol.KsymStackStrs(ev.Stack[:], symbol.KsymStackMaxDepth)
-	stackStr := strings.Join(frames, "\n")
 	metadata := dropwatch.ResolveMetadata(&ev.Meta, names)
 
 	return &types.DropWatchTracing{
@@ -215,6 +223,5 @@ func formatEvent(ev *abi.DropwatchPacketEvent, names dropwatch.ReasonNames) (*ty
 		PacketEthProto:          "0x" + strconv.FormatUint(uint64(ev.PktHdr.EthProto), 16),
 		PacketLenBytes:          ev.PktHdr.PacketLenBytes,
 		Layers:                  p,
-		Stack:                   stackStr,
 	}, nil
 }

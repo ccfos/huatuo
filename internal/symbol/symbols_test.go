@@ -136,7 +136,7 @@ func TestFormatFramesByPCPreservesPhysicalFrames(t *testing.T) {
 		t.Fatalf("event frames = %+v, source = %+v", locations, stack.Frames[1].LineInfo.Frames)
 	}
 	var output bytes.Buffer
-	if err := WriteStackLocations(&output, locations); err != nil {
+	if err := WriteStack(&output, locations); err != nil {
 		t.Fatal(err)
 	}
 	const text = "\t#0   no_lines\n\t#1   outer\n\t#2   0x3\n" +

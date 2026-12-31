@@ -156,7 +156,15 @@ Example of a cgroup v1 event with some common fields omitted:
         "known_issue": "",
         "profile_type": "dload:tasks:count:tasks:count",
         "profile_status": "ready",
-        "stack": "\nstacktrace of D task in cgroup:\nComm: java\tPid: 12345\n[<0>] io_schedule+0x18/0x40\n[<0>] ext4_file_write_iter+0x22/0x90\n\n"
+        "task_stacks": [{
+            "scope": "container",
+            "tid": 12345,
+            "comm": "java",
+            "stack": [
+                [{"name": "[<0>] io_schedule+0x18/0x40"}],
+                [{"name": "[<0>] ext4_file_write_iter+0x22/0x90"}]
+            ]
+        }]
     }
 }
 ```
@@ -172,9 +180,9 @@ Example of a cgroup v1 event with some common fields omitted:
 | `load_avg` | Container load average at trigger time |
 | `dload_avg` | Container D-state load EMA at trigger time |
 | `known_issue` | Matched known-issue description; empty if none matched |
-| `stack` | Kernel stacks of D-state processes as multiline text |
+| `task_stacks` | Each task records its scope (`container` or `host`), TID, name and leaf-first kernel stack. Each nonempty line forms one single-frame group. Oversized traces retain their text in `raw_stack`. Older events use a text `stack` field. |
 
-The dload text event and flame graph use the same stack capture and share the event's `tracer_task_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
+The dload event and flame graph use the same stack capture and share the event's `tracer_task_id`. The group’s `container` field uses the container hostname, then the container name or ID. A container named `host` appears as `host (container)`.
 
 Set `AutoTracing.Dload.EnableProfiling = true` and configure Elasticsearch to publish dload flame graph snapshots. In **HuaTuo AutoTracing Event**, find **CPU → loadavg → details** and select the link in the first column, **Flame graph**, to open **HuaTuo Continuous Profiling**. Only events with published snapshots have links. Grafana uses huatuo-apiserver to generate the link from the event’s `started_timestamp` and `uploaded_timestamp`. Grafana uses the `huatuo-apiserver` data source to open the link and the Pyroscope data source to load the graph.
 
@@ -188,8 +196,8 @@ Under `total`, the flame graph groups samples by collection scope, for example
 `[stack_scope=container,container=redis-cache-0]` and `[stack_scope=host]`.
 Within each scope, a group such as `[comm=worker,pid=1234]` shows the sampled
 task name from `/proc/<tid>/comm` and the host process ID (TGID). Threads in the
-same process can have different names. The event’s `Pid` identifies the task
-whose stack was read. Its `Comm` field may display a longer executable name.
+same process can have different names. The event’s `tid` identifies the task
+whose stack was read. Its `comm` field may display a longer executable name.
 
 Keep **Scope** set to `container`. In **Labels**, select `stack_scope`, `comm`,
 or `pid` individually or together. Leave `stack_scope` at **all** to compare
@@ -230,6 +238,8 @@ Automatic I/O diagnostics require at least one writable tracing storage backend.
 The same trace profiles synchronous ext4 and XFS reads and writes. Failure to load or attach BPF probes prevents the entire trace from starting. Each thread samples independently for each CPU cgroup and I/O direction. It captures the first successful call and, by default, refreshes the stack every 100 successful calls thereafter. A read that returns zero at EOF counts as one call and adds no bytes. Calls between samples reuse that thread's last stack. Flame graphs still group by process, and bytes and mean latency per stack are approximate.
 
 When running `iotracing` directly, `--enable-pprof` (disabled by default) serves profiles at `http://127.0.0.1:6000/debug/pprof/`; if the address is already in use, the command fails to start. These profiles describe only the `iotracing` process's Go runtime, not `huatuo-bamai` or the application processes performing disk I/O. Automatic tracing does not enable this option.
+
+For kernel stacks, `--file-name-line-with-kernel 0` (the default) keeps symbol names. In every mode, `iotracing` text output shows only the process and file I/O tables. Use `--output-format json` to see the collected wait stacks. Events sent over toolstream also include these stacks. Use `--file-name-line-with-kernel 1` for main-kernel source locations or `--file-name-line-with-kernel 2` to include available inline frames. Set `AutoTracing.IOTracing.KernelLineMode` to the same value for automatic collection. Main-kernel source lookup requires an x86-64 kernel and a local `vmlinux` with the same GNU Build ID. On other architectures or when a location is unavailable, the stack retains symbols or raw addresses.
 
 During a standalone run, press Ctrl+C once to finish early and export the results. `SIGTERM` cancels collection. Standalone runs save graphs as `flamegraph_*.svg` in the working directory. The byte and mean latency graphs each group reads and writes by `direction`. Only metrics with positive values produce a graph. Reads that only reach EOF can produce a latency graph without a byte graph. With `--output-format json`, only the original diagnostics go to stdout. Profiling warnings go to stderr. Use `--no-io-profile-svg` to run the original diagnostics without file I/O profiling or SVG export. Use `--io-stack-mode io_count --io-stack-period 200` to sample by operation count, or `--io-stack-mode io_time --io-stack-period 0.001` to set an interval in seconds.
 
@@ -284,8 +294,8 @@ Example with some common fields omitted:
                 "container_hostname": "app-pod-xxx",
                 "schedule_latency_us": 250000,
                 "stack": [
-                    "io_schedule+0x18/0x40",
-                    "ext4_file_write_iter+0x2a0/0x4c0"
+                    [{"name": "io_schedule/+24 [kernel]"}],
+                    [{"name": "ext4_file_write_iter/+672 [kernel]"}]
                 ]
             }
         ]
@@ -302,7 +312,8 @@ Example with some common fields omitted:
 | `total_disk_read_bps` / `total_disk_write_bps` | Disk read/write rates (bytes/s) |
 | `total_files` / `total_file_count` | A subset of file details and the untruncated total file count for the window; `*_bps` in file details uses bytes/s, and `*_us` uses microseconds |
 | `io_schedule_timeout_stacks` | I/O scheduling wait events with PID, TID, CPU, process name, and container hostname |
-| `schedule_latency_us` / `stack` | I/O scheduling wait duration (microseconds) and kernel stack frames |
+| `schedule_latency_us` | I/O scheduling wait duration (microseconds) |
+| `stack` | One group per sampled PC, innermost first. The `name` of the last frame in each group gives the physical function name or address. Frames without source contain only `name`. The field is omitted for empty stacks. |
 | `profile_status` | `ready` means the file IO profile was published and can be queried using the same `tracer_task_id`. With no samples, only the original diagnostics are saved. |
 | `io_profile_error` | Collection or publication warning. A stack map collision or a full stack or thread sampling map leaves affected IO under an unknown stack. When the aggregation table fills, existing groups keep accumulating. Calls that need a new group count only as dropped operations. |
 
@@ -311,6 +322,8 @@ In Continuous Profiling, select `bytes` for returned bytes, `operations` for cal
 Samples without a container match go to `other`. Container metadata and cgroup identity lookup errors are logged at debug level.
 
 The profile preserves function names resolved during capture. Unresolved stack frames retain their addresses.
+
+The `stack` field changed from an array of strings to an array of frame groups, one per sampled address. Upgrade `iotracing` and `huatuo-bamai` together. Older events retain the original type. Switch all writers to a fresh Elasticsearch index if the old index maps the stack as text.
 
 ### Host Anonymous Memory
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/urfave/cli/v2"
 
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 )
@@ -42,6 +43,7 @@ const (
 func appFlags() []cli.Flag {
 	return append(
 		toolcli.OutputFlags(toolcli.EventOutput),
+		toolcli.FileNameLineWithKernelFlag(),
 		toolcli.TracerTypeFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		toolcli.BPFPathFlag(),
@@ -77,6 +79,9 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context, out toolcli.OutputOptions) error {
+	if err := symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)).Validate(); err != nil {
+		return fmt.Errorf("--%s: %w", toolcli.FileNameLineWithKernelFlagName, err)
+	}
 	if err := toolcli.ValidateBPFPaths(c); err != nil {
 		return err
 	}

@@ -22,9 +22,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
-
-	"github.com/ccfos/huatuo/internal/timeutil"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/iotracing/ioprofile"
@@ -33,6 +32,7 @@ import (
 	"github.com/ccfos/huatuo/internal/procfs"
 	"github.com/ccfos/huatuo/internal/profiling/pipeline"
 	"github.com/ccfos/huatuo/internal/symbol"
+	"github.com/ccfos/huatuo/internal/timeutil"
 	"github.com/ccfos/huatuo/internal/utils/bytesutil"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -108,9 +108,10 @@ func (s *traceSession) ReadDataLoop(ctx context.Context, _ func(*pipeline.Sample
 	// Stop only the stall reader here. Stack notifications drain after detachment.
 	defer context.AfterFunc(ctx, s.stopReading)()
 	fmt.Fprintln(os.Stderr, "iotracing: capture ready")
+	resolver := symbol.NewResolver(s.cfg.kernelLineMode)
 	var err error
-	s.stalls, err = collectStalls(s.reader, s.cfg.maxStack)
-	return err
+	s.stalls, err = collectStalls(s.reader, s.cfg.maxStack, resolver)
+	return errors.Join(err, resolver.Close())
 }
 
 func (s *traceSession) Finalize(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
@@ -155,24 +156,13 @@ func (s *traceSession) Stop() error {
 	return s.stopErr
 }
 
-// collectStalls drains the iodelay perf reader until ctx cancellation
-// and returns the most recent maxStack samples in chronological order.
-// A ring buffer is used so that long traces don't lose the events that
-// are usually most relevant for diagnosis — the ones closest to the end
-// of the window.
-func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOScheduleEvent, error) {
-	var (
-		event   bpfScheduleDelay
-		ring    []types.IOScheduleEvent
-		readErr error
-		head    uint64
-		count   uint64
-	)
-
-	if maxStack > 0 {
-		ring = make([]types.IOScheduleEvent, maxStack)
-	}
-
+// Keep the most recent stalls in chronological order, including on read errors.
+// A zero limit still drains the reader until cancellation.
+func collectStalls(reader bpf.PerfEventReader, maxStack uint64, resolver *symbol.Resolver) ([]types.IOScheduleEvent, error) {
+	var event bpfScheduleDelay
+	var readErr error
+	ring := make([]types.IOScheduleEvent, 0, maxStack)
+	head := 0
 	for {
 		if err := reader.ReadInto(&event); err != nil {
 			if errors.Is(err, bpf.ErrPerfEventSamplesLost) {
@@ -191,8 +181,12 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOSched
 			continue
 		}
 
+		stack := resolver.Symbolize(0, event.Stack[:], int64(event.StackSize)).FormatFramesByPC()
 		hostname, _ := process.Hostname(int(event.TGID))
 
+		if len(ring) < cap(ring) {
+			ring = ring[:len(ring)+1]
+		}
 		ring[head] = types.IOScheduleEvent{
 			Comm:              bytesutil.ToStr(event.Comm[:]),
 			ContainerHostname: hostname,
@@ -200,26 +194,17 @@ func collectStalls(reader bpf.PerfEventReader, maxStack uint64) ([]types.IOSched
 			TID:               event.TID,
 			CPU:               event.CPU,
 			ScheduleLatencyUS: event.DurationNS / 1000,
-			Stack:             symbol.KsymStackStrs(event.Stack[:], symbol.KsymStackMinDepth),
+			Stack:             stack,
 		}
 
-		head = (head + 1) % maxStack
-		if count < maxStack {
-			count++
-		}
+		head = (head + 1) % cap(ring)
 	}
 
-	if count < maxStack {
-		return ring[:count], readErr
+	if len(ring) < cap(ring) || head == 0 {
+		return ring, readErr
 	}
-
-	// Buffer wrapped: head points to the oldest entry. Stitch
-	// [head:] + [:head] so output stays oldest-to-newest.
-	out := make([]types.IOScheduleEvent, 0, maxStack)
-	out = append(out, ring[head:]...)
-	out = append(out, ring[:head]...)
-
-	return out, readErr
+	// Once the ring wraps, head points at the oldest stall.
+	return slices.Concat(ring[head:], ring[:head]), readErr
 }
 
 // dumpAndAggregate reads io_source_map after detach and reduces it into

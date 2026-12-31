@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/internal/bpf/abi"
@@ -52,12 +51,12 @@ func selectRestartSchedTickSymbol() (string, error) {
 
 // SchedTickTracingData is the full scheduler tick tracing record.
 type SchedTickTracingData struct {
-	TickIntervalNS          uint64 `json:"tick_interval_ns"`
-	TickIntervalThresholdNS uint64 `json:"tick_interval_threshold_ns"`
-	Comm                    string `json:"comm"`
-	PID                     uint32 `json:"pid"`
-	CPU                     uint32 `json:"cpu"`
-	Stack                   string `json:"stack"`
+	TickIntervalNS          uint64                 `json:"tick_interval_ns"`
+	TickIntervalThresholdNS uint64                 `json:"tick_interval_threshold_ns"`
+	Comm                    string                 `json:"comm"`
+	PID                     uint32                 `json:"pid"`
+	CPU                     uint32                 `json:"cpu"`
+	Stack                   [][]types.ProfileFrame `json:"stack"`
 }
 
 func init() {
@@ -123,9 +122,10 @@ func (*schedTickTracing) Start(ctx context.Context) (retErr error) {
 		return fmt.Errorf("attach scheduler tick tracing: %w", err)
 	}
 
+	resolver := symbol.NewResolver(symbol.KernelLinesDisabled)
 	cleanup := b.DetachOnContextDone(childCtx)
 	defer func() {
-		retErr = errors.Join(retErr, cleanup())
+		retErr = errors.Join(retErr, cleanup(), resolver.Close())
 	}()
 
 	for {
@@ -144,11 +144,7 @@ func (*schedTickTracing) Start(ctx context.Context) (retErr error) {
 			}
 			comm := bytesutil.ToStr(data.Comm[:])
 
-			var stack string
-
-			if stackAddrs := schedTickStackAddrs(&data); len(stackAddrs) > 0 {
-				stack = formatSchedTickStack(stackAddrs)
-			}
+			stack := resolver.Symbolize(0, data.Stack[:], data.StackSize)
 
 			if err := tracing.Save(&tracing.WriteRequest{
 				TracerName:        types.TracerNameSchedTick,
@@ -159,36 +155,13 @@ func (*schedTickTracing) Start(ctx context.Context) (retErr error) {
 					Comm:                    comm,
 					PID:                     data.TGID,
 					CPU:                     data.CPU,
-					Stack:                   fmt.Sprintf("stack:\n%s", stack),
+					Stack:                   stack.FormatFramesByPC(),
 				},
 			}); err != nil {
 				log.Warnf("failed to save tracing data: %v", err)
 			}
 		}
 	} // forever
-}
-
-// formatSchedTickStack adds symbol offsets and module names to stack frames.
-func formatSchedTickStack(addrs []uint64) string {
-	stacks := symbol.KsymStackStrs(addrs, symbol.KsymStackMaxDepth)
-	return strings.Join(stacks, "\n")
-}
-
-func schedTickStackAddrs(data *abi.SchedTickEvent) []uint64 {
-	const kernelAddressSize = 8
-
-	if data.StackSize <= 0 {
-		return nil
-	}
-
-	stackSize := data.StackSize
-	maxStackSize := int64(len(data.Stack) * kernelAddressSize)
-	if stackSize > maxStackSize {
-		stackSize = maxStackSize
-	}
-
-	depth := int(stackSize) / kernelAddressSize
-	return data.Stack[:depth]
 }
 
 func schedTickAttachOptions(restartTickSymbol string) []bpf.AttachOption {

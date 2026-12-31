@@ -140,6 +140,7 @@ dropwatch [flags]
 | `--filter <expr>`             | （无） | tcpdump 风格过滤表达式                                       |
 | `--device <names>`            | （无） | 设备白名单：只采集这些设备的丢包，多个设备用逗号分隔（如 `eth0,eth1`） |
 | `--device-excluded <names>`   | （无） | 设备黑名单：排除这些设备的丢包；与 `--device` 互斥           |
+| `--file-name-line-with-kernel <n>` | `0` | 主内核栈。`0` 只查符号，`1` 补充文件和行号，`2` 再展开可用的内联帧。源码查询仅支持 x86-64 内核，且需要 GNU Build ID 匹配的本地 `vmlinux`。其他架构保留符号名或原始地址。 |
 | `--duration <n>`              | 0      | 运行 N 秒后退出（0 表示持续运行直至 Ctrl-C）                 |
 | `--output-format` | `text` | 观测格式为 `text`、`json` 或 `stream`。 |
 | `--output-path` | `stdout` | 普通文件、目录或标准输出。stream 需指定 Unix socket。 |
@@ -207,13 +208,13 @@ sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp and port 443" --dura
 sudo dropwatch --bpf-path bpf/net_dropwatch.o --filter "tcp" --duration 60 --output-format stream --output-path /var/run/huatuo-toolstream.sock
 
 # 采集 10 秒 JSON 输出，并排除调用栈包含 ip_finish_output 的事件
-sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select(.stack | test("ip_finish_output") | not)'
+sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'select([.stack[]? | .[-1].name] | join("\n") | test("ip_finish_output") | not)'
 
 # 采集 10 秒 JSON 输出，只打印除 stack 之外的字段
 sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o | jq -c 'del(.stack)'
 ```
 
-`jq -c` 会把每条匹配事件压缩成单行 JSON，便于保存为 NDJSON 或继续用管道处理。`test("ip_finish_output")` 判断 `stack` 是否匹配该正则，`not` 会把结果取反，因此上面的命令会排除包含 `ip_finish_output` 的调用栈；去掉 `| not` 后，就是只保留包含 `ip_finish_output` 的事件。
+过滤规则只匹配每组最后一帧的 `name`，用换行符连接。上例排除包含 `ip_finish_output` 的物理栈，去掉 `| not` 即可只保留匹配事件。
 
 `del(.stack)` 只从 jq 输出中删除 `stack` 字段，适合只查看时间、设备、进程、`packet_*` 元数据和 `layers` 协议字段。如需在存储前由用户态按调用栈过滤，可通过 huatuo-bamai 配置 `EventTracing.IssuesList` 实现（见“与 huatuo-bamai 集成”）。
 
@@ -244,7 +245,11 @@ sudo dropwatch --output-format json --duration 10 --bpf-path bpf/net_dropwatch.o
 | `packet_eth_proto`       | string   | 原始 EtherType（十六进制，如 `0x0800`）       |
 | `packet_len_bytes`       | uint32   | 内核 `skb->len` 快照；表示 SKB 逻辑长度，可能与线上帧长度不同 |
 | `layers`                 | object   | 分层协议解析结果，缺失的层会省略              |
-| `stack`                  | string   | 内核调用栈（换行分隔）                        |
+| `stack` | 二维数组 | 每个采样地址对应一组帧，内联帧从内向外排列，最后一帧的 `name` 为物理函数名或地址。无源码时只保留 `name`，无采样地址时省略整个字段。 |
+
+`stack` 的类型从字符串改为按采样地址分组的二维帧数组。请同步升级 `dropwatch` 和 `huatuo-bamai`。历史事件仍使用原来的类型。
+
+升级前请将所有写入方一起切换到新索引。旧索引的 `tracer_data.stack` 和 `tracer_data.io_schedule_timeout_stacks.stack` 文本映射会拒绝对象数组。新版本的 Dropwatch 和 `sched_tick` 共用分组栈格式，dload 使用 `task_stacks`。保留旧索引用于查询历史事件。
 
 硬件事件的 `stack` 表示驱动调用 devlink trap 上报接口时的内核调用栈，不代表 ASIC 内部的实际丢弃位置。定位硬件原因时应以 `drop_reason_group`、`drop_reason`、设备信息和驱动文档为主。
 
@@ -285,11 +290,15 @@ dropwatch \
 
 ```toml
 [EventTracing]
-    # 可选调用栈过滤。dropwatch 会丢弃 stack 匹配已配置正则的事件。
+    # huatuo-bamai 取 stack 每个非空组最后一帧的 name，用换行符拼成物理调用栈。
+    # 物理调用栈匹配 IssuesList 中的正则时，huatuo-bamai 丢弃该事件。单独运行 dropwatch 时不应用这些规则。
     # 默认值: []
     IssuesList = []
 
 [EventTracing.Dropwatch]
+    # 主内核默认只查符号（0）。1 补充文件和行号，2 再展开可用的内联帧。
+    KernelLineMode = 0
+
     # standalone dropwatch 使用的 tcpdump filter。
     # 默认值: "tcp"
     Filter = "tcp"

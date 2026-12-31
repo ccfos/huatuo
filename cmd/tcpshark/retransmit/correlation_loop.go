@@ -19,6 +19,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -27,6 +28,7 @@ type retransmitDropSession struct {
 	dropwatchEvents     <-chan *dropEvent
 	readDropwatchStatus func() (types.DropwatchStatus, error)
 	sink                writer
+	resolver            *symbol.Resolver
 }
 
 func runRetransmitDropCorrelation(
@@ -37,9 +39,10 @@ func runRetransmitDropCorrelation(
 	if err != nil {
 		return err
 	}
+	session.resolver = symbol.NewResolver(symbol.KernelLinesDisabled)
 	defer func() {
 		flushErr := session.emitResults(ctx, correlator.drainRetransmits(time.Now()))
-		returnErr = errors.Join(returnErr, flushErr)
+		returnErr = errors.Join(returnErr, flushErr, session.resolver.Close())
 	}()
 
 	timer := time.NewTimer(retransmitRetentionDuration)

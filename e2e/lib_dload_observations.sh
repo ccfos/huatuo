@@ -110,15 +110,19 @@ assert_dload_events() {
 				and (.load_avg | type == "number" and . >= 0)
 				and (.dload_avg | type == "number" and . >= 0)
 				and ($debug or .dload_avg > $threshold)
-				and (.stack | type == "string")))
+				and (.task_stacks | type == "array" and all(.[];
+					(.scope == "container" or .scope == "host") and (.tid | count)
+					and (.comm | type == "string")
+					and ((.raw_stack | text) or (.stack | type == "array" and
+						all(.[]; length == 1 and (.[0].name | text))))))))
 	' "${dload_work}/local.json" > /dev/null || fatal "invalid dload event metadata or data; inspect local.json"
 	if [[ ${dload_debug} != true ]]; then
 		jq -e --slurpfile blocked "${dload_work}/blocked.json" '
 			any(.[]; .tracer_data |
-				.nr_uninterruptible > 0 and (.stack | split("stacktrace of D task in host:") |
-					length == 2 and (.[0] | contains("stacktrace of D task in cgroup:") and contains("Comm: stress-ng-hdd"))
-					and (.[1] as $host | any($blocked[0].tasks[] | select(.state == "D");
-						.tid as $tid | $host | contains("Comm: stress-ng-hdd\tPid: \($tid)\n")))))
+				.nr_uninterruptible > 0 and (.task_stacks as $tasks |
+					any($tasks[]; .scope == "container" and .comm == "stress-ng-hdd") and
+					any($blocked[0].tasks[] | select(.state == "D"); .tid as $tid |
+						any($tasks[]; .scope == "host" and .comm == "stress-ng-hdd" and .tid == ($tid|tonumber)))))
 		' "${dload_work}/blocked-events.json" > /dev/null \
 			|| fatal "no pre-release event captured a blocked stress-ng worker in container and host stacks"
 	fi

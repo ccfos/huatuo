@@ -30,6 +30,7 @@ import (
 	"github.com/ccfos/huatuo/internal/log"
 	"github.com/ccfos/huatuo/internal/profiling/profile"
 	"github.com/ccfos/huatuo/internal/storage/localfile"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/toolstream"
@@ -57,6 +58,7 @@ var (
 // ioConfig is the validated, typed view of CLI flags consumed by the
 // trace pipeline.
 type ioConfig struct {
+	kernelLineMode     symbol.KernelLineMode
 	durationSecond     uint64
 	scheduleThreshold  uint64 // ms
 	maxFilesPerProcess uint64

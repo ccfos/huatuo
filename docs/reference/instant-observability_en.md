@@ -64,7 +64,7 @@ Example with some common fields omitted:
         "comm": "***-agent",
         "pid": 688073,
         "cpu": 1,
-        "stack": "scheduler_tick/..."
+        "stack": [[{"name": "scheduler_tick/+12 [kernel]"}]]
     },
     "observed_timestamp": "2025-06-11T16:05:16.251+08:00",
     "tracer_type": "event",
@@ -76,7 +76,7 @@ Example with some common fields omitted:
 | Field | Description |
 | --- | --- |
 | `comm` | Process name of the task interrupted by the reporting tick |
-| `stack` | Kernel stack captured at the first scheduling tick after the delay |
+| `stack` | Kernel stack at the first tick after the delay, leaf first. Each sampled address has a frame group ending in the physical function or address. Switch to a fresh index if the old index maps this field as text. |
 | `tick_interval_ns` | Total interval between consecutive scheduling ticks (nanoseconds) |
 | `cpu` | CPU ID where the event occurred |
 | `tick_interval_threshold_ns` | Tick interval threshold (nanoseconds); reaching it records an event |
@@ -241,7 +241,7 @@ Observer: `dropwatch`.
 
 Detects packet drops in the kernel network stack and reports kernel stacks, network five-tuples, TCP state, and other details. An optional stack filter can suppress noise patterns verified on the local system. `type` is reserved for TCP drop-type compatibility and is currently unset.
 
-Example with some common fields omitted:
+This example shows an inline call with `EventTracing.Dropwatch.KernelLineMode` set to `2` and matching kernel debug information. The default mode (`0`) reports names or addresses only. Some common fields are omitted.
 
 ```json
 {
@@ -274,7 +274,13 @@ Example with some common fields omitted:
                 "sk_state": "ESTABLISHED"
             }
         },
-        "stack": "kfree_skb/..."
+        "stack": [
+            [
+                {"name": "inline_drop", "file": "net/core/skbuff.c", "line": 42},
+                {"name": "kfree_skb/+12 [kernel]"}
+            ],
+            [{"name": "0xffffffff81000000"}]
+        ]
     }
 }
 ```
@@ -296,7 +302,9 @@ Example with some common fields omitted:
 | `layers.tcp.sport` / `layers.tcp.dport` | Source and destination ports |
 | `layers.tcp.seq` / `layers.tcp.ack_seq` | TCP sequence and acknowledgment numbers |
 | `layers.tcp.sk_state` | TCP connection state at the drop |
-| `stack` | Kernel stack at the drop |
+| `stack` | Kernel stack grouped by sampled PC. Each group starts with the innermost frame and ends with the physical function or address. Frames without a source position contain only `name`. Empty stacks omit this field. |
+
+The `stack` field changed from a string to an array of frame groups, one per sampled address. Upgrade `dropwatch` and `huatuo-bamai` together. Older events retain the original type.
 
 ### Receive Latency
 

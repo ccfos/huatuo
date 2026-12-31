@@ -145,9 +145,8 @@ assert_dload_debug_event() {
 		and (.tracer_data as $data |
 			$data.threshold == $threshold
 			and $data.profile_type == "dload:tasks:count:tasks:count"
-			and ($data.stack | split("stacktrace of D task in host:\n") | length == 2 and
-				(.[0] | contains("stacktrace of D task in cgroup:\n") and
-				contains("\nComm: " + $name + "\tPid: " + $tid + "\n")) and (.[1] | startswith("Comm: ")))
+			and any($data.task_stacks[]; .scope == "container" and .comm == $name and .tid == ($tid|tonumber))
+			and any($data.task_stacks[]; .scope == "host" and (.comm | type == "string"))
 			and all(["nr_sleeping", "nr_running", "nr_stopped", "nr_uninterruptible",
 				"nr_iowait", "load_avg", "dload_avg"][]; . as $field | $data | has($field) | not))
 	' "${events}" > /dev/null || return 1

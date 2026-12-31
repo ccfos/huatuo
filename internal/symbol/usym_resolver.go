@@ -108,7 +108,10 @@ type userSymbolError struct {
 }
 
 func (e *userSymbolError) Error() string {
-	label := failFrame(e.reason, e.path)
+	label := "unknown"
+	if e.reason != "" || e.path != "" {
+		label += " " + e.reason + e.path
+	}
 	if e.cause != nil {
 		return label + ": " + e.cause.Error()
 	}

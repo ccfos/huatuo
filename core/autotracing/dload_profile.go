@@ -130,7 +130,7 @@ func buildDloadProfile(ctx context.Context, containerID, containerName string, s
 				return nil, err
 			}
 			task := &group.tasks[i]
-			frames, err := dloadKernelFrames(task.raw)
+			frames, err := task.kernelFrames()
 			if err != nil {
 				return nil, err
 			}

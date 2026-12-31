@@ -4490,7 +4490,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "tracer_data.stack"
+                  "options": "tracer_data.task_stacks"
                 },
                 "properties": [
                   {
@@ -4733,7 +4733,7 @@
                   "tracer_data.nr_sleeping": 23,
                   "tracer_data.nr_stopped": 24,
                   "tracer_data.nr_uninterruptible": 25,
-                  "tracer_data.stack": 26,
+                  "tracer_data.task_stacks": 26,
                   "tracer_data.threshold": 27,
                   "tracer_name": 14,
                   "started_timestamp": 1,
@@ -4751,7 +4751,7 @@
                   "tracer_data.nr_sleeping": "nr_sleeping",
                   "tracer_data.nr_stopped": "nr_stopped",
                   "tracer_data.nr_uninterruptible": "nr_uninterruptible",
-                  "tracer_data.stack": "stack",
+                  "tracer_data.task_stacks": "stack",
                   "tracer_data.threshold": "threshold",
                   "tracer_data.profile_status": "profile_status"
                 }

@@ -52,7 +52,8 @@ type DropWatchTracing struct {
 	PacketEthProto          string              `json:"packet_eth_proto"`
 	PacketLenBytes          uint32              `json:"packet_len_bytes"`
 	Layers                  *packet.Packet      `json:"layers,omitempty"`
-	Stack                   string              `json:"stack"`
+	// Stack groups frames by PC, innermost first. Each group ends with the physical function or address.
+	Stack [][]ProfileFrame `json:"stack,omitempty"`
 }
 
 // DropwatchStatus reports cumulative diagnostic counters for one dropwatch instance.

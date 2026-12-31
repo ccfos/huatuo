@@ -323,6 +323,20 @@ See [CLI Tracing API](../reference/tracing-api_en.md) for requests and results.
 
 Automatic tracing triggers performance collection based on resource usage and configured thresholds.
 
+Set the integer `KernelLineMode` separately for IOTracing, IRQTracing, and Dropwatch. For the main kernel, `0` (default) resolves symbols only, `1` adds files and lines, and `2` also expands available inline frames. IOTracing and Dropwatch collect only kernel stacks.
+
+Updating `KernelLineMode` through the Node API does not restart running tracers. IOTracing reads the setting at registration, so restart `huatuo-bamai` to apply changes. IRQTracing and Dropwatch each read the new value the next time their tracer starts. The Node API cannot restart individual tracers.
+
+CPUIdle and CPUSys use the default mode `0` with both `perf` and `profiler`. In all modes, user-space C and C++ stacks include available source lines and DWARF inline frames. Go uses `pclntab` and returns at most one source location per address.
+
+The tool caches process mappings by PID. If a stack contains an address outside all cached mappings, the tool can reread `/proc/<pid>/maps` once for that stack. It adds nonoverlapping code mappings only if the process start time and executable still match and the cache has space. If the reread detects a different start time or executable, the entire user stack shows raw addresses for that lookup. Existing mappings remain unchanged during collection. PID reuse, a new executable, or a remapped address can cause missing or stale user-space symbols and lines. Start a new collection to read the current mappings.
+
+In development configurations, rename `EnableLine` to `KernelLineMode` and keep its numeric value. If you used `SourceLines`, replace `true` with `KernelLineMode = 2` or `false` with `KernelLineMode = 0`.
+
+DWARF lookup for the main kernel and native user programs supports only x86-64 ELF files. Other architectures retain symbols or addresses. For unnamed user frames, `ELF` marks a virtual address in the file and `PC` marks a runtime address. Go source lookup through `pclntab` is independent of this restriction.
+
+For main-kernel source lookup, the tool reads the running kernel’s GNU Build ID from `/sys/kernel/notes`. It checks `/usr/lib/debug/.build-id/xx/rest.debug` (the first two hex digits of the ID and the remaining digits), `/usr/lib/debug/boot/vmlinux-<release>`, then `/usr/lib/debug/lib/modules/<release>/vmlinux`. It uses the first image whose Build ID matches, whose required DWARF sections are usable, and whose `.text` size matches the length of the running kernel’s code range. If no image is usable, the stack retains the available kernel symbols or raw addresses.
+
 `AutoTracing.CPUIdle.ToolName` and `AutoTracing.CPUSys.ToolName` independently accept `perf` or `profiler`, defaulting to `perf`. Empty strings and other values are invalid. Updates affect the next collection; running collections retain their selected tool.
 
 - With `perf`, Grafana uses the `huatuo-bamai-infinity-auto-flamegraph` data source to load the event's inline `flamedata` by document ID. Grafana and MCP link to events with `profile_tool=perf` and a nonempty `flamedata` array. The Grafana view works without huatuo-apiserver. Update this data source when the Elasticsearch address or credentials change.
@@ -616,6 +630,7 @@ Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` a
 # Default: 5
 #
 [AutoTracing.IOTracing]
+    # KernelLineMode = 0
     # WbpsThreshold = 1500
     # RbpsThreshold = 2000
     # UtilThreshold = 90
@@ -634,6 +649,7 @@ Flame graph snapshots are disabled by default. Set `EnableProfiling` to `true` a
 | `RunTracingToolTimeout` | I/O tracing tool execution timeout in seconds. Default: `10`. |
 | `MaxProcDump` | Maximum processes shown in I/O tracing results. Default: `10`. |
 | `MaxFilesPerProcDump` | Maximum files shown per process. Default: `5`. |
+| `KernelLineMode` | Main kernel. The default (`0`) resolves symbols only. Mode `1` adds file names and line numbers. Mode `2` also expands available inline frames. |
 
 #### 7.5 Host anonymous memory spikes
 
@@ -761,6 +777,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 # PercentThreshold for SampleThreshold consecutive samples.
 #
 [AutoTracing.IRQTracing]
+    # KernelLineMode = 0
     # SampleInterval = 2
     # RunTracingToolTimeout = 3
     # IntervalTracing = 300
@@ -780,6 +797,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 | `MaxEventsPerSecond` | Combined limit on source and victim stack samples per second across the traced CPUs. Default: `1000`; range: `2–8589934590`. The quota is divided as evenly as possible between `softirq_raise` and `softirq_entry`, with `500` samples per second each by default. |
 | `CPUsThreshold`, `PercentDeltaThreshold`, and `RelativeIncreaseThreshold` | Control the rule for irq+softirq utilization spikes across multiple CPUs. The thresholds specify the increase in percentage points and the percentage increase relative to the previous sample. |
 | `SampleThreshold` and `PercentThreshold` | Set the consecutive sample count and utilization threshold for sustained high irq+softirq utilization on a single CPU. |
+| `KernelLineMode` | For the main kernel, `0` (default) resolves symbols only, `1` adds files and lines, and `2` also expands available inline frames. |
 
 #### 7.8 SchedBlame CPU Contention Attribution
 
@@ -970,6 +988,7 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 # CIDR prefix length notation (e.g. /24) is not supported for subnet masks;
 # use dotted-decimal notation instead (e.g. mask 255.255.255.0)
 [EventTracing.Dropwatch]
+    # KernelLineMode = 0
     Filter = "tcp"
 ```
 
@@ -978,6 +997,7 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 | `Filter` | Tcpdump-style filter expression for the standalone `dropwatch` tracer. Default: `"tcp"`. TCP retransmission correlation uses `TCPRetransmit.Filter`. |
 | `MaxEventsPerSecond` | Maximum dropwatch events emitted by BPF per second. Default: `100`; `0` means unlimited. |
 | `ExcludeContainers` | Reserved container exclusion list. Default: `[]`; currently has no effect. Use `EventTracing.IssuesList` to suppress drop events by call stack. |
+| `KernelLineMode` | Main kernel. The default (`0`) resolves symbols only. Mode `1` adds file names and line numbers. Mode `2` also expands available inline frames. |
 
 #### 8.6 TCP retransmissions
 

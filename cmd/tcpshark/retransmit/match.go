@@ -19,10 +19,11 @@ import (
 	"net/netip"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ccfos/huatuo/internal/bpf/abi"
 	"github.com/ccfos/huatuo/internal/dropwatch"
 	"github.com/ccfos/huatuo/internal/packet"
-	"github.com/ccfos/huatuo/internal/symbol"
 )
 
 const maxDropToRetransmitAge = time.Second
@@ -58,7 +59,7 @@ type dropEvent struct {
 	tcpFlags    uint8
 
 	stackDepth uint8
-	stackPCs   [symbol.KsymStackMaxDepth]uint64
+	stackPCs   [unix.PERF_MAX_STACK_DEPTH]uint64
 }
 
 type retransmitEntry struct {

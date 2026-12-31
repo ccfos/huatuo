@@ -17,8 +17,6 @@ package symbol
 import (
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 )
 
 // symbol is the unified symbol descriptor shared by all resolvers.
@@ -56,75 +54,4 @@ func (syms symbols) floorSym(key uint64) *symbol {
 		return nil
 	}
 	return syms[idx]
-}
-
-type outType uint8
-
-const (
-	outTypeString outType = iota
-	outTypeBytes
-)
-
-type stackFrames struct {
-	strings []string
-	bytes   [][]byte
-}
-
-// resolveStack resolves frames in forward order over the valid stack prefix
-// ([0:firstZero], or full slice if no zero terminator exists).
-func resolveStack(stack []uint64, resolve func(addr uint64) string, out ...outType) stackFrames {
-	mode := outTypeString
-	if len(out) > 0 {
-		mode = out[0]
-	}
-	frames := stackFrames{
-		strings: []string{},
-		bytes:   [][]byte{},
-	}
-	if mode == outTypeBytes {
-		frames.bytes = make([][]byte, 0, len(stack))
-	} else {
-		frames.strings = make([]string, 0, len(stack))
-	}
-	valid := len(stack)
-	for i, addr := range stack {
-		if addr == 0 {
-			valid = i
-			break
-		}
-	}
-
-	for i := 0; i < valid; i++ {
-		addr := stack[i]
-		name := resolve(addr)
-		if name == "" {
-			name = failFrame("", "")
-		}
-		if mode == outTypeBytes {
-			frames.bytes = append(frames.bytes, []byte(name))
-		} else {
-			frames.strings = append(frames.strings, name)
-		}
-	}
-	return frames
-}
-
-// AppendStackLines keeps a multiline event together in a single destination write.
-func AppendStackLines(dst []byte, stack string) []byte {
-	i := 0
-	for frame := range strings.SplitSeq(stack, "\n") {
-		if frame == "" {
-			continue
-		}
-		dst = append(dst, "\t#"...)
-		dst = strconv.AppendInt(dst, int64(i), 10)
-		if i < 10 {
-			dst = append(dst, ' ')
-		}
-		dst = append(dst, "  "...)
-		dst = append(dst, frame...)
-		dst = append(dst, '\n')
-		i++
-	}
-	return dst
 }

@@ -18,9 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
-	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolstream"
 	"github.com/ccfos/huatuo/pkg/types"
 )
@@ -52,11 +50,8 @@ func (s *retransmitDropSession) emitResults(ctx context.Context, results []corre
 			event.DropReasonGroup = metadata.ReasonGroup
 			event.DropLocation = metadata.Source
 			if result.drop.stackDepth != 0 {
-				frames := symbol.KsymStackStrs(
-					result.drop.stackPCs[:result.drop.stackDepth],
-					int(result.drop.stackDepth),
-				)
-				event.DropStack = strings.Join(frames, "\n")
+				pcs := result.drop.stackPCs[:result.drop.stackDepth]
+				event.DropStack = s.resolver.Symbolize(0, pcs).FormatKernelText()
 			}
 		case types.CorrelationUnsupported, types.CorrelationWarmup, types.CorrelationWaitTimeout,
 			types.CorrelationQueueFull, types.CorrelationInterrupted:
