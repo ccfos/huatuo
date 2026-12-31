@@ -56,12 +56,20 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 				and ($events | below($count)) and ($events | below($trend))
 				or error("expected a one-row heading, 3/21-column charts and a full-width table for \($section) / \($heading.title)"))
 			and (($heading.description | length > 0) and all(.[]; (.description // "" | test("\\p{Han}") | not))
-				or error("use English descriptions for \($section) / \($heading.title)"));
+				or error("use English descriptions for \($section) / \($heading.title)"))
+			and ($heading.title != "blk_device_health" or
+				([$trend.targets[].alias] == ["Block", "NVMe", "SCSI", "MD"]
+				and [$events.targets[].query] == [$trend.targets[].query]
+				and any($events.transformations[]; .id == "merge"))
+				or error("expected one events table covering all four device health series"));
 		def event_layout:
-			[.panels[] | select(.type == "row" and any(.panels[]; .type == "text"))
+			[.panels[] | select(.type == "row" and (.panels | length > 0))
 				| .panels |= sort_by(.gridPos.y, .gridPos.x)] as $rows
 			| (any($rows[].panels[]; .type == "text" and .title == "tcp_retransmit")
 				or error("missing tcp_retransmit heading"))
+			and (all(.panels[]; .title != "blk_device_health")
+				and [$rows[] | .title as $section | .panels[] | select(.title == "blk_device_health") | $section] == ["🐳 IO"]
+				or error("expected blk_device_health only in the IO row"))
 			and all($rows[];
 				.title as $section | .panels as $panels
 				| all(range(0; $panels | length; 4); $panels[.:. + 4] | event_group($section)));

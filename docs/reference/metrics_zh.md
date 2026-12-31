@@ -640,6 +640,10 @@ kprobe 能力。
 
 ### 设备健康
 
+在 Grafana 中打开 `huatuo-autotracing-and-events` → `IO` → `blk_device_health`。
+`count` 显示事件总数，`trend` 分别展示 Block、NVMe、SCSI 和 MD 的趋势。
+在 `events` 表中可按 `type` 筛选具体事件。
+
 `blk_device_health` 记录以下事件：
 
 |事件类型|触发条件|

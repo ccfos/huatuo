@@ -665,6 +665,10 @@ BPF/BTF, and kprobes.
 
 ### Device health
 
+In Grafana, open `huatuo-autotracing-and-events` → `IO` → `blk_device_health`.
+`count` shows the total and `trend` breaks it down by Block, NVMe, SCSI, and MD.
+Filter the `events` table by `type` to inspect individual events.
+
 `blk_device_health` records these events:
 
 |Event type|Trigger|
