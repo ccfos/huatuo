@@ -22,6 +22,7 @@ require (
 	github.com/getkin/kin-openapi v0.135.0
 	github.com/gin-contrib/pprof v1.5.1
 	github.com/gin-gonic/gin v1.10.1
+	github.com/go-delve/delve v1.24.0
 	github.com/godbus/dbus/v5 v5.0.6
 	github.com/google/cadvisor v0.50.0
 	github.com/google/go-cmp v0.7.0
