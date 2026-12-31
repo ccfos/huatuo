@@ -15,6 +15,8 @@
 package matcher
 
 import (
+	"fmt"
+
 	"github.com/ccfos/huatuo/internal/pod"
 	"github.com/ccfos/huatuo/pkg/observation"
 )
@@ -37,10 +39,50 @@ func NewContainerMatcher(include, exclude []FieldSpec[*pod.Container]) (*Contain
 	return &ContainerMatcher{im}, nil
 }
 
-// NewContainerMatcherFromRules is a convenience wrapper that converts Rule slices
-// (each Rule carrying a Field name and a Pattern) into a ContainerMatcher.
-func NewContainerMatcherFromRules(include, exclude []*Rule) (*ContainerMatcher, error) {
-	return NewContainerMatcher(rulesAsContainerSpecs(include), rulesAsContainerSpecs(exclude))
+// ContainerFilter holds the include and exclude rules applied to discovered containers.
+type ContainerFilter struct {
+	Included []*Rule `toml:"Included,omitempty"`
+	Excluded []*Rule `toml:"Excluded,omitempty"`
+}
+
+func (f *ContainerFilter) Clone() *ContainerFilter {
+	if f == nil {
+		return nil
+	}
+	return &ContainerFilter{
+		Included: CloneRules(f.Included),
+		Excluded: CloneRules(f.Excluded),
+	}
+}
+
+// UsesField reports whether the filter explicitly selects or excludes a field.
+func (f *ContainerFilter) UsesField(field string) bool {
+	if f == nil {
+		return false
+	}
+	for _, rules := range [][]*Rule{f.Included, f.Excluded} {
+		for _, r := range rules {
+			if r != nil && r.Field == field && r.Pattern != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (f *ContainerFilter) Build() (*ContainerMatcher, error) {
+	if f == nil {
+		return nil, nil
+	}
+	included, err := rulesAsContainerSpecs(f.Included)
+	if err != nil {
+		return nil, fmt.Errorf("included: %w", err)
+	}
+	excluded, err := rulesAsContainerSpecs(f.Excluded)
+	if err != nil {
+		return nil, fmt.Errorf("excluded: %w", err)
+	}
+	return NewContainerMatcher(included, excluded)
 }
 
 // Match reports whether c passes the filter: present in the include set
@@ -54,19 +96,23 @@ func (cm *ContainerMatcher) Match(c *pod.Container) bool {
 }
 
 // rulesAsContainerSpecs converts rules with non-empty Field and Pattern into FieldSpecs.
-func rulesAsContainerSpecs(rules []*Rule) []FieldSpec[*pod.Container] {
+func rulesAsContainerSpecs(rules []*Rule) ([]FieldSpec[*pod.Container], error) {
 	specs := make([]FieldSpec[*pod.Container], 0, len(rules))
 	for _, r := range rules {
 		if r == nil || r.Field == "" || r.Pattern == "" {
 			continue
 		}
+		extract := containerFieldExtractor(r.Field)
+		if extract == nil {
+			return nil, fmt.Errorf("unsupported container filter field %q", r.Field)
+		}
 		specs = append(specs, FieldSpec[*pod.Container]{
 			Name:    r.Field,
 			Pattern: r.Pattern,
-			Extract: containerFieldExtractor(r.Field),
+			Extract: extract,
 		})
 	}
-	return specs
+	return specs, nil
 }
 
 func containerFieldExtractor(field string) func(*pod.Container) string {
@@ -75,9 +121,11 @@ func containerFieldExtractor(field string) func(*pod.Container) string {
 		return func(c *pod.Container) string { return c.LabelNamespace() }
 	case observation.FieldContainerHostname:
 		return func(c *pod.Container) string { return c.Hostname }
+	case observation.FieldContainerType:
+		return func(c *pod.Container) string { return c.Type.String() }
 	case observation.FieldContainerQoS:
 		return func(c *pod.Container) string { return c.Qos.String() }
 	default:
-		return func(*pod.Container) string { return "" }
+		return nil
 	}
 }

@@ -61,6 +61,9 @@ func configSnapshot() *Config {
 
 // Validate rejects invalid autotracing settings.
 func (c *Config) Validate() error {
+	if _, err := c.CPUIdle.Filter.Build(); err != nil {
+		return fmt.Errorf("CPUIdle.Filter: %w", err)
+	}
 	if err := c.CPUIdle.validateUserAndTotalThresholds(); err != nil {
 		return err
 	}

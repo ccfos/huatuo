@@ -160,31 +160,36 @@ func TestContainerMatcher_MultipleIncludeSpecsAND(t *testing.T) {
 	assert.False(t, cmPartial.Match(testContainer))
 }
 
-// --- NewContainerMatcherFromRules ---
+// --- ContainerFilterBuild ---
 
-func TestNewContainerMatcherFromRules_Include(t *testing.T) {
-	cm, err := NewContainerMatcherFromRules(
-		[]*Rule{{Field: observation.FieldContainerNamespace, Pattern: "^application-"}},
-		nil,
-	)
+func TestContainerFilterBuild_Include(t *testing.T) {
+	cm, err := (&ContainerFilter{Included: []*Rule{{Field: observation.FieldContainerNamespace, Pattern: "^application-"}}}).Build()
 	require.NoError(t, err)
 	assert.True(t, cm.Match(testContainer))
 }
 
-func TestNewContainerMatcherFromRules_SkipsEmptyField(t *testing.T) {
+func TestContainerFilterBuild_SkipsEmptyField(t *testing.T) {
 	// Rule with no Field is silently skipped; empty matcher always matches
-	cm, err := NewContainerMatcherFromRules(
-		[]*Rule{{Field: "", Pattern: ".*"}},
-		nil,
-	)
+	cm, err := (&ContainerFilter{Included: []*Rule{{Field: "", Pattern: ".*"}}}).Build()
 	require.NoError(t, err)
 	assert.True(t, cm.Match(testContainer))
 }
 
-func TestNewContainerMatcherFromRules_InvalidPattern(t *testing.T) {
-	_, err := NewContainerMatcherFromRules(
-		[]*Rule{{Field: observation.FieldContainerHostname, Pattern: "[invalid"}},
-		nil,
-	)
+func TestContainerFilterBuild_InvalidPattern(t *testing.T) {
+	_, err := (&ContainerFilter{Included: []*Rule{{Field: observation.FieldContainerHostname, Pattern: "[invalid"}}}).Build()
 	require.Error(t, err)
+}
+
+func BenchmarkContainerQoSFilter(b *testing.B) {
+	filter, err := (&ContainerFilter{Excluded: []*Rule{
+		{Field: observation.FieldContainerQoS, Pattern: "(?i)^besteffort$"},
+	}}).Build()
+	require.NoError(b, err)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if !filter.Match(testContainer) {
+			b.Fatal("Guaranteed container excluded")
+		}
+	}
 }

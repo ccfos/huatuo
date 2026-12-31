@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"syscall"
 
 	"github.com/ccfos/huatuo/internal/bpf"
@@ -81,6 +80,10 @@ func newNetRcvLat() (*tracing.EventTracingAttr, error) {
 
 func (c *netRecvLatTracing) Start(ctx context.Context) (retErr error) {
 	cfg := configSnapshot()
+	filter, err := cfg.NetRxLatency.Filter.Build()
+	if err != nil {
+		return fmt.Errorf("NetRxLatency.Filter: %w", err)
+	}
 	rxlatThreshNetif := cfg.NetRxLatency.Driver2NetRx        // ms, before RPS to a core recv(__netif_receive_skb)
 	rxlatThreshTcpv4 := cfg.NetRxLatency.Driver2TCP          // ms, before RPS to TCP recv(tcp_v4_rcv)
 	rxlatThreshUsercopy := cfg.NetRxLatency.Driver2Userspace // ms, before RPS to user recv(skb_copy_datagram_iovec)
@@ -156,10 +159,18 @@ func (c *netRecvLatTracing) Start(ctx context.Context) (retErr error) {
 			}
 
 			eventConfig := configSnapshot()
+			if eventConfig != cfg {
+				filter, err = eventConfig.NetRxLatency.Filter.Build()
+				if err != nil {
+					return fmt.Errorf("NetRxLatency.Filter: %w", err)
+				}
+				cfg = eventConfig
+			}
 			containerID, ok := filterByConfigAndResolveContainerID(
 				&pd,
 				hostNetNamespaceInum,
 				eventConfig,
+				filter,
 			)
 			if !ok {
 				continue
@@ -220,19 +231,11 @@ func (c *netRecvLatTracing) Start(ctx context.Context) (retErr error) {
 	}
 }
 
-func isQosExcluded(container *pod.Container, cfg *Config) bool {
-	for _, level := range cfg.NetRxLatency.ExcludedContainerQos {
-		if strings.EqualFold(container.Qos.String(), level) {
-			return true
-		}
-	}
-	return false
-}
-
 func filterByConfigAndResolveContainerID(
 	pd *abi.NetRXLatencyEvent,
 	hostNetNamespaceInum uint64,
 	cfg *Config,
+	filter *matcher.ContainerMatcher,
 ) (string, bool) {
 	inum := uint64(pd.NetNamespaceInum)
 
@@ -263,10 +266,7 @@ func filterByConfigAndResolveContainerID(
 		container = ct
 	}
 
-	if isQosExcluded(container, cfg) {
-		return container.ID, false
-	}
-	return container.ID, true
+	return container.ID, filter.Match(container)
 }
 
 func enableSkbTimestamp() (io.Closer, error) {

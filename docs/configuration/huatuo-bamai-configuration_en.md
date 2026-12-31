@@ -463,6 +463,7 @@ You can also find `profiler` results in **HuaTuo Continuous Profiling** for eith
 # Supported fields:
 # - container_namespace: namespace label of the container
 # - container_hostname: hostname of the container
+# - container_type: container type (CPUIdle selects normal containers)
 # - container_qos: qos level (guaranteed, burstable, besteffort)
 #
 # Pattern uses regex matching.
@@ -951,11 +952,6 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 # The latency from driver to userspace copy data, e.g., skb_copy_datagram_iovec.
 # Default: 115ms
 #
-# - ExcludedContainerQos
-# Blacklist: skip containers whose qos level matches any entry in this list.
-# Values: "guaranteed", "burstable", "besteffort" (case-insensitive).
-# Default: [].
-#
 # - ExcludedHostNetnamespace
 # Don't care the skbs, packets in the host net namespace.
 # Default: true
@@ -964,9 +960,11 @@ This section configures collection conditions for scheduling, memory reclaim, ne
     # Driver2NetRx = 5
     # Driver2TCP = 10
     # Driver2Userspace = 115
-    # ExcludedContainerQos = []
-    ExcludedContainerQos = ["besteffort"]
     # ExcludedHostNetnamespace = true
+
+[[EventTracing.NetRxLatency.Filter.Excluded]]
+    Field = "container_qos"
+    Pattern = "(?i)^besteffort$"
 ```
 
 | Field | Description |
@@ -974,7 +972,7 @@ This section configures collection conditions for scheduling, memory reclaim, ne
 | `Driver2NetRx` | Latency threshold from the driver to network-layer reception, in milliseconds. Default: `5`, for example the latency to `netif_receive_skb`. |
 | `Driver2TCP` | Latency threshold from the driver to TCP stack reception, in milliseconds. Default: `10`, for example the latency to `tcp_v4_rcv`. |
 | `Driver2Userspace` | Latency threshold from the driver to the userspace data copy, in milliseconds. Default: `115`, for example the latency to `skb_copy_datagram_iovec`. |
-| `ExcludedContainerQos` | Container QoS classes to exclude. The built-in default is `[]`; the configuration file explicitly sets `["besteffort"]`. Supports `guaranteed`, `burstable`, and `besteffort`, case-insensitively. |
+| `Filter.Excluded` | Applies regex rules to resolved containers. The shipped configuration excludes BestEffort QoS. Events without a resolved container pass this filter. |
 | `ExcludedHostNetnamespace` | Whether to exclude packet latency in the host network namespace. Default: `true`. |
 
 #### 8.4 Network interface events

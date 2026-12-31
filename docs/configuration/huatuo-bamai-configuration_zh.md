@@ -464,6 +464,7 @@ CPUIdle 和 CPUSys 调用 `perf` 或 `profiler` 时均使用默认模式 `0`。�
 # Supported fields:
 # - container_namespace: namespace label of the container
 # - container_hostname: hostname of the container
+# - container_type: container type (CPUIdle selects normal containers)
 # - container_qos: qos level (guaranteed, burstable, besteffort)
 #
 # Pattern uses regex matching.
@@ -950,11 +951,6 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 # The latency from driver to userspace copy data, e.g., skb_copy_datagram_iovec.
 # Default: 115ms
 #
-# - ExcludedContainerQos
-# Blacklist: skip containers whose qos level matches any entry in this list.
-# Values: "guaranteed", "burstable", "besteffort" (case-insensitive).
-# Default: [].
-#
 # - ExcludedHostNetnamespace
 # Don't care the skbs, packets in the host net namespace.
 # Default: true
@@ -963,9 +959,11 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
     # Driver2NetRx = 5
     # Driver2TCP = 10
     # Driver2Userspace = 115
-    # ExcludedContainerQos = []
-    ExcludedContainerQos = ["besteffort"]
     # ExcludedHostNetnamespace = true
+
+[[EventTracing.NetRxLatency.Filter.Excluded]]
+    Field = "container_qos"
+    Pattern = "(?i)^besteffort$"
 ```
 
 | 字段 | 说明 |
@@ -973,7 +971,7 @@ SchedBlame 估算所选容器 CPU cgroup 的外部 CPU 竞争。当当前一秒�
 | `Driver2NetRx` | 从驱动到网络层接收的延迟阈值，单位毫秒，默认 `5`，例如到达 `netif_receive_skb` 的延迟。 |
 | `Driver2TCP` | 从驱动到 TCP 协议栈接收的延迟阈值，单位毫秒，默认 `10`，例如到达 `tcp_v4_rcv` 的延迟。 |
 | `Driver2Userspace` | 从驱动到用户态数据拷贝的延迟阈值，单位毫秒，默认 `115`，例如到达 `skb_copy_datagram_iovec` 的延迟。 |
-| `ExcludedContainerQos` | 排除的容器 QoS 列表，内置默认值为 `[]`；配置文件显式设置为 `["besteffort"]`。支持 `guaranteed`、`burstable`、`besteffort`，大小写不敏感。 |
+| `Filter.Excluded` | 对已解析的容器应用正则排除规则。随附配置排除 BestEffort 容器，无法解析到容器的事件通过此过滤。 |
 | `ExcludedHostNetnamespace` | 是否排除宿主机网络命名空间中的数据包延迟，默认 `true`。 |
 
 #### 8.4 网卡事件

@@ -57,7 +57,8 @@ func (c *Container) LifeResources(key string) any {
 
 // LabelNamespace returns namespace label
 func (c *Container) LabelNamespace() string {
-	return c.Labels[observation.FieldContainerNamespace].(string)
+	namespace, _ := c.Labels[observation.FieldContainerNamespace].(string)
+	return namespace
 }
 
 func (c *Container) InitPidOrInitnsPid() int {

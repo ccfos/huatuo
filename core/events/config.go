@@ -37,11 +37,11 @@ type Config struct {
 	}
 
 	NetRxLatency struct {
-		Driver2NetRx             uint64 `default:"5"`
-		Driver2TCP               uint64 `default:"10"`
-		Driver2Userspace         uint64 `default:"115"`
-		ExcludedHostNetnamespace bool   `default:"true"`
-		ExcludedContainerQos     []string
+		Driver2NetRx             uint64                   `default:"5"`
+		Driver2TCP               uint64                   `default:"10"`
+		Driver2Userspace         uint64                   `default:"115"`
+		ExcludedHostNetnamespace bool                     `default:"true"`
+		Filter                   *matcher.ContainerFilter `toml:"Filter,omitempty"`
 	}
 
 	Dropwatch struct {
@@ -92,6 +92,9 @@ func (c *Config) Validate() error {
 	if c.SchedTick.IntervalThreshold == 0 {
 		return errors.New("scheduler tick interval threshold must be greater than zero")
 	}
+	if _, err := c.NetRxLatency.Filter.Build(); err != nil {
+		return fmt.Errorf("NetRxLatency.Filter: %w", err)
+	}
 	if err := matcher.ValidateClassifications(c.IssuesList); err != nil {
 		return fmt.Errorf("validating issues list: %w", err)
 	}
@@ -112,7 +115,7 @@ func (c *Config) Clone() *Config {
 	}
 
 	dst := *c
-	dst.NetRxLatency.ExcludedContainerQos = slices.Clone(c.NetRxLatency.ExcludedContainerQos)
+	dst.NetRxLatency.Filter = c.NetRxLatency.Filter.Clone()
 	dst.Dropwatch.ExcludeContainers = slices.Clone(c.Dropwatch.ExcludeContainers)
 	dst.Netdev.DeviceList = slices.Clone(c.Netdev.DeviceList)
 	dst.IssuesList = slices.Clone(c.IssuesList)

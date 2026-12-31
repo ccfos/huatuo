@@ -22,33 +22,17 @@ import (
 
 // CPUIdleConfig holds container CPU autotracing configuration.
 type CPUIdleConfig struct {
-	ToolName              string                 `default:"perf"`
-	UserThreshold         int64                  `default:"75"`
-	SysThreshold          int64                  `default:"45"`
-	UsageThreshold        int64                  `default:"90"`
-	DeltaUserThreshold    int64                  `default:"45"`
-	DeltaSysThreshold     int64                  `default:"20"`
-	DeltaUsageThreshold   int64                  `default:"55"`
-	Interval              int64                  `default:"10"`
-	IntervalTracing       int64                  `default:"1800"`
-	RunTracingToolTimeout int64                  `default:"10"`
-	Filter                *ContainerFilterConfig `toml:"Filter"`
-}
-
-// ContainerFilterConfig is the serializable form of a container filter.
-// It is converted to a *matcher.ContainerMatcher at runtime.
-type ContainerFilterConfig struct {
-	Included []*matcher.Rule `toml:"Included,omitempty"`
-	Excluded []*matcher.Rule `toml:"Excluded,omitempty"`
-}
-
-// Build compiles the config into a ContainerMatcher.
-// Returns nil, nil when the config is nil (no filtering).
-func (c *ContainerFilterConfig) Build() (*matcher.ContainerMatcher, error) {
-	if c == nil {
-		return nil, nil
-	}
-	return matcher.NewContainerMatcherFromRules(c.Included, c.Excluded)
+	ToolName              string                   `default:"perf"`
+	UserThreshold         int64                    `default:"75"`
+	SysThreshold          int64                    `default:"45"`
+	UsageThreshold        int64                    `default:"90"`
+	DeltaUserThreshold    int64                    `default:"45"`
+	DeltaSysThreshold     int64                    `default:"20"`
+	DeltaUsageThreshold   int64                    `default:"55"`
+	Interval              int64                    `default:"10"`
+	IntervalTracing       int64                    `default:"1800"`
+	RunTracingToolTimeout int64                    `default:"10"`
+	Filter                *matcher.ContainerFilter `toml:"Filter"`
 }
 
 func (c *CPUIdleConfig) validateTimingAndThresholds() error {
@@ -97,12 +81,6 @@ func (c *CPUIdleConfig) validateUserAndTotalThresholds() error {
 
 func (c *CPUIdleConfig) clone() CPUIdleConfig {
 	dst := *c
-	if c.Filter != nil {
-		filter := *c.Filter
-		filter.Included = matcher.CloneRules(c.Filter.Included)
-		filter.Excluded = matcher.CloneRules(c.Filter.Excluded)
-		dst.Filter = &filter
-	}
-
+	dst.Filter = c.Filter.Clone()
 	return dst
 }

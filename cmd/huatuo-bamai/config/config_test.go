@@ -96,8 +96,9 @@ IssuesList = [["net_rx_latency", "kernel_sched_tick"]]
 [EventTracing.SchedTick]
 IntervalThreshold = 20000000
 
-[EventTracing.NetRxLatency]
-ExcludedContainerQos = ["bestEffort"]
+[[EventTracing.NetRxLatency.Filter.Excluded]]
+Field = "container_qos"
+Pattern = "(?i)^besteffort$"
 
 [EventTracing.TCPRetransmit]
 Filter = "dst port 443"
@@ -194,8 +195,8 @@ ExcludedOnContainer = "writeback"
 	if Get().MetricCollector.Vmstat.IncludedOnContainer != "inactive_file" {
 		t.Errorf("unexpected Vmstat.IncludedOnContainer: %q", Get().MetricCollector.Vmstat.IncludedOnContainer)
 	}
-	if len(Get().EventTracing.NetRxLatency.ExcludedContainerQos) != 1 {
-		t.Errorf("unexpected ExcludedContainerQos length: %d", len(Get().EventTracing.NetRxLatency.ExcludedContainerQos))
+	if filter := Get().EventTracing.NetRxLatency.Filter; filter == nil || len(filter.Excluded) != 1 || filter.Excluded[0].Pattern != "(?i)^besteffort$" {
+		t.Fatalf("unexpected NetRxLatency filter: %#v", filter)
 	}
 	if Get().EventTracing.TCPRetransmit.Filter != "dst port 443" {
 		t.Errorf("unexpected TCPRetransmit.Filter: %q", Get().EventTracing.TCPRetransmit.Filter)
