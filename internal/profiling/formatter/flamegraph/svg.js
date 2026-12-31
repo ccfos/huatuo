@@ -1,15 +1,14 @@
-var details, svg;
+var svg;
 function init(evt) { 
-	details = document.getElementById("details").firstChild; 
 	searchbtn = document.getElementById("search");
 	matchedtxt = document.getElementById("matched");
 	svg = document.getElementsByTagName("svg")[0];
 	searching = 0;
 }
 
-// mouse-over for info
-function s(info) { details.nodeValue = "Function: " + info; }
-function c() { details.nodeValue = ' '; }
+// A frame can receive pointer events before the SVG load event.
+function s(info) { document.getElementById("details").textContent = "Function: " + info; }
+function c() { document.getElementById("details").textContent = " "; }
 
 // ctrl-F for search
 window.addEventListener("keydown",function (e) {
@@ -42,23 +41,17 @@ function orig_load(e, attr) {
 	e.removeAttribute("_orig_"+attr);
 }
 
-function g_to_text(e) {
-	var text = find_child(e, "title").firstChild.nodeValue;
-	return (text)
-}
-
 function g_to_func(e) {
-	var func = g_to_text(e);
-	if (func != null)
-		func = func.replace(/ .*/, "");
-	return (func);
+	// Only strip the trailing sample summary. Names and paths may contain parentheses.
+	var title = e.getAttribute("data-title");
+	return title.slice(0, title.lastIndexOf(" ("));
 }
 
 function update_text(e) {
 	var r = find_child(e, "rect");
 	var t = find_child(e, "text");
 	var w = parseFloat(r.attributes["width"].value) -3;
-	var txt = find_child(e, "title").textContent.replace(/\([^(]*\)/,"");
+	var txt = g_to_func(e);
 	t.attributes["x"].value = parseFloat(r.attributes["x"].value) +3;
 	
 	// Smaller than this size won't fit anything
@@ -129,7 +122,8 @@ function zoom_parent(e) {
 	}
 }
 
-function zoom(node) { 
+function zoom(node) {
+	reset_search();
 	var attr = find_child(node, "rect").attributes;
 	var width = parseFloat(attr["width"].value);
 	var xmin = parseFloat(attr["x"].value);
@@ -183,6 +177,7 @@ function zoom(node) {
 }
 
 function unzoom() {
+	reset_search();
 	var unzoombtn = document.getElementById("unzoom");
 	unzoombtn.style["opacity"] = "0.0";
 	
@@ -197,10 +192,18 @@ function unzoom() {
 
 // search
 function reset_search() {
+	if (!searching)
+		return;
+
 	var el = document.getElementsByTagName("rect");
-	for (var i=0; i < el.length; i++){
-		orig_load(el[i], "fill")
-	}
+	for (var i = 0; i < el.length; i++)
+		orig_load(el[i], "fill");
+
+	searching = 0;
+	searchbtn.style["opacity"] = "0.1";
+	searchbtn.firstChild.nodeValue = "Search";
+	matchedtxt.style["opacity"] = "0.0";
+	matchedtxt.firstChild.nodeValue = "";
 }
 
 function search_prompt() {
@@ -212,102 +215,59 @@ function search_prompt() {
 		}
 	} else {
 		reset_search();
-		searching = 0;
-		searchbtn.style["opacity"] = "0.1";
-		searchbtn.firstChild.nodeValue = "Search"
-		matchedtxt.style["opacity"] = "0.0";
-		matchedtxt.firstChild.nodeValue = ""
 	}
 }
 
 function search(term) {
 	var re = new RegExp(term);
 	var el = document.getElementsByTagName("g");
-	var matches = new Object();
-	var maxwidth = 0;
+	var matches = [];
+	// A profile can have several roots, each covering only part of the view.
+	var minX = Infinity;
+	var maxEnd = -Infinity;
 	for (var i = 0; i < el.length; i++) {
 		var e = el[i];
-		if (e.attributes["class"].value != "func_g")
+		if (e.style.display == "none" || e.attributes["class"].value != "func_g")
 			continue;
-		var func = g_to_func(e);
 		var rect = find_child(e, "rect");
-		if (rect == null) {
-			// the rect might be wrapped in an anchor
-			// if nameattr href is being used
-			if (rect = find_child(e, "a")) {
-			    rect = find_child(r, "rect");
-			}
-		}
-		if (func == null || rect == null)
+		if (rect == null)
 			continue;
 
-		// Save max width. Only works as we have a root frame
-		var w = parseFloat(rect.attributes["width"].value);
-		if (w > maxwidth)
-			maxwidth = w;
+		var x = parseFloat(rect.attributes["x"].value);
+		var end = x + parseFloat(rect.attributes["width"].value);
+		if (end <= x)
+			continue;
+		minX = Math.min(minX, x);
+		maxEnd = Math.max(maxEnd, end);
 
-		if (func.match(re)) {
-			// highlight
-			var x = parseFloat(rect.attributes["x"].value);
+		if (re.test(g_to_func(e))) {
 			orig_save(rect, "fill");
-			rect.attributes["fill"].value =
-			    "rgb(230,0,230)";
-
-			// remember matches
-			if (matches[x] == undefined) {
-				matches[x] = w;
-			} else {
-				if (w > matches[x]) {
-					// overwrite with parent
-					matches[x] = w;
-				}
-			}
-			searching = 1;
+			rect.attributes["fill"].value = "rgb(230,0,230)";
+			matches.push({x: x, end: end});
 		}
 	}
-	if (!searching)
+	if (matches.length == 0 || maxEnd <= minX)
 		return;
 
+	searching = 1;
 	searchbtn.style["opacity"] = "1.0";
-	searchbtn.firstChild.nodeValue = "Reset Search"
+	searchbtn.firstChild.nodeValue = "Reset Search";
 
-	// calculate percent matched, excluding vertical overlap
+	// Count overlapping ancestors, descendants and rounded edges only once.
+	matches.sort(function(a, b) { return a.x - b.x; });
 	var count = 0;
-	var lastx = -1;
-	var lastw = 0;
-	var keys = Array();
-	for (k in matches) {
-		if (matches.hasOwnProperty(k))
-			keys.push(k);
-	}
-	// sort the matched frames by their x location
-	// ascending, then width descending
-	keys.sort(function(a, b){
-			return a - b;
-		if (a < b || a > b)
-			return a - b;
-		return matches[b] - matches[a];
-	});
-	// Step through frames saving only the biggest bottom-up frames
-	// thanks to the sort order. This relies on the tree property
-	// where children are always smaller than their parents.
-	for (var k in keys) {
-		var x = parseFloat(keys[k]);
-		var w = matches[keys[k]];
-		if (x >= lastx + lastw) {
-			count += w;
-			lastx = x;
-			lastw = w;
+	var lastEnd = minX;
+	for (var i = 0; i < matches.length; i++) {
+		var match = matches[i];
+		if (match.end > lastEnd) {
+			count += match.end - Math.max(match.x, lastEnd);
+			lastEnd = match.end;
 		}
 	}
-	// display matched percent
+
+	var pct = 100 * count / (maxEnd - minX);
 	matchedtxt.style["opacity"] = "1.0";
-	pct = 100 * count / maxwidth;7
-	if (pct == 100)
-		pct = "100"
-	else
-		pct = pct.toFixed(1)
-	matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+	matchedtxt.firstChild.nodeValue = "Matched: " + (pct == 100 ? "100" : pct.toFixed(1)) + "%";
 }
 function searchover(e) {
 	searchbtn.style["opacity"] = "1.0";

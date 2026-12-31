@@ -22,6 +22,8 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/ccfos/huatuo/internal/profiling/aggregation"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
@@ -143,25 +145,48 @@ func (f *formatter) write(ctx context.Context, w *types.AggregationWindow) error
 	if err := profilefmt.ClampNegativeSamples(ctx, f.taskID, &w.Aggregated); err != nil {
 		return err
 	}
+
 	var tree processor
 	var total int64
-	if err := profilefmt.WalkWindow(ctx, w, func(frames []string, value int64) error {
+	var stack []types.ProfileFrame
+	var labels []string
+	err := profilefmt.WalkSamples(ctx, &w.Aggregated, func(
+		frames []types.ProfileFrame,
+		kernelStart int,
+		sampleLabels []types.ProfileLabel,
+		weight int64,
+	) error {
 		// Zero identities remain in the aggregate but must not affect graph height.
-		if value == 0 {
+		if weight == 0 {
 			return nil
 		}
-
-		if value > math.MaxInt64-total {
+		if weight > math.MaxInt64-total {
 			return fmt.Errorf("flamegraph: total weight overflows int64")
 		}
+		total += weight
 
-		total += value
+		for i := kernelStart; i < len(frames); i++ {
+			if frames[i].File != "" && frames[i].Line > 0 {
+				frames[i].Name = kernelFunction(frames[i].Name)
+			}
+		}
+
+		if len(sampleLabels) > 0 {
+			labels = profilefmt.DisplayLabels(labels[:0], sampleLabels)
+			stack = stack[:0]
+			for _, label := range labels {
+				stack = append(stack, types.ProfileFrame{Name: label})
+			}
+			stack = append(stack, frames...)
+			frames = stack
+		}
 		tree.Process(Stack{
-			Names:   frames,
-			Samples: value,
+			Frames:  frames,
+			Samples: weight,
 		})
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 
@@ -174,3 +199,31 @@ func (f *formatter) write(ctx context.Context, w *types.AggregationWindow) error
 }
 
 func (f *formatter) Close() error { return f.destination.Close() }
+
+func displayName(frame types.ProfileFrame) string {
+	if frame.File == "" || frame.Line <= 0 {
+		return frame.Name
+	}
+	// Escape control characters and keep quotes around paths containing spaces.
+	file := strconv.Quote(frame.File)
+	if !strings.Contains(frame.File, " ") {
+		file = file[1 : len(file)-1]
+	}
+	return frame.Name + " " + file + ":" + strconv.FormatInt(frame.Line, 10)
+}
+
+// Merge instruction offsets on the same line only for main kernel symbols.
+func kernelFunction(name string) string {
+	symbol, ok := strings.CutSuffix(name, " [kernel]_[k]")
+	if !ok {
+		return name
+	}
+	fn, offset, ok := strings.Cut(symbol, "/+")
+	if !ok || fn == "" {
+		return name
+	}
+	if _, err := strconv.ParseUint(offset, 10, 64); err != nil {
+		return name
+	}
+	return fn + "_[k]"
+}
