@@ -78,10 +78,6 @@ func validateStackID(stackID int32) bool {
 	return stackID >= 0
 }
 
-func (r *nativeStackResolver) resolveKernelFrames(stackID int32) (frames []types.ProfileFrame, action batchCacheAction, err error) {
-	return r.resolveFrames(stackKey{stackID: stackID})
-}
-
 func (r *nativeStackResolver) resolveUserFrames(key stackKey) (frames []types.ProfileFrame, action batchCacheAction, err error) {
 	if key.pid == 0 && validateStackID(key.stackID) {
 		trace, err := r.readStack(key.stackID)

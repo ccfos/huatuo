@@ -521,7 +521,7 @@ func TestResolveStackWithFallback(t *testing.T) {
 						stackID: tt.id,
 					})
 				} else {
-					_, _, err = r.resolveKernelFrames(tt.id)
+					_, _, err = r.resolveFrames(stackKey{stackID: tt.id})
 				}
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("error = %v, want %v", err, tt.wantErr)
