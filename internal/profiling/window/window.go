@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -44,7 +44,7 @@ func Validate(w *types.AggregationWindow) error {
 		return err
 	}
 
-	return ValidateAggregated(context.Background(), a)
+	return validateAggregated(context.Background(), a, len(w.SampleTypes))
 }
 
 // ValidateDropReasons checks the supported reasons in decoded profiling data.
@@ -60,6 +60,18 @@ func ValidateDropReasons(droppedSamples map[string]uint64) error {
 
 // ValidateAggregated verifies the dictionary references in a decoded profile.
 func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
+	return validateAggregated(ctx, a, 0)
+}
+
+func validateSampleWidth(index, got, want int) error {
+	if got != want {
+		return fmt.Errorf("sample %d has %d values, want %d", index, got, want)
+	}
+	return nil
+}
+
+// A standalone aggregate has no sample type metadata to check against.
+func validateAggregated(ctx context.Context, a *types.AggregatedProfile, width int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -123,6 +135,11 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 		s := &a.Samples[i]
 		if len(s.Value) == 0 {
 			return fmt.Errorf("profiling sample %d has no values", i)
+		}
+		if width != 0 {
+			if err := validateSampleWidth(i, len(s.Value), width); err != nil {
+				return err
+			}
 		}
 		missingUserStack := uint64(s.UserStack) > uint64(len(a.Stacks))
 		missingKernelStack := uint64(s.KernelStack) > uint64(len(a.Stacks))
@@ -220,6 +237,9 @@ func SelectMetric(
 	view.Aggregated.Samples = slices.Clone(w.Aggregated.Samples)
 	for i := range view.Aggregated.Samples {
 		row := &view.Aggregated.Samples[i]
+		if err := validateSampleWidth(i, len(row.Value), len(w.SampleTypes)); err != nil {
+			return nil, err
+		}
 		row.Value = []int64{compute.Get(row.Value, index)}
 	}
 	return &view, nil
