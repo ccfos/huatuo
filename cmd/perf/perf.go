@@ -31,6 +31,8 @@ import (
 	"github.com/ccfos/huatuo/internal/pod"
 	flamegraphtui "github.com/ccfos/huatuo/internal/profiling/flamegraph/tui"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
+	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/version"
 )
 
@@ -47,6 +49,7 @@ var (
 //go:generate $BPF_COMPILE $BPF_INCLUDE -s $BPF_DIR/perf.c -o $BPF_DIR/perf.o
 
 func mainAction(ctx *cli.Context) error {
+	kernelLineMode := symbol.KernelLineMode(ctx.Int(toolcli.FileNameLineWithKernelFlagName))
 	showTUI := ctx.Bool("tui")
 	if showTUI {
 		if err := profilefmt.ValidateTUITerminal(); err != nil {
@@ -122,7 +125,7 @@ func mainAction(ctx *cli.Context) error {
 		return fmt.Errorf("stop perf sampling: %w", err)
 	}
 	if showTUI {
-		model, err := buildTUIModel(viewerCtx, b)
+		model, err := buildTUIModel(viewerCtx, b, kernelLineMode)
 		if err != nil {
 			return err
 		}
@@ -131,9 +134,9 @@ func mainAction(ctx *cli.Context) error {
 		}
 		return flamegraphtui.Run(viewerCtx, model, flamegraphtui.ViewerManagedSignals)
 	}
-	flameData, err := buildFlameData(b)
+	flameData, err := buildFlameData(b, kernelLineMode)
 	if err != nil {
-		return fmt.Errorf("parsedata err %w", err)
+		return fmt.Errorf("build flame data: %w", err)
 	}
 	if err := b.Close(); err != nil {
 		return fmt.Errorf("close perf sampling resources: %w", err)
@@ -150,6 +153,7 @@ func main() {
 	app.Name = perfToolName
 	app.Usage = "eBPF on-CPU sampling profiler for Linux, scoped by PID or container"
 	app.Flags = []cli.Flag{
+		toolcli.FileNameLineWithKernelFlag(),
 		&cli.StringFlag{
 			Name:  "bpf-path",
 			Value: "bpf/perf.o",
@@ -177,6 +181,9 @@ func main() {
 	}
 
 	app.Before = func(ctx *cli.Context) error {
+		if err := symbol.KernelLineMode(ctx.Int(toolcli.FileNameLineWithKernelFlagName)).Validate(); err != nil {
+			return fmt.Errorf("--%s: %w", toolcli.FileNameLineWithKernelFlagName, err)
+		}
 		log.SetOutput(io.Discard)
 		return nil
 	}

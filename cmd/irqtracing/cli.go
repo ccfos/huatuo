@@ -23,6 +23,7 @@ import (
 
 	profcli "github.com/ccfos/huatuo/internal/profiling/cli"
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
+	"github.com/ccfos/huatuo/internal/symbol"
 	"github.com/ccfos/huatuo/internal/toolcli"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
 	"github.com/ccfos/huatuo/internal/utils/cpuutil"
@@ -44,6 +45,7 @@ const (
 )
 
 type irqTracingConfig struct {
+	kernelLineMode           symbol.KernelLineMode
 	bpfPath                  string
 	cpuID                    int32
 	duration                 int
@@ -54,6 +56,7 @@ type irqTracingConfig struct {
 func appFlags() []cli.Flag {
 	return append(
 		toolcli.OutputFlags(toolcli.IRQOutput),
+		toolcli.FileNameLineWithKernelFlag(),
 		toolcli.TracerStartedTimestampFlag(),
 		&cli.StringFlag{
 			Name:  cliFlagBPFPath,
@@ -83,6 +86,9 @@ func appFlags() []cli.Flag {
 }
 
 func validateFlags(c *cli.Context, out toolcli.OutputOptions) error {
+	if err := symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)).Validate(); err != nil {
+		return fmt.Errorf("--%s: %w", toolcli.FileNameLineWithKernelFlagName, err)
+	}
 	if c.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %q", c.Args().Slice())
 	}
@@ -111,6 +117,7 @@ func loadConfig(c *cli.Context, out toolcli.OutputOptions) (irqTracingConfig, er
 	}
 
 	return irqTracingConfig{
+		kernelLineMode:           symbol.KernelLineMode(c.Int(toolcli.FileNameLineWithKernelFlagName)),
 		bpfPath:                  c.String(cliFlagBPFPath),
 		cpuID:                    cpuID,
 		duration:                 duration,

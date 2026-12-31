@@ -31,6 +31,46 @@ import (
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
+func checkGoFunctionWithoutSourcePosition(t *testing.T, raw []byte, first *gosym.Func) {
+	t.Helper()
+	file := openELFFixture(t, raw)
+	section := goPCLNSection(file)
+	// Clear the first function's pcfile offset to simulate missing source information.
+	data := raw[section.Offset:]
+	index := data[goWord(data[8:], file.ByteOrder, int(data[7]), 7):]
+	record := file.ByteOrder.Uint32(index[4:])
+	file.ByteOrder.PutUint32(index[record+20:], 0)
+
+	pc := first.Entry
+	var lineState lineResolverState
+	lines := lineState.open("no-source", func() (addr2line.LineResolver, error) {
+		return newDetachedGoResolver(file, section)
+	})
+	defer lines.close()
+
+	// A repeated lookup must not turn a name-only result into a cached miss.
+	for range 2 {
+		var f ResolvedFrame
+		f.LineInfo, f.LineErr = lines.resolve(pc)
+		if !errors.Is(f.LineErr, addr2line.ErrSourceLineNotFound) || errors.Is(f.LineErr, addr2line.ErrOutsideGoText) {
+			t.Fatalf("missing source position: %+v", f)
+		}
+
+		stack := ResolvedStack{
+			PCs:    []uint64{pc},
+			Frames: []ResolvedFrame{f},
+		}
+		output := stack.FormatBatchFrames()
+		if len(output) != 1 || output[0] != (types.ProfileFrame{Name: first.Name}) {
+			t.Errorf("profile frames = %+v, want the Go function name only", output)
+		}
+		locations := stack.FormatFramesByPC()
+		if len(locations) != 1 || len(locations[0]) != 1 || locations[0][0] != (types.ProfileFrame{Name: first.Name}) {
+			t.Errorf("event stack = %+v", locations)
+		}
+	}
+}
+
 func TestGoPCLNReaders(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "main.go")
@@ -125,6 +165,7 @@ func TestGoPCLNReaders(t *testing.T) {
 				checkStrippedGoTextAnchor(t, raw, header, start, fn.Entry)
 				return
 			}
+			checkGoFunctionWithoutSourcePosition(t, bytes.Clone(raw), &table.Funcs[0])
 			checkGoRuntimeTextAnchor(t, file, raw, section.Offset, source)
 			checkGoPCLNNameBudget(t, file, table, bytes.Clone(raw[section.Offset:section.Offset+section.Size]))
 			for _, test := range []struct {

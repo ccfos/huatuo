@@ -81,6 +81,7 @@ var appFlags = append(
 		Usage:   "The number of samples to collect per second",
 		Value:   99,
 	},
+	toolcli.FileNameLineWithKernelFlag(),
 	&cli.BoolFlag{
 		Name:  "with-hardware-pmu",
 		Usage: "Use the hardware PMU for native on-CPU profiling and fail if unavailable",

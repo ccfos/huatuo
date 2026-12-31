@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"runtime/debug"
 
 	"github.com/ccfos/huatuo/internal/symbol/addr2line"
@@ -36,6 +37,18 @@ const (
 	// allowance. Reserve 4 KiB for reader state.
 	maxPCLNTableBytes = (64 << 20) - (4 << 10)
 )
+
+func isGoELF(file *elf.File) bool {
+	// External linking may merge pclntab into another section. readPCLN
+	// can still locate it using Go's runtime symbol bounds in that file.
+	for _, section := range file.Sections {
+		switch section.Name {
+		case ".gopclntab", ".data.rel.ro.gopclntab", ".go.buildinfo", ".note.go.buildid":
+			return true
+		}
+	}
+	return false
+}
 
 func goPCLNSection(file *elf.File) *elf.Section {
 	if section := file.Section(".gopclntab"); section != nil {
@@ -63,6 +76,32 @@ func ReadGoSymtab(ctx context.Context, file *elf.File, wanted func(string) bool)
 				(wanted != nil && wanted(name))
 		})
 	return symtab
+}
+
+// newGoLineResolver borrows the verified file and its parsed ELF headers.
+// Compressed sections need debug/elf's decompressor, not their raw bytes.
+func newGoLineResolver(input *os.File, file *elf.File) (addr2line.LineResolver, error) {
+	section := goPCLNSection(file)
+	if section != nil && section.Flags&elf.SHF_COMPRESSED != 0 {
+		return newDetachedGoResolver(file, section)
+	}
+
+	mapping, err := addr2line.MapELF(input)
+	// A large executable can still have a small, readable pclntab.
+	if errors.Is(err, addr2line.ErrELFTooLarge) {
+		return newDetachedGoResolver(file, section)
+	}
+	if err != nil {
+		return nil, err
+	}
+	reader := addr2line.NewGoPCLN(mapping)
+	if err := initGoPCLN(context.Background(), reader, file, section, mapping, true, nil); err != nil {
+		if closeErr := reader.Close(); closeErr != nil {
+			return reader, errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
+	return reader, nil
 }
 
 // ReadGoPCLN copies pclntab for a snapshot that may outlive the open file.

@@ -18,7 +18,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
+	"os"
 	"os/signal"
+	"reflect"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -30,11 +34,26 @@ func hotLoop() {
 	for i := uint64(0); i < 1000000; i++ {
 		sink += i * 2654435761
 	}
+	// Keep the sampled computation live without adding work to each iteration.
+	runtime.KeepAlive(sink)
 }
 
 func main() {
 	cpuWorker := flag.Bool("cpu-worker", false, "keep a CPU worker busy while pacing memory allocations")
+	reportPC := flag.Bool("report-pc", false, "report the hot loop's address and source lines, then wait for EOF")
 	flag.Parse()
+
+	if *reportPC {
+		pc := reflect.ValueOf(hotLoop).Pointer()
+		fn := runtime.FuncForPC(pc)
+		file, line := fn.FileLine(pc)
+		_, nextLine := fn.FileLine(pc + 1)
+		fmt.Printf("%#x %s %q %d %d\n", pc, fn.Name(), file, line, nextLine)
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			panic(err)
+		}
+		return
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()

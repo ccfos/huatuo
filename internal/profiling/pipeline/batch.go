@@ -41,7 +41,7 @@ func (b *BatchBuilder) Append(sample *aggregation.Sample, enqueue func(*SampleBa
 		return err
 	}
 
-	if len(b.batch.Samples) == MaxBatchSamples || size > MaxBatchTextBytes-b.textBytes {
+	if len(b.batch.Samples) == MaxBatchSamples || size > types.MaxProfileBatchTextBytes-b.textBytes {
 		if err := b.Flush(enqueue); err != nil {
 			return err
 		}
@@ -87,8 +87,8 @@ func validateBatch(batch *SampleBatch) error {
 			return fmt.Errorf("profiling sample %d: %w", i, err)
 		}
 
-		if n > MaxBatchTextBytes-size {
-			return fmt.Errorf("profiling batch text exceeds %d bytes", MaxBatchTextBytes)
+		if n > types.MaxProfileBatchTextBytes-size {
+			return fmt.Errorf("profiling batch text exceeds %d bytes", types.MaxProfileBatchTextBytes)
 		}
 
 		size += n
@@ -100,8 +100,8 @@ func validateBatch(batch *SampleBatch) error {
 // SampleTextSize also checks per-sample limits. Providers use the same limits
 // when forming batches; Enqueue checks them again at the ownership boundary.
 func SampleTextSize(sample *aggregation.Sample) (int, error) {
-	if len(sample.UserFrames) > MaxSampleFrames ||
-		len(sample.KernelFrames) > MaxSampleFrames ||
+	if len(sample.UserFrames) > types.MaxProfileSampleFrames ||
+		len(sample.KernelFrames) > types.MaxProfileSampleFrames ||
 		len(sample.Labels) > MaxSampleLabels {
 		return 0, fmt.Errorf("profiling sample exceeds frame or label limit")
 	}
@@ -110,8 +110,8 @@ func SampleTextSize(sample *aggregation.Sample) (int, error) {
 	for _, frames := range [][]types.ProfileFrame{sample.UserFrames, sample.KernelFrames} {
 		for i := range frames {
 			for _, s := range []string{frames[i].Name, frames[i].File} {
-				if len(s) > MaxBatchTextBytes-size {
-					return 0, fmt.Errorf("profiling sample text exceeds %d bytes", MaxBatchTextBytes)
+				if len(s) > types.MaxProfileBatchTextBytes-size {
+					return 0, fmt.Errorf("profiling sample text exceeds %d bytes", types.MaxProfileBatchTextBytes)
 				}
 
 				size += len(s)
@@ -122,8 +122,8 @@ func SampleTextSize(sample *aggregation.Sample) (int, error) {
 	for i := range sample.Labels {
 		label := &sample.Labels[i]
 		for _, s := range []string{label.Name, label.StringValue, label.NumberUnit} {
-			if len(s) > MaxBatchTextBytes-size {
-				return 0, fmt.Errorf("profiling sample text exceeds %d bytes", MaxBatchTextBytes)
+			if len(s) > types.MaxProfileBatchTextBytes-size {
+				return 0, fmt.Errorf("profiling sample text exceeds %d bytes", types.MaxProfileBatchTextBytes)
 			}
 
 			size += len(s)

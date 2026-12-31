@@ -49,6 +49,11 @@ func TestValidateFlags(t *testing.T) {
 		{name: "reserved All", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock", "--tracer-task-id", "All"}, wantErr: "non-zero 20-character XID"},
 		{name: "remote missing task", args: []string{"--output-format", "stream", "--output-path", "/run/toolstream.sock"}},
 		{name: "local task", args: []string{"--output-format", "collapsed", "--output-path", "profile", "--tracer-task-id", "d0000000000000000010"}},
+		{
+			name:    "invalid line mode",
+			args:    []string{"--file-name-line-with-kernel", "3"},
+			wantErr: "--file-name-line-with-kernel",
+		},
 		{name: "unexpected argument", args: []string{"extra"}, wantErr: "unexpected arguments"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,6 +97,7 @@ func TestLoadConfig(t *testing.T) {
 		"--cpu-list", "0",
 		"--duration", "5",
 		"--max-events-per-second-per-cpu", "1000",
+		"--file-name-line-with-kernel", "2",
 		"--output-format", "svg",
 	)
 
@@ -102,6 +108,9 @@ func TestLoadConfig(t *testing.T) {
 	cfg, err := loadConfig(ctx, out)
 	if err != nil {
 		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.kernelLineMode != 2 {
+		t.Fatalf("source line settings = %+v", cfg)
 	}
 	if cfg.bpfPath != "/tmp/irqtracing.o" || cfg.cpuID != 0 ||
 		cfg.duration != 5 || cfg.maxEventsPerSecondPerCPU != 1000 ||
@@ -119,6 +128,9 @@ func TestDefaultOutputIsCollapsed(t *testing.T) {
 	cfg, err := loadConfig(ctx, out)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.kernelLineMode != 0 {
+		t.Fatalf("unexpected default source settings: %+v", cfg)
 	}
 	if cfg.output.Format != output.Collapsed {
 		t.Fatalf("default output = %q, want collapsed", cfg.output.Format)

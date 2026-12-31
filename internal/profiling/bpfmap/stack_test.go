@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 )
@@ -42,8 +43,8 @@ func (s *stackMapStub) ReadMap(mapID uint32, key []byte) ([]byte, error) {
 
 func TestReadStackTrace(t *testing.T) {
 	t.Parallel()
-	raw := make([]byte, StackTraceLen*8)
-	var want [StackTraceLen]uint64
+	raw := make([]byte, unix.PERF_MAX_STACK_DEPTH*8)
+	var want [unix.PERF_MAX_STACK_DEPTH]uint64
 	for i := range want {
 		want[i] = uint64(i+1)<<32 | uint64(i)
 		binary.LittleEndian.PutUint64(raw[i*8:], want[i])
@@ -114,7 +115,7 @@ func TestReadStackTrace(t *testing.T) {
 				t.Fatalf("lookup = (%d, %d), want (7, %d)", obj.mapID, obj.stackID, tt.id)
 			}
 			if tt.wantErr != nil {
-				if got != ([StackTraceLen]uint64{}) {
+				if got != ([unix.PERF_MAX_STACK_DEPTH]uint64{}) {
 					t.Fatal("failed read returned partial stack")
 				}
 				return
@@ -157,7 +158,7 @@ func TestStackFrames(t *testing.T) {
 }
 
 func BenchmarkReadStackTrace(b *testing.B) {
-	raw := make([]byte, StackTraceLen*8)
+	raw := make([]byte, unix.PERF_MAX_STACK_DEPTH*8)
 	raw[0] = 1
 	obj := &stackMapStub{raw: raw}
 	b.ReportAllocs()

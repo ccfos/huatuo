@@ -242,7 +242,7 @@ func BenchmarkPipelineBatchCycle(b *testing.B) {
 			name:  "text1MiB",
 			count: 1,
 			depth: 1,
-			text:  MaxBatchTextBytes,
+			text:  types.MaxProfileBatchTextBytes,
 		},
 		{
 			name:   "identities1024",
@@ -425,7 +425,7 @@ func BenchmarkPipelineQueuedBurst(b *testing.B) {
 					batch := &SampleBatch{Samples: make([]aggregation.Sample, MaxBatchSamples)}
 					for i := range batch.Samples {
 						batch.Samples[i] = aggregation.Sample{
-							UserFrames: []types.ProfileFrame{{Name: strings.Repeat("x", MaxBatchTextBytes/MaxBatchSamples)}},
+							UserFrames: []types.ProfileFrame{{Name: strings.Repeat("x", types.MaxProfileBatchTextBytes/MaxBatchSamples)}},
 							Value:      []int64{1},
 						}
 					}
@@ -438,7 +438,7 @@ func BenchmarkPipelineQueuedBurst(b *testing.B) {
 				runtime.KeepAlive(p)
 			}
 
-			b.ReportMetric(float64(capacity*MaxBatchTextBytes), "queued-text-B/op")
+			b.ReportMetric(float64(capacity*types.MaxProfileBatchTextBytes), "queued-text-B/op")
 		})
 	}
 }

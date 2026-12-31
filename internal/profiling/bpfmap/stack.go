@@ -22,20 +22,18 @@ import (
 	"strings"
 
 	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
 
 	"github.com/ccfos/huatuo/internal/bpf"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
-// StackTraceLen matches PERF_MAX_STACK_DEPTH used when allocating BPF stack maps.
-const StackTraceLen = 127
-
 // ReadStackTrace reads a stack by ID, including ID zero. Callers must filter
 // capture-failure sentinels before reading. Missing lookups wrap ErrStackNotFound;
 // malformed values wrap ErrInvalidStackData. Other lookup errors retain their
 // identity. No partial stack is returned.
-func ReadStackTrace(b bpf.BPF, mapID, stackID uint32) ([StackTraceLen]uint64, error) {
-	var stack [StackTraceLen]uint64
+func ReadStackTrace(b bpf.BPF, mapID, stackID uint32) ([unix.PERF_MAX_STACK_DEPTH]uint64, error) {
+	var stack [unix.PERF_MAX_STACK_DEPTH]uint64
 	var key [4]byte
 	binary.LittleEndian.PutUint32(key[:], stackID)
 	raw, err := b.ReadMap(mapID, key[:])
@@ -51,10 +49,10 @@ func ReadStackTrace(b bpf.BPF, mapID, stackID uint32) ([StackTraceLen]uint64, er
 		return stack, fmt.Errorf("read stack map %d ID %d: %w", mapID, stackID, ErrStackNotFound)
 	}
 
-	if len(raw) != StackTraceLen*8 {
+	if len(raw) != len(stack)*8 {
 		return stack, fmt.Errorf(
 			"%w: map %d ID %d: got %d bytes, want %d",
-			ErrInvalidStackData, mapID, stackID, len(raw), StackTraceLen*8,
+			ErrInvalidStackData, mapID, stackID, len(raw), len(stack)*8,
 		)
 	}
 

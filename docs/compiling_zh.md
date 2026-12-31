@@ -72,6 +72,16 @@ go install capnproto.org/go/capnp/v3/capnpc-go@v3.1.0-alpha.2
 $ make
 ```
 
+## Go 编译优化
+
+默认构建使用 Go 编译器的优化和内联设置（`GO_DEBUG=0`）。设置 `GO_DEBUG=1` 可为所有应用命令及其依赖禁用优化（`-N`）和内联（`-l`）。
+
+```bash
+make GO_DEBUG=1
+```
+
+此开关不改变链接参数。默认的 `-s -w` 仍会移除符号表和 DWARF 调试信息。
+
 ## BPF 调试编译
 
 通过 `BPF_DEBUG=1` 将 `-DDEBUG_BPF` 传给 Clang，把调试代码编译进 BPF 对象：

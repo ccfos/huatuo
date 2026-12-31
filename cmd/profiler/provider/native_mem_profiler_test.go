@@ -753,7 +753,7 @@ func BenchmarkRetainedBurstDelivery(b *testing.B) {
 					processor := nativeSampleProcessor{
 						mode:        mode,
 						kernelCache: make(map[int32][]types.ProfileFrame),
-						userCache:   make(map[userStackCacheKey][]types.ProfileFrame),
+						userCache:   make(map[stackKey][]types.ProfileFrame),
 					}
 					var total int64
 					err := processor.enqueueSamples(events, func(v int64) (int64, error) { return v * 4096, nil }, func(batch *pipeline.SampleBatch) error {

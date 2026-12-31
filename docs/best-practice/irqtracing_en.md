@@ -34,6 +34,14 @@ The optional `--cpu-list` traces all CPUs when omitted or empty. Currently only 
 
 The optional `--max-events-per-second-per-cpu N` limits the total source and victim stack samples collected per tracked CPU per second. Omitting it or setting it to `0` disables the limit. When enabled, `N` must be between 2 and 8589934590. The per-CPU budget is split as evenly as possible between `softirq_raise` and `softirq_entry`; for odd budgets, raise gets the extra sample. In all-CPU mode, the system-wide budget grows with the number of tracked CPUs.
 
+For the main kernel, `--file-name-line-with-kernel` accepts three values. `0` (default) resolves symbols only, `1` adds files and lines, and `2` also expands available inline frames. Main-kernel line lookup requires a local `vmlinux` matching the running kernel’s GNU Build ID. Kernel modules use symbols only.
+
+In all modes, user-space C and C++ stacks include available source lines and DWARF inline frames. Go uses `pclntab` and returns at most one source location per address. In an ELF containing both Go and native code, only addresses outside the Go function table’s range use DWARF. DWARF lookup supports only x86-64 ELF files. For other architectures, the tool retains symbols or addresses when Go source information is unavailable. For unnamed user frames, `ELF` marks a virtual address in the file and `PC` marks a runtime address.
+
+Each task can open up to 16 source line readers at once and cache results for up to 32,768 addresses and an estimated 16 MiB. Mode `0` assigns the full cache budget to user space. Modes `1` and `2` reserve 8,192 entries and 4 MiB of that budget for the main kernel. Lookups continue when a cache fills.
+
+The tool caches process mappings by PID. If a stack contains an address outside all cached mappings, the tool can reread `/proc/<pid>/maps` once for that stack. It adds nonoverlapping code mappings only if the process start time and executable still match and the cache has space. If the reread detects a different start time or executable, the entire user stack shows raw addresses for that lookup. Existing mappings remain unchanged during collection. PID reuse, a new executable, or a remapped address can cause missing or stale user-space symbols and lines. Start a new collection to read the current mappings.
+
 ## Output
 
 Supported formats are `collapsed` (default), `flamegraph`, `svg`, `tui`, `json`, and `stream`. Local output defaults to stdout. Stream requires a Unix socket and uses synchronous storage acknowledgement. Local results go to the specified file, directory, or `stdout`. With `stdout`, terminals, redirection, or log systems may retain collected data. A nonexistent path is treated as a new file unless it ends with `/`, which creates a directory. `collapsed` emits folded stacks for flame graph tools:

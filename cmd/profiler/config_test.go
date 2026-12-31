@@ -108,6 +108,23 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadNativeSourceLineSettings(t *testing.T) {
+	for _, mode := range []int{0, 1, 2} {
+		args := []string{"--type", "cpu", "--language", "c"}
+		if mode != 0 {
+			args = append(args, "--file-name-line-with-kernel", strconv.Itoa(mode))
+		}
+		ctx := newValidationCLIContext(t, args...)
+		cfg, err := loadConfig(ctx, testProfileOutput(t, ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int(cfg.Provider.KernelLineMode) != mode {
+			t.Fatalf("line mode = %d, want %d", cfg.Provider.KernelLineMode, mode)
+		}
+	}
+}
+
 func TestParseSeconds(t *testing.T) {
 	const maxSeconds = int64(math.MaxInt64) / int64(time.Second)
 	for _, tc := range []struct {

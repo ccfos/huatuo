@@ -77,7 +77,12 @@ func StartStackResolver(ctx context.Context, object bpf.BPF) (*StackResolver, er
 
 func (s *StackResolver) readStackEvents(ctx context.Context) {
 	defer close(s.done)
-	resolver := symbol.NewUsymResolver()
+	resolver := symbol.NewResolver(symbol.KernelLinesDisabled)
+	defer func() {
+		if err := resolver.Close(); err != nil {
+			log.WithError(err).Warn("close IO stack resolver")
+		}
+	}()
 	var record bpf.PerfEventRawRecord
 	var event abi.IotracingProfileStackEvent
 	for ctx.Err() == nil {
@@ -120,7 +125,7 @@ func (s *StackResolver) drain(ctx context.Context) {
 	}
 }
 
-func (s *StackResolver) resolveUserStack(resolver *symbol.UsymResolver, event abi.IotracingProfileStackEvent) error {
+func (s *StackResolver) resolveUserStack(resolver *symbol.Resolver, event abi.IotracingProfileStackEvent) error {
 	s.mu.Lock()
 	if s.bpf == nil || event.UserStack < 0 || s.frames[event] != nil {
 		s.mu.Unlock()
@@ -132,11 +137,16 @@ func (s *StackResolver) resolveUserStack(resolver *symbol.UsymResolver, event ab
 		return err
 	}
 
-	var names []string
-	if sameProcess(event.TGID, event.ProcessStartNS) {
-		names = resolver.UsymStackStrsReversed(event.TGID, trace[:], len(trace))
+	var frames []types.ProfileFrame
+	if event.TGID != 0 && sameProcess(event.TGID, event.ProcessStartNS) {
+		stack := resolver.Symbolize(event.TGID, trace[:])
+		if stack.Err != nil {
+			return stack.Err
+		}
+		frames = stack.FormatBatchFrames()
+	} else {
+		frames = bpfmap.StackFrames(trace[:], nil)
 	}
-	frames := bpfmap.StackFrames(trace[:], names)
 
 	s.mu.Lock()
 	if s.bpf != nil {

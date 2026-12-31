@@ -32,10 +32,8 @@ const (
 )
 
 const (
-	MaxBatchSamples   = 256
-	MaxBatchTextBytes = 1 << 20
-	MaxSampleFrames   = 4096
-	MaxSampleLabels   = 64
+	MaxBatchSamples = 256
+	MaxSampleLabels = 64
 )
 
 type AggregationConfig struct {

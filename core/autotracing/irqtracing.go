@@ -53,13 +53,11 @@ func newIRQTracing() (*tracing.EventTracingAttr, error) {
 }
 
 type irqTracing struct {
-	config             IRQTracingConfig
-	sampleInterval     time.Duration
-	intervalTracing    time.Duration
-	traceDuration      time.Duration
-	maxEventsPerSecond uint64
-	detector           irqTracingDetector
-	lastTraceAt        time.Time
+	config          IRQTracingConfig
+	sampleInterval  time.Duration
+	intervalTracing time.Duration
+	detector        irqTracingDetector
+	lastTraceAt     time.Time
 }
 
 type irqTracingData struct {
@@ -86,21 +84,19 @@ type CPUIrqUsageStatus struct {
 	DeltaPercent    int64 `json:"delta_usage"`
 }
 
-func (c *irqTracing) applyConfig(config IRQTracingConfig) error {
+func (c *irqTracing) applyConfig(config *IRQTracingConfig) error {
 	if err := config.validate(); err != nil {
 		return fmt.Errorf("validate irq tracing config: %w", err)
 	}
 
 	c.sampleInterval = time.Duration(config.SampleInterval) * time.Second
 	c.intervalTracing = time.Duration(config.IntervalTracing) * time.Second
-	c.traceDuration = time.Duration(config.RunTracingToolTimeout) * time.Second
-	c.maxEventsPerSecond = config.MaxEventsPerSecond
-	c.config = config
+	c.config = *config
 	return nil
 }
 
 func (c *irqTracing) Start(ctx context.Context) error {
-	if err := c.applyConfig(configSnapshot().IRQTracing); err != nil {
+	if err := c.applyConfig(&configSnapshot().IRQTracing); err != nil {
 		return err
 	}
 	fs, err := procfs.NewDefaultFS()
@@ -173,7 +169,7 @@ func (c *irqTracing) buildTracingAndSave(ctx context.Context, match irqTracingMa
 	}
 
 	started := timeutil.Now()
-	if err := runIRQTracing(ctx, tracerID, started, data.ProfileCPU, c.traceDuration, c.maxEventsPerSecond); err != nil {
+	if err := runIRQTracing(ctx, tracerID, started, data.ProfileCPU, &config); err != nil {
 		data.ProfileStatus = "failed"
 		log.WithError(err).WithField("tracer_id", tracerID).
 			WithField("profile_cpu", data.ProfileCPU).Warn("IRQ profile collection failed")
@@ -198,17 +194,17 @@ func runIRQTracing(
 	parent context.Context,
 	tracerID string, started timeutil.Timestamp,
 	cpuID int,
-	duration time.Duration,
-	maxEventsPerSecond uint64,
+	config *IRQTracingConfig,
 ) error {
-	ctx, cancel := context.WithTimeout(parent, duration+30*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(config.RunTracingToolTimeout+30)*time.Second)
 	defer cancel()
 
 	args := []string{
 		"--bpf-path", filepath.Join(internalconfig.CoreBpfDir, "irqtracing.o"),
 		"--cpu-list", strconv.Itoa(cpuID),
-		"--duration", strconv.FormatInt(int64(duration/time.Second), 10),
-		"--max-events-per-second-per-cpu", strconv.FormatUint(maxEventsPerSecond, 10),
+		"--duration", strconv.FormatInt(config.RunTracingToolTimeout, 10),
+		"--max-events-per-second-per-cpu", strconv.FormatUint(config.MaxEventsPerSecond, 10),
+		"--" + toolcli.FileNameLineWithKernelFlagName, strconv.Itoa(int(config.KernelLineMode)),
 		"--" + toolcli.FormatFlag, string(output.Stream),
 		"--" + toolcli.SyncModeFlagName, "sync",
 		"--" + toolcli.PathFlag, toolstream.DefaultSockPath,

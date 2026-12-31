@@ -216,11 +216,11 @@ func (r *ringBufferContext) readOffCPUBatch(enqueue func(*pipeline.SampleBatch) 
 func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipeline.SampleBatch) error) error {
 	stacks := nativeStackResolver{
 		bpf:        r.bpf,
-		usym:       r.usym,
+		resolver:   r.resolver,
 		stackMapID: r.stackMapAID,
 	}
 	// Reuse immutable frames within this batch; later batches resolve anew.
-	userCache := make(map[userStackCacheKey][]types.ProfileFrame)
+	userCache := make(map[stackKey][]types.ProfileFrame)
 	kernelCache := make(map[int32][]types.ProfileFrame)
 	var builder pipeline.BatchBuilder
 	for _, record := range events {
@@ -242,30 +242,32 @@ func (r *ringBufferContext) enqueueOffCPUBatch(events []any, enqueue func(*pipel
 		}
 
 		// Missing stacks remain retryable while the BPF map is live.
-		userKey := userStackCacheKey{
-			PID:     pid,
-			StackID: event.Base.Userstack,
+		userKey := stackKey{
+			pid:     pid,
+			stackID: event.Base.Userstack,
 		}
 		user := userCache[userKey]
 		if user == nil {
-			user, err = stacks.resolveUserFrames(event.Base.Userstack, pid)
+			var action batchCacheAction
+			user, action, err = stacks.resolveUserFrames(userKey)
 			if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 				return err
 			}
 
-			if len(user) != 0 {
+			if action.apply(userCache, kernelCache) && len(user) != 0 {
 				userCache[userKey] = user
 			}
 		}
 
 		kernel := kernelCache[event.Base.Kernstack]
 		if kernel == nil {
-			kernel, err = stacks.resolveKernelFrames(event.Base.Kernstack)
+			var action batchCacheAction
+			kernel, action, err = stacks.resolveKernelFrames(event.Base.Kernstack)
 			if err != nil && !errors.Is(err, bpfmap.ErrStackNotFound) {
 				return err
 			}
 
-			if len(kernel) != 0 {
+			if action.apply(userCache, kernelCache) && len(kernel) != 0 {
 				kernelCache[event.Base.Kernstack] = kernel
 			}
 		}
