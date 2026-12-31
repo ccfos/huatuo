@@ -27,13 +27,13 @@ Press `Ctrl+C` to stop following the logs. To stop the services and keep the con
 replace `logs --tail 100 -f` with `stop` in the command above.
 After changing the source, rerun `sudo make compose-dev-up`.
 
-After debugging, remove the containers, data volumes, and development image:
+After debugging, remove the containers and development image.
 
 ```bash
 sudo make compose-dev-down
 ```
 
-This command deletes the Elasticsearch data volume. Do not run it if you need to retain the data.
+The next `sudo make compose-dev-up` reuses the Elasticsearch, Prometheus, and Grafana data in the same Compose project.
 
 ## BPF Debugging
 

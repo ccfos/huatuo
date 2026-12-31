@@ -56,8 +56,9 @@ interval overview and profiling label filters. Install this plugin when using an
 
 ### Continuous profiling in the development stack
 
-Before upgrading an existing development stack, back up any Elasticsearch indices
-you need to keep. Recreating the container can erase them.
+Before switching an existing development stack to the shared volume, back up the
+Elasticsearch indices, Prometheus metrics, and Grafana data you need. Compose
+does not migrate data from old containers or other volumes.
 
 From the repository root, start the development stack with ES storage, API authentication,
 and Grafana data sources configured:
@@ -65,6 +66,16 @@ and Grafana data sources configured:
 ```bash
 make compose-dev-up
 ```
+
+Elasticsearch, Prometheus, and Grafana share the root of the `huatuo-data`
+volume in this Compose project. The `data-init` service sets the root permissions
+to `1777` so each service can create files under its own user ID. Use this
+shared directory only for local development.
+
+Grafana, the API server, and the collector wait for the Elasticsearch HTTP
+check and the Prometheus `/-/ready` check to pass. The collector also waits
+for Grafana. A successful Elasticsearch HTTP check does not guarantee that
+all indices are writable.
 
 The development stack uses `GF_USERS_HOME_PAGE` to open the AutoTracing Event dashboard
 from Grafana Home with region `pre-test` and the collector container's hostname
@@ -158,4 +169,5 @@ waits for a 30-second idle baseline and then runs a 60-second read-only benchmar
 includes `region`, `hostname`, `container_id`, and `window` for MCP queries. You can also use
 `--with-idle-time` with profiling modes. Each trial waits for its own baseline.
 
-After the trial, run `make compose-dev-down` to stop and remove the development stack.
+After the trial, run `make compose-dev-down` to remove the containers and development
+image. The next `make compose-dev-up` in the same project reuses the data volumes.

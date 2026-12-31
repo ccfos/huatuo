@@ -55,7 +55,7 @@ Build a development image from the current source and start the collector, API S
 make compose-dev-up
 ```
 
-Stop the environment and remove its containers, volumes, and local development image:
+Remove the containers and local development image while keeping the data volumes.
 
 ```bash
 make compose-dev-down

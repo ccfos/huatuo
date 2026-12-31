@@ -28,13 +28,13 @@ sudo docker compose -f build/docker/docker-compose.yml -f build/docker/docker-co
 按 `Ctrl+C` 仅退出日志跟踪。要停止服务并保留容器，将上条命令中的 `logs --tail 100 -f` 换成 `stop`。
 修改源码后，重新运行 `sudo make compose-dev-up`。
 
-调试结束后删除容器、数据卷和开发镜像：
+调试结束后，删除容器和开发镜像。
 
 ```bash
 sudo make compose-dev-down
 ```
 
-该命令会删除 Elasticsearch 数据卷。需要保留联调数据时，不要执行该命令。
+该命令保留数据卷。在同一 Compose 项目中再次运行 `sudo make compose-dev-up`，会复用 Elasticsearch、Prometheus 和 Grafana 的数据。
 
 ## BPF 调试
 

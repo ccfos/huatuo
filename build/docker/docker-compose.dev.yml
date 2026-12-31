@@ -4,16 +4,46 @@ x-logging: &dev-logging
     max-size: "10m"
     max-file: "3"
 
+x-data-dir-ready: &data-dir-ready
+  data-init: {condition: service_completed_successfully}
+
+x-storage-apis-ready: &storage-apis-ready
+  elasticsearch: {condition: service_healthy}
+  prometheus: {condition: service_healthy}
+
 services:
+  # The services run as different users. Keep the volume root writable
+  # without letting any one image set its permissions on first mount.
+  data-init:
+    image: huatuo/huatuo-bamai:dev
+    pull_policy: never
+    network_mode: none
+    volumes:
+      - huatuo-data:/data:nocopy
+    command: chmod 1777 /data
+
   elasticsearch:
     logging: *dev-logging
+    depends_on: *data-dir-ready
+    volumes:
+      - huatuo-data:/usr/share/elasticsearch/data:nocopy
 
   prometheus:
     logging: *dev-logging
+    depends_on: *data-dir-ready
+    volumes:
+      - huatuo-data:/prometheus:nocopy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "3", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+      start_period: 30s
 
   huatuo-apiserver:
     image: huatuo/huatuo-bamai:dev
     logging: *dev-logging
+    depends_on: *storage-apis-ready
     pull_policy: never
     build:
       context: ../..
@@ -27,6 +57,7 @@ services:
   huatuo-bamai:
     image: huatuo/huatuo-bamai:dev
     logging: *dev-logging
+    depends_on: *storage-apis-ready
     pull_policy: never
     hostname: huatuo-dev-node
     command: ["./bin/huatuo-bamai", "--region", "pre-test", "--config", "huatuo-bamai.conf"]
@@ -36,9 +67,15 @@ services:
 
   grafana:
     logging: *dev-logging
+    depends_on:
+      <<: [*data-dir-ready, *storage-apis-ready]
     environment:
       GF_USERS_HOME_PAGE: "/d/huatuo-autotracing-and-events?var-region=pre-test&var-hostname=huatuo-dev-node"
       # Match the grafana-mcp user in devconf/huatuo-apiserver.conf.
       HUATUO_GRAFANA_MCP_TOKEN: huatuo-dev-grafana-mcp-token
     volumes:
       - ./devconf/pyroscope.yaml:/etc/grafana/provisioning/datasources/pyroscope.yaml:ro
+      - huatuo-data:/var/lib/grafana:nocopy
+
+volumes:
+  huatuo-data:

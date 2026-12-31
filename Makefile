@@ -197,7 +197,7 @@ compose-dev-up:
 	@$(COMPOSE_DEV) up -d --wait
 
 compose-dev-down:
-	@$(COMPOSE_DEV) down --remove-orphans --volumes
+	@$(COMPOSE_DEV) down --remove-orphans
 	@docker image rm huatuo/huatuo-bamai:dev || true
 
 prepare-release:

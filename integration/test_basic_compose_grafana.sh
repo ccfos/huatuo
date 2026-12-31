@@ -125,6 +125,12 @@ if ! docker compose version > /dev/null 2>&1; then
 	skip "Dashboard checks passed, but Docker Compose is required to verify mounts and the home URL"
 fi
 
+require_commands make
+grafana_down=$(make -n --no-print-directory -C "$ROOT_DIR" compose-dev-down) || fatal "cannot inspect compose-dev-down"
+if [[ $grafana_down =~ (^|[[:space:]])(-v|--volumes)([[:space:]]|$) ]]; then
+	fatal "compose-dev-down must keep the development data volume"
+fi
+
 grafana_compose=(docker compose --project-directory "$GRAFANA_DOCKER_DIR" -f "$GRAFANA_DOCKER_DIR/docker-compose.yml")
 {
 	"${grafana_compose[@]}" config --format json
@@ -134,11 +140,42 @@ grafana_compose=(docker compose --project-directory "$GRAFANA_DOCKER_DIR" -f "$G
 		"/etc/grafana/provisioning/dashboards" as $target
 		| [.services.grafana.volumes[] | select(.target | startswith($target)) | {source, target, read_only}]
 			== [{source: $source, target: $target, read_only: true}];
+	def data_mount($target):
+		any(.volumes[]; .type == "volume" and .source == "huatuo-data" and .target == $target
+			and .volume.nocopy and .volume.subpath == null and (.read_only | not));
+	def waits_for($name; $condition):
+		.depends_on[$name] | .condition == $condition and .required != false;
+	def dev_data:
+		.services as $services
+		| (.volumes["huatuo-data"] != null and .volumes["huatuo-data"].external != true
+			or error("Compose must create huatuo-data on first startup"))
+		and ($services["data-init"] | .image == $services["huatuo-bamai"].image
+			and .network_mode == "none"
+			and .command == ["chmod", "1777", "/data"] and data_mount("/data")
+			or error("data-init must prepare the shared volume with the development image"))
+		and all({elasticsearch:"/usr/share/elasticsearch/data", prometheus:"/prometheus", grafana:"/var/lib/grafana"}
+			| to_entries[];
+			.value as $target | .key as $name | $services[$name]
+			| (data_mount($target) and waits_for("data-init"; "service_completed_successfully"))
+				or error("\($name) must wait for data-init and mount huatuo-data at \($target)"));
+	def dev_readiness:
+		.services as $services
+		| (any($services.prometheus.healthcheck.test[]?; endswith("/-/ready"))
+			or error("Prometheus must probe /-/ready before serving queries"))
+		and all("grafana", "huatuo-apiserver", "huatuo-bamai";
+			. as $name | $services[$name]
+			| (waits_for("elasticsearch"; "service_healthy") and waits_for("prometheus"; "service_healthy"))
+				or error("\($name) must wait for healthy Elasticsearch and Prometheus"))
+		and ($services["huatuo-bamai"] | waits_for("grafana"; "service_healthy")
+			or error("huatuo-bamai must also wait for Grafana"));
 	.[1].services["huatuo-bamai"] as $agent
 	| length == 2 and all(.[]; shared_dashboards)
+	and (.[0].services["data-init"] == null and .[0].volumes["huatuo-data"] == null
+		or error("shared development data must stay out of the base Compose file"))
+	and (.[1] | dev_data and dev_readiness)
 	and .[0].services.grafana.environment.GF_USERS_HOME_PAGE == null
 	and $agent.hostname == "huatuo-dev-node"
 	and ($agent.command | index(["--region", "pre-test"]) != null)
 	and .[1].services.grafana.environment.GF_USERS_HOME_PAGE ==
 		"/d/\($events[0].uid)?var-region=pre-test&var-hostname=\($agent.hostname)"
-' > /dev/null || fatal "expected shared read-only dashboards and a development-only home URL matching the collector"
+' > /dev/null || fatal "check Compose dashboard mounts, development data initialization and the Grafana home URL"

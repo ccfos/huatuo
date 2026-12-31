@@ -58,13 +58,22 @@ Compose 自动安装 IO 周期总览和性能剖析标签过滤使用的 Busines
 
 ### 开发栈持续性能剖析
 
-升级已有开发栈前，请备份需要保留的 Elasticsearch 索引，以免容器重建时丢失。
+已有开发栈首次切换到共享卷前，请备份需要保留的 Elasticsearch 索引、Prometheus 指标和 Grafana 数据。
+Compose 不会自动迁移旧容器或其他卷中的数据。
 
 在仓库根目录启动已配置 ES 存储、API 鉴权和 Grafana 数据源的开发栈：
 
 ```bash
 make compose-dev-up
 ```
+
+Elasticsearch、Prometheus 和 Grafana 共用当前 Compose 项目中 `huatuo-data` 卷的根目录。
+`data-init` 将根目录权限设为 `1777`，各服务可以使用各自的用户身份创建文件。
+该共享目录仅适用于本地开发。
+
+Grafana、API Server 和采集器会等待 Elasticsearch 的 HTTP 检查和 Prometheus 的
+`/-/ready` 检查通过。采集器还会等待 Grafana 就绪。Elasticsearch 的 HTTP 检查通过后，
+仍可能存在无法写入的索引。
 
 开发栈通过 `GF_USERS_HOME_PAGE` 在 Grafana 首页打开自动追踪事件仪表盘，预选地域
 `pre-test` 和采集器容器的主机名 `huatuo-dev-node`。从仪表盘列表直接打开时，
@@ -145,4 +154,5 @@ PostgreSQL 支持在启动 pgbench 前等待容器 CPU 持续处于低负载。�
 `--load-only` 仅运行压测，`grafana_url` 为 `null`。成功输出中的 `region`、`hostname`、`container_id` 和 `window` 可用于 MCP 查询。
 `--with-idle-time` 也可与采样模式一起使用，多模式运行时每轮都会等待。
 
-试用结束后运行 `make compose-dev-down` 停止并移除开发栈。
+试用结束后运行 `make compose-dev-down` 删除容器和开发镜像，保留数据卷。
+在同一项目中再次运行 `make compose-dev-up` 会复用这些数据卷。

@@ -56,7 +56,7 @@ Prometheus 和 Grafana：
 make compose-dev-up
 ```
 
-停止环境并清理关联的容器、卷和本地开发镜像：
+停止开发栈并删除容器和本地开发镜像，保留数据卷。
 
 ```bash
 make compose-dev-down
