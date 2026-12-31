@@ -186,6 +186,19 @@ func matchSampleLabels(profile *googlev1.Profile, sample *googlev1.Sample, match
 	return true, nil
 }
 
+// selectCPUSamples uses a half-open hit-time range for a single CPU task or window.
+// Omitted protobuf bounds (0, 0) retain the upload-time query.
+func selectCPUSamples(filter *profilingstore.Filter) {
+	if filter.ProfileType != profiling.ProfileTypeID(profiling.ProfileNameCPU, profiling.CPUTime) || (filter.TracerTaskID == "" && filter.TracerID == "") {
+		return
+	}
+	if filter.StartTime.UnixMilli() == 0 && filter.EndTime.UnixMilli() == 0 {
+		return
+	}
+	filter.SampleRange = &observation.TimeRange{Start: filter.StartTime, End: filter.EndTime}
+	filter.StartTime, filter.EndTime = time.Time{}, time.Time{}
+}
+
 // The selected metric is returned even for an empty search. Its position
 // is local to each pprof, so only the per-document index goes to visit.
 func (s *ProfileQueryService) visitSelectedProfileDocuments(
@@ -249,6 +262,8 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 			}
 
 			samples += len(profile.Sample)
+			hasCPUTime := document.ProfileData.ProfileTypes.HasCPUTime()
+			selected := profile.Sample[:0]
 			for _, sample := range profile.Sample {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -263,7 +278,8 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 				}
 
 				labelCount += len(sample.Label)
-				for _, label := range sample.Label {
+				timeIndex := -1
+				for i, label := range sample.Label {
 					if label == nil {
 						return errors.New("stored sample contains a nil label")
 					}
@@ -273,12 +289,29 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 						return fmt.Errorf("stored sample label has invalid key index %d", label.Key)
 					}
 
+					if name == types.ProfileLabelTimestampMS && hasCPUTime {
+						if timeIndex != -1 || label.Str != 0 || label.Num <= 0 {
+							return errors.New("invalid stored CPU sample timestamp")
+						}
+						timeIndex = i
+						continue
+					}
 					if _, err := profileLabelValue(profile, label); err != nil {
 						return err
 					}
 				}
+				if timeIndex >= 0 {
+					hit := time.UnixMilli(sample.Label[timeIndex].Num)
+					if span := filter.SampleRange; span != nil && (hit.Before(span.Start) || !hit.Before(span.End)) {
+						continue
+					}
+					// Numeric label values are ignored by the merger. Time only selects hits.
+					sample.Label = slices.Delete(sample.Label, timeIndex, timeIndex+1)
+				}
+				selected = append(selected, sample)
 			}
 
+			profile.Sample = selected
 			if latestOnly {
 				if latest == nil || profile.TimeNanos > latest.ProfileData.Profile.TimeNanos {
 					latest, latestIndex = document, sampleIndex
@@ -295,7 +328,10 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 	}
 
 	if records == 0 {
-		return selected, ErrProfilesAbsent
+		if filter.SampleRange == nil {
+			return selected, ErrProfilesAbsent
+		}
+		return selected, s.checkEmptySelection(ctx, &filter)
 	}
 
 	if latest != nil {
@@ -303,6 +339,39 @@ func (s *ProfileQueryService) visitSelectedProfileDocuments(
 	}
 
 	return selected, nil
+}
+
+// checkEmptySelection distinguishes an empty time range from a mismatched selector.
+func (s *ProfileQueryService) checkEmptySelection(ctx context.Context, filter *profilingstore.Filter) error {
+	allTimes := *filter
+	allTimes.SampleRange = nil
+	allTimes.Limit = 1
+	ids, err := s.profileStorage.Values(ctx, &allTimes, types.DocumentFieldTracerID)
+	if err != nil || len(ids) != 0 {
+		return err
+	}
+	if filter.TracerID != "" {
+		return ErrProfilesAbsent
+	}
+
+	// Publication alone proves completion, not that a window matched the filters.
+	// Only a task with no windows at all can rely on the marker alone.
+	published, err := s.profileStorage.IsCommitted(ctx, filter.TracerTaskID)
+	if err != nil {
+		return err
+	}
+	if !published {
+		return ErrProfilesAbsent
+	}
+	task := profilingstore.Filter{TracerTaskID: filter.TracerTaskID, Limit: 1}
+	ids, err = s.profileStorage.Values(ctx, &task, types.DocumentFieldTracerID)
+	if err != nil {
+		return err
+	}
+	if len(ids) != 0 {
+		return ErrProfilesAbsent
+	}
+	return nil
 }
 
 func parseLabelSelector(matchers []string, start, end int64) (*Selector, error) {
@@ -325,6 +394,12 @@ func parseLabelSelector(matchers []string, start, end int64) (*Selector, error) 
 
 	selector.DocumentFilter.StartTime = time.UnixMilli(start)
 	selector.DocumentFilter.EndTime = time.UnixMilli(end)
+	selectCPUSamples(&selector.DocumentFilter)
+	if span := selector.DocumentFilter.SampleRange; span != nil {
+		// Include hits at the final millisecond without advancing the
+		// inclusive millisecond bound used for untimed windows in storage.
+		span.End = span.End.Add(time.Nanosecond)
+	}
 	return selector, nil
 }
 
@@ -365,7 +440,7 @@ func (s *ProfileQueryService) LabelNames(ctx context.Context, req *typesv1.Label
 		return &typesv1.LabelNamesResponse{Names: documentNames}, nil
 	}
 
-	names, err := s.collectSampleLabels(ctx, selector, "")
+	names, err := s.collectProfileLabels(ctx, selector, "")
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +482,14 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 			return nil, fmt.Errorf("%w: document label values cannot be constrained by sample labels", ErrInvalidQuery)
 		}
 
+		if selector.DocumentFilter.SampleRange != nil {
+			// Bounds may straddle a gap. Only windows with a selected hit contribute.
+			names, err := s.collectProfileLabels(ctx, selector, name)
+			if err != nil {
+				return nil, err
+			}
+			return &typesv1.LabelValuesResponse{Names: names[:min(len(names), 100)]}, nil
+		}
 		selector.DocumentFilter.Limit = 100
 		names, err := s.profileStorage.Values(ctx, &selector.DocumentFilter, req.Name)
 		if err != nil {
@@ -420,7 +503,7 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 		return nil, fmt.Errorf("%w: unsupported reserved label %q", ErrInvalidQuery, req.Name)
 	}
 
-	names, err := s.collectSampleLabels(ctx, selector, req.Name)
+	names, err := s.collectProfileLabels(ctx, selector, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -428,8 +511,8 @@ func (s *ProfileQueryService) LabelValues(ctx context.Context, req *typesv1.Labe
 	return &typesv1.LabelValuesResponse{Names: names}, nil
 }
 
-// collectSampleLabels discovers names when name is empty, otherwise values of name.
-func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector *Selector, name string) ([]string, error) {
+// collectProfileLabels discovers names when name is empty, otherwise values of name.
+func (s *ProfileQueryService) collectProfileLabels(ctx context.Context, selector *Selector, name string) ([]string, error) {
 	values := make(map[string]struct{})
 	documentNames := make(map[string]bool, len(selector.documentLabels))
 	for i := range selector.documentLabels {
@@ -438,6 +521,19 @@ func (s *ProfileQueryService) collectSampleLabels(ctx context.Context, selector 
 	_, err := s.visitSelectedProfileDocuments(ctx, selector, func(
 		document *profilingstore.Document, _ int,
 	) error {
+		if documentNames[name] {
+			if len(document.ProfileData.Profile.Sample) == 0 {
+				return nil
+			}
+			value, err := document.LabelValue(name)
+			if err != nil {
+				return err
+			}
+			if value != "" {
+				values[value] = struct{}{}
+			}
+			return nil
+		}
 		profileName := selector.ProfileName
 		if selector.DocumentFilter.ProfileType == "" {
 			profileName, _, _ = profiling.LookupProfile(document.ProfileData.ProfileTypes[0])

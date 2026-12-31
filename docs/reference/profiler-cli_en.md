@@ -32,7 +32,7 @@ Paths are matched literally. Quote filenames containing spaces. For streaming, p
 | `--pid`, `-p` | None | Collection | Target PID; Java and Python accept comma-separated PIDs, native collection accepts at most one |
 | `--container-id` | None | Collection | Target container ID; native CPU combines it with `--pid` as an AND filter using the host PID; otherwise mutually exclusive with `--pid` |
 | `--duration`, `-d` | `10` | Collection | Total collection duration in seconds, minimum 1 |
-| `--aggr-interval` | `10` | Collection | Aggregation interval in seconds; cannot exceed duration |
+| `--aggr-interval` | `10` | Collection | Aggregation interval in seconds; cannot exceed duration. Only native OnCPU `stream` output caps this interval at one second. |
 | `--freq`, `-F` | `99` | CPU | Samples per second; Java maximum: 1000 |
 | `--output-path` | `stdout` | Collection | Local file, directory, or `stdout`. Use a Unix socket for `stream`. End new directory paths with `/` |
 | `--output-format` | `collapsed` | Collection | `collapsed`, `flamegraph`, `svg`, `tui`, `json`, `speedscope`, `chrometrace` or `stream`. `chrometrace` requires a time-based profile |

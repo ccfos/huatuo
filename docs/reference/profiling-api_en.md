@@ -279,6 +279,10 @@ A durably published empty result succeeds with an empty `items` array. Explicit 
 
 Each flame graph request can query at most 100000 windows, 1000000 samples, and 10000000 labels, counted before sample filtering. If a limit is exceeded, narrow the time range or add document filters. Query failures return no partial results. Raw Profile page limits do not cap flame graph aggregation.
 
+For native OnCPU queries by task or window ID, flame graphs include hits at the start and exclude hits at the end. Label queries include the final millisecond. Java and Python CPU windows without hit timestamps still use upload time and include the final millisecond. An existing window with no hits in the selection returns an empty graph. A missing window or one belonging to another task returns HTTP 404.
+
+Estimate sample count as busy logical CPUs × sampling frequency × seconds. At 99 Hz, 48 busy CPUs produce about 285,000 samples in 60 seconds and can exceed the one-million-sample query limit in 211 seconds. Query shorter time ranges separately. Filtering by PID does not reduce the number of samples counted against this limit.
+
 ## Stop a Task
 
 Stopping is an asynchronous intent accepted for tasks in `pending`, `running`, or `stopping`:

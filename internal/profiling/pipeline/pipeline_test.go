@@ -30,6 +30,7 @@ import (
 	profilefmt "github.com/ccfos/huatuo/internal/profiling/formatter"
 	"github.com/ccfos/huatuo/internal/profiling/formatter/factory"
 	"github.com/ccfos/huatuo/internal/toolcli/output"
+	"github.com/ccfos/huatuo/pkg/profiling"
 	"github.com/ccfos/huatuo/pkg/types"
 )
 
@@ -87,6 +88,49 @@ func TestNewPipelineConfig(t *testing.T) {
 
 	if p := NewPipeline(&PipelineConfig{}); p.tracerTaskID != "" {
 		t.Fatal("pipeline generated a second task identity")
+	}
+}
+
+func TestOnCPUHitTimeGrouping(t *testing.T) {
+	for _, format := range []output.Format{output.Stream, output.JSON, output.Collapsed, output.SVG, output.ChromeTrace, output.Speedscope, output.TUI} {
+		t.Run(string(format), func(t *testing.T) {
+			f := &captureOutput{name: format}
+			cfg := pipelineConfig(f)
+			cfg.ProfileName = profiling.ProfileNameCPU
+			cfg.SampleTypes = []types.SampleType{profiling.CPUTime}
+			p := NewPipeline(cfg)
+			for _, ms := range []int64{100, 110} {
+				batch := testBatch(1)
+				batch.Samples[0].Labels = []types.ProfileLabel{
+					{Name: types.ProfileLabelTimestampMS, Kind: types.ProfileLabelNumber, NumberValue: ms},
+					types.ProfileCPULabel(0),
+				}
+				if err := p.Enqueue(t.Context(), batch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.Close()
+			if err := p.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.windows) != 1 {
+				t.Fatalf("got %d windows, want 1", len(f.windows))
+			}
+			a := &f.windows[0].Aggregated
+			if format == output.Stream || format == output.JSON {
+				if len(a.Samples) != 2 || len(a.LabelSets) != 2 {
+					t.Fatalf("lost distinct hits: %+v", a)
+				}
+				for i, ms := range []int64{100, 110} {
+					if a.LabelSets[i][0].Name != types.ProfileLabelTimestampMS || a.LabelSets[i][0].NumberValue != ms {
+						t.Fatalf("unexpected labels: %v", a.LabelSets)
+					}
+				}
+			} else if len(a.Samples) != 1 || a.Samples[0].Value[0] != 2 || len(a.LabelSets) != 1 ||
+				!slices.Equal(a.LabelSets[0], []types.ProfileLabel{types.ProfileCPULabel(0)}) {
+				t.Fatalf("expected one combined stack on CPU 0: %+v", a)
+			}
+		})
 	}
 }
 

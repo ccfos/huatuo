@@ -74,6 +74,7 @@ jq -c '.[] | {index:{_id:.tracer_id}}, .' \
 	"${ROOT_DIR}/integration/testdata/test_apiserver_profile_samples.json" \
 	> "${HUATUO_BAMAI_TEST_TMPDIR}/labels.ndjson"
 # Distinct task, node, Region, scope, type and time values expose leaked windows.
+# Bulk bypasses SaveSync. Untimed CPU profiles use upload time for both bounds.
 jq -c --arg type "$PROFILE_LABEL_TYPE" '
  .[0] as $base | [
   {container_id:"container-a",pid:901,key:"container_a"},
@@ -89,6 +90,10 @@ jq -c --arg type "$PROFILE_LABEL_TYPE" '
   .observed_timestamp = ($case.observed // $base.observed_timestamp) |
   .uploaded_timestamp = ($case.uploaded // $base.uploaded_timestamp) |
   .profile_data.profile_type = ($case.profile_type // $type) |
+  if .profile_data.profile_type == $type then
+    .profile_data.first_ms = (.uploaded_timestamp | fromdateiso8601 * 1000) |
+    .profile_data.last_ms = .profile_data.first_ms
+  else . end |
   .profile_data.profile.string_table[1] = (if $case.profile_type then "offcpu" else "cpu" end) |
   .profile_data.profile.string_table += [$case.key] |
   .profile_data.profile.sample[0].label = [{key:4,num:$case.pid},{key:9,str:6}])
@@ -190,6 +195,17 @@ assert_profile_labels LabelValues \
 assert_profile_labels LabelNames \
 	"$(jq -nc --arg s "$profile_label_selector" '{matchers:[$s],start:"2000",end:"2000"}')" \
 	"$(jq -nc --argjson names "$PROFILE_LABEL_DOCUMENT_NAMES" '$names + ["pid","later_window"] | sort')"
+# Without hit timestamps, the upload at 2000 ms belongs to both closed ranges.
+for start in 1001 2000; do
+	assert_profile_query "$PROFILE_LABEL_ADDR" "$PROFILE_LABEL_TOKEN" SelectMergeStacktraces \
+		"$(jq -nc --arg type "$PROFILE_LABEL_TYPE" --arg start "$start" \
+			'{profileTypeID:$type,labelSelector:"{scope=\"host\",tracer_task_id=\"sampletaska000000000\",pid=\"906\"}",start:$start,end:"2000"}')" \
+		"$HUATUO_BAMAI_TEST_TMPDIR/untimed.json"
+	assert_eq "$(jq -r '.flamegraph.total' "$HUATUO_BAMAI_TEST_TMPDIR/untimed.json")" 7 "untimed CPU weight" \
+		|| fatal "missing upload at the end of the range"
+done
+assert_profile_labels LabelValues \
+	"$(jq -nc --arg s "$profile_label_selector" '{name:"pid",matchers:[$s],start:"1999",end:"1999"}')" '[]'
 for profile_label_pair in 'container-a|901' 'container-b|902'; do
 	profile_label_container=${profile_label_pair%%|*}
 	assert_profile_labels LabelValues \

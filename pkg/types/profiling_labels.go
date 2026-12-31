@@ -52,6 +52,10 @@ const (
 	ProfileLabelStackScope   = "stack_scope"
 	ProfileLabelJavaEntry    = "java_entry"
 	ProfileLabelPythonEntry  = "python_entry"
+
+	// ProfileLabelTimestampMS records the hit time in Unix milliseconds.
+	// At f Hz, hits on one busy CPU are about 1000/f ms apart on average.
+	ProfileLabelTimestampMS = "__ts_ms"
 )
 
 // ProfileLabelSampleContainerID keeps sample ownership separate from the document's container_id.
@@ -261,7 +265,7 @@ func ValidateLabels(labels []ProfileLabel) error {
 
 func singleProfileLabel(name string) bool {
 	switch name {
-	case ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelLockAddress, ProfileLabelIRQContext, ProfileLabelIRQType, ProfileLabelIRQVector, ProfileLabelOffCPUReason, ProfileLabelStackScope:
+	case ProfileLabelTimestampMS, ProfileLabelPID, ProfileLabelCPU, ProfileLabelComm, ProfileLabelLockAddress, ProfileLabelIRQContext, ProfileLabelIRQType, ProfileLabelIRQVector, ProfileLabelOffCPUReason, ProfileLabelStackScope:
 		return true
 	default:
 		return false
@@ -286,6 +290,12 @@ func validateProfileLabel(label *ProfileLabel) error {
 		return fmt.Errorf("profiling label %q has invalid kind %d", label.Name, label.Kind)
 	}
 
+	if label.Name == ProfileLabelTimestampMS {
+		if label.Kind != ProfileLabelNumber || label.NumberValue <= 0 || label.NumberUnit != "" {
+			return fmt.Errorf("label %q requires a positive Unix millisecond value", label.Name)
+		}
+		return nil
+	}
 	if !singleProfileLabel(label.Name) {
 		return nil
 	}

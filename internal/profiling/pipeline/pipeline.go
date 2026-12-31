@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
@@ -174,12 +175,17 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 		p.droppedSamples[types.DropReasonCollection] += dropped
 	}
 
+	// Keep hit times in pprof outputs. Group display formats by stack and
+	// ordinary labels so each millisecond doesn't become a separate profile.
+	format := p.formatter.Name()
+	groupCPU := p.profileName == profiling.ProfileNameCPU && format != output.Stream && format != output.JSON
 	for i := range batch.Samples {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		if n := len(batch.Samples[i].Value); n != len(p.sampleTypes) {
+		sample := &batch.Samples[i]
+		if n := len(sample.Value); n != len(p.sampleTypes) {
 			return fmt.Errorf(
 				"%w %d has %d values, want %d",
 				ErrAggregation,
@@ -188,7 +194,12 @@ func (p *Pipeline) consumeBatch(ctx context.Context, item queuedBatch) error {
 				len(p.sampleTypes),
 			)
 		}
-		if err := p.aggregator.Add(&batch.Samples[i]); err != nil {
+		if groupCPU {
+			sample.Labels = slices.DeleteFunc(sample.Labels, func(label types.ProfileLabel) bool {
+				return label.Name == types.ProfileLabelTimestampMS
+			})
+		}
+		if err := p.aggregator.Add(sample); err != nil {
 			return fmt.Errorf("%w %d: %w", ErrAggregation, i, err)
 		}
 	}

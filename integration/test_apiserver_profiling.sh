@@ -40,16 +40,25 @@ assert_sample_label_filters() {
 	done
 }
 
+# Direct ES writes bypass SaveSync. CPU samples without timestamps use the
+# upload time for both bounds, including when a test moves a window in time.
+untimed_cpu_window() {
+	jq -c --arg upload "$1" '.[0] |
+	    .uploaded_timestamp=$upload | .observed_timestamp=$upload | .started_timestamp=$upload |
+	    .profile_data.first_ms=($upload | fromdateiso8601 * 1000) |
+	    .profile_data.last_ms=.profile_data.first_ms' \
+		"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json"
+}
+
 assert_raw_profile_page_bytes() {
 	local completed=$1 index=$2
 	local -a CURL_TIMEOUT=(--connect-timeout 2 --max-time 60)
 	local i large_profile="${HUATUO_BAMAI_TEST_TMPDIR}/large-window.json" merge_request
 	for i in 1 2 3; do
 		local window_id="d00000000000000050${i}0"
-		jq -c --arg task "$completed" --arg window "$window_id" '.[0] | .tracer_task_id=$task | .tracer_id=$window
-		    | .uploaded_timestamp="2099-02-01T00:00:00Z" | .started_timestamp=.uploaded_timestamp
-		    | .observed_timestamp=.uploaded_timestamp | .profile_data.profile.string_table += [" " * (22*1024*1024)]' \
-			"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json" > "$large_profile"
+		untimed_cpu_window "2099-02-01T00:00:00Z" \
+			| jq -c --arg task "$completed" --arg window "$window_id" '.tracer_task_id=$task | .tracer_id=$window
+			    | .profile_data.profile.string_table += [" " * (22*1024*1024)]' > "$large_profile"
 		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/seed-window-$i.json" -X PUT -H 'Content-Type: application/json' \
 			--data-binary "@$large_profile" "${STORAGE_ADDR}/${index}/_doc/$window_id?refresh=true" || fatal "cannot seed large profiling window $i"
 	done
@@ -127,9 +136,8 @@ functional_cases() {
 	CURRENT_CASE=profiling-task-type-isolation
 	local index window sibling
 	index=$(storage_test_index huatuo_continuous_profiling_test)
-	window=$(jq -c --arg id "$completed" '.[0] | .tracer_task_id=$id | .tracer_id="independentindo00000" |
-	    .uploaded_timestamp="2099-01-01T00:00:00Z" | .started_timestamp=.uploaded_timestamp |
-	    .observed_timestamp=.uploaded_timestamp' "$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json")
+	window=$(untimed_cpu_window "2099-01-01T00:00:00Z" \
+		| jq -c --arg id "$completed" '.tracer_task_id=$id | .tracer_id="independentindo00000"')
 	for sibling in "$window" "$(jq -c --arg id "$completed" '.tracer_id=$id | .tracer_type="tracing" | del(.profile_data)' <<< "$window")"; do
 		storage_request "${HUATUO_BAMAI_TEST_TMPDIR}/mixed-window.json" -X PUT -H 'Content-Type: application/json' \
 			--data-binary "$sibling" "${STORAGE_ADDR}/${index}/_doc/$(jq -r .tracer_id <<< "$sibling")?refresh=true" || fatal "cannot seed shared index"
@@ -227,12 +235,10 @@ functional_cases() {
 	CURRENT_CASE=task-and-window-selectors
 	# Later windows with this task ID share the existing publication marker.
 	local fixtures="$HUATUO_BAMAI_TEST_TMPDIR/window-selectors.ndjson" selector response="$HUATUO_BAMAI_TEST_TMPDIR/window-selectors.json"
-	jq -c --arg task "$completed" '.[0] as $window |
-	    (1,2,3) as $i | ("d00000000000000052"+($i|tostring)+"0") as $id | {index:{_id:$id}}, ($window |
-	    .uploaded_timestamp="2099-12-01T00:00:00Z" | .observed_timestamp=.uploaded_timestamp |
-	    .started_timestamp=.uploaded_timestamp | .tracer_task_id=(if $i==3 then "othertask00000000000" else $task end) |
-	    .tracer_id=$id)' \
-		"$ROOT_DIR/integration/testdata/test_apiserver_profile_samples.json" > "$fixtures"
+	untimed_cpu_window "2099-12-01T00:00:00Z" \
+		| jq -c --arg task "$completed" 'range(1;4) as $i | ("d00000000000000052"+($i|tostring)+"0") as $id |
+		    {index:{_id:$id}}, (.tracer_task_id=(if $i==3 then "othertask00000000000" else $task end) |
+		    .tracer_id=$id)' > "$fixtures"
 	storage_request "$response" -X POST -H 'Content-Type: application/x-ndjson' --data-binary "@$fixtures" \
 		"$STORAGE_ADDR/$index/_bulk?refresh=true" || fatal "cannot seed independent windows"
 	jq -e '.errors==false' "$response" > /dev/null || fatal "window fixture was rejected"

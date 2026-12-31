@@ -3439,3 +3439,77 @@ func TestSelectStacksSeparatesUnresolvedLocationsAcrossWindows(t *testing.T) {
 		t.Fatalf("unresolved windows merged: %+v", result.Stacks)
 	}
 }
+
+func TestOnCPUSelectionByHitTime(t *testing.T) {
+	typ := profiling.ProfileTypeID(profiling.ProfileNameCPU, profiling.CPUTime)
+	var doc profilingstore.Document
+	if err := json.Unmarshal(labelQueryDocument(t, typ, 1), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.TracerID = "d0000000000000000020"
+	profile := doc.ProfileData.Profile
+	key := int64(len(profile.StringTable))
+	profile.StringTable = append(profile.StringTable, types.ProfileLabelTimestampMS)
+	for i, ms := range []int64{5005, 4994, 5045} {
+		sample := profile.Sample[i]
+		sample.Label = append(sample.Label, &googlev1.Label{Key: key, Num: ms})
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewProfileQueryService(newProfileQueryStore(t, 1, false, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A single millisecond is inclusive for label discovery but empty for a flame graph.
+	for _, tc := range []struct {
+		name string
+		ms   int64
+		want []string
+	}{
+		{"pid", 5005, []string{"123"}},
+		{"hostname", 5005, []string{"node-1"}},
+		{"hostname", 5006, nil},
+		{"pid", 5006, nil},
+	} {
+		values, err := service.LabelValues(t.Context(), &typesv1.LabelValuesRequest{
+			Name:     tc.name,
+			Matchers: []string{`{__profile_type__="` + typ + `",scope="host",tracer_task_id="d0000000000000000010"}`},
+			Start:    tc.ms, End: tc.ms,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(values.Names, tc.want) {
+			t.Fatalf("%+v: got %v", tc, values.Names)
+		}
+	}
+	for _, tc := range []struct {
+		start, end int64
+		selector   string
+		want       int64
+	}{
+		{0, 0, `tracer_task_id="d0000000000000000010",comm="worker"`, 20},
+		{0, 5005, `tracer_task_id="d0000000000000000010"`, 11},
+		{5005, 5005, `tracer_task_id="d0000000000000000010"`, 0},
+		{4994, 5005, `tracer_task_id="d0000000000000000010"`, 11},
+		{5005, 5045, `tracer_task_id="d0000000000000000010"`, 7},
+		{5006, 5045, `tracer_id="d0000000000000000020"`, 0},
+		{4994, 5046, `tracer_task_id="d0000000000000000010",tracer_id="d0000000000000000020",comm="worker"`, 20},
+		{4994, 5045, `tracer_task_id="d0000000000000000010",tracer_id="d0000000000000000020",comm="worker"`, 7},
+	} {
+		resp, err := service.SelectMergeStacktraces(t.Context(), &querierv1.SelectMergeStacktracesRequest{
+			ProfileTypeID: typ,
+			LabelSelector: `{scope="host",` + tc.selector + `}`,
+			Start:         tc.start,
+			End:           tc.end,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.GetFlamegraph().GetTotal(); got != tc.want {
+			t.Fatalf("%+v: got %d", tc, got)
+		}
+	}
+}

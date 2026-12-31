@@ -222,7 +222,7 @@ Start profiling through `POST /v1/operations`. Provide `request_id`, `duration_s
 
 | Field | Description |
 | --- | --- |
-| `AggregationIntervalSeconds` | Sample aggregation interval in seconds. Default: `10`; must be a positive integer. The effective interval does not exceed the request duration. Python uses the entire request duration as its aggregation window. |
+| `AggregationIntervalSeconds` | Sample aggregation interval in seconds. Default: `10`; must be a positive integer. The effective interval does not exceed the request duration. Native OnCPU stream output also caps this interval at one second. Python uses the entire request duration as its aggregation window. |
 | `MaxConcurrentProcesses` | Maximum concurrent profiling subprocesses within one profiler execution. Default: `10`; must be a nonnegative integer. `0` means unlimited. Total operation concurrency remains subject to `Operations.MaxConcurrent`. |
 | `CommandOutputLimitBytes` | Maximum profiler stdout bytes retained by the Node. Default: `65536`; must be a positive integer. When exceeded, the most recent output is retained for error diagnostics. This setting does not limit profiling result size. |
 | `ToolDir` | Root directory for external profiling tools. The built-in default is `""`; `/opt/huatuo/tools` is an inactive commented example. Passed to the profiler's `--tool-path`. |
@@ -286,6 +286,28 @@ See [CLI Tracing API](../reference/tracing-api_en.md) for requests and results.
 | `Index` | Index for tracing and event data. Default: `huatuo_bamai`. |
 | `Username` | Basic Auth username. Empty by default. |
 | `Password` | Basic Auth password. Empty by default. Use a strong password and enable HTTPS in production. |
+
+**Optional profiling index mapping**
+
+When creating the main Elasticsearch index, you can include the following mapping in the create index request. If you use an index template, merge the fields into its `mappings`.
+
+```json
+{
+	"mappings": {
+		"properties": {
+			"profile_data": {
+				"properties": {
+					"first_ms": { "type": "long" },
+					"last_ms": { "type": "long" },
+					"profile": { "type": "object", "enabled": false }
+				}
+			}
+		}
+	}
+}
+```
+
+CPU queries use `first_ms` and `last_ms` to find windows that may contain samples in the selected time range. The apiserver reads the full pprof payload from `_source` and filters the samples. Setting `enabled: false` skips indexing the payload for all profile types. Its contents remain retrievable but cannot be searched directly in Elasticsearch.
 
 #### 6.2 Local files
 

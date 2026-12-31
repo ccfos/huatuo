@@ -72,9 +72,27 @@ func (mapper) Fields(document *Document) (map[string]any, error) {
 		types.DocumentFieldTracerType:        document.TracerRunType,
 		fieldProfileType:                     document.ProfileData.ProfileTypes.fieldValue(),
 	}
+	if document.ProfileData.FirstMS != 0 {
+		fields["profile_data.first_ms"] = document.ProfileData.FirstMS
+		fields["profile_data.last_ms"] = document.ProfileData.LastMS
+	}
 	document.Metadata.AddFields(fields)
 
 	return fields, nil
+}
+
+// LabelValue reads a document label using the same field mapping as Values.
+func (d *Document) LabelValue(name string) (string, error) {
+	field, err := normalizeAggregationField(name)
+	if err != nil {
+		return "", err
+	}
+	fields, err := (mapper{}).Fields(d)
+	if err != nil {
+		return "", err
+	}
+	value, _ := fields[field].(string)
+	return value, nil
 }
 
 func (mapper) Indexes() []driver.Index {
