@@ -143,23 +143,29 @@ func TestStandaloneJSONAppendRecords(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events")
 			require.NoError(t, os.WriteFile(path, []byte(existing), 0o600))
 			out := toolcli.OutputOptions{Format: "json", Path: path}
-			var writers []io.Writer
-			for range 2 {
+			var encoders [2]*json.Encoder
+			for i := range encoders {
 				w, closeFile, err := out.OpenLocal(io.Discard, "sched-blame", localfile.Append)
 				require.NoError(t, err)
 				t.Cleanup(func() { assert.NoError(t, closeFile()) })
-				writers = append(writers, w)
+				encoders[i] = json.NewEncoder(w)
 			}
+
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, existing, string(data))
+
+			// Both handles saw the original tail. Let one finish any repair
+			// before concurrent appends because the repair lock is nonblocking.
+			require.NoError(t, encoders[0].Encode(map[string]int{"id": 2}))
 			var wg sync.WaitGroup
-			for i, w := range writers {
+			for i, enc := range encoders {
 				wg.Go(func() {
-					assert.NoError(t, json.NewEncoder(w).Encode(map[string]int{"id": i + 2}))
+					assert.NoError(t, enc.Encode(map[string]int{"id": i + 3}))
 				})
 			}
 			wg.Wait()
+
 			data, err = os.ReadFile(path)
 			require.NoError(t, err)
 			require.True(t, bytes.HasSuffix(data, []byte{'\n'}))
@@ -171,7 +177,7 @@ func TestStandaloneJSONAppendRecords(t *testing.T) {
 				require.NoError(t, json.Unmarshal(line, &record))
 				ids = append(ids, record.ID)
 			}
-			want := []int{2, 3}
+			want := []int{2, 3, 4}
 			if existing != "" {
 				want = append(want, 1)
 			}
