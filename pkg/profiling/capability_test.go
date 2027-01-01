@@ -216,6 +216,12 @@ func TestParseTypeRejectsLegacyMemoryValue(t *testing.T) {
 	require.EqualError(t, err, `unsupported profiling type "mem"`)
 }
 
+func TestDescribeTypeIRQTracingSample(t *testing.T) {
+	kind, mode := DescribeType(ProfileNameIRQ, IRQCount)
+	require.Equal(t, TypeIRQ, kind)
+	require.Equal(t, ModeSoftIRQ, mode)
+}
+
 func unique[T comparable](values []T) map[T]bool {
 	result := make(map[T]bool, len(values))
 	for _, value := range values {
