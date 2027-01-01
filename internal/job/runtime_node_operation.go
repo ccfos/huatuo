@@ -208,7 +208,15 @@ func (r *runtime) applyOperationSnapshot(
 				setTerminal(updated, &TerminalResult{Outcome: OutcomeCompleted}, now)
 			}
 		case OutcomeFailed:
-			setTerminal(updated, operation.Terminal, now)
+			reason := operation.Terminal.Reason
+			if !isValidFailureReason(reason) {
+				reason = FailureReasonProtocolError
+			}
+			setTerminal(updated, &TerminalResult{
+				Outcome: OutcomeFailed,
+				Reason:  reason,
+				Message: operation.Terminal.Message,
+			}, now)
 		case OutcomeStopped:
 			setTerminal(updated, terminalResultForStop(current.StopReason), now)
 		default:

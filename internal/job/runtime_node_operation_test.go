@@ -197,6 +197,16 @@ func TestRuntimePersistsTerminalSnapshot(t *testing.T) {
 		{"missing finish", KindProfiling, KindProfiling, nil, completed, completed, now},
 		{"node finish", KindTracing, KindTracing, &finished, completed, completed, finished},
 		{"node failure", KindTracing, KindTracing, nil, failed, failed, now},
+		{"empty failure reason", KindTracing, KindTracing, nil, TerminalResult{
+			Outcome: OutcomeFailed, Message: "node omitted failure reason",
+		}, TerminalResult{
+			Outcome: OutcomeFailed, Reason: FailureReasonProtocolError, Message: "node omitted failure reason",
+		}, now},
+		{"unsupported failure reason", KindProfiling, KindProfiling, &finished, TerminalResult{
+			Outcome: OutcomeFailed, Reason: FailureReason("unsupported_reason"), Message: "unexpected reason",
+		}, TerminalResult{
+			Outcome: OutcomeFailed, Reason: FailureReasonProtocolError, Message: "unexpected reason",
+		}, finished},
 		{"zero finish", KindProfiling, KindProfiling, new(time.Time), failed, TerminalResult{
 			Outcome: OutcomeFailed, Reason: FailureReasonProtocolError, Message: "terminal operation contains a zero finished_at",
 		}, now},
