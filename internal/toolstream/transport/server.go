@@ -188,6 +188,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 
 		chunk, err := parseChunk(msg)
 		if err != nil {
+			msg.Release()
 			log.Warnf("%s: recv: %v", sess.ServiceName, err)
 			return
 		}
@@ -215,6 +216,8 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 				}
 			}
 		}
+		// Data belongs to the frame and remains valid until the handler returns.
+		msg.Release()
 		if chunk.Commit {
 			if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				return
