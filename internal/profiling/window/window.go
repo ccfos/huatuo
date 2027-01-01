@@ -65,9 +65,13 @@ func ValidateAggregated(ctx context.Context, a *types.AggregatedProfile) error {
 
 func validateSampleWidth(index, got, want int) error {
 	if got != want {
-		return fmt.Errorf("sample %d has %d values, want %d", index, got, want)
+		return sampleWidthError(index, got, want)
 	}
 	return nil
+}
+
+func sampleWidthError(index, got, want int) error {
+	return fmt.Errorf("sample %d has %d values, want %d", index, got, want)
 }
 
 // A standalone aggregate has no sample type metadata to check against.
