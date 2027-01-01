@@ -50,9 +50,12 @@ const (
 )
 
 const (
-	devMajorMax = 0xfff
-	devMinorMax = 0xfffff
+	devMajorMax            = 0xfff
+	devMinorMax            = 0xfffff
+	maxScheduleThresholdMs = math.MaxUint64 / uint64(time.Millisecond)
 )
+
+var maxDurationSeconds = min(uint64(math.MaxInt64/int64(time.Second)), uint64(int(^uint(0)>>1)))
 
 func appFlags() []cli.Flag {
 	return append(
@@ -138,6 +141,9 @@ func loadConfig(c *cli.Context) (ioConfig, map[string]any, error) {
 	if cfg.durationSecond == 0 {
 		return ioConfig{}, nil, errors.New("--duration must be greater than zero")
 	}
+	if cfg.durationSecond > maxDurationSeconds {
+		return ioConfig{}, nil, fmt.Errorf("--duration exceeds the supported range (%d seconds)", maxDurationSeconds)
+	}
 
 	if cfg.durationSecond > uint64(math.MaxInt64/int64(time.Second)) {
 		return ioConfig{}, nil, errors.New("--duration exceeds the supported duration")
@@ -145,6 +151,9 @@ func loadConfig(c *cli.Context) (ioConfig, map[string]any, error) {
 
 	if cfg.scheduleThreshold == 0 {
 		return ioConfig{}, nil, errors.New("--schedule-threshold must be greater than zero")
+	}
+	if cfg.scheduleThreshold > maxScheduleThresholdMs {
+		return ioConfig{}, nil, fmt.Errorf("--schedule-threshold exceeds the supported range (%d milliseconds)", maxScheduleThresholdMs)
 	}
 
 	filters := map[string]any{
