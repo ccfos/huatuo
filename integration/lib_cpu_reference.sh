@@ -250,12 +250,14 @@ cpu_reference_concurrent() {
 		) &
 		workers+=("$!")
 	done
-	local status=0
+	local status=0 expected=$((${#workers[@]} * rounds))
 	for worker in "${workers[@]}"; do wait "${worker}" || status=1; done
 	workers=()
 	trap - TERM INT
 	[[ ${status} == 0 ]] || return 1
-	jq -n --slurpfile targets "${targets}" --slurpfile samples <(jq -s '.' "${output}"/*/sample.json) \
-		--argjson options "${options}" \
-		'{Targets:$targets[0],Samples:($samples[0]|sort_by(.At)),Options:($options//{})}'
+	# A successful worker exit does not guarantee every response was saved.
+	jq -se --slurpfile targets "${targets}" --argjson expected "${expected}" --argjson options "${options}" '
+		if length != $expected then error("expected \($expected) concurrent samples, got \(length)") else . end |
+		{Targets:$targets[0],Samples:sort_by(.At),Options:($options + {ExpectedSamples:$expected})}
+	' "${output}"/*/sample.json
 }

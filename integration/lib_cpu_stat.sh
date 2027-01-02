@@ -139,9 +139,15 @@ cpu_stat_collect() {
 }
 
 assert_cpu_stat_samples() {
-	local file=$1 concurrent=${2:-false}
-	jq -e --arg host "$(hostname)" --argjson concurrent "${concurrent}" "${CPU_METRICS_JQ}"'
+	local file=$1 concurrent=${2:-false} host
+	host=$(hostname) || return 1
+	jq -se --arg host "${host}" --argjson concurrent "${concurrent}" "${CPU_METRICS_JQ}"'
+  def reject($reason): "cpu_stat: \($reason)\n" | halt_error(1);
+  if length != 1 then reject("expected one sample document") else .[0] end |
   .Options as $o | .Targets as $targets | .Samples as $all |
+  if $concurrent and ($all | length) != $o.ExpectedSamples then
+    reject("expected \($o.ExpectedSamples) responses, got \($all | length)")
+  else . end |
   ($targets | length) > 0 and ($all | length) >= 2
   and all(range(0; $all | length); . as $j | $all[$j] as $s |
    collector_ok($s.Families; "cpu_stat") and all(range(0; $targets | length); . as $i |
@@ -153,10 +159,13 @@ assert_cpu_stat_samples() {
      [$family.samples[]? | select(.labels | contains($labels))] as $rows |
      (if $name == "wait_sum_percent" then $o.Wait else $before | has($name) end) as $required |
      if $required | not then ($rows | length) == 0
+     elif ($rows | length) == 0 then reject("missing metric \($name) in response \($j)")
      else cpu_metric($family; $labels) as $n |
       if $name == "wait_sum_percent" then $n <= 100
-      else ($after | has($name)) and $after[$name] >= $before[$name]
-       and ($concurrent or $n >= $before[$name] - 1) and $n <= $after[$name] + 1
+      elif ($after | has($name) | not) then reject("missing closing \($name) in response \($j)")
+      elif $n > $after[$name] + 1 then reject("\($name) exceeds closing bound in response \($j)")
+      else $after[$name] >= $before[$name]
+       and ($concurrent or $n >= $before[$name] - 1)
        and (if $concurrent or $j == 0 then true else
 	$after[$name] >= $all[$j - 1].Raw[$i].Fields[$name] and $n >= $all[$j - 1].Metrics[$i][$name] end)
        and (if $o.CounterMode == "settled" and ($concurrent | not) then
@@ -165,5 +174,5 @@ assert_cpu_stat_samples() {
 	else true end)
       end
      end)))
- ' "${file}" > /dev/null || fatal "cpu_stat metric labels, availability, counter bracket or settled equality is invalid; inspect ${file}"
+ ' "${file}" > /dev/null || return 1
 }

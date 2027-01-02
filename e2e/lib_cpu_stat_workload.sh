@@ -75,23 +75,23 @@ cpu_stat_create() {
 }
 
 assert_cpu_stat_quota() {
-	local cpu=$1 burst_file=$2 quota period parent_quota parent_period
+	local cpu=$1 burst_file=$2 quota period parent_quota parent_period burst
 	if [[ ${CPU_STAT_V2} == true ]]; then
-		read -r quota period < "${cpu}/cpu.max"
-		read -r parent_quota parent_period < "${cpu}/../cpu.max"
+		read -r quota period < "${cpu}/cpu.max" || return 1
+		read -r parent_quota parent_period < "${cpu}/../cpu.max" || return 1
 	else
-		quota=$(< "${cpu}/cpu.cfs_quota_us")
-		period=$(< "${cpu}/cpu.cfs_period_us")
-		parent_quota=$(< "${cpu}/../cpu.cfs_quota_us")
-		parent_period=$(< "${cpu}/../cpu.cfs_period_us")
+		read -r quota < "${cpu}/cpu.cfs_quota_us" || return 1
+		read -r period < "${cpu}/cpu.cfs_period_us" || return 1
+		read -r parent_quota < "${cpu}/../cpu.cfs_quota_us" || return 1
+		read -r parent_period < "${cpu}/../cpu.cfs_period_us" || return 1
 	fi
-	log_info "quota Pod: cpuset=${CPU_STAT_CPUS} quota_us=${quota} period_us=${period} parent_quota_us=${parent_quota} parent_period_us=${parent_period}"
-	[[ ${quota} -eq $((2 * period)) ]] \
-		|| fatal "container 2C quota was overwritten: expected=$((2 * period)) actual=${quota}; cgroup=${cpu}"
-	[[ ${parent_quota} -eq $((3 * parent_period)) ]] \
-		|| fatal "owned Pod 3C parent quota was overwritten: expected=$((3 * parent_period)) actual=${parent_quota}; cgroup=${cpu}/.."
+	log_info "quota Pod: cpuset=${CPU_STAT_CPUS} quota_us=${quota} period_us=${period} parent_quota_us=${parent_quota} parent_period_us=${parent_period}" >&2
+	[[ ${period} =~ ^[1-9][0-9]*$ && ${parent_period} =~ ^[1-9][0-9]*$ ]] || return 1
+	assert_eq "${quota}" "$((2 * period))" "container 2C quota in ${cpu}" || return 1
+	assert_eq "${parent_quota}" "$((3 * parent_period))" "Pod 3C quota in ${cpu}/.." || return 1
 	if [[ -f ${cpu}/${burst_file} ]]; then
-		log_info "quota Pod: ${burst_file}=$(< "${cpu}/${burst_file}")"
+		read -r burst < "${cpu}/${burst_file}" || return 1
+		log_info "quota Pod: ${burst_file}=${burst}" >&2
 	fi
 }
 
@@ -119,7 +119,7 @@ cpu_stat_quota_scenarios() {
 		burst_time=burst_time
 	fi
 	[[ ! -f ${cpu}/${burst_file} ]] || echo 0 > "${cpu}/${burst_file}"
-	assert_cpu_stat_quota "${cpu}" "${burst_file}" | tee "${CPU_STAT_DIR}/quota-config.log"
+	assert_cpu_stat_quota "${cpu}" "${burst_file}" 2>&1 | tee "${CPU_STAT_DIR}/quota-config.log" || fatal "invalid initial quota in ${cpu}"
 	cpu_stat_target "${name}" 100 -1 | jq -s '.' > "${CPU_STAT_DIR}/quota-targets.json"
 	cpu_stat_command "${name}" user 1000
 	cpu_stat_measure quota-below-limit "${CPU_STAT_DIR}/quota-targets.json" --counter-mode stable --counter-only
@@ -127,12 +127,12 @@ cpu_stat_quota_scenarios() {
 	cpu_stat_target "${name}" 200 -1 | jq -s '.' > "${CPU_STAT_DIR}/quota-targets.json"
 	cpu_stat_command "${name}" user 0 3
 	cpu_stat_measure quota-throttling "${CPU_STAT_DIR}/quota-targets.json" --counter-mode throttled --counter-only
-	assert_cpu_stat_quota "${cpu}" "${burst_file}" | tee -a "${CPU_STAT_DIR}/quota-config.log"
+	assert_cpu_stat_quota "${cpu}" "${burst_file}" 2>&1 | tee -a "${CPU_STAT_DIR}/quota-config.log" || fatal "invalid throttling quota in ${cpu}"
 	cpu_stat_settled_phase "${name}" quota-throttling-settled
 
 	if [[ -f ${cpu}/${burst_file} ]] && grep -q '^nr_bursts ' "${cpu}/cpu.stat" && grep -q "^${burst_time} " "${cpu}/cpu.stat"; then
 		echo "$((2 * period))" > "${cpu}/${burst_file}"
-		assert_cpu_stat_quota "${cpu}" "${burst_file}" | tee -a "${CPU_STAT_DIR}/quota-config.log"
+		assert_cpu_stat_quota "${cpu}" "${burst_file}" 2>&1 | tee -a "${CPU_STAT_DIR}/quota-config.log" || fatal "invalid burst quota in ${cpu}"
 		cpu_stat_target "${name}" -1 -1 | jq -s '.' > "${CPU_STAT_DIR}/quota-targets.json"
 		# Each pulse runs 3 workers for 200ms, then idles 300ms to refill.
 		cpu_stat_command "${name}" burst 0 3
@@ -144,7 +144,7 @@ cpu_stat_quota_scenarios() {
 	fi
 	cpu_stat_target "${name}" 0 -1 | jq -s '.' > "${CPU_STAT_DIR}/quota-targets.json"
 	cpu_stat_measure quota-idle-recovery "${CPU_STAT_DIR}/quota-targets.json" --counter-mode stable --counter-only
-	assert_cpu_stat_quota "${cpu}" "${burst_file}" | tee -a "${CPU_STAT_DIR}/quota-config.log"
+	assert_cpu_stat_quota "${cpu}" "${burst_file}" 2>&1 | tee -a "${CPU_STAT_DIR}/quota-config.log" || fatal "invalid idle quota in ${cpu}"
 }
 
 cpu_stat_target() {
@@ -168,9 +168,10 @@ cpu_stat_measure() {
 		|| fatal "${phase}: target cpu_stat metrics did not become ready; inspect ${CPU_STAT_DIR}/${phase}-ready.json"
 	cpu_stat_collect "${targets}" "${CPU_STAT_DIR}/${phase}" "$@" 2>&1 | tee "${CPU_STAT_DIR}/${phase}.log"
 	cpu_stat_log_samples "${CPU_STAT_DIR}/${phase}/samples.json" | tee -a "${CPU_STAT_DIR}/${phase}.log"
-	assert_cpu_stat_samples "${CPU_STAT_DIR}/${phase}/samples.json"
-	assert_cpu_stat_result "${CPU_STAT_DIR}/${phase}/result.json" 2>&1 | tee -a "${CPU_STAT_DIR}/${phase}.log"
-	assert_cpu_stat_logs "${start}"
+	assert_cpu_stat_samples "${CPU_STAT_DIR}/${phase}/samples.json" || fatal "${phase}: invalid cpu_stat samples in ${CPU_STAT_DIR}/${phase}/samples.json"
+	assert_cpu_stat_result "${CPU_STAT_DIR}/${phase}/result.json" 2>&1 | tee -a "${CPU_STAT_DIR}/${phase}.log" \
+		|| fatal "${phase}: unexpected workload, wait percentage or counter growth in ${CPU_STAT_DIR}/${phase}/result.json"
+	assert_cpu_stat_logs "${start}" || fatal "${phase}: unexpected daemon diagnostic in ${CPU_STAT_DIR}/steady.log"
 }
 
 cpu_stat_single_phase() {

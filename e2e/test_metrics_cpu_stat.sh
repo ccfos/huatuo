@@ -125,13 +125,14 @@ assert_cpu_stat_result() {
 	# Both tasks stay on one CPU, so the competitor's CPU time predicts Pod wait.
 	# Require contention above the 2 pp metric/reference comparison tolerance.
 	jq -r 'select(.Options.WorkerPID > 0) |
-  "host worker cpu=\(.WorkerCPU)% expected_pod_cpu=\(100 - .WorkerCPU)% expected_pod_wait=\(.WorkerCPU)%"' "${file}"
+  "host worker cpu=\(.WorkerCPU)% expected_pod_cpu=\(100 - .WorkerCPU)% expected_pod_wait=\(.WorkerCPU)%"' "${file}" >&2 || return 1
 	jq -r '.Options as $o | .Windows[] |
   "\(.Target.Pod) seconds=\(.Seconds) cpu=\(.CPU)% wait_metric=\(.WaitMetric)% wait_reference=\(.WaitReference)%",
-  (if $o.CounterMode != "unthrottled" then .Deltas | to_entries[] | "delta_\(.key)=\(.value)" else empty end)' "${file}"
-	jq -e '
+  (if $o.CounterMode != "unthrottled" then .Deltas | to_entries[] | "delta_\(.key)=\(.value)" else empty end)' "${file}" >&2 || return 1
+	jq -se '
+  if length == 1 then .[0] else error("expected one cpu_stat result") end |
   .Options as $o | .WorkerCPU as $worker |
-  all(.Windows[]; . as $window |
+  (.Windows | length) > 0 and all(.Windows[]; . as $window |
    (if $o.WorkerPID > 0 then 100 - $worker else .Target.ExpectedCPU end) as $cpu |
    (if $o.WorkerPID > 0 then $worker else .Target.ExpectedWait end) as $wait |
    ($cpu < 0 or (.CPU - $cpu | fabs) <= 10)
@@ -146,7 +147,7 @@ assert_cpu_stat_result() {
     and (if ($o.CounterMode == "throttled" and $throttle) or ($o.CounterMode == "burst" and ($throttle | not)) then .value > 0 and $window.MetricDeltas[.key] > 0 else true end)
     and (if $o.CounterMode == "stable" or $o.CounterMode == "settled" or ($o.CounterMode == "unthrottled" and $throttle) then .value == 0 else true end))))
   and (if $o.WorkerPID > 0 then $worker > 2 and $worker <= 100 else true end)
- ' "${file}" > /dev/null || fatal "cpu_stat workload, wait percentage or throttle/burst growth differs; inspect ${file}"
+ ' "${file}" > /dev/null || return 1
 }
 
 cpu_stat_absent() {
@@ -165,10 +166,11 @@ cpu_stat_ready() {
 }
 
 assert_cpu_stat_logs() {
-	local start=$1
-	tail -n "+${start}" "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" > "${CPU_STAT_DIR}/steady.log"
-	! grep -E 'failed to update cpu info|cpu_stat:|level="?(error|panic|fatal)"?|panic:' "${CPU_STAT_DIR}/steady.log" \
-		|| fatal "unexpected cpu_stat/daemon diagnostic during stable measurement; inspect ${CPU_STAT_DIR}/steady.log"
+	local start=$1 file="${CPU_STAT_DIR}/steady.log" status=0
+	tail -n "+${start}" "${HUATUO_BAMAI_TEST_TMPDIR}/huatuo.log" > "${file}" || return 1
+	assert_log_has_no_failure "${file}" cpu_stat || return 1
+	grep -E 'failed to update cpu info|cpu_stat:|panic:' "${file}" >&2 || status=$?
+	[[ ${status} == 1 ]]
 }
 
 cpu_stat_restart_daemon
@@ -286,5 +288,6 @@ cpu_stat_single_phase selection-reenabled 100 0
 # counter read but must still expose every available series in each response.
 # Keep concurrent scrapes outside numeric windows: they advance the baseline.
 (cpu_reference_concurrent stat "${CPU_STAT_DIR}/targets.json" "${CPU_STAT_DIR}/concurrent-responses" 8) > "${CPU_STAT_DIR}/concurrent-samples.json" 2> "${CPU_STAT_DIR}/concurrent.log"
-assert_cpu_stat_samples "${CPU_STAT_DIR}/concurrent-samples.json" true
+assert_cpu_stat_samples "${CPU_STAT_DIR}/concurrent-samples.json" true \
+	|| fatal "invalid concurrent cpu_stat samples: ${CPU_STAT_DIR}/concurrent-samples.json"
 log_info "cpu_stat E2E passed; artifacts: ${CPU_STAT_DIR}"
