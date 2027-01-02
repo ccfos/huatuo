@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -58,7 +58,7 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 }]
 }`), &eventData))
 	request := &schedblame.Observation{
-		TracerName:        "sched-blame-external",
+		TracerName:        "sched_blame_external",
 		ContainerID:       "0123456789abcdef",
 		ObservedTimestamp: timeutil.Timestamp{Time: time.Date(2026, 10, 23, 8, 0, 1, 2, time.UTC)},
 		TracerData:        eventData,
@@ -72,7 +72,7 @@ func TestStandaloneEventFileAppendsCurrentPercentages(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	actualOutput := string(raw)
-	assert.Equal(t, 2, strings.Count(actualOutput, "tracer=sched-blame-external"))
+	assert.Equal(t, 2, strings.Count(actualOutput, "tracer=sched_blame_external"))
 	assert.Contains(t, actualOutput, "time=2026-10-23T08:00:01.000000002Z")
 	assert.Contains(t, actualOutput, "current_external_contention_percent=75.0000%")
 	assert.Contains(t, actualOutput, "current_internal_contention_percent=50.0000%")
@@ -115,8 +115,10 @@ func TestStandaloneJSONMatchesFile(t *testing.T) {
 	var stdout bytes.Buffer
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	event := &schedblame.Observation{
-		ObservedTimestamp: timeutil.Now(), TracerName: "sched-blame-external", ContainerID: strings.Repeat("a", 64),
-		TracerData: schedblame.Contention{IntervalSecs: 1},
+		ObservedTimestamp: timeutil.Now(),
+		TracerName:        "sched_blame_external",
+		ContainerID:       strings.Repeat("a", 64),
+		TracerData:        schedblame.Contention{IntervalSecs: 1},
 	}
 	for _, target := range []string{"stdout", path} {
 		w, closeOutput, err := (toolcli.OutputOptions{Format: "json", Path: target}).OpenLocal(&stdout, "sched-blame", localfile.Append)

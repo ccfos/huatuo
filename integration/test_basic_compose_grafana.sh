@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright 2026 The HuaTuo Authors
+# Copyright 2026, 2027 The HuaTuo Authors
 # SPDX-License-Identifier: Apache-2.0
 
 # Check dashboard filters, event layout and Compose defaults without starting Grafana or its data sources.
@@ -13,8 +13,9 @@ readonly GRAFANA_SOURCE="$GRAFANA_DOCKER_DIR/grafana/dashboards"
 
 require_commands jq
 
-for grafana_name in autotracing-event continuous-profiling metrics-host metrics-container; do
-	jq -e --arg dashboard "$grafana_name" '
+assert_grafana_dashboard() {
+	local name=$1 source=$2
+	jq -e --arg dashboard "$name" '
 		INDEX(.templating.list[]; .name) as $vars
 		| def query($name): $vars[$name].query | .query? // .;
 		def first_option($name; $multi):
@@ -73,6 +74,39 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 			and all($rows[];
 				.title as $section | .panels as $panels
 				| all(range(0; $panels | length; 4); $panels[.:. + 4] | event_group($section)));
+		def event_contracts:
+			[.panels | .. | objects | select(has("gridPos") and has("id"))] as $panels
+			| [$panels[].id] as $ids
+			| [$panels[].targets[]?.query // empty] as $queries
+			| ($ids | length == (unique | length) or error("duplicate event panel IDs"))
+			and (all(.. | strings; contains("waitrate") | not) or error("obsolete waitrate panel or query"))
+			and (all($queries[]; test("tracer_name:(netdev|netdev_bonding_lacp|memory_reclaim_events)([^a-z0-9_]|$)") | not)
+				or error("event queries must use persisted tracer names"))
+			and all("netdev_events", "lacp", "memory_reclaim", "sched_blame_external", "memory_threshold_snapshot";
+				. as $name | any($queries[]; contains("tracer_name:" + $name))
+				or error("missing event queries for \($name)"))
+			and all({name: "sched_blame_external", run_type: "event", section: "🐳 CPU"},
+				{name: "memory_threshold_snapshot", run_type: "autotracing", section: "🐳 Memory"};
+				. as $event
+				| (any($panels[]; .type == "text" and .title == $event.name)
+					and any($panels[]; .type == "stat" and .title == $event.name)
+					and any($panels[]; .id == 96 and any(.targets[]; .alias == $event.name))
+					and any($panels[]; .id == 95 and (.targets[0].query | contains("tracer_name:" + $event.name)))
+					and any($panels[]; .type == "row" and .title == $event.section and
+						any(.panels[]; .title == $event.name))
+					and any($queries[]; contains("tracer_name:" + $event.name) and contains("tracer_type:" + $event.run_type))
+					or error("missing overview or typed event section for \($event.name)")));
+		def tracer_names:
+			[scan("tracer_name:([^\\s)]+)") | .[0]
+				| . as $name | if test("^[a-z][a-z0-9]*(_[a-z0-9]+)*$") then .
+					else error("invalid tracer_name: \($name)") end] | unique;
+		def overview_names:
+			all(.panels[] | select(.type == "stat" and .title != "Timeline");
+				. as $panel | ([.targets[].query | tracer_names[]] | unique) == [$panel.title]
+				or error("overview title must equal its tracer_name: \($panel.title)"))
+			and all(.panels[] | select(.id == 96) | .targets[];
+				. as $target | (.query | tracer_names) == [$target.alias]
+				or error("overview legend must equal its tracer_name: \($target.alias)"));
 		def expressions:
 			[.panels | .. | objects | .expr? // empty]
 			| if length == 0 then error("missing PromQL queries") else . end;
@@ -116,9 +150,29 @@ for grafana_name in autotracing-event continuous-profiling metrics-host metrics-
 				and label_values("hostname"; ["region"]; [])
 				and metric("huatuo_bamai_sockstat_TCP_tw")
 				and all(expressions[]; matches_labels(["region", "hostname"]; []))
-			else es_hostname("$region") and event_layout end
+			else es_hostname("$region") and event_layout and event_contracts and overview_names end
 		end
-	' "$GRAFANA_SOURCE/$grafana_name.json" > /dev/null || fatal "unexpected dashboard filters or layout in $grafana_name.json"
+	' "$source" > /dev/null || return 1
+}
+
+for grafana_name in autotracing-event continuous-profiling metrics-host metrics-container; do
+	assert_grafana_dashboard "$grafana_name" "$GRAFANA_SOURCE/$grafana_name.json" \
+		|| fatal "unexpected dashboard filters or layout in $grafana_name.json"
+done
+
+# A valid prefix must not hide an invalid value in either cards or legends.
+for grafana_invalid_name in dload-typo dload__typo dload_ 'dload*' 'dload?' dload/typo dload_other; do
+	for grafana_kind in stat piechart; do
+		jq --arg name "$grafana_invalid_name" --arg kind "$grafana_kind" '
+			(.panels[] | select(.type == $kind) | .targets[] |
+				select(.query | contains("tracer_name:dload")) | .query)
+				|= sub("tracer_name:dload"; "tracer_name:" + $name)
+		' "$GRAFANA_SOURCE/autotracing-event.json" > "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-dashboard.json"
+		if assert_grafana_dashboard autotracing-event "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-dashboard.json" \
+			2> "${HUATUO_BAMAI_TEST_TMPDIR}/invalid-dashboard.err"; then
+			fatal "dashboard accepted $grafana_kind query with tracer_name:$grafana_invalid_name"
+		fi
+	done
 done
 
 if ! docker compose version > /dev/null 2>&1; then

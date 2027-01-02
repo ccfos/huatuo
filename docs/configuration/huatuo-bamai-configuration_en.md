@@ -825,7 +825,7 @@ This module detects per-CPU irq+softirq utilization anomalies and invokes `irqtr
 #### 7.8 SchedBlame CPU Contention Attribution
 
 SchedBlame estimates external CPU contention for selected container CPU
-cgroups and emits `sched-blame-external` events when the current one-second
+cgroups and emits `sched_blame_external` events when the current one-second
 ratio exceeds the target's adaptive historical threshold.
 
 To disable both event tracing and metric collection, add `sched_blame` to

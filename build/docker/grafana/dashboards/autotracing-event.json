@@ -180,7 +180,7 @@
           "timeField": "uploaded_timestamp"
         },
         {
-          "alias": "loadavg",
+          "alias": "dload",
           "bucketAggs": [
             {
               "field": "uploaded_timestamp",
@@ -207,7 +207,7 @@
           "timeField": "uploaded_timestamp"
         },
         {
-          "alias": "reclaim",
+          "alias": "memory_reclaim",
           "bucketAggs": [
             {
               "field": "uploaded_timestamp",
@@ -229,7 +229,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:memory_reclaim_events AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:memory_reclaim AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "D",
           "timeField": "uploaded_timestamp"
         },
@@ -256,7 +256,7 @@
               "type": "count"
             }
           ],
-          "query": "(tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:memory_oom_kill AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "E",
           "timeField": "uploaded_timestamp"
         },
@@ -369,7 +369,7 @@
           "timeField": "uploaded_timestamp"
         },
         {
-          "alias": "netdev down",
+          "alias": "netdev_events",
           "bucketAggs": [
             {
               "field": "uploaded_timestamp",
@@ -391,7 +391,7 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*down*",
+          "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*down*",
           "refId": "J",
           "timeField": "uploaded_timestamp"
         },
@@ -418,7 +418,7 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_bonding_lacp",
+          "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:lacp",
           "refId": "K",
           "timeField": "uploaded_timestamp"
         },
@@ -531,7 +531,7 @@
           "timeField": "uploaded_timestamp"
         },
         {
-          "alias": "waitrate",
+          "alias": "sched_blame_external",
           "bucketAggs": [
             {
               "field": "uploaded_timestamp",
@@ -553,7 +553,7 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:sched_blame_external AND tracer_type:event) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "P",
           "timeField": "uploaded_timestamp"
         },
@@ -581,6 +581,32 @@
           ],
           "query": "tracer_name:tcp_retransmit AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "Q",
+          "timeField": "uploaded_timestamp"
+        },
+        {
+          "alias": "memory_threshold_snapshot",
+          "bucketAggs": [
+            {
+              "field": "uploaded_timestamp",
+              "id": "2",
+              "settings": {
+                "interval": "auto"
+              },
+              "type": "date_histogram"
+            }
+          ],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
+          "query": "(tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
+          "refId": "R",
           "timeField": "uploaded_timestamp"
         }
       ],
@@ -697,7 +723,7 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR (tracer_name:dload AND tracer_type:autotracing) \nOR tracer_name:waitrate \nOR tracer_name:memory_reclaim_events \nOR (tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) \nOR tracer_name:memburst \nOR (tracer_name:iotracing AND tracer_type:autotracing) \nOR tracer_name:dropwatch\nOR tracer_name:tcp_retransmit \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev AND tracer_data.linkstatus:*down*) \nOR tracer_name:netdev_bonding_lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
+          "query": "region.keyword:$region AND hostname.keyword:$hostname \nAND (\ntracer_name:cpusys \nOR tracer_name:cpuidle \nOR (tracer_name:dload AND tracer_type:autotracing) \nOR (tracer_name:sched_blame_external AND tracer_type:event) \nOR (tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) \nOR tracer_name:memory_reclaim \nOR tracer_name:memory_oom_kill \nOR tracer_name:memburst \nOR (tracer_name:iotracing AND tracer_type:autotracing) \nOR tracer_name:dropwatch\nOR tracer_name:tcp_retransmit \nOR tracer_name:net_rx_latency \nOR (tracer_name:netdev_events AND tracer_data.linkstatus:*down*) \nOR tracer_name:lacp \nOR tracer_name:sched_tick \nOR tracer_name:softlockup \nOR tracer_name:hungtask \nOR tracer_name:ras\nOR tracer_name:netdev_txqueue_timeout\n)",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -1057,12 +1083,12 @@
               "type": "count"
             }
           ],
-          "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND (\n  (tracer_name:netdev AND tracer_data.linkstatus:*down*)\n  OR tracer_name:netdev_bonding_lacp\n)",
+          "query": "tracer_name:netdev_events AND tracer_data.linkstatus:*down* AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "netdev down",
+      "title": "netdev_events",
       "type": "stat"
     },
     {
@@ -1262,7 +1288,7 @@
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "container loadavg",
+      "title": "dload",
       "transformations": [
         {
           "id": "organize",
@@ -1382,7 +1408,7 @@
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "net rx latency",
+      "title": "net_rx_latency",
       "transformations": [
         {
           "id": "organize",
@@ -1857,7 +1883,7 @@
               "type": "count"
             }
           ],
-          "query": "(tracer_name:memory_oom_kill OR tracer_name:memory_oom OR tracer_name:oom) AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:memory_oom_kill AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
@@ -1910,7 +1936,7 @@
         "type": "elasticsearch",
         "uid": "huatuo-bamai-es"
       },
-      "description": "Detects abnormal container wait rate increases via statistical anomaly detection.",
+      "description": "Records external CPU contention that exceeds the container historical P99 threshold, including internal contention and competing cgroups.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1921,7 +1947,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "yellow",
+                "color": "orange",
                 "value": null
               }
             ]
@@ -1935,7 +1961,7 @@
         "x": 16,
         "y": 11
       },
-      "id": 94,
+      "id": 204,
       "options": {
         "colorMode": "value",
         "graphMode": "area",
@@ -1977,52 +2003,12 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "(tracer_name:sched_blame_external AND tracer_type:event) AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "waitrate",
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "_id": true,
-              "_index": true,
-              "_type": true,
-              "uploaded_timestamp": true
-            },
-            "indexByName": {
-              "_id": 2,
-              "_index": 3,
-              "_type": 4,
-              "container_namespace": 5,
-              "container_hostname": 6,
-              "container_id": 7,
-              "container_qos": 8,
-              "container_type": 9,
-              "es_index_time": 10,
-              "highlight": 11,
-              "hostname": 12,
-              "region": 13,
-              "sort": 14,
-              "time": 15,
-              "tracer_data.deltauser": 16,
-              "tracer_data.deltauserth": 17,
-              "tracer_data.flamedata": 18,
-              "tracer_data.nowsys": 19,
-              "tracer_data.nowuser": 20,
-              "tracer_data.systhreshold": 21,
-              "tracer_data.userthreshold": 22,
-              "tracer_name": 23,
-              "observed_timestamp": 0,
-              "uploaded_timestamp": 1
-            },
-            "renameByName": {}
-          }
-        }
-      ],
+      "title": "sched_blame_external",
       "type": "stat"
     },
     {
@@ -2297,12 +2283,12 @@
               "type": "count"
             }
           ],
-          "query": "tracer_name:memory_reclaim_events AND region.keyword:$region AND hostname.keyword:$hostname",
+          "query": "tracer_name:memory_reclaim AND region.keyword:$region AND hostname.keyword:$hostname",
           "refId": "A",
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "reclaim",
+      "title": "memory_reclaim",
       "transformations": [
         {
           "id": "organize",
@@ -2662,7 +2648,7 @@
           "timeField": "uploaded_timestamp"
         }
       ],
-      "title": "TX queue timeout",
+      "title": "netdev_txqueue_timeout",
       "transformations": [
         {
           "id": "organize",
@@ -2787,11 +2773,171 @@
       "type": "stat"
     },
     {
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "huatuo-bamai-es"
+      },
+      "description": "Records a process memory snapshot when container memory usage reaches the configured threshold, including runtime objects and process memory status.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 19
+      },
+      "id": 205,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "9.5.21",
+      "targets": [
+        {
+          "alias": "",
+          "bucketAggs": [
+            {
+              "field": "uploaded_timestamp",
+              "id": "2",
+              "settings": {
+                "interval": "auto"
+              },
+              "type": "date_histogram"
+            }
+          ],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
+          "query": "(tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
+          "refId": "A",
+          "timeField": "uploaded_timestamp"
+        }
+      ],
+      "title": "memory_threshold_snapshot",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "huatuo-bamai-es"
+      },
+      "description": "Records changes in bonded-interface LACP state.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 19
+      },
+      "id": 214,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "/^Count$/",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "9.5.21",
+      "targets": [
+        {
+          "alias": "",
+          "bucketAggs": [
+            {
+              "field": "uploaded_timestamp",
+              "id": "2",
+              "settings": {
+                "interval": "auto"
+              },
+              "type": "date_histogram"
+            }
+          ],
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "metrics": [
+            {
+              "id": "1",
+              "type": "count"
+            }
+          ],
+          "query": "tracer_name:lacp AND region.keyword:$region AND hostname.keyword:$hostname",
+          "refId": "A",
+          "timeField": "uploaded_timestamp"
+        }
+      ],
+      "title": "lacp",
+      "type": "stat"
+    },
+    {
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 23
       },
       "id": 160,
       "options": {
@@ -2817,7 +2963,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 24
       },
       "id": 112,
       "targets": [
@@ -2837,7 +2983,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 21
+            "y": 25
           },
           "id": 156,
           "options": {
@@ -2876,7 +3022,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 22
+            "y": 26
           },
           "id": 120,
           "options": {
@@ -3026,7 +3172,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 22
+            "y": 26
           },
           "id": 121,
           "options": {
@@ -3227,7 +3373,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 29
+            "y": 33
           },
           "id": 122,
           "options": {
@@ -3474,7 +3620,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 40
+            "y": 44
           },
           "id": 155,
           "options": {
@@ -3513,7 +3659,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 41
+            "y": 45
           },
           "id": 154,
           "options": {
@@ -3663,7 +3809,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 41
+            "y": 45
           },
           "id": 115,
           "options": {
@@ -3888,7 +4034,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 48
+            "y": 52
           },
           "id": 116,
           "options": {
@@ -4179,7 +4325,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 59
+            "y": 63
           },
           "id": 157,
           "options": {
@@ -4218,7 +4364,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 60
+            "y": 64
           },
           "id": 101,
           "options": {
@@ -4368,7 +4514,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 60
+            "y": 64
           },
           "id": 50,
           "options": {
@@ -4593,7 +4739,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 67
+            "y": 71
           },
           "id": 51,
           "options": {
@@ -4765,438 +4911,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 77
-          },
-          "id": 158,
-          "options": {
-            "content": "",
-            "mode": "markdown"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text",
-          "title": "waitrate",
-          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "mode": "thresholds"
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 3,
-            "x": 0,
-            "y": 78
-          },
-          "id": 110,
-          "options": {
-            "colorMode": "value",
-            "graphMode": "area",
-            "justifyMode": "auto",
-            "orientation": "auto",
-            "percentChangeColorMode": "standard",
-            "reduceOptions": {
-              "calcs": [
-                "sum"
-              ],
-              "fields": "",
-              "values": false
-            },
-            "showPercentChange": false,
-            "textMode": "auto",
-            "wideLayout": true
-          },
-          "pluginVersion": "9.5.21",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [
-                {
-                  "field": "uploaded_timestamp",
-                  "id": "2",
-                  "settings": {
-                    "interval": "auto"
-                  },
-                  "type": "date_histogram"
-                }
-              ],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "type": "count"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "count",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_type": 4,
-                  "container_namespace": 5,
-                  "container_hostname": 6,
-                  "container_id": 7,
-                  "container_qos": 8,
-                  "container_type": 9,
-                  "es_index_time": 10,
-                  "highlight": 11,
-                  "hostname": 12,
-                  "region": 13,
-                  "sort": 14,
-                  "time": 15,
-                  "tracer_data.deltauser": 16,
-                  "tracer_data.deltauserth": 17,
-                  "tracer_data.flamedata": 18,
-                  "tracer_data.nowsys": 19,
-                  "tracer_data.nowuser": 20,
-                  "tracer_data.systhreshold": 21,
-                  "tracer_data.userthreshold": 22,
-                  "tracer_name": 23,
-                  "observed_timestamp": 0,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {}
-              }
-            }
-          ],
-          "type": "stat"
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "fixedColor": "#39a7bb",
-                "mode": "fixed"
-              },
-              "custom": {
-                "axisCenteredZero": false,
-                "axisColorMode": "text",
-                "axisLabel": "",
-                "axisPlacement": "auto",
-                "barAlignment": 0,
-                "drawStyle": "line",
-                "fillOpacity": 50,
-                "gradientMode": "opacity",
-                "hideFrom": {
-                  "legend": false,
-                  "tooltip": false,
-                  "viz": false
-                },
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "pointSize": 5,
-                "scaleDistribution": {
-                  "log": 2,
-                  "type": "log"
-                },
-                "showPoints": "auto",
-                "spanNulls": false,
-                "stacking": {
-                  "group": "A",
-                  "mode": "none"
-                },
-                "thresholdsStyle": {
-                  "mode": "off"
-                }
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 21,
-            "x": 3,
-            "y": 78
-          },
-          "id": 77,
-          "options": {
-            "legend": {
-              "calcs": [
-                "sum"
-              ],
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "hideZeros": false,
-              "mode": "single",
-              "sort": "none"
-            }
-          },
-          "pluginVersion": "12.0.3",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [
-                {
-                  "field": "uploaded_timestamp",
-                  "id": "2",
-                  "settings": {
-                    "interval": "auto"
-                  },
-                  "type": "date_histogram"
-                }
-              ],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "type": "count"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "trend",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_type": 4,
-                  "container_namespace": 5,
-                  "container_hostname": 6,
-                  "container_id": 7,
-                  "container_qos": 8,
-                  "container_type": 9,
-                  "es_index_time": 10,
-                  "highlight": 11,
-                  "hostname": 12,
-                  "region": 13,
-                  "sort": 14,
-                  "time": 15,
-                  "tracer_data.deltauser": 16,
-                  "tracer_data.deltauserth": 17,
-                  "tracer_data.flamedata": 18,
-                  "tracer_data.nowsys": 19,
-                  "tracer_data.nowuser": 20,
-                  "tracer_data.systhreshold": 21,
-                  "tracer_data.userthreshold": 22,
-                  "tracer_name": 23,
-                  "observed_timestamp": 0,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {}
-              }
-            }
-          ],
-          "type": "timeseries"
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "mode": "thresholds"
-              },
-              "custom": {
-                "align": "auto",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "inspect": false
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "_source"
-                },
-                "properties": [
-                  {
-                    "id": "custom.inspect",
-                    "value": true
-                  }
-                ]
-              }
-            ]
-          },
-          "gridPos": {
-            "h": 11,
-            "w": 24,
-            "x": 0,
-            "y": 85
-          },
-          "id": 78,
-          "options": {
-            "cellHeight": "sm",
-            "footer": {
-              "countRows": false,
-              "fields": "",
-              "reducer": [
-                "sum"
-              ],
-              "show": false
-            },
-            "showHeader": true
-          },
-          "pluginVersion": "9.5.21",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "settings": {
-                    "limit": "500"
-                  },
-                  "type": "logs"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "events",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "es_index_time": true,
-                  "highlight": true,
-                  "hostname": false,
-                  "region": true,
-                  "sort": true,
-                  "time": true,
-                  "tracer_name": true,
-                  "tracer_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_source": 26,
-                  "_type": 4,
-                  "container_namespace": 15,
-                  "container_hostname": 5,
-                  "container_id": 6,
-                  "container_qos": 16,
-                  "container_type": 7,
-                  "es_index_time": 8,
-                  "highlight": 9,
-                  "hostname": 10,
-                  "region": 11,
-                  "sort": 12,
-                  "time": 13,
-                  "tracer_data.curr_slope": 17,
-                  "tracer_data.curr_waitrate": 18,
-                  "tracer_data.interferer_list": 19,
-                  "tracer_data.mean": 20,
-                  "tracer_data.rel_waitrate_thres": 21,
-                  "tracer_data.slope_thres": 22,
-                  "tracer_data.std": 23,
-                  "tracer_data.warn_type": 24,
-                  "tracer_name": 14,
-                  "observed_timestamp": 0,
-                  "tracer_type": 25,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {
-                  "tracer_data.curr_slope": "curr_slope",
-                  "tracer_data.curr_waitrate": "curr_waitrate",
-                  "tracer_data.interferer_list": "interferer_list",
-                  "tracer_data.mean": "mean",
-                  "tracer_data.rel_waitrate_thres": "rel_waitrate_thres",
-                  "tracer_data.slope_thres": "slope_thres",
-                  "tracer_data.std": "std",
-                  "tracer_data.warn_type": "warn_type"
-                }
-              }
-            }
-          ],
-          "type": "table"
-        },
-        {
-          "gridPos": {
-            "h": 1,
-            "w": 24,
-            "x": 0,
-            "y": 96
+            "y": 81
           },
           "id": 198,
           "options": {
@@ -5235,7 +4950,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 97
+            "y": 82
           },
           "id": 200,
           "options": {
@@ -5347,7 +5062,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 97
+            "y": 82
           },
           "id": 201,
           "options": {
@@ -5590,7 +5305,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 104
+            "y": 89
           },
           "id": 202,
           "options": {
@@ -5730,6 +5445,551 @@
           ],
           "type": "table",
           "description": "IRQ triggers and their profiling publication status."
+        },
+        {
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 100
+          },
+          "id": 206,
+          "options": {
+            "content": "",
+            "mode": "markdown"
+          },
+          "pluginVersion": "9.5.21",
+          "transparent": true,
+          "type": "text",
+          "title": "sched_blame_external",
+          "description": "Records external CPU contention that exceeds the container historical P99 threshold, including internal contention and competing cgroups."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 3,
+            "x": 0,
+            "y": 101
+          },
+          "id": 207,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "sum"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "auto",
+            "wideLayout": true
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "(tracer_name:sched_blame_external AND tracer_type:event) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "count",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "_id": 2,
+                  "_index": 3,
+                  "_type": 4,
+                  "container_namespace": 5,
+                  "container_hostname": 6,
+                  "container_id": 7,
+                  "container_qos": 8,
+                  "container_type": 9,
+                  "es_index_time": 10,
+                  "highlight": 11,
+                  "hostname": 12,
+                  "region": 13,
+                  "sort": 14,
+                  "time": 15,
+                  "tracer_data.deltauser": 16,
+                  "tracer_data.deltauserth": 17,
+                  "tracer_data.flamedata": 18,
+                  "tracer_data.nowsys": 19,
+                  "tracer_data.nowuser": 20,
+                  "tracer_data.systhreshold": 21,
+                  "tracer_data.userthreshold": 22,
+                  "tracer_name": 23,
+                  "observed_timestamp": 0,
+                  "uploaded_timestamp": 1
+                },
+                "renameByName": {}
+              }
+            }
+          ],
+          "type": "stat",
+          "description": "Records external CPU contention that exceeds the container historical P99 threshold, including internal contention and competing cgroups."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "#39a7bb",
+                "mode": "fixed"
+              },
+              "custom": {
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 50,
+                "gradientMode": "opacity",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "log": 2,
+                  "type": "log"
+                },
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 21,
+            "x": 3,
+            "y": 101
+          },
+          "id": 208,
+          "options": {
+            "legend": {
+              "calcs": [
+                "sum"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.0.3",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "(tracer_name:sched_blame_external AND tracer_type:event) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "trend",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "_id": 2,
+                  "_index": 3,
+                  "_type": 4,
+                  "container_namespace": 5,
+                  "container_hostname": 6,
+                  "container_id": 7,
+                  "container_qos": 8,
+                  "container_type": 9,
+                  "es_index_time": 10,
+                  "highlight": 11,
+                  "hostname": 12,
+                  "region": 13,
+                  "sort": 14,
+                  "time": 15,
+                  "tracer_data.deltauser": 16,
+                  "tracer_data.deltauserth": 17,
+                  "tracer_data.flamedata": 18,
+                  "tracer_data.nowsys": 19,
+                  "tracer_data.nowuser": 20,
+                  "tracer_data.systhreshold": 21,
+                  "tracer_data.userthreshold": 22,
+                  "tracer_name": 23,
+                  "observed_timestamp": 0,
+                  "uploaded_timestamp": 1
+                },
+                "renameByName": {}
+              }
+            }
+          ],
+          "type": "timeseries",
+          "description": "Records external CPU contention that exceeds the container historical P99 threshold, including internal contention and competing cgroups."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "left",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": true,
+                "inspect": false
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "top_external_competitors"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "current_external_contention_percent"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "current_internal_contention_percent"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "historical_p99_percent"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "external_contention_threshold_percent"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "target_runtime_ns"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "ns"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "internal_contention_ns"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "ns"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "external_contention_ns"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "ns"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "throttled_time_ns"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "ns"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 108
+          },
+          "id": 209,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "countRows": true,
+              "fields": "",
+              "reducer": [
+                "count"
+              ],
+              "show": false
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": true,
+                "displayName": "observed_timestamp"
+              }
+            ]
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "(tracer_name:sched_blame_external AND tracer_type:event) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "events",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "es_index_time": true,
+                  "highlight": true,
+                  "region": true,
+                  "sort": true,
+                  "time": true,
+                  "tracer_name": true,
+                  "tracer_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "observed_timestamp": 0,
+                  "hostname": 1,
+                  "container_hostname": 2,
+                  "container_namespace": 3,
+                  "container_id": 4,
+                  "tracer_data.current_external_contention_percent": 5,
+                  "tracer_data.current_internal_contention_percent": 6,
+                  "tracer_data.historical_p99_percent": 7,
+                  "tracer_data.external_contention_threshold_percent": 8,
+                  "tracer_data.external_contention_p99_factor": 9,
+                  "tracer_data.target_runtime_ns": 10,
+                  "tracer_data.internal_contention_ns": 11,
+                  "tracer_data.external_contention_ns": 12,
+                  "tracer_data.throttled_time_ns": 13,
+                  "tracer_data.top_external_competitors": 14,
+                  "tracer_data.cpu_css_addr": 15,
+                  "tracer_data.cgroup_id": 16,
+                  "tracer_data.cgroup_path": 17,
+                  "_source": 18
+                },
+                "renameByName": {
+                  "tracer_data.current_external_contention_percent": "current_external_contention_percent",
+                  "tracer_data.current_internal_contention_percent": "current_internal_contention_percent",
+                  "tracer_data.historical_p99_percent": "historical_p99_percent",
+                  "tracer_data.external_contention_threshold_percent": "external_contention_threshold_percent",
+                  "tracer_data.external_contention_p99_factor": "external_contention_p99_factor",
+                  "tracer_data.target_runtime_ns": "target_runtime_ns",
+                  "tracer_data.internal_contention_ns": "internal_contention_ns",
+                  "tracer_data.external_contention_ns": "external_contention_ns",
+                  "tracer_data.throttled_time_ns": "throttled_time_ns",
+                  "tracer_data.top_external_competitors": "top_external_competitors",
+                  "tracer_data.cpu_css_addr": "cpu_css_addr",
+                  "tracer_data.cgroup_id": "cgroup_id",
+                  "tracer_data.cgroup_path": "cgroup_path"
+                }
+              }
+            }
+          ],
+          "type": "table",
+          "description": "Records external CPU contention that exceeds the container historical P99 threshold, including internal contention and competing cgroups."
         }
       ]
     },
@@ -5743,7 +6003,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 25
       },
       "id": 23,
       "targets": [
@@ -5763,7 +6023,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 22
+            "y": 26
           },
           "id": 159,
           "options": {
@@ -5802,7 +6062,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 23
+            "y": 27
           },
           "id": 100,
           "options": {
@@ -5846,7 +6106,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:memory_reclaim_events AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:memory_reclaim AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -5952,7 +6212,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 23
+            "y": 27
           },
           "id": 47,
           "options": {
@@ -5994,7 +6254,7 @@
                   "type": "count"
                 }
               ],
-              "query": "tracer_name:memory_reclaim_events AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:memory_reclaim AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -6117,7 +6377,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 30
+            "y": 34
           },
           "id": 48,
           "options": {
@@ -6156,7 +6416,7 @@
                   "type": "logs"
                 }
               ],
-              "query": "tracer_name:memory_reclaim_events AND region.keyword:$region AND hostname.keyword:$hostname",
+              "query": "tracer_name:memory_reclaim AND region.keyword:$region AND hostname.keyword:$hostname",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -6223,7 +6483,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 42
+            "y": 46
           },
           "id": 161,
           "options": {
@@ -6262,7 +6522,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 43
+            "y": 47
           },
           "id": 107,
           "options": {
@@ -6412,7 +6672,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 43
+            "y": 47
           },
           "id": 68,
           "options": {
@@ -6549,7 +6809,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 50
+            "y": 54
           },
           "id": 69,
           "options": {
@@ -6663,7 +6923,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 62
+            "y": 66
           },
           "id": 162,
           "options": {
@@ -6702,7 +6962,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 63
+            "y": 67
           },
           "id": 105,
           "options": {
@@ -6852,7 +7112,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 63
+            "y": 67
           },
           "id": 62,
           "options": {
@@ -7001,7 +7261,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 74
           },
           "id": 63,
           "options": {
@@ -7082,6 +7342,501 @@
             }
           ],
           "type": "table"
+        },
+        {
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 85
+          },
+          "id": 210,
+          "options": {
+            "content": "",
+            "mode": "markdown"
+          },
+          "pluginVersion": "9.5.21",
+          "transparent": true,
+          "type": "text",
+          "title": "memory_threshold_snapshot",
+          "description": "Records a process memory snapshot when container memory usage reaches the configured threshold, including runtime objects and process memory status."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 3,
+            "x": 0,
+            "y": 86
+          },
+          "id": 211,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "sum"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "auto",
+            "wideLayout": true
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "(tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "count",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "_id": 2,
+                  "_index": 3,
+                  "_type": 4,
+                  "container_namespace": 5,
+                  "container_hostname": 6,
+                  "container_id": 7,
+                  "container_qos": 8,
+                  "container_type": 9,
+                  "es_index_time": 10,
+                  "highlight": 11,
+                  "hostname": 12,
+                  "region": 13,
+                  "sort": 14,
+                  "time": 15,
+                  "tracer_data.deltauser": 16,
+                  "tracer_data.deltauserth": 17,
+                  "tracer_data.flamedata": 18,
+                  "tracer_data.nowsys": 19,
+                  "tracer_data.nowuser": 20,
+                  "tracer_data.systhreshold": 21,
+                  "tracer_data.userthreshold": 22,
+                  "tracer_name": 23,
+                  "observed_timestamp": 0,
+                  "uploaded_timestamp": 1
+                },
+                "renameByName": {}
+              }
+            }
+          ],
+          "type": "stat",
+          "description": "Records a process memory snapshot when container memory usage reaches the configured threshold, including runtime objects and process memory status."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "#39a7bb",
+                "mode": "fixed"
+              },
+              "custom": {
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 50,
+                "gradientMode": "opacity",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "log": 2,
+                  "type": "log"
+                },
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 7,
+            "w": 21,
+            "x": 3,
+            "y": 86
+          },
+          "id": 212,
+          "options": {
+            "legend": {
+              "calcs": [
+                "sum"
+              ],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "single",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.0.3",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [
+                {
+                  "field": "uploaded_timestamp",
+                  "id": "2",
+                  "settings": {
+                    "interval": "auto"
+                  },
+                  "type": "date_histogram"
+                }
+              ],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "type": "count"
+                }
+              ],
+              "query": "(tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "trend",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "_id": 2,
+                  "_index": 3,
+                  "_type": 4,
+                  "container_namespace": 5,
+                  "container_hostname": 6,
+                  "container_id": 7,
+                  "container_qos": 8,
+                  "container_type": 9,
+                  "es_index_time": 10,
+                  "highlight": 11,
+                  "hostname": 12,
+                  "region": 13,
+                  "sort": 14,
+                  "time": 15,
+                  "tracer_data.deltauser": 16,
+                  "tracer_data.deltauserth": 17,
+                  "tracer_data.flamedata": 18,
+                  "tracer_data.nowsys": 19,
+                  "tracer_data.nowuser": 20,
+                  "tracer_data.systhreshold": 21,
+                  "tracer_data.userthreshold": 22,
+                  "tracer_name": 23,
+                  "observed_timestamp": 0,
+                  "uploaded_timestamp": 1
+                },
+                "renameByName": {}
+              }
+            }
+          ],
+          "type": "timeseries",
+          "description": "Records a process memory snapshot when container memory usage reaches the configured threshold, including runtime objects and process memory status."
+        },
+        {
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "huatuo-bamai-es"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "custom": {
+                "align": "left",
+                "cellOptions": {
+                  "type": "auto"
+                },
+                "filterable": true,
+                "inspect": false
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "#39a7bb"
+                  }
+                ]
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "_source"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "snapshot"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "process_memory"
+                },
+                "properties": [
+                  {
+                    "id": "custom.inspect",
+                    "value": true
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "memory_usage_percent"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "percent"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "memory_current"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "bytes"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "memory_max"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "bytes"
+                  }
+                ]
+              }
+            ]
+          },
+          "gridPos": {
+            "h": 11,
+            "w": 24,
+            "x": 0,
+            "y": 93
+          },
+          "id": 213,
+          "options": {
+            "cellHeight": "sm",
+            "footer": {
+              "countRows": true,
+              "fields": "",
+              "reducer": [
+                "count"
+              ],
+              "show": false
+            },
+            "showHeader": true,
+            "sortBy": [
+              {
+                "desc": true,
+                "displayName": "started_timestamp"
+              }
+            ]
+          },
+          "pluginVersion": "9.5.21",
+          "targets": [
+            {
+              "alias": "",
+              "bucketAggs": [],
+              "datasource": {
+                "type": "elasticsearch",
+                "uid": "huatuo-bamai-es"
+              },
+              "metrics": [
+                {
+                  "id": "1",
+                  "settings": {
+                    "limit": "500"
+                  },
+                  "type": "logs"
+                }
+              ],
+              "query": "(tracer_name:memory_threshold_snapshot AND tracer_type:autotracing) AND region.keyword:$region AND hostname.keyword:$hostname",
+              "refId": "A",
+              "timeField": "uploaded_timestamp"
+            }
+          ],
+          "title": "events",
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {
+                  "_id": true,
+                  "_index": true,
+                  "_type": true,
+                  "es_index_time": true,
+                  "highlight": true,
+                  "region": true,
+                  "sort": true,
+                  "time": true,
+                  "tracer_name": true,
+                  "tracer_type": true,
+                  "uploaded_timestamp": true
+                },
+                "indexByName": {
+                  "started_timestamp": 0,
+                  "hostname": 1,
+                  "container_hostname": 2,
+                  "container_namespace": 3,
+                  "container_id": 4,
+                  "tracer_data.memory_usage_percent": 5,
+                  "tracer_data.memory_current": 6,
+                  "tracer_data.memory_max": 7,
+                  "tracer_data.victim_pid": 8,
+                  "tracer_data.victim_process_name": 9,
+                  "tracer_data.victim_oom_score_adj": 10,
+                  "tracer_data.language": 11,
+                  "tracer_data.snapshot.status": 12,
+                  "tracer_data.snapshot.status_reason": 13,
+                  "tracer_data.snapshot": 14,
+                  "tracer_data.process_memory": 15,
+                  "tracer_data.cgroup_path": 16,
+                  "_source": 17
+                },
+                "renameByName": {
+                  "tracer_data.memory_usage_percent": "memory_usage_percent",
+                  "tracer_data.memory_current": "memory_current",
+                  "tracer_data.memory_max": "memory_max",
+                  "tracer_data.victim_pid": "victim_pid",
+                  "tracer_data.victim_process_name": "victim_process_name",
+                  "tracer_data.victim_oom_score_adj": "victim_oom_score_adj",
+                  "tracer_data.language": "language",
+                  "tracer_data.snapshot.status": "snapshot.status",
+                  "tracer_data.snapshot.status_reason": "snapshot.status_reason",
+                  "tracer_data.snapshot": "snapshot",
+                  "tracer_data.process_memory": "process_memory",
+                  "tracer_data.cgroup_path": "cgroup_path"
+                }
+              }
+            }
+          ],
+          "type": "table",
+          "description": "Records a process memory snapshot when container memory usage reaches the configured threshold, including runtime objects and process memory status."
         }
       ]
     },
@@ -7095,7 +7850,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 26
       },
       "id": 31,
       "targets": [
@@ -7115,7 +7870,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 23
+            "y": 27
           },
           "id": 163,
           "options": {
@@ -7154,7 +7909,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 24
+            "y": 28
           },
           "id": 104,
           "options": {
@@ -7304,7 +8059,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 24
+            "y": 28
           },
           "id": 59,
           "options": {
@@ -7533,7 +8288,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 31
+            "y": 35
           },
           "id": 61,
           "options": {
@@ -7692,7 +8447,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 42
+            "y": 46
           },
           "id": 189,
           "options": {
@@ -7731,7 +8486,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 43
+            "y": 47
           },
           "id": 188,
           "options": {
@@ -7842,7 +8597,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 43
+            "y": 47
           },
           "id": 190,
           "options": {
@@ -8033,7 +8788,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 50
+            "y": 54
           },
           "id": 191,
           "options": {
@@ -8210,7 +8965,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 27
       },
       "id": 27,
       "targets": [
@@ -8230,7 +8985,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 24
+            "y": 28
           },
           "id": 164,
           "options": {
@@ -8269,7 +9024,7 @@
             "h": 8,
             "w": 3,
             "x": 0,
-            "y": 25
+            "y": 29
           },
           "id": 102,
           "options": {
@@ -8422,7 +9177,7 @@
             "h": 8,
             "w": 21,
             "x": 3,
-            "y": 25
+            "y": 29
           },
           "id": 53,
           "options": {
@@ -8571,7 +9326,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 33
+            "y": 37
           },
           "id": 54,
           "options": {
@@ -8673,7 +9428,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 43
+            "y": 47
           },
           "id": 203,
           "options": {
@@ -8695,7 +9450,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 44
+            "y": 48
           },
           "id": 195,
           "targets": [
@@ -8747,7 +9502,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 44
+            "y": 48
           },
           "id": 196,
           "targets": [
@@ -8790,7 +9545,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 51
+            "y": 55
           },
           "id": 197,
           "targets": [
@@ -8911,7 +9666,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 62
+            "y": 66
           },
           "id": 165,
           "options": {
@@ -8950,7 +9705,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 63
+            "y": 67
           },
           "id": 106,
           "options": {
@@ -9100,7 +9855,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 63
+            "y": 67
           },
           "id": 65,
           "options": {
@@ -9238,7 +9993,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 70
+            "y": 74
           },
           "id": 66,
           "options": {
@@ -9364,7 +10119,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 82
+            "y": 86
           },
           "id": 166,
           "options": {
@@ -9403,7 +10158,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 83
+            "y": 87
           },
           "id": 137,
           "options": {
@@ -9447,7 +10202,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*carrierdown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*carrierdown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -9517,7 +10272,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 83
+            "y": 87
           },
           "id": 131,
           "options": {
@@ -9559,7 +10314,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*carrierdown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*carrierdown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -9618,7 +10373,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 90
+            "y": 94
           },
           "id": 143,
           "options": {
@@ -9652,7 +10407,7 @@
                   "type": "logs"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*carrierdown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*carrierdown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -9713,7 +10468,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 101
+            "y": 105
           },
           "id": 167,
           "options": {
@@ -9752,7 +10507,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 102
+            "y": 106
           },
           "id": 139,
           "options": {
@@ -9796,7 +10551,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*admindown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*admindown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -9866,7 +10621,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 102
+            "y": 106
           },
           "id": 133,
           "options": {
@@ -9908,7 +10663,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*admindown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*admindown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -9962,7 +10717,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 109
+            "y": 113
           },
           "id": 145,
           "options": {
@@ -9995,7 +10750,7 @@
                   "type": "logs"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev \nAND tracer_data.linkstatus:*admindown*",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_events \nAND tracer_data.linkstatus:*admindown*",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -10054,7 +10809,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 120
+            "y": 124
           },
           "id": 168,
           "options": {
@@ -10093,7 +10848,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 121
+            "y": 125
           },
           "id": 141,
           "options": {
@@ -10137,7 +10892,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_bonding_lacp",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:lacp",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -10207,7 +10962,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 121
+            "y": 125
           },
           "id": 135,
           "options": {
@@ -10249,7 +11004,7 @@
                   "type": "count"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_bonding_lacp",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:lacp",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -10320,7 +11075,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 128
+            "y": 132
           },
           "id": 147,
           "options": {
@@ -10354,7 +11109,7 @@
                   "type": "logs"
                 }
               ],
-              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:netdev_bonding_lacp",
+              "query": "region.keyword:$region \nAND hostname.keyword:$hostname \nAND tracer_name:lacp",
               "refId": "A",
               "timeField": "uploaded_timestamp"
             }
@@ -10413,7 +11168,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 28
       },
       "id": 39,
       "targets": [
@@ -10433,7 +11188,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 25
+            "y": 29
           },
           "id": 169,
           "options": {
@@ -10472,7 +11227,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 26
+            "y": 30
           },
           "id": 108,
           "options": {
@@ -10622,7 +11377,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 26
+            "y": 30
           },
           "id": 71,
           "options": {
@@ -10819,7 +11574,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 33
+            "y": 37
           },
           "id": 72,
           "options": {
@@ -10922,7 +11677,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 44
+            "y": 48
           },
           "id": 170,
           "options": {
@@ -10961,7 +11716,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 45
+            "y": 49
           },
           "id": 109,
           "options": {
@@ -11111,7 +11866,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 45
+            "y": 49
           },
           "id": 74,
           "options": {
@@ -11260,7 +12015,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 52
+            "y": 56
           },
           "id": 184,
           "options": {
@@ -11358,7 +12113,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 63
+            "y": 67
           },
           "id": 172,
           "options": {
@@ -11397,7 +12152,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 64
+            "y": 68
           },
           "id": 103,
           "options": {
@@ -11547,7 +12302,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 64
+            "y": 68
           },
           "id": 56,
           "options": {
@@ -11696,7 +12451,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 71
+            "y": 75
           },
           "id": 57,
           "options": {
@@ -11794,7 +12549,7 @@
             "h": 1,
             "w": 24,
             "x": 0,
-            "y": 82
+            "y": 86
           },
           "id": 171,
           "options": {
@@ -11833,7 +12588,7 @@
             "h": 7,
             "w": 3,
             "x": 0,
-            "y": 83
+            "y": 87
           },
           "id": 181,
           "options": {
@@ -11983,7 +12738,7 @@
             "h": 7,
             "w": 21,
             "x": 3,
-            "y": 83
+            "y": 87
           },
           "id": 182,
           "options": {
@@ -12133,7 +12888,7 @@
             "h": 11,
             "w": 24,
             "x": 0,
-            "y": 90
+            "y": 94
           },
           "id": 183,
           "options": {
@@ -12225,460 +12980,6 @@
                   "tracer_data.info": "info",
                   "tracer_data.pid": "pid",
                   "observed_timestamp": "observed_timestamp"
-                }
-              }
-            }
-          ],
-          "type": "table"
-        },
-        {
-          "gridPos": {
-            "h": 1,
-            "w": 24,
-            "x": 0,
-            "y": 101
-          },
-          "id": 179,
-          "options": {
-            "content": "",
-            "mode": "markdown"
-          },
-          "pluginVersion": "9.5.21",
-          "transparent": true,
-          "type": "text",
-          "title": "waitrate",
-          "description": "Flags container wait rate above its 30-minute mean plus a multiple of the standard deviation. The multiplier is 30, 40, or 60 for service levels 0, 1, or 2."
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "mode": "thresholds"
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 3,
-            "x": 0,
-            "y": 102
-          },
-          "id": 186,
-          "options": {
-            "colorMode": "value",
-            "graphMode": "area",
-            "justifyMode": "auto",
-            "orientation": "auto",
-            "percentChangeColorMode": "standard",
-            "reduceOptions": {
-              "calcs": [
-                "sum"
-              ],
-              "fields": "",
-              "values": false
-            },
-            "showPercentChange": false,
-            "textMode": "auto",
-            "wideLayout": true
-          },
-          "pluginVersion": "9.5.21",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [
-                {
-                  "field": "uploaded_timestamp",
-                  "id": "2",
-                  "settings": {
-                    "interval": "auto"
-                  },
-                  "type": "date_histogram"
-                }
-              ],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "type": "count"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "count",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_type": 4,
-                  "container_namespace": 5,
-                  "container_hostname": 6,
-                  "container_id": 7,
-                  "container_qos": 8,
-                  "container_type": 9,
-                  "es_index_time": 10,
-                  "highlight": 11,
-                  "hostname": 12,
-                  "region": 13,
-                  "sort": 14,
-                  "time": 15,
-                  "tracer_data.deltauser": 16,
-                  "tracer_data.deltauserth": 17,
-                  "tracer_data.flamedata": 18,
-                  "tracer_data.nowsys": 19,
-                  "tracer_data.nowuser": 20,
-                  "tracer_data.systhreshold": 21,
-                  "tracer_data.userthreshold": 22,
-                  "tracer_name": 23,
-                  "observed_timestamp": 0,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {}
-              }
-            }
-          ],
-          "type": "stat"
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "fixedColor": "#39a7bb",
-                "mode": "fixed"
-              },
-              "custom": {
-                "axisCenteredZero": false,
-                "axisColorMode": "text",
-                "axisLabel": "",
-                "axisPlacement": "auto",
-                "barAlignment": 0,
-                "drawStyle": "line",
-                "fillOpacity": 50,
-                "gradientMode": "opacity",
-                "hideFrom": {
-                  "legend": false,
-                  "tooltip": false,
-                  "viz": false
-                },
-                "lineInterpolation": "linear",
-                "lineWidth": 1,
-                "pointSize": 5,
-                "scaleDistribution": {
-                  "log": 2,
-                  "type": "log"
-                },
-                "showPoints": "never",
-                "spanNulls": false,
-                "stacking": {
-                  "group": "A",
-                  "mode": "none"
-                },
-                "thresholdsStyle": {
-                  "mode": "off"
-                }
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": []
-          },
-          "gridPos": {
-            "h": 7,
-            "w": 21,
-            "x": 3,
-            "y": 102
-          },
-          "id": 187,
-          "options": {
-            "legend": {
-              "calcs": [
-                "sum"
-              ],
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "hideZeros": false,
-              "mode": "single",
-              "sort": "none"
-            }
-          },
-          "pluginVersion": "12.0.3",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [
-                {
-                  "field": "uploaded_timestamp",
-                  "id": "2",
-                  "settings": {
-                    "interval": "auto"
-                  },
-                  "type": "date_histogram"
-                }
-              ],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "type": "count"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "trend",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_source": 24,
-                  "_type": 4,
-                  "container_namespace": 5,
-                  "container_hostname": 6,
-                  "container_id": 7,
-                  "container_qos": 8,
-                  "container_type": 9,
-                  "es_index_time": 10,
-                  "highlight": 11,
-                  "hostname": 12,
-                  "region": 13,
-                  "sort": 14,
-                  "time": 15,
-                  "tracer_data.deltauser": 16,
-                  "tracer_data.deltauserth": 17,
-                  "tracer_data.flamedata": 18,
-                  "tracer_data.nowsys": 19,
-                  "tracer_data.nowuser": 20,
-                  "tracer_data.systhreshold": 21,
-                  "tracer_data.userthreshold": 22,
-                  "tracer_name": 23,
-                  "observed_timestamp": 0,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {}
-              }
-            }
-          ],
-          "type": "timeseries"
-        },
-        {
-          "datasource": {
-            "type": "elasticsearch",
-            "uid": "huatuo-bamai-es"
-          },
-          "fieldConfig": {
-            "defaults": {
-              "color": {
-                "mode": "thresholds"
-              },
-              "custom": {
-                "align": "left",
-                "cellOptions": {
-                  "type": "auto"
-                },
-                "filterable": true,
-                "inspect": false
-              },
-              "mappings": [],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "#39a7bb"
-                  }
-                ]
-              }
-            },
-            "overrides": [
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "_source"
-                },
-                "properties": [
-                  {
-                    "id": "custom.inspect",
-                    "value": true
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "tracer_data.interferer_list"
-                },
-                "properties": [
-                  {
-                    "id": "custom.inspect",
-                    "value": true
-                  }
-                ]
-              }
-            ]
-          },
-          "gridPos": {
-            "h": 11,
-            "w": 24,
-            "x": 0,
-            "y": 109
-          },
-          "id": 178,
-          "options": {
-            "cellHeight": "sm",
-            "footer": {
-              "countRows": true,
-              "fields": "",
-              "reducer": [
-                "count"
-              ],
-              "show": false
-            },
-            "showHeader": true,
-            "sortBy": [
-              {
-                "desc": false,
-                "displayName": "tracer_data.comm"
-              }
-            ]
-          },
-          "pluginVersion": "9.5.21",
-          "targets": [
-            {
-              "alias": "",
-              "bucketAggs": [],
-              "datasource": {
-                "type": "elasticsearch",
-                "uid": "huatuo-bamai-es"
-              },
-              "metrics": [
-                {
-                  "id": "1",
-                  "settings": {
-                    "limit": "500"
-                  },
-                  "type": "logs"
-                }
-              ],
-              "query": "tracer_name:waitrate AND region.keyword:$region AND hostname.keyword:$hostname",
-              "refId": "A",
-              "timeField": "uploaded_timestamp"
-            }
-          ],
-          "title": "events",
-          "transformations": [
-            {
-              "id": "organize",
-              "options": {
-                "excludeByName": {
-                  "_id": true,
-                  "_index": true,
-                  "_type": true,
-                  "es_index_time": true,
-                  "highlight": true,
-                  "region": true,
-                  "sort": true,
-                  "time": true,
-                  "tracer_name": true,
-                  "tracer_type": true,
-                  "uploaded_timestamp": true
-                },
-                "indexByName": {
-                  "_id": 2,
-                  "_index": 3,
-                  "_source": 26,
-                  "_type": 4,
-                  "container_namespace": 13,
-                  "container_hostname": 14,
-                  "container_id": 15,
-                  "container_qos": 16,
-                  "container_type": 17,
-                  "es_index_time": 5,
-                  "highlight": 6,
-                  "hostname": 7,
-                  "region": 8,
-                  "sort": 9,
-                  "time": 10,
-                  "tracer_data.curr_slope": 18,
-                  "tracer_data.curr_waitrate": 19,
-                  "tracer_data.interferer_list": 20,
-                  "tracer_data.mean": 21,
-                  "tracer_data.rel_waitrate_thres": 22,
-                  "tracer_data.slope_thres": 23,
-                  "tracer_data.std": 24,
-                  "tracer_data.warn_type": 25,
-                  "tracer_name": 11,
-                  "observed_timestamp": 0,
-                  "tracer_type": 12,
-                  "uploaded_timestamp": 1
-                },
-                "renameByName": {
-                  "tracer_data.blocked_processes_stack": "blocked_processes_stack",
-                  "tracer_data.comm": "comm",
-                  "tracer_data.cpus_stack": "cpus_stack",
-                  "tracer_data.curr_slope": "curr_slope",
-                  "tracer_data.curr_waitrate": "curr_waitrate",
-                  "tracer_data.interferer_list": "interferer_list",
-                  "tracer_data.mean": "mean",
-                  "tracer_data.pid": "pid",
-                  "tracer_data.rel_waitrate_thres": "rel_waitrate_thres",
-                  "tracer_data.slope_thres": "slope_thres",
-                  "tracer_data.std": "std",
-                  "tracer_data.warn_type": "warn_type"
                 }
               }
             }

@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -1192,7 +1192,7 @@ func TestSchedBlameUploaderUsesEventWriter(t *testing.T) {
 		written <- request
 		return nil
 	})
-	request := &Observation{TracerName: "sched-blame-external"}
+	request := &Observation{TracerName: "sched_blame_external"}
 
 	assert.True(t, uploader.enqueue(schedBlameUpload{request: request}))
 	require.NoError(t, uploader.close())

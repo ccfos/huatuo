@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright 2026 The HuaTuo Authors.
+# Copyright 2026, 2027 The HuaTuo Authors.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -58,7 +58,7 @@ jq -e '
       and all(.[]; .query_arguments.tracer_types == [.form] and (.query_arguments.tracer_names | length) == 1
       and .query_tool == (if .form == "event" then "query_events" else "query_traces" end))
       and any(.form == "event" and .query_arguments.tracer_names == ["lacp"])
-      and any(.form == "event" and .query_arguments.tracer_names == ["sched-blame-external"])
+      and any(.form == "event" and .query_arguments.tracer_names == ["sched_blame_external"])
       and any(.form == "autotracing" and .query_arguments.tracer_names == ["memory_threshold_snapshot"])
     then
       true

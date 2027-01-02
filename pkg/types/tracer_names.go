@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -27,7 +27,7 @@ const (
 	TracerNameNetdevTXQueueTimeout    = "netdev_txqueue_timeout"
 	TracerNameMthreadsXID             = "mthreads_xid"
 	TracerNameMemoryReclaim           = "memory_reclaim"
-	TracerNameSchedBlameExternal      = "sched-blame-external"
+	TracerNameSchedBlameExternal      = "sched_blame_external"
 	TracerNameCPUIdle                 = "cpuidle"
 	TracerNameCPUSys                  = "cpusys"
 	TracerNameIRQTracing              = "irqtracing"

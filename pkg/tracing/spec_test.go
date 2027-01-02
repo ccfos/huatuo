@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -98,6 +98,7 @@ func TestObservationDefinitions(t *testing.T) {
 	seen := make(map[[2]string]bool, len(definitions))
 	for _, definition := range definitions {
 		require.NotEmpty(t, definition.Name)
+		require.Regexp(t, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, definition.Name)
 		require.Contains(t, []string{types.TracerRunTypeEvent, types.TracerRunTypeAutotracing}, definition.RunType)
 		key := [2]string{definition.RunType, definition.Name}
 		require.False(t, seen[key], "duplicate observation: %v", definition)
