@@ -23,7 +23,7 @@ source "${ROOT_DIR}/integration/lib_profiler_native_memory_container.sh"
 cleanup() {
 	local status=$?
 	trap - EXIT
-	if [[ ${status} -eq 77 && ${NATIVE_PROFILER_REQUIRE_SPLIT_CGROUP_V1:-0} == 1 ]]; then
+	if [[ ${status} -eq 77 && ${TEST_PROFILER_NATIVE_REQUIRE_SPLIT_CGROUP_V1} == 1 ]]; then
 		log_error "required split-v1 memory regression was skipped; expected a passing test"
 		status=1
 	fi

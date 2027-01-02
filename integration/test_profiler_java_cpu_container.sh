@@ -24,16 +24,13 @@ source "${ROOT_DIR}/integration/lib_profiler.sh"
 
 readonly TOOL_BIN="${ROOT_DIR}/_output/bin/profiler"
 readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/TestProfilerJavaMultiPID.java"
-readonly DEFAULT_CONTAINER_IMAGE="${JAVA_PROFILER_CONTAINER_IMAGE:-eclipse-temurin:17-jdk}"
-readonly DOCKER_IMAGE="${JAVA_PROFILER_DOCKER_IMAGE:-${DEFAULT_CONTAINER_IMAGE}}"
-readonly CONTAINERD_IMAGE="${JAVA_PROFILER_CONTAINERD_IMAGE:-${DEFAULT_CONTAINER_IMAGE}}"
 readonly CONTAINERD_NAMESPACE="k8s.io"
 readonly PROFILER_DURATION=5
 readonly EXPECTED_METHOD="TestProfilerJavaMultiPID.alphaHotMethod"
 
-require_commands jq mkfifo setsid timeout "${PROFILER_TOOL_DIR}/bin/asprof"
-[[ -r "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
-	|| skip "async-profiler library missing: ${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
+require_commands jq mkfifo setsid timeout "${TEST_PROFILER_TOOL_DIR}/bin/asprof"
+[[ -r "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
+	|| skip "async-profiler library missing: ${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
 
 WORK_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/profiler-java-container.XXXXXX")
 DOCKER_CONTAINER_ID=""
@@ -66,7 +63,7 @@ run_profile_case() {
 		--type cpu \
 		--language java \
 		--container-id "${target_id}" \
-		--tool-path "${PROFILER_TOOL_DIR}" \
+		--tool-path "${TEST_PROFILER_TOOL_DIR}" \
 		--duration "${PROFILER_DURATION}" \
 		--aggr-interval "${PROFILER_DURATION}" \
 		--freq 99 \
@@ -98,7 +95,7 @@ assert_destroyed_container() (
 	trap cleanup_running_jobs EXIT
 	log_info "destroying a profiled Java container: ${runtime}"
 	start_cpu_profiler "${WORK_DIR}/${runtime}/destroyed" java 30 1 \
-		--tool-path "${PROFILER_TOOL_DIR}" --container-id "${container_id}"
+		--tool-path "${TEST_PROFILER_TOOL_DIR}" --container-id "${container_id}"
 	assert_profiler_samples_before_deadline '*' alphaHotMethod
 	if [[ ${runtime} == docker ]]; then
 		timeout 15 docker rm -f "${container_id}"
@@ -123,8 +120,8 @@ test_docker() {
 		log_warn "skipping docker: daemon is unavailable"
 		return
 	fi
-	if ! docker image inspect "${DOCKER_IMAGE}" > /dev/null 2>&1; then
-		log_warn "skipping docker: image is unavailable: ${DOCKER_IMAGE}"
+	if ! docker image inspect "${TEST_PROFILER_JAVA_DOCKER_IMAGE}" > /dev/null 2>&1; then
+		log_warn "skipping docker: image is unavailable: ${TEST_PROFILER_JAVA_DOCKER_IMAGE}"
 		return
 	fi
 
@@ -132,7 +129,7 @@ test_docker() {
 	DOCKER_CONTAINER_ID=$(docker run --detach --rm \
 		--volume "${FIXTURE_SRC}:/src/TestProfilerJavaMultiPID.java:ro" \
 		--volume "${runtime_dir}:/work" \
-		"${DOCKER_IMAGE}" \
+		"${TEST_PROFILER_JAVA_DOCKER_IMAGE}" \
 		sh -c 'javac -d /work /src/TestProfilerJavaMultiPID.java &&
 			touch /work/java.ready &&
 			exec java -XX:CompileCommand=dontinline,TestProfilerJavaMultiPID.alphaHotMethod \
@@ -160,8 +157,8 @@ test_containerd() {
 		return
 	fi
 	if ! ctr --namespace "${CONTAINERD_NAMESPACE}" images list --quiet \
-		| grep -Fqx "${CONTAINERD_IMAGE}"; then
-		log_warn "skipping containerd: image is unavailable: ${CONTAINERD_IMAGE}"
+		| grep -Fqx "${TEST_PROFILER_JAVA_CONTAINERD_IMAGE}"; then
+		log_warn "skipping containerd: image is unavailable: ${TEST_PROFILER_JAVA_CONTAINERD_IMAGE}"
 		return
 	fi
 
@@ -171,7 +168,7 @@ test_containerd() {
 	ctr --namespace "${CONTAINERD_NAMESPACE}" run --detach \
 		--mount "type=bind,src=${FIXTURE_SRC},dst=/src/TestProfilerJavaMultiPID.java,options=rbind:ro" \
 		--mount "type=bind,src=${runtime_dir},dst=/work,options=rbind:rw" \
-		"${CONTAINERD_IMAGE}" \
+		"${TEST_PROFILER_JAVA_CONTAINERD_IMAGE}" \
 		"${CONTAINERD_CONTAINER_ID}" \
 		sh -c 'javac -d /work /src/TestProfilerJavaMultiPID.java &&
 			touch /work/java.ready &&

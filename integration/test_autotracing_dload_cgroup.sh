@@ -21,7 +21,7 @@ source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/config.sh"
 source "${ROOT_DIR}/integration/lib_cpu_metrics.sh"
 
-[[ ${HUATUO_TEST_CGROUP_MODE} != legacy ]] || skip "requires a non-Legacy cgroup hierarchy"
+[[ ${TEST_CGROUP_MODE} != legacy ]] || skip "requires a non-Legacy cgroup hierarchy"
 readonly DLOAD_INTERVAL=1
 
 write_config_bamai_dload_cgroup() {
@@ -42,9 +42,9 @@ assert_dload_unsupported() {
 cpu_metrics_prepare
 integration_huatuo_bamai_start write_config_bamai_dload_cgroup --region e2e --disable-kubelet
 wait_until 10 0.5 dload_unsupported_logged \
-	|| fatal "${HUATUO_TEST_CGROUP_MODE}: missing dload unsupported-mode log"
+	|| fatal "${TEST_CGROUP_MODE}: missing dload unsupported-mode log"
 cpu_metrics_observe "$((DLOAD_INTERVAL * 2))" 0.5 assert_dload_unsupported \
-	|| fatal "${HUATUO_TEST_CGROUP_MODE}: unsupported mode saved events or changed lifecycle status"
+	|| fatal "${TEST_CGROUP_MODE}: unsupported mode saved events or changed lifecycle status"
 assert_huatuo_bamai_shutdown_with_signal TERM
 [[ ! -s ${HUATUO_BAMAI_TEST_TMPDIR}/events/dload ]] || fatal "unsupported Dload mode saved events during shutdown"
 assert_huatuo_bamai_log_clean || fatal "bamai logged an error in unsupported Dload mode"

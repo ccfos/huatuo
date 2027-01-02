@@ -33,7 +33,7 @@ cgroup_mode() {
 
 # Prefer v1 on hybrid hosts, where it owns the memory controller.
 cgroup_memory_root() {
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 		findmnt -rn -t cgroup2 -o TARGET
 	else
 		findmnt -rn -t cgroup -O memory -o TARGET
@@ -63,7 +63,7 @@ cgroup_create() {
 cgroup_configure_memory() {
 	local path=$1 limit=$2 memory=memory.max swap=memory.swap.max
 	[[ ${limit} =~ ^[1-9][0-9]*$ ]] || return 1
-	if [[ ${HUATUO_TEST_CGROUP_MODE} != unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} != unified ]]; then
 		memory=memory.limit_in_bytes
 		swap=memory.swappiness
 		[[ -w "${path}/memory.oom_control" ]] || return 1
@@ -96,7 +96,7 @@ cgroup_delete() {
 # Outputs belong to the caller; this check never creates or configures cgroups.
 cgroup_css_require_environment() {
 	local _css_root _css_symbol _css_notify_file
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 		_css_root=/sys/fs/cgroup
 		_css_symbol=memory_current_read
 		_css_notify_file=memory.current
@@ -123,7 +123,7 @@ huatuo_bamai_require_cgroup() {
 	local controller root
 	require_commands findmnt
 
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 		require_commands systemctl timeout
 		timeout --kill-after=1 10 systemctl show --property=Version > /dev/null 2>&1 \
 			|| skip "cgroup v2 runtime limits require the systemd manager"

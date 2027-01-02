@@ -31,7 +31,7 @@ require_native_container_profiling() {
 	(((16#${caps} & ((1 << 21) | (1 << 38))) != 0)) \
 		|| skip "perf tracing requires CAP_PERFMON or CAP_SYS_ADMIN"
 	require_readable /sys/kernel/btf/vmlinux /proc/sys/kernel/perf_event_paranoid
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 		grep -qw cpu /sys/fs/cgroup/cgroup.controllers \
 			|| skip "CPU controller is unavailable in cgroup v2"
 	else

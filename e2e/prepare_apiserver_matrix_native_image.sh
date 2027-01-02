@@ -10,7 +10,7 @@ readonly APISERVER_MATRIX_GCC_DIGEST=sha256:6afe6f6b109bb84ff37dd4dc3ceee69cb617
 readonly APISERVER_MATRIX_GCC_ECR="public.ecr.aws/docker/library/gcc@${APISERVER_MATRIX_GCC_DIGEST}"
 readonly APISERVER_MATRIX_GCC_HUB="docker.io/library/gcc@${APISERVER_MATRIX_GCC_DIGEST}"
 
-native_image=${APISERVER_TEST_NATIVE_IMAGE:-${APISERVER_MATRIX_GCC_ECR}}
+native_image=${TEST_APISERVER_NATIVE_IMAGE:-${APISERVER_MATRIX_GCC_ECR}}
 native_images=("${native_image}")
 if [[ ${native_image} == "${APISERVER_MATRIX_GCC_ECR}" ]]; then
 	native_images+=("${APISERVER_MATRIX_GCC_HUB}")

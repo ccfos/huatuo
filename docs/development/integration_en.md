@@ -48,11 +48,11 @@ Invalid arguments return exit code 2 without creating a run directory or report.
 
 ### Parallel Runs
 
-Integration tests default to one worker. `-j` accepts 1–8; `INTEGRATION_JOBS` also sets the worker count:
+Integration tests default to one worker. `-j` accepts 1–8; `TEST_INTEGRATION_WORKERS` also sets the worker count:
 
 ```bash
 sudo bash integration/run.sh -j 2
-sudo env INTEGRATION_JOBS=2 make integration
+sudo env TEST_INTEGRATION_WORKERS=2 make integration
 ```
 
 Some cases require exclusive execution, so actual concurrency may be lower. Run only one suite runner per host. E2E always runs serially and does not accept `-j` greater than 1.
@@ -69,16 +69,16 @@ Common environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `INTEGRATION_JOBS` | Integration worker count; default 1 |
+| `TEST_INTEGRATION_WORKERS` | Integration worker count; default 1 |
 | `KUBELET_CERT`, `KUBELET_KEY` | Client certificate and private key paths for the local kubelet |
-| `PROFILER_TOOL_DIR` | Java/Python collection tool directory; default `_output/tools` |
-| `APISERVER_TEST_NODE` | Local Kubernetes node name for the apiserver matrix |
-| `APISERVER_TEST_NATIVE_IMAGE`, `APISERVER_TEST_GO_IMAGE`, `APISERVER_TEST_JAVA_IMAGE`, `APISERVER_TEST_PYTHON_IMAGE` | Apiserver matrix images. C/C++ uses the same pinned GCC image digest as CI by default. |
+| `TEST_PROFILER_TOOL_DIR` | Java/Python collection tool directory; default `_output/tools` |
+| `TEST_APISERVER_NODE` | Local Kubernetes node name for the apiserver matrix |
+| `TEST_APISERVER_NATIVE_IMAGE`, `TEST_APISERVER_GO_IMAGE`, `TEST_APISERVER_JAVA_IMAGE`, `TEST_APISERVER_PYTHON_IMAGE` | Apiserver matrix images. C/C++ uses the same pinned GCC image digest as CI by default. |
 | `TEST_IO_DISK` | Dedicated scratch disk for IO tests; contents may be overwritten |
 
 Pass overrides with `sudo env NAME=value ...` so sudo environment filtering does not discard them.
 
-On a Kubernetes test node, run `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` to verify ServiceAccount sync. The test requires a kubeconfig that can create Pods and RBAC resources, local kubelet Webhook authentication and authorization, a verifiable kubelet serving certificate, and `busybox:1.36.1` in the local CRI image store. It uses the cluster CA from kubeconfig by default. Set `HUATUO_KUBELET_SYNC_TEST_CA` to use a different CA file.
+On a Kubernetes test node, run `sudo env TEST_KUBELET_SYNC_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` to verify ServiceAccount sync. The test requires a kubeconfig that can create Pods and RBAC resources, local kubelet Webhook authentication and authorization, a verifiable kubelet serving certificate, and `busybox:1.36.1` in the local CRI image store. It uses the cluster CA from kubeconfig by default. Set `TEST_KUBELET_SYNC_CA_FILE` to use a different CA file.
 
 ## Results and Logs
 
@@ -173,9 +173,9 @@ Integration cases cover authentication, capabilities, parameters, and invalid re
 
 API checks without storage do not need Docker, perf, or a compiler. Sampling tests need Docker, curl, jq, ss, timeout, perf settings that allow sampling, and built collection tools. Native host workloads also need gcc.
 
-The matrix additionally requires Python 3, ip, kubectl administration access, crictl, local kubelet credentials, and asprof/py-spy. `APISERVER_TEST_NODE` can select the local node. Otherwise, the test matches it automatically and fails if the match is ambiguous.
+The matrix additionally requires Python 3, ip, kubectl administration access, crictl, local kubelet credentials, and asprof/py-spy. `TEST_APISERVER_NODE` can select the local node. Otherwise, the test matches it automatically and fails if the match is ambiguous.
 
-Default images are `gcc:14`, `golang:1.24`, `eclipse-temurin:17-jdk`, and `python:3.11-slim`. Override them with the corresponding `APISERVER_TEST_*_IMAGE` variables. Image access is required at runtime. The workspace `summary.tsv` records each matrix combination's result.
+C/C++ uses a pinned GCC image digest. The other default images are `golang:1.24`, `eclipse-temurin:17-jdk`, and `python:3.11-slim`. Override them with the corresponding `TEST_APISERVER_*_IMAGE` variables. Image access is required at runtime. The workspace `summary.tsv` records each matrix combination's result.
 
 ### Profiling
 
@@ -189,7 +189,7 @@ sudo bash integration/run.sh test_profiler_java_memory_usage_alloc.sh
 sudo bash integration/run.sh test_profiler_python_cpu_multi_pid.sh
 ```
 
-Java/Python cases need the corresponding collection tools in `PROFILER_TOOL_DIR`. Container, thread-group, and CPU-specific tests are `test_profiler_native_cpu_container.sh`, `test_profiler_native_cpu_thread_group.sh`, and `test_profiler_native_cpu_list.sh`.
+Java/Python cases need the corresponding collection tools in `TEST_PROFILER_TOOL_DIR`. Container, thread-group, and CPU-specific tests are `test_profiler_native_cpu_container.sh`, `test_profiler_native_cpu_thread_group.sh`, and `test_profiler_native_cpu_list.sh`.
 
 ### Storage and Resource Limits
 

@@ -26,9 +26,9 @@ readonly FIXTURE_SRC="${ROOT_DIR}/integration/testdata/TestProfilerJavaMemory.ja
 readonly PROFILER_DURATION=10
 readonly EXPECTED_METHOD="TestProfilerJavaMemory.allocateHotMethod"
 
-require_commands jq java javac "${PROFILER_TOOL_DIR}/bin/asprof"
-[[ -r "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
-	|| skip "async-profiler library missing: ${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
+require_commands jq java javac "${TEST_PROFILER_TOOL_DIR}/bin/asprof"
+[[ -r "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
+	|| skip "async-profiler library missing: ${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
 
 WORK_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/profiler-java-mem.XXXXXX")
 PROFILER_TARGET_PID=""
@@ -72,7 +72,7 @@ run_profile_case() {
 		--language java \
 		--memory-mode "${mode}" \
 		--pid "${PROFILER_TARGET_PID}" \
-		--tool-path "${PROFILER_TOOL_DIR}" \
+		--tool-path "${TEST_PROFILER_TOOL_DIR}" \
 		--duration "${PROFILER_DURATION}" \
 		--aggr-interval "${aggr_interval}" \
 		--output-format collapsed \
@@ -83,7 +83,7 @@ run_profile_case() {
 
 	assert_java_profiler_streams "${out_dir}/streaming" "${TOOL_BIN}" \
 		--type memory --language java --memory-mode "${mode}" \
-		--pid "${PROFILER_TARGET_PID}" --tool-path "${PROFILER_TOOL_DIR}"
+		--pid "${PROFILER_TARGET_PID}" --tool-path "${TEST_PROFILER_TOOL_DIR}"
 
 	stop_by_pid "${PROFILER_TARGET_PID}" 5
 	PROFILER_TARGET_PID=""

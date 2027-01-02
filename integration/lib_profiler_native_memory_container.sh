@@ -22,7 +22,7 @@ native_memory_container_pid=""
 
 require_native_memory_cgroup_hierarchy() {
 	local target_pid=$1 mode cpu_hierarchy="" memory_hierarchy=""
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 		grep -qw memory /sys/fs/cgroup/cgroup.controllers || skip "cgroup v2 memory controller is unavailable"
 		mode="unified cgroup v2"
 	else
@@ -34,7 +34,7 @@ require_native_memory_cgroup_hierarchy() {
 			mode="split cgroup v1 CPU/memory hierarchies"
 		fi
 	fi
-	if [[ ${NATIVE_PROFILER_REQUIRE_SPLIT_CGROUP_V1:-0} == 1 && ${mode} != "split cgroup v1 CPU/memory hierarchies" ]]; then
+	if [[ ${TEST_PROFILER_NATIVE_REQUIRE_SPLIT_CGROUP_V1} == 1 && ${mode} != "split cgroup v1 CPU/memory hierarchies" ]]; then
 		fatal "expected split cgroup v1 CPU/memory hierarchies; actual ${mode} (CPU=${cpu_hierarchy}, memory=${memory_hierarchy})"
 	fi
 	log_info "container memory regression: ${mode}"
@@ -61,7 +61,7 @@ native_container_memory_collect() {
 	require_commands docker mkfifo setsid timeout awk
 	require_readable /sys/kernel/btf/vmlinux
 	timeout --kill-after=2 10 docker info > /dev/null 2>&1 || skip "Docker daemon is unavailable"
-	image=${NATIVE_PROFILER_DOCKER_IMAGE:-busybox:1.36.1}
+	image=${TEST_PROFILER_NATIVE_DOCKER_IMAGE}
 	timeout --kill-after=2 10 docker image inspect "${image}" > /dev/null 2>&1 \
 		|| skip "native memory workload image is unavailable: ${image}"
 

@@ -21,7 +21,7 @@ readonly IO_TRIGGER_EVENT="${HUATUO_BAMAI_TEST_TMPDIR}/events/iotracing"
 readonly IO_CONTAINER_OWNER="huatuo.integration.owner=${HUATUO_BAMAI_TEST_TMPDIR}"
 readonly IO_CONTAINER_LEGACY_FILE_CAPACITY=512
 readonly IO_CONTAINER_CLEANUP_MARKER="${HUATUO_BAMAI_TEST_TMPDIR}/docker-cleanup.pending"
-readonly IO_CONTAINER_IMAGE=${NATIVE_PROFILER_DOCKER_IMAGE:-busybox:1.36.1}
+readonly IO_CONTAINER_IMAGE=${TEST_PROFILER_NATIVE_DOCKER_IMAGE}
 # Match the bamai Pod.DockerAPIVersion default used by this fixture.
 readonly IO_CONTAINER_DOCKER_API_VERSION=1.24
 io_trigger_device=()

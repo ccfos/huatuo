@@ -81,18 +81,18 @@ findmnt() {
 cgroup_helper_v1="${CGROUP_HELPER_ROOT}/memory"
 cgroup_helper_v2="${CGROUP_HELPER_ROOT}/unified"
 mkdir -p "${cgroup_helper_v1}" "${cgroup_helper_v2}"
-HUATUO_TEST_CGROUP_MODE=hybrid
+TEST_CGROUP_MODE=hybrid
 assert_eq "$(cgroup_memory_root)" "${cgroup_helper_v1}" "hybrid host prefers v1 memory controller"
 assert_eq "$(cgroup_create fixture)" "${cgroup_helper_v1}/fixture" "create uses memory mount"
 cgroup_delete "${cgroup_helper_v1}/fixture"
 cgroup_helper_v1=""
 assert_cgroup_memory_mount_missing() {
 	if cgroup_memory_root; then
-		fatal "missing memory mount was accepted for ${HUATUO_TEST_CGROUP_MODE}"
+		fatal "missing memory mount was accepted for ${TEST_CGROUP_MODE}"
 	fi
 }
 assert_cgroup_memory_mount_missing
-HUATUO_TEST_CGROUP_MODE=unified
+TEST_CGROUP_MODE=unified
 assert_eq "$(cgroup_memory_root)" "${cgroup_helper_v2}" "unified host uses v2 memory controller"
 cgroup_helper_v2=""
 assert_cgroup_memory_mount_missing

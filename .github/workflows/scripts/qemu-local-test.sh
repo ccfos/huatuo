@@ -19,7 +19,7 @@
 # Caller: Local developers only; GitHub Actions does not invoke this script.
 # Environment:
 # - VM_IMAGE_REF: Image reference override for the positional single-VM mode.
-# - VM_IMAGE_PULL: Image pull policy passed to qemu-1.
+# - VM_IMAGE_PULL_POLICY: Image pull policy passed to qemu-1.
 # - VM_PROXY_HOST: Optional host proxy address passed to qemu-2.
 # - VM_PROXY_PORT: Optional host proxy port passed to qemu-2.
 # - RUNNER_TEMP: Preferred parent directory for local context and run storage.
@@ -54,16 +54,17 @@ Matrix:
   log paths. The command exits nonzero if any VM fails or cleanup fails.
 
 Requirements:
-  A KVM/libvirt host with Docker and passwordless sudo. Matrix mode also needs
-  jq and the code generation tools listed in the QEMU CI workflow.
+  A KVM/libvirt host with Docker, jq and passwordless sudo. Matrix mode also
+  needs the code generation tools listed in the QEMU CI workflow.
 
 Environment:
   RUNNER_TEMP, TMPDIR           Parent of the matrix log directory (default: /tmp).
-  VM_IMAGE_PULL=never           Use VM images already present in local Docker.
+  VM_IMAGE_PULL_POLICY=never    Use VM images already present in local Docker.
   VM_IMAGE_PULL_TIMEOUT         Timeout per image pull (default: 25m in matrix mode).
   VM_IMAGE_REF                  Override the image in single-VM mode.
   VM_PROXY_HOST, VM_PROXY_PORT  Forward a host proxy to the guest. Set both.
-  INTEGRATION_JOBS              Integration workers per VM (1-8, default: 3 in matrix mode).
+  TEST_INTEGRATION_WORKERS      Workers per VM (1-8, default: 1 single, 3 matrix).
+  TEST_IO_DISK                  Guest path to the dedicated scratch block device.
 
 Examples:
   qemu-local-test.sh amd64 ubuntu24.04
@@ -91,7 +92,7 @@ qemu_local_single_vm() {
 	trap 'code=$?; qemu_local_cleanup_vm "$qemu_local_context" || true; rm -- "$qemu_local_context"; exit "$code"' EXIT
 	vm_log "starting local VM test for ${distro}/${arch}"
 	.github/workflows/scripts/qemu-0-host-init.sh "$arch"
-	VM_CONTEXT_OUTPUT="$qemu_local_context" .github/workflows/scripts/qemu-1-start-vm.sh "$arch" "$distro"
+	VM_CONTEXT_FILE="$qemu_local_context" .github/workflows/scripts/qemu-1-start-vm.sh "$arch" "$distro"
 	set -a
 	source "$qemu_local_context"
 	set +a
@@ -100,7 +101,10 @@ qemu_local_single_vm() {
 
 qemu_local_matrix_vm() (
 	set -euo pipefail
-	local distro=$1 arch=$2 image=$3
+	local row distro arch image prepare_minutes test_minutes test_env
+	row=$(jq -er '[.os, .arch, .vm_image_ref, .vm_prepare_timeout_minutes,
+		.vm_test_timeout_minutes, (.test_env | tojson)] | join("\t")' <<< "$1")
+	IFS=$'\t' read -r distro arch image prepare_minutes test_minutes test_env <<< "$row"
 	local log_dir="$QEMU_LOCAL_LOG_DIR/$distro" phase=start
 	local context_file="$log_dir/context"
 	mkdir "$log_dir"
@@ -114,8 +118,9 @@ qemu_local_matrix_vm() (
 	trap cleanup EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
-	printf '[%s] Starting %s\n' "$distro" "$image"
-	VM_CONTEXT_OUTPUT="$context_file" VM_IMAGE_REF="$image" \
+	printf '[%s] Starting %s (pull=%s prepare=%sm test=%sm)\n' \
+		"$distro" "$image" "$VM_IMAGE_PULL_TIMEOUT" "$prepare_minutes" "$test_minutes"
+	VM_CONTEXT_FILE="$context_file" VM_IMAGE_REF="$image" VM_TEST_ENV_JSON="$test_env" \
 		.github/workflows/scripts/qemu-1-start-vm.sh "$arch" "$distro" > "$log_dir/$phase.log" 2>&1
 	set -a
 	source "$context_file"
@@ -124,9 +129,9 @@ qemu_local_matrix_vm() (
 	timeout --foreground -k 15s 10m .github/workflows/scripts/vm-test/qemu-sync-generated.sh \
 		"$QEMU_LOCAL_LOG_DIR/portable-generated.tar" > "$log_dir/$phase.log" 2>&1
 	phase=prepare
-	timeout --foreground -k 15s 20m .github/workflows/scripts/qemu-2-run-in-vm.sh --prepare-only > "$log_dir/$phase.log" 2>&1
+	timeout --foreground -k 15s "${prepare_minutes}m" .github/workflows/scripts/qemu-2-run-in-vm.sh --prepare-only > "$log_dir/$phase.log" 2>&1
 	phase=test
-	timeout --foreground -k 15s 90m .github/workflows/scripts/qemu-2-run-in-vm.sh --integration-e2e > "$log_dir/$phase.log" 2>&1
+	timeout --foreground -k 15s "${test_minutes}m" .github/workflows/scripts/qemu-2-run-in-vm.sh --integration-e2e > "$log_dir/$phase.log" 2>&1
 )
 
 qemu_local_stop_matrix() {
@@ -185,12 +190,11 @@ qemu_local_matrix() {
 		return 1
 	}
 
-	INTEGRATION_JOBS=${INTEGRATION_JOBS:-3}
 	VM_IMAGE_PULL_TIMEOUT=${VM_IMAGE_PULL_TIMEOUT:-25m}
-	export QEMU_LOCAL_LOG_DIR INTEGRATION_JOBS VM_IMAGE_PULL_TIMEOUT
+	export QEMU_LOCAL_LOG_DIR VM_IMAGE_PULL_TIMEOUT
 	export -f qemu_local_matrix_vm qemu_local_cleanup_vm
-	jq -j '.include[] | .os, "\u0000", .arch, "\u0000", .image, "\u0000"' <<< "$matrix" > "$QEMU_LOCAL_LOG_DIR/jobs"
-	setsid --wait xargs -0 -r -n3 -P "$jobs" bash -c 'qemu_local_matrix_vm "$@"' qemu-local-vm < "$QEMU_LOCAL_LOG_DIR/jobs" &
+	jq -cj '.include[] | ., "\u0000"' <<< "$matrix" > "$QEMU_LOCAL_LOG_DIR/jobs"
+	setsid --wait xargs -0 -r -n1 -P "$jobs" bash -c 'qemu_local_matrix_vm "$@"' qemu-local-vm < "$QEMU_LOCAL_LOG_DIR/jobs" &
 	qemu_local_matrix_pid=$!
 	trap 'qemu_local_stop_matrix 130' INT
 	trap 'qemu_local_stop_matrix 143' TERM

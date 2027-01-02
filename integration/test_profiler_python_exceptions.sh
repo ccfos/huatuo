@@ -19,12 +19,12 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_profiler.sh"
 
-require_commands jq mkfifo setsid python3 timeout "${PROFILER_TOOL_DIR}/py-spy"
+require_commands jq mkfifo setsid python3 timeout "${TEST_PROFILER_TOOL_DIR}/py-spy"
 
 PYTHON_EXCEPTIONS_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/python-exceptions.XXXXXX")
 readonly PYTHON_EXCEPTIONS_DIR
 mkdir "${PYTHON_EXCEPTIONS_DIR}/tools"
-export PROFILER_REAL_PYSPY="${PROFILER_TOOL_DIR}/py-spy"
+export PROFILER_REAL_PYSPY="${TEST_PROFILER_TOOL_DIR}/py-spy"
 cat > "${PYTHON_EXCEPTIONS_DIR}/tools/py-spy" << 'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -197,7 +197,7 @@ for test_case in some-killed all-killed interrupt-after-targets-exit backend-kil
 		collector_fd=""
 		if [[ ${test_case} == kill ]]; then
 			start_cpu_profiler "${case_dir}/recovery" python 1 1 \
-				--tool-path "${PROFILER_TOOL_DIR}" --pid "${target_pids[0]}"
+				--tool-path "${TEST_PROFILER_TOOL_DIR}" --pid "${target_pids[0]}"
 			assert_profiler_exit 0
 			assert_profiler_stack "${target_pids[0]}" controlled_hot_method
 		fi

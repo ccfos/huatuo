@@ -48,11 +48,11 @@ sudo bash integration/run.sh --suite e2e test_metrics.sh 2
 
 ### 并发运行
 
-集成测试默认单 worker，`-j` 支持 1–8；也可以设置 `INTEGRATION_JOBS`：
+集成测试默认单 worker，`-j` 支持 1–8；也可以设置 `TEST_INTEGRATION_WORKERS`：
 
 ```bash
 sudo bash integration/run.sh -j 2
-sudo env INTEGRATION_JOBS=2 make integration
+sudo env TEST_INTEGRATION_WORKERS=2 make integration
 ```
 
 部分用例需要独占运行，实际并发数可能低于设置值。每台主机同时只运行一个测试套件。E2E 始终串行运行，不支持 `-j` 大于 1。
@@ -69,16 +69,16 @@ E2E 默认由 runner 启动使用默认配置的 bamai。需要自行管理黑�
 
 | 变量 | 用途 |
 | --- | --- |
-| `INTEGRATION_JOBS` | 集成测试 worker 数，默认 1 |
+| `TEST_INTEGRATION_WORKERS` | 集成测试 worker 数，默认 1 |
 | `KUBELET_CERT`、`KUBELET_KEY` | 本机 kubelet 的客户端证书和私钥路径 |
-| `PROFILER_TOOL_DIR` | Java/Python 采集工具目录，默认 `_output/tools` |
-| `APISERVER_TEST_NODE` | apiserver 矩阵测试使用的本机 Kubernetes 节点名 |
-| `APISERVER_TEST_NATIVE_IMAGE`、`APISERVER_TEST_GO_IMAGE`、`APISERVER_TEST_JAVA_IMAGE`、`APISERVER_TEST_PYTHON_IMAGE` | apiserver 矩阵测试镜像。C/C++ 默认使用与 CI 相同的固定 GCC 镜像摘要。 |
+| `TEST_PROFILER_TOOL_DIR` | Java/Python 采集工具目录，默认 `_output/tools` |
+| `TEST_APISERVER_NODE` | apiserver 矩阵测试使用的本机 Kubernetes 节点名 |
+| `TEST_APISERVER_NATIVE_IMAGE`、`TEST_APISERVER_GO_IMAGE`、`TEST_APISERVER_JAVA_IMAGE`、`TEST_APISERVER_PYTHON_IMAGE` | apiserver 矩阵测试镜像。C/C++ 默认使用与 CI 相同的固定 GCC 镜像摘要。 |
 | `TEST_IO_DISK` | IO 专用测试盘，内容可被覆盖 |
 
 通过 `sudo env NAME=value ...` 传入需要覆盖的环境变量，避免被 sudo 的环境过滤规则丢弃。
 
-在 Kubernetes 测试节点上，用 `sudo env HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` 验证 ServiceAccount 同步。用例需要能创建 Pod 和 RBAC 的 kubeconfig、启用 Webhook 认证和授权的本机 kubelet、可校验的 kubelet 服务端证书，以及已导入 CRI 的 `busybox:1.36.1` 镜像。默认使用 kubeconfig 中的集群 CA，可通过 `HUATUO_KUBELET_SYNC_TEST_CA` 指定其他 CA 文件。
+在 Kubernetes 测试节点上，用 `sudo env TEST_KUBELET_SYNC_RBAC_MODE=Legacy bash integration/run.sh test_node_kubelet_service_account.sh` 验证 ServiceAccount 同步。用例需要能创建 Pod 和 RBAC 的 kubeconfig、启用 Webhook 认证和授权的本机 kubelet、可校验的 kubelet 服务端证书，以及已导入 CRI 的 `busybox:1.36.1` 镜像。默认使用 kubeconfig 中的集群 CA，可通过 `TEST_KUBELET_SYNC_CA_FILE` 指定其他 CA 文件。
 
 ## 结果与日志
 
@@ -173,9 +173,9 @@ sudo bash e2e/run.sh test_apiserver_profiling_matrix.sh
 
 无存储 API 检查不需要 Docker、perf 或编译器。采样测试需要 Docker、curl、jq、ss、timeout、允许采样的 perf 配置及已构建的采集工具；宿主机原生负载还需要 gcc。
 
-矩阵测试还需要 Python 3、ip、kubectl 管理权限、crictl、本机 kubelet 凭证和 asprof/py-spy。`APISERVER_TEST_NODE` 可指定本机节点；未指定时自动匹配，无法唯一匹配则失败。
+矩阵测试还需要 Python 3、ip、kubectl 管理权限、crictl、本机 kubelet 凭证和 asprof/py-spy。`TEST_APISERVER_NODE` 可指定本机节点；未指定时自动匹配，无法唯一匹配则失败。
 
-默认镜像为 `gcc:14`、`golang:1.24`、`eclipse-temurin:17-jdk`、`python:3.11-slim`，可通过对应的 `APISERVER_TEST_*_IMAGE` 变量替换。运行时需要镜像访问权限。工作目录中的 `summary.tsv` 记录矩阵各组合的结果。
+C/C++ 默认使用固定摘要的 GCC 镜像，其他默认镜像为 `golang:1.24`、`eclipse-temurin:17-jdk`、`python:3.11-slim`，可通过对应的 `TEST_APISERVER_*_IMAGE` 变量替换。运行时需要镜像访问权限。工作目录中的 `summary.tsv` 记录矩阵各组合的结果。
 
 ### 性能剖析
 
@@ -189,7 +189,7 @@ sudo bash integration/run.sh test_profiler_java_memory_usage_alloc.sh
 sudo bash integration/run.sh test_profiler_python_cpu_multi_pid.sh
 ```
 
-Java/Python 用例需在 `PROFILER_TOOL_DIR` 中准备对应采集工具。容器、线程组和指定 CPU 的测试分别为 `test_profiler_native_cpu_container.sh`、`test_profiler_native_cpu_thread_group.sh`、`test_profiler_native_cpu_list.sh`。
+Java/Python 用例需在 `TEST_PROFILER_TOOL_DIR` 中准备对应采集工具。容器、线程组和指定 CPU 的测试分别为 `test_profiler_native_cpu_container.sh`、`test_profiler_native_cpu_thread_group.sh`、`test_profiler_native_cpu_list.sh`。
 
 ### 存储与资源限额
 

@@ -85,8 +85,8 @@ if [[ -e "$disk_owner" || -L "$disk_owner" ]]; then
 	-n "$owned_run_identity" && "$(stat -c '%d:%i' -- "$run_root")" == "$owned_run_identity" &&
 	"${disk_dir##*/}" == "${run_root##*/}.io" && "$owned_disk" == "$disk_dir/disk.qcow2" &&
 	"$owned_disk" == "$(sudo realpath -m -- "$owned_disk")" &&
-	(-z "${VM_TEST_DISK:-}" || "$VM_TEST_DISK" == "$owned_disk") ]] || {
-		vm_log_error "cleanup: test disk does not belong to this run: ${VM_TEST_DISK:-$owned_disk}"
+	(-z "${VM_IO_DISK_FILE:-}" || "$VM_IO_DISK_FILE" == "$owned_disk") ]] || {
+		vm_log_error "cleanup: test disk does not belong to this run: ${VM_IO_DISK_FILE:-$owned_disk}"
 		exit 1
 	}
 	if sudo test -e "$disk_dir" || sudo test -L "$disk_dir"; then
@@ -118,7 +118,7 @@ if [[ -e "$disk_owner" || -L "$disk_owner" ]]; then
 	fi
 	if sudo test -d "$disk_dir"; then sudo rmdir -- "$disk_dir"; fi
 	rm -f -- "$disk_owner"
-elif [[ -n "${VM_TEST_DISK:-}" ]] && { sudo test -e "$VM_TEST_DISK" || sudo test -L "$VM_TEST_DISK"; }; then
+elif [[ -n "${VM_IO_DISK_FILE:-}" ]] && { sudo test -e "$VM_IO_DISK_FILE" || sudo test -L "$VM_IO_DISK_FILE"; }; then
 	vm_log_error "cleanup: test disk ownership file is missing: $disk_owner"
 	exit 1
 fi

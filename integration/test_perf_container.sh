@@ -21,7 +21,7 @@ source "${ROOT_DIR}/integration/lib.sh"
 require_commands docker jq timeout
 require_readable /sys/kernel/btf/vmlinux
 timeout --kill-after=2 10 docker info > /dev/null 2>&1 || skip "Docker daemon is unavailable"
-readonly PERF_CONTAINER_IMAGE=${NATIVE_PROFILER_DOCKER_IMAGE:-busybox:1.36.1}
+readonly PERF_CONTAINER_IMAGE=${TEST_PROFILER_NATIVE_DOCKER_IMAGE}
 timeout --kill-after=2 10 docker image inspect "${PERF_CONTAINER_IMAGE}" > /dev/null 2>&1 \
 	|| skip "perf workload image is unavailable: ${PERF_CONTAINER_IMAGE}"
 

@@ -26,7 +26,7 @@ readonly FIXTURE="${ROOT_DIR}/integration/testdata/test_profiler_python_cpu.py"
 readonly PROFILER_DURATION=10
 
 require_commands python3
-readonly PYSPY_BIN="${PROFILER_TOOL_DIR}/py-spy"
+readonly PYSPY_BIN="${TEST_PROFILER_TOOL_DIR}/py-spy"
 require_commands "${PYSPY_BIN}"
 
 WORK_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/profiler-python-multi.XXXXXX")
@@ -70,7 +70,7 @@ if ! "${TOOL_BIN}" \
 	--type cpu \
 	--language python \
 	--pid "${PROFILER_PARENT_PID},${PROFILER_CHILD_PID},${PROFILER_INDEPENDENT_PID}" \
-	--tool-path "${PROFILER_TOOL_DIR}" \
+	--tool-path "${TEST_PROFILER_TOOL_DIR}" \
 	--max-concurrent-procs 2 \
 	--duration "${PROFILER_DURATION}" \
 	--aggr-interval "${PROFILER_DURATION}" \

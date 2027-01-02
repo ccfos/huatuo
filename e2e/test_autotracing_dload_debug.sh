@@ -22,7 +22,7 @@ source "${ROOT_DIR}/e2e/lib.sh"
 source "${ROOT_DIR}/integration/config.sh"
 source "${ROOT_DIR}/e2e/lib_dload_observations.sh"
 
-[[ ${HUATUO_TEST_CGROUP_MODE} == unified ]] || skip "Dload Debug test requires cgroup v2"
+[[ ${TEST_CGROUP_MODE} == unified ]] || skip "Dload Debug test requires cgroup v2"
 require_commands curl jq kubectl crictl ip python3
 require_readable "${KUBELET_CERT}" "${KUBELET_KEY}"
 

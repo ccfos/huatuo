@@ -20,30 +20,30 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/config.sh"
 
-readonly KUBELET_SYNC_CUSTOM_CA="${HUATUO_KUBELET_SYNC_TEST_CA:-}"
-readonly KUBELET_SYNC_HOST_FIELD="${HUATUO_KUBELET_SYNC_TEST_HOST_FIELD:-status.hostIP}"
+readonly KUBELET_SYNC_CUSTOM_CA="${TEST_KUBELET_SYNC_CA_FILE:-}"
+readonly KUBELET_SYNC_HOST_FIELD="${TEST_KUBELET_SYNC_HOST_FIELD:-status.hostIP}"
 readonly KUBELET_SYNC_SERVICE_ACCOUNT_DIR="/var/run/secrets/kubernetes.io/serviceaccount"
 readonly KUBELET_SYNC_NAMESPACE="huatuo-kubelet-sync-${BASHPID}-${RANDOM}"
 readonly KUBELET_SYNC_WORKDIR="${HUATUO_BAMAI_TEST_TMPDIR}/kubelet-sync"
 readonly KUBELET_SYNC_CA="${KUBELET_SYNC_CUSTOM_CA:-${KUBELET_SYNC_WORKDIR}/cluster-ca.crt}"
-readonly KUBELET_SYNC_PRIORITY_CLASS="${HUATUO_KUBELET_SYNC_TEST_PRIORITY_CLASS:-}"
+readonly KUBELET_SYNC_PRIORITY_CLASS="${TEST_KUBELET_SYNC_PRIORITY_CLASS:-}"
 readonly KUBELET_SYNC_LOG="${KUBELET_SYNC_WORKDIR}/logs/agent.log"
-case ${HUATUO_KUBELET_SYNC_TEST_RBAC_MODE:-} in
+case ${TEST_KUBELET_SYNC_RBAC_MODE:-} in
 Legacy) ;;
-"") skip "set HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy to run against the local kubelet" ;;
-*) fatal "HUATUO_KUBELET_SYNC_TEST_RBAC_MODE must be Legacy" ;;
+"") skip "set TEST_KUBELET_SYNC_RBAC_MODE=Legacy to run against the local kubelet" ;;
+*) fatal "TEST_KUBELET_SYNC_RBAC_MODE must be Legacy" ;;
 esac
 for kubelet_sync_command in kubectl crictl jq curl ip realpath base64; do
 	command -v "${kubelet_sync_command}" > /dev/null \
 		|| fatal "Legacy ServiceAccount test requires ${kubelet_sync_command}"
 done
 # The runner overrides the live hostname in its UTS namespace.
-KUBELET_SYNC_NODE=${HUATUO_KUBELET_SYNC_TEST_NODE:-}
+KUBELET_SYNC_NODE=${TEST_KUBELET_SYNC_NODE:-}
 if [[ -z ${KUBELET_SYNC_NODE} && -r /etc/hostname ]]; then
 	KUBELET_SYNC_NODE=$(< /etc/hostname)
 fi
 readonly KUBELET_SYNC_NODE
-[[ -n ${KUBELET_SYNC_NODE} ]] || fatal "set HUATUO_KUBELET_SYNC_TEST_NODE to the local Kubernetes node name"
+[[ -n ${KUBELET_SYNC_NODE} ]] || fatal "set TEST_KUBELET_SYNC_NODE to the local Kubernetes node name"
 kubelet_sync_node_json=$(kubectl --request-timeout=5s get node "${KUBELET_SYNC_NODE}" -o json) \
 	|| fatal "local Kubernetes node ${KUBELET_SYNC_NODE} is unavailable"
 kubelet_sync_interfaces=$(ip -j address)
@@ -58,7 +58,7 @@ status.hostIP)
 		|| fatal "Kubernetes node ${KUBELET_SYNC_NODE} has no internal IP"
 	;;
 spec.nodeName) kubelet_sync_host=${KUBELET_SYNC_NODE} ;;
-*) fatal "invalid HUATUO_KUBELET_SYNC_TEST_HOST_FIELD: ${KUBELET_SYNC_HOST_FIELD}" ;;
+*) fatal "invalid TEST_KUBELET_SYNC_HOST_FIELD: ${KUBELET_SYNC_HOST_FIELD}" ;;
 esac
 [[ ${kubelet_sync_host} != *:* ]] || kubelet_sync_host="[${kubelet_sync_host}]"
 readonly KUBELET_SYNC_ADDRESS="${kubelet_sync_host}:10250"
@@ -67,7 +67,7 @@ if [[ -z ${KUBELET_SYNC_CUSTOM_CA} ]]; then
 	# Probe with the cluster CA expected in the Pod's automatic mount.
 	kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
 		| base64 --decode > "${KUBELET_SYNC_CA}"
-	[[ -s ${KUBELET_SYNC_CA} ]] || fatal "set HUATUO_KUBELET_SYNC_TEST_CA when kubeconfig has no cluster CA"
+	[[ -s ${KUBELET_SYNC_CA} ]] || fatal "set TEST_KUBELET_SYNC_CA_FILE when kubeconfig has no cluster CA"
 fi
 [[ -r ${KUBELET_SYNC_CA} ]] || fatal "kubelet serving CA is not readable: ${KUBELET_SYNC_CA}"
 kubelet_sync_probe_status=$(curl -sS "${CURL_TIMEOUT[@]}" --cacert "${KUBELET_SYNC_CA}" \

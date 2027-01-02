@@ -528,7 +528,7 @@ CONFIG
 # The matrix supplies kubelet credentials; host-only cases leave POD_NAMESPACE empty.
 write_config_bamai_apiserver_profiling() {
 	# External runtimes use the same bundled tools as direct profiler tests.
-	write_config_bamai_continuous_profiling "${PROFILER_TOOL_DIR}"
+	write_config_bamai_continuous_profiling "${TEST_PROFILER_TOOL_DIR}"
 	write_config_bamai_http
 	cat << CONFIG
 [Operations]

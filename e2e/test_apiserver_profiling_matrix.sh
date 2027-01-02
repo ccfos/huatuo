@@ -15,8 +15,8 @@ require_commands kubectl ip crictl python3 timeout
 require_readable "$KUBELET_CERT" "$KUBELET_KEY"
 ip -j address > "${HUATUO_BAMAI_TEST_TMPDIR}/addresses.json"
 kubectl --request-timeout=30s get nodes -o json > "${HUATUO_BAMAI_TEST_TMPDIR}/nodes.json"
-APISERVER_TEST_NODE=$(
-	python3 - "$HUATUO_BAMAI_TEST_TMPDIR" "${APISERVER_TEST_NODE:-}" << 'PYTHON'
+TEST_APISERVER_NODE=$(
+	python3 - "$HUATUO_BAMAI_TEST_TMPDIR" "${TEST_APISERVER_NODE:-}" << 'PYTHON'
 import json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
@@ -26,17 +26,17 @@ matches = [n['metadata']['name'] for n in nodes
            if any(a['address'] in local for a in n['status'].get('addresses', []) if a['type'] == 'InternalIP')
            and (not sys.argv[2] or n['metadata']['name'] == sys.argv[2])]
 if len(matches) != 1:
-    sys.exit('expected exactly one local Kubernetes node; check APISERVER_TEST_NODE and node InternalIP')
+    sys.exit('expected exactly one local Kubernetes node; check TEST_APISERVER_NODE and node InternalIP')
 print(matches[0])
 PYTHON
 ) || fatal 'cannot identify the local Kubernetes node'
-log_info "profiling matrix node: $APISERVER_TEST_NODE"
+log_info "profiling matrix node: $TEST_APISERVER_NODE"
 
 native_image=$(bash "${ROOT_DIR}/e2e/prepare_apiserver_matrix_native_image.sh" "${HUATUO_BAMAI_TEST_TMPDIR}/image-pull-native.log") \
 	|| fatal 'cannot prepare the native profiling image'
-go_image=${APISERVER_TEST_GO_IMAGE:-golang:1.24}
-java_image=${APISERVER_TEST_JAVA_IMAGE:-eclipse-temurin:17-jdk}
-python_image=${APISERVER_TEST_PYTHON_IMAGE:-python:3.11-slim}
+go_image=${TEST_APISERVER_GO_IMAGE:-golang:1.24}
+java_image=${TEST_APISERVER_JAVA_IMAGE:-eclipse-temurin:17-jdk}
+python_image=${TEST_APISERVER_PYTHON_IMAGE:-python:3.11-slim}
 mapfile -t images < <(printf '%s\n' "$go_image" "$java_image" "$python_image" | sort -u)
 for i in "${!images[@]}"; do
 	image=${images[$i]}
@@ -45,11 +45,11 @@ for i in "${!images[@]}"; do
 done
 GO_WORKLOAD="$(cd "${ROOT_DIR}/_output/tests" && pwd)/profiling-workload"
 [[ -x $GO_WORKLOAD ]] || fatal 'missing Go workload; run make test-build'
-for tool in "${PROFILER_TOOL_DIR}/bin/asprof" "${PROFILER_TOOL_DIR}/py-spy"; do
+for tool in "${TEST_PROFILER_TOOL_DIR}/bin/asprof" "${TEST_PROFILER_TOOL_DIR}/py-spy"; do
 	[[ -f $tool && -x $tool ]] || fatal "profiling tool missing or not executable: $tool; run make install-tools"
 done
-[[ -f "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" && -r "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
-	|| fatal "profiling library missing or not readable: ${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so; run make install-tools"
+[[ -f "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" && -r "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
+	|| fatal "profiling library missing or not readable: ${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so; run make install-tools"
 POD_NAMESPACE="huatuo-apiserver-$(date +%s)-$$"
 kubectl --request-timeout=30s create namespace "$POD_NAMESPACE"
 kubectl --request-timeout=30s -n "$POD_NAMESPACE" create configmap workloads \
@@ -100,7 +100,7 @@ for language in c c++ go java python; do
 	matrix_pod="workload-${language//+/p}"
 	# Preparation may overlap storage startup; only one workload is activated at a time.
 	command="$matrix_prepare && mkfifo /work/start && touch /work/prepared && read -r start < /work/start && $command"
-	jq -n --arg pod "$matrix_pod" --arg image "$image" --arg command "$command" --arg node "$APISERVER_TEST_NODE" --arg fixtures "$(dirname "$GO_WORKLOAD")" \
+	jq -n --arg pod "$matrix_pod" --arg image "$image" --arg command "$command" --arg node "$TEST_APISERVER_NODE" --arg fixtures "$(dirname "$GO_WORKLOAD")" \
 		'{apiVersion:"v1",kind:"Pod",metadata:{name:$pod,labels:{app:"apiserver-profiling"}},spec:{nodeName:$node,restartPolicy:"Never",terminationGracePeriodSeconds:2,
 		containers:[{name:"workload",image:$image,imagePullPolicy:"Never",command:["sh","-c",$command],
 		readinessProbe:{exec:{command:["test","-f","/work/prepared"]},periodSeconds:1},

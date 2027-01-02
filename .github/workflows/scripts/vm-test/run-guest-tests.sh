@@ -407,23 +407,9 @@ run_guest_tests() {
 	if [[ ! -f _output/portable-generated.commit ]]; then
 		install_temporary_go_tools
 	fi
-	export JAVA_PROFILER_DOCKER_IMAGE=eclipse-temurin:17-jdk
-	export JAVA_PROFILER_CONTAINERD_IMAGE=docker.io/library/eclipse-temurin:17-jdk
-	export NATIVE_PROFILER_DOCKER_IMAGE=busybox:1.36.1
-	export NATIVE_PROFILER_CONTAINERD_IMAGE=docker.io/library/busybox:1.36.1
-	local ID VERSION_ID
-	source /etc/os-release
-	# One PR matrix guest covers ServiceAccount sync against the existing cluster.
-	if [[ ${ID,,} == ubuntu && ${VERSION_ID} == 20.04 ]]; then
+	if [[ -n ${TEST_KUBELET_SYNC_RBAC_MODE:-} ]]; then
 		prepare_kubelet_serving_certificate
-		export HUATUO_KUBELET_SYNC_TEST_RBAC_MODE=Legacy
 	fi
-	# These pinned PR images must keep exercising the split-v1 memory CSS path.
-	case "${ID,,}:${VERSION_ID}" in
-	ubuntu:20.04 | openeuler:22.03*)
-		export NATIVE_PROFILER_REQUIRE_SPLIT_CGROUP_V1=1
-		;;
-	esac
 
 	pwd
 	ls -alh .
@@ -453,9 +439,9 @@ run_guest_tests() {
 
 # Also support sourcing the entry function in local regression fixtures.
 if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then
-	export TEST_IO_DISK=${TEST_IO_DISK-/dev/disk/by-id/virtio-huatuo-ci-io}
-	[[ -b ${TEST_IO_DISK} ]] || {
-		vm_log_error "test disk is missing: TEST_IO_DISK=${TEST_IO_DISK}"
+	: "${TEST_IO_DISK:?TEST_IO_DISK must name the dedicated guest scratch disk}"
+	[[ -b ${TEST_IO_DISK} && ${TEST_IO_DISK} -ef /dev/disk/by-id/virtio-huatuo-ci-io ]] || {
+		vm_log_error "expected the dedicated virtio-huatuo-ci-io disk: TEST_IO_DISK=${TEST_IO_DISK}"
 		exit 1
 	}
 	run_guest_tests "$@"

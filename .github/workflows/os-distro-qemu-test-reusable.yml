@@ -39,12 +39,13 @@ jobs:
   # start VMs and test in them
   qemu-vm:
     name: Test in VM (${{ matrix.arch }} ${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner_label }}
     timeout-minutes: 360
     needs: distro-matrix
     env:
       ACT_RUN: false
-      INTEGRATION_JOBS: 3
+      VM_IMAGE_REF: ${{ matrix.vm_image_ref }}
+      VM_PACKAGE_CACHE_NAME: huatuo-${{ matrix.os }}-package
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.distro-matrix.outputs.matrix) }}
@@ -59,21 +60,22 @@ jobs:
 
       - name: Restore VM package
         id: vm-package-cache
-        if: matrix.package_cache_dir != ''
+        if: matrix.cache_vm_package
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/${{ matrix.package_cache_dir }}
-          key: qemu-vm-package-v1-${{ matrix.image }}
+          path: ${{ runner.temp }}/${{ env.VM_PACKAGE_CACHE_NAME }}
+          key: qemu-vm-package-v1-${{ matrix.vm_image_ref }}
 
       - name: Start VM
         id: start-vm
-        timeout-minutes: ${{ matrix.package_cache_dir && 35 || 20 }}
+        timeout-minutes: ${{ matrix.vm_start_timeout_minutes }}
         env:
-          VM_IMAGE_REF: ${{ matrix.image }}
-          VM_IMAGE_PULL_TIMEOUT: ${{ matrix.package_cache_dir && '25m' || '12m' }}
-          VM_PACKAGE_CACHE_DIR: ${{ matrix.package_cache_dir && format('{0}/{1}', runner.temp, matrix.package_cache_dir) || '' }}
+          VM_TEST_ENV_JSON: ${{ toJSON(matrix.test_env) }}
+          VM_IMAGE_PULL_TIMEOUT: ${{ matrix.vm_image_pull_timeout_minutes }}m
+          VM_PACKAGE_CACHE_DIR: ${{ matrix.cache_vm_package && format('{0}/{1}', runner.temp, env.VM_PACKAGE_CACHE_NAME) || '' }}
         run: |
           source .github/workflows/scripts/vm-test/lib_exit_codes.sh
+          echo "VM timeouts: start=${{ matrix.vm_start_timeout_minutes }}m pull=$VM_IMAGE_PULL_TIMEOUT prepare=${{ matrix.vm_prepare_timeout_minutes }}m test=${{ matrix.vm_test_timeout_minutes }}m"
           if .github/workflows/scripts/qemu-1-start-vm.sh \
             "${{ matrix.arch }}" "${{ matrix.os }}"; then
             printf 'vm_started=true\n' >> "$GITHUB_OUTPUT"
@@ -88,10 +90,10 @@ jobs:
           fi
 
       - name: Save VM package
-        if: steps.start-vm.outputs.vm_started == 'true' && matrix.package_cache_dir != '' && steps.vm-package-cache.outputs.cache-hit != 'true'
+        if: steps.start-vm.outputs.vm_started == 'true' && matrix.cache_vm_package && steps.vm-package-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/${{ matrix.package_cache_dir }}
+          path: ${{ runner.temp }}/${{ env.VM_PACKAGE_CACHE_NAME }}
           key: ${{ steps.vm-package-cache.outputs.cache-primary-key }}
 
       - name: Receive generated sources
@@ -118,15 +120,13 @@ jobs:
       - name: Prepare VM
         id: prepare-in-vm
         if: steps.start-vm.outputs.vm_started == 'true'
-        timeout-minutes: 20
+        timeout-minutes: ${{ matrix.vm_prepare_timeout_minutes }}
         run: .github/workflows/scripts/qemu-2-run-in-vm.sh --prepare-only
 
       - name: Read VM Go cache key
         id: go-cache-key
         if: steps.start-vm.outputs.vm_started == 'true'
         continue-on-error: true
-        env:
-          VM_IMAGE_REF: ${{ matrix.image }}
         run: .github/workflows/scripts/vm-test/ci-cache.sh key >> "$GITHUB_OUTPUT"
 
       - name: Cache VM Go build
@@ -170,7 +170,7 @@ jobs:
       - name: Run in VM
         id: run-in-vm
         if: steps.start-vm.outputs.vm_started == 'true'
-        timeout-minutes: 90
+        timeout-minutes: ${{ matrix.vm_test_timeout_minutes }}
         run: |
           .github/workflows/scripts/qemu-2-run-in-vm.sh --test-only
 

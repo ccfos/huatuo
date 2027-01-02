@@ -28,9 +28,9 @@ readonly PROFILER_DURATION=10
 readonly PROFILER_FREQ=99
 readonly PROFILER_AGGR_INTERVAL=5
 
-require_commands jq java javac "${PROFILER_TOOL_DIR}/bin/asprof"
-[[ -r "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
-	|| skip "async-profiler library missing: ${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
+require_commands jq java javac "${TEST_PROFILER_TOOL_DIR}/bin/asprof"
+[[ -r "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so" ]] \
+	|| skip "async-profiler library missing: ${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
 
 WORK_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/profiler-java-multi.XXXXXX")
 PROFILER_STDOUT="${WORK_DIR}/profiler.out"
@@ -81,7 +81,7 @@ if ! "${TOOL_BIN}" \
 	--type cpu \
 	--language java \
 	--pid "${PROFILER_TARGET_PID0},${PROFILER_TARGET_PID1},${PROFILER_TARGET_PID2}" \
-	--tool-path "${PROFILER_TOOL_DIR}" \
+	--tool-path "${TEST_PROFILER_TOOL_DIR}" \
 	--duration "${PROFILER_DURATION}" \
 	--freq "${PROFILER_FREQ}" \
 	--aggr-interval "${PROFILER_AGGR_INTERVAL}" \
@@ -123,4 +123,4 @@ log_info "all Java PIDs produced distinct correctly attributed stacks"
 assert_java_profiler_streams "${WORK_DIR}/streaming" "${TOOL_BIN}" \
 	--type cpu --language java \
 	--pid "${PROFILER_TARGET_PID0},${PROFILER_TARGET_PID1},${PROFILER_TARGET_PID2}" \
-	--tool-path "${PROFILER_TOOL_DIR}" --freq "${PROFILER_FREQ}"
+	--tool-path "${TEST_PROFILER_TOOL_DIR}" --freq "${PROFILER_FREQ}"

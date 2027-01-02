@@ -93,7 +93,7 @@ assert_container_memory_values() {
 
 set_container_memory_high() {
 	local value=$1 property=$1 unit=${container_cgroup##*/}
-	if [[ ${HUATUO_TEST_CGROUP_MODE} == unified && ${unit} == *.scope ]]; then
+	if [[ ${TEST_CGROUP_MODE} == unified && ${unit} == *.scope ]]; then
 		require_commands systemctl
 		[[ ${value} != max ]] || property=infinity
 		timeout --kill-after=1 10 systemctl set-property --runtime "${unit}" "MemoryHigh=${property}"
@@ -173,7 +173,7 @@ original_root="${HUATUO_BAMAI_TEST_TMPDIR}/original-memory"
 fixture_root="${HUATUO_BAMAI_TEST_TMPDIR}/cgroup-fixtures"
 mkdir -p "${original_root}" "${fixture_root}"
 mount --bind "${cgroup_root}" "${original_root}"
-if [[ ${HUATUO_TEST_CGROUP_MODE} == unified ]]; then
+if [[ ${TEST_CGROUP_MODE} == unified ]]; then
 	# Keep the cgroup2 root filesystem intact so mode detection still sees v2.
 	cp -as "${original_root}${cgroup_relative}/." "${fixture_root}/"
 	fixture_container=${fixture_root}

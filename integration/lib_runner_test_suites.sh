@@ -27,7 +27,7 @@ require_commands bash "${ROOT_DIR}/integration/run.sh"
 require_build_output
 assert_runner_case() {
 source "${ROOT_DIR}/integration/lib_cgroup.sh"
-assert_eq "${HUATUO_TEST_CGROUP_MODE}" "$(cgroup_mode)" "runner refreshes and exports cgroup mode"
+assert_eq "${TEST_CGROUP_MODE}" "$(cgroup_mode)" "runner refreshes and exports cgroup mode"
 [[ $(hostname) == huatuo-dev ]] || fatal "runner hostname was not isolated"
 [[ $(readlink /proc/self/ns/uts) != "${runner_parent_uts}" ]] || fatal "runner reused the parent UTS namespace"
 [[ $(readlink /proc/self/ns/mnt) != "${runner_parent_mount}" ]] || fatal "runner reused the parent mount namespace"
@@ -96,6 +96,9 @@ EOF
 	assert_runner_result integration missing_jobs 2 '' -j
 	assert_runner_result integration invalid_jobs 2 '' -j 0
 	assert_runner_result integration invalid_jobs_large 2 '' -j 9
+	runner_fixture_workers=9 assert_runner_result integration invalid_env_jobs 2 '' test_pass.sh
+	runner_fixture_workers=9 assert_runner_result integration cli_jobs 0 '{"total":1,"passed":1,"skipped":0,"failed":0}' -j 1 test_pass.sh
+	runner_fixture_workers=9 assert_runner_result e2e ignore_env_jobs 0 '{"total":1,"passed":1,"skipped":0,"failed":0}' test_pass.sh
 	assert_runner_result integration e2e_parallel 2 '' --suite e2e -j 2
 	assert_runner_result integration invalid_repeat 2 '' --suite e2e test_pass.sh 0
 	assert_runner_result integration invalid_path 2 '' --suite e2e ../e2e/test_pass.sh

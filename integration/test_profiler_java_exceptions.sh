@@ -19,8 +19,8 @@ set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
 source "${ROOT_DIR}/integration/lib_profiler.sh"
 
-require_commands jq mkfifo setsid timeout java javac "${PROFILER_TOOL_DIR}/bin/asprof"
-require_readable "${PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
+require_commands jq mkfifo setsid timeout java javac "${TEST_PROFILER_TOOL_DIR}/bin/asprof"
+require_readable "${TEST_PROFILER_TOOL_DIR}/lib/libasyncProfiler.so"
 
 JAVA_EXCEPTIONS_DIR=$(mktemp -d "${HUATUO_BAMAI_TEST_TMPDIR}/java-exceptions.XXXXXX")
 readonly JAVA_EXCEPTIONS_DIR
@@ -80,7 +80,7 @@ for test_case in some-killed all-killed interrupt terminate; do
 		fi
 		profiler_start_seconds=${SECONDS}
 		start_cpu_profiler "${case_dir}" java "${duration}" "${interval}" \
-			--tool-path "${PROFILER_TOOL_DIR}" --pid "${target_pids[0]},${target_pids[1]}"
+			--tool-path "${TEST_PROFILER_TOOL_DIR}" --pid "${target_pids[0]},${target_pids[1]}"
 		if [[ ${test_case} == interrupt ]]; then
 			wait_until 15 0.1 profiler_read_loop_started "${PROFILER_ERR}" || fatal "profiler did not start reading"
 			for index in 0 1; do
@@ -140,7 +140,7 @@ for test_case in some-killed all-killed interrupt terminate; do
 			fi
 			assert_process_alive "${recovery_pid}" "${recovery_start_time}" "Java recovery target" || fatal "workload process identity validation failed"
 			start_cpu_profiler "${case_dir}/recovery" java 1 1 \
-				--tool-path "${PROFILER_TOOL_DIR}" --pid "${recovery_pid}"
+				--tool-path "${TEST_PROFILER_TOOL_DIR}" --pid "${recovery_pid}"
 			assert_profiler_exit 0
 			assert_profiler_stack "${recovery_pid}" "${recovery_method}"
 		fi

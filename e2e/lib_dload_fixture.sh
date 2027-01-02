@@ -46,7 +46,7 @@ dload_profiling=true
 dload_issues='[]'
 
 dload_fixture_start() {
-	local mode=${HUATUO_TEST_CGROUP_MODE}
+	local mode=${TEST_CGROUP_MODE}
 	[[ ${mode} == legacy ]] || skip "dload workload requires Legacy cgroup (actual=${mode})"
 	require_commands kubectl jq timeout findmnt crictl nsenter dmsetup losetup mkfs.ext4 modprobe truncate mount umount
 	require_readable "${KUBELET_CERT}" "${KUBELET_KEY}"

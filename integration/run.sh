@@ -21,7 +21,7 @@ usage() {
 }
 
 TEST_SUITE=integration
-REQUESTED_JOBS=${INTEGRATION_JOBS:-1}
+REQUESTED_JOBS=${TEST_INTEGRATION_WORKERS:-1}
 jobs_explicit=false
 while (($# > 0)); do
 	case $1 in
@@ -247,9 +247,9 @@ set -m
 	source ./integration/env.sh
 	source ./integration/lib.sh
 	source ./integration/lib_cgroup.sh
-	HUATUO_TEST_CGROUP_MODE=$(cgroup_mode) || fatal "cannot determine cgroup mode from /sys/fs/cgroup"
-	readonly HUATUO_TEST_CGROUP_MODE
-	export HUATUO_TEST_CGROUP_MODE
+	TEST_CGROUP_MODE=$(cgroup_mode) || fatal "cannot determine cgroup mode from /sys/fs/cgroup"
+	readonly TEST_CGROUP_MODE
+	export TEST_CGROUP_MODE
 	source ./integration/lib_runner.sh
 	shift
 	run_test_suite "$@"

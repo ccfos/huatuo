@@ -47,7 +47,7 @@ assert_runner_result() {
 	# shell startup cannot be restored by its traps. The fixture launcher needs
 	# its own reset even when production workers reset theirs, or cancellation
 	# may time out instead of exercising the runner's signal handling.
-	HUATUO_TEST_CGROUP_MODE=stale INTEGRATION_JOBS=1 timeout --kill-after=2 "${runner_fixture_timeout:-30}" \
+	TEST_CGROUP_MODE=stale TEST_INTEGRATION_WORKERS=${runner_fixture_workers-1} timeout --kill-after=2 "${runner_fixture_timeout:-30}" \
 		"${RUNNER_UNSHARE}" --mount --pid --fork --kill-child=KILL --mount-proc \
 		"${signal_reset_launcher[@]}" \
 		bash -c 'export runner_parent_pid=$(readlink /proc/self/ns/pid); cd /; exec bash "$@"' \

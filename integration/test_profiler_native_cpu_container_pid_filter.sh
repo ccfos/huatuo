@@ -24,8 +24,6 @@ require_commands jq mkfifo setsid timeout awk findmnt
 require_native_pid_profiling
 require_native_container_profiling
 bpf_tool_setup profiler native_oncpu_profiler profiler-native-container
-readonly NATIVE_CONTAINER_DOCKER_IMAGE="${NATIVE_PROFILER_DOCKER_IMAGE:-${NATIVE_PROFILER_CONTAINER_IMAGE:-busybox:1.36.1}}"
-readonly NATIVE_CONTAINER_CONTAINERD_IMAGE="${NATIVE_PROFILER_CONTAINERD_IMAGE:-${NATIVE_PROFILER_CONTAINER_IMAGE:-busybox:1.36.1}}"
 readonly NATIVE_CONTAINER_WORK=${TOOL_WORK_DIR}
 readonly NATIVE_CONTAINER_FIXTURE="${NATIVE_CONTAINER_WORK}/callchain"
 native_container_profiler_pid=""
@@ -82,10 +80,10 @@ exercise_pid_target_deletion() (
 )
 for native_container_runtime in docker containerd; do
 	case $native_container_runtime in
-	docker) native_container_image=$NATIVE_CONTAINER_DOCKER_IMAGE ;;
+	docker) native_container_image=$TEST_PROFILER_NATIVE_DOCKER_IMAGE ;;
 	containerd)
-		[[ ${NATIVE_PROFILER_TEST_CONTAINERD:-1} == 1 ]] || continue
-		native_container_image=$NATIVE_CONTAINER_CONTAINERD_IMAGE
+		[[ ${TEST_PROFILER_NATIVE_CONTAINERD_ENABLED} == 1 ]] || continue
+		native_container_image=$TEST_PROFILER_NATIVE_CONTAINERD_IMAGE
 		;;
 	esac
 	native_container_runtime_available "$native_container_runtime" "$native_container_image" || continue

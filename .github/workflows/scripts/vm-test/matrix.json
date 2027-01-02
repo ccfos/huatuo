@@ -1,0 +1,92 @@
+{
+  "defaults": {
+    "arch": "amd64",
+    "runner_label": "ubuntu-24.04",
+    "pull_request_matrix": false,
+    "cache_vm_package": false,
+    "vm_start_timeout_minutes": 20,
+    "vm_image_pull_timeout_minutes": 12,
+    "vm_prepare_timeout_minutes": 20,
+    "vm_test_timeout_minutes": 90,
+    "test_env": {
+      "TEST_INTEGRATION_WORKERS": "3",
+      "TEST_IO_DISK": "/dev/disk/by-id/virtio-huatuo-ci-io",
+      "TEST_PROFILER_JAVA_DOCKER_IMAGE": "eclipse-temurin:17-jdk",
+      "TEST_PROFILER_JAVA_CONTAINERD_IMAGE": "docker.io/library/eclipse-temurin:17-jdk",
+      "TEST_PROFILER_NATIVE_DOCKER_IMAGE": "busybox:1.36.1",
+      "TEST_PROFILER_NATIVE_CONTAINERD_IMAGE": "docker.io/library/busybox:1.36.1",
+      "TEST_KUBELET_SYNC_RBAC_MODE": "",
+      "TEST_PROFILER_NATIVE_REQUIRE_SPLIT_CGROUP_V1": "0"
+    }
+  },
+  "distros": [
+    {
+      "os": "ubuntu26.04",
+      "vm_image_ref": "huatuo/os-distro-test:ubuntu26.04.amd64-20260915032000-8d05de220887-fae8fc715bea6500-efbbd69167ddaa34",
+      "pull_request_matrix": true
+    },
+    {
+      "os": "ubuntu24.04",
+      "vm_image_ref": "huatuo/os-distro-test:ubuntu24.04.amd64-20260915032000-8d05de220887-fcedeb44fa774175-efbbd69167ddaa34"
+    },
+    {
+      "os": "ubuntu22.04",
+      "vm_image_ref": "huatuo/os-distro-test:ubuntu22.04.amd64-20260915032000-8d05de220887-9548f93344760678-efbbd69167ddaa34"
+    },
+    {
+      "os": "ubuntu20.04",
+      "vm_image_ref": "huatuo/os-distro-test:ubuntu20.04.amd64-20260915032000-8d05de220887-763a29a10e27ccf1-efbbd69167ddaa34",
+      "pull_request_matrix": true,
+      "test_env": {
+        "TEST_KUBELET_SYNC_RBAC_MODE": "Legacy",
+        "TEST_PROFILER_NATIVE_REQUIRE_SPLIT_CGROUP_V1": "1"
+      }
+    },
+    {
+      "os": "debian12",
+      "vm_image_ref": "huatuo/os-distro-test:debian12.amd64-20260915032000-8d05de220887-1c1844affc9ec324-efbbd69167ddaa34"
+    },
+    {
+      "os": "debian13",
+      "vm_image_ref": "huatuo/os-distro-test:debian13.amd64-20260915032000-8d05de220887-8fc205ebdce62ea0-efbbd69167ddaa34"
+    },
+    {
+      "os": "rocky8",
+      "vm_image_ref": "huatuo/os-distro-test:rocky8.amd64-20260915032000-8d05de220887-a80018bc4ab22aa3-efbbd69167ddaa34",
+      "pull_request_matrix": true
+    },
+    {
+      "os": "rocky9",
+      "vm_image_ref": "huatuo/os-distro-test:rocky9.amd64-20260915032000-8d05de220887-b7a56faa7fc2bf5c-efbbd69167ddaa34"
+    },
+    {
+      "os": "fedora44",
+      "vm_image_ref": "huatuo/os-distro-test:fedora44.amd64-20260915032000-8d05de220887-6f8e78db95104a60-efbbd69167ddaa34",
+      "cache_vm_package": true,
+      "vm_start_timeout_minutes": 35,
+      "vm_image_pull_timeout_minutes": 25
+    },
+    {
+      "os": "openeuler22.03",
+      "vm_image_ref": "huatuo/os-distro-test:openeuler22.03.amd64-20260915032000-8d05de220887-3c601405ed9199bb-efbbd69167ddaa34",
+      "pull_request_matrix": true,
+      "test_env": {
+        "TEST_PROFILER_NATIVE_REQUIRE_SPLIT_CGROUP_V1": "1"
+      }
+    },
+    {
+      "os": "openeuler24.03",
+      "vm_image_ref": "huatuo/os-distro-test:openeuler24.03.amd64-20260915032000-8d05de220887-64101e9d1a712c78-efbbd69167ddaa34",
+      "pull_request_matrix": true,
+      "vm_prepare_timeout_minutes": 45
+    },
+    {
+      "os": "anolis8.10",
+      "vm_image_ref": "huatuo/os-distro-test:anolis8.10.amd64-20260915032000-f449e1ab76e5-a5153e73d65abc41-efbbd69167ddaa34"
+    },
+    {
+      "os": "opencloudos9",
+      "vm_image_ref": "huatuo/os-distro-test:opencloudos9.amd64-20260915032000-f449e1ab76e5-cf94cf60daa13e63-efbbd69167ddaa34"
+    }
+  ]
+}
