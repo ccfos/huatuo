@@ -372,7 +372,7 @@ assert_cpuidle_invalid_config cooldown 'minimum trace interval: timer duration m
 assert_cpuidle_invalid_config duration 'profile duration must be positive'
 assert_cpuidle_invalid_config negative 'CPUIdle.UserThreshold: cpu percentage must be between 0 and 100'
 assert_cpuidle_invalid_config percentage 'CPUIdle.DeltaUsageThreshold: cpu percentage must be between 0 and 100'
-assert_cpuidle_invalid_config regex 'build container filter'
+assert_cpuidle_invalid_config regex 'CPUIdle.Filter: invalid pattern "[" for field "container_hostname"'
 
 storage_start elasticsearch_v8
 storage_request "${CPUIDLE_DIR}/index-created.json" -X PUT "${STORAGE_ADDR}/${CPUIDLE_INDEX}" -H 'Content-Type: application/json' \
