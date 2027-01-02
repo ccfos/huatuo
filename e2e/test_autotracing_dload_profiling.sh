@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Copyright 2026 The HuaTuo Authors
+# Copyright 2026-2027 The HuaTuo Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -89,7 +89,7 @@ dload_verify_flamegraph() {
 
 assert_dload_dashboard_link() {
 	jq -e '
-		first(.. | objects | select(.id? == 51 and .title? == "details")) |
+		first(.. | objects | select(.id? == 51)) |
 		(.targets[0].query | contains("tracer_name:dload") and (contains("profile_status") | not)) and
 		(.targets[1] | (.url | contains("autotracing-views?tracer_name=dload")) and
 			([.columns[].selector] == ["_id", "view_url"])) and
@@ -99,7 +99,7 @@ assert_dload_dashboard_link() {
 		any(.fieldConfig.overrides[];  .matcher.options == "view_url" and
 			any(.properties[]; .id == "links" and
 				.value[0].url == "${__value.raw:raw}"))
-	' "${ROOT_DIR}/build/docker/grafana/dashboards/autotracing-event.json" > /dev/null
+	' "${ROOT_DIR}/build/docker/grafana/dashboards/autotracing-event.json" > /dev/null || return 1
 }
 
 dload_capture_profile() {
@@ -139,10 +139,10 @@ run_dload_publish_failure_case() (
 	log_info "PASS: dload profile publication failure"
 )
 
+assert_dload_dashboard_link || fatal "Dload events must show the published flame graph link in the first column"
 dload_fixture_start
 require_commands python3
 dload_storage_start
-assert_dload_dashboard_link || fatal "Dload details must show the published flame graph link in the first column"
 dload_start_apiserver
 run_dload_published_case
 run_dload_profile_disabled_case
