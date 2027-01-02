@@ -212,6 +212,8 @@ func DescribeType(name string, sample types.SampleType) (Type, Mode) {
 		return TypeMemory, Mode(sample.Type)
 	case ProfileNameLock:
 		return TypeLock, ModeUnknown
+	case ProfileNameIRQ:
+		return TypeIRQ, ModeSoftIRQ
 	default:
 		return TypeUnknown, ModeUnknown
 	}
