@@ -46,7 +46,7 @@ io_workload_pid=$!
 wait_until 5 0.1 test -s "${IO_TRIGGER_WORKLOAD}" || fatal "fixture process did not write to its test file"
 
 integration_huatuo_bamai_start write_config_bamai_iotracing_profile \
-	--region integration --procfs-prefix "${IO_TRIGGER_FIXTURE}" --disable-kubelet --log-debug
+	--region integration --procfs-prefix "${IO_TRIGGER_FIXTURE}" --disable-kubelet --log-level debug
 start_iotracing_profile_api
 start_iotracing_profile_trigger "${IO_TRIGGER_FIXTURE}"
 wait_until 50 0.2 snapshot_iotracing_profile_event "${IO_HOST_EVENT}" \

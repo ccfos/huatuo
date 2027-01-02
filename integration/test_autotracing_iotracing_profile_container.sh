@@ -226,7 +226,7 @@ for pid in "${io_container_pids[@]}"; do
 done
 
 integration_huatuo_bamai_start write_config_bamai_iotracing_container_profile \
-	--region integration --procfs-prefix "${IO_TRIGGER_FIXTURE}" --log-debug
+	--region integration --procfs-prefix "${IO_TRIGGER_FIXTURE}" --log-level debug
 io_expected_containers=()
 for index in "${!io_container_ids[@]}"; do
 	id=${io_container_ids[index]}
