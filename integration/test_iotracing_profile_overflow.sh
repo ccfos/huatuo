@@ -6,11 +6,13 @@
 # filesystem probes retain existing keys and count failed insertions.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile_assert.sh"
 
 readonly IO_AGGREGATE_CAPACITY=4096
 readonly IO_OVERFLOW_KEYS=4200
+require_native_pid_profiling
 require_commands python3 jq clang findmnt setsid timeout
 bpf_tool_setup iotracing iotracing iotracing-overflow
 trap 'cleanup_running_jobs; cleanup_iotracing_profile_data' EXIT
@@ -23,7 +25,7 @@ assert_iotracing_profile_overflow() {
 	io_svg_processes "${TOOL_WORK_DIR}" bytes | jq -e --arg pid "$(< "${TOOL_WORK_DIR}/target.pid")" \
 		--argjson capacity "${IO_AGGREGATE_CAPACITY}" --argjson keys "${IO_OVERFLOW_KEYS}" \
 		--slurpfile workload "${TOOL_WORK_DIR}/workload.json" '
-		($workload[0] | .count == $keys and .bytes == 19 * $keys and .zero_bytes == 0)
+		($workload[0] | .count == $keys and .bytes == 19 * $keys and .zero_bytes == 0 and .limit_error == "EFBIG")
 		and length == $capacity
 		and all(.[]; .pid == $pid and .direction == "write" and .value == 19)
 		and (map(.comm) | unique | length == $capacity)

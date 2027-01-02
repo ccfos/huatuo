@@ -2,7 +2,7 @@
 # Copyright 2026 The HuaTuo Authors.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check file call results before the Shell test compares them with the profile.
+"""Report file call results for comparison with the profile in the Shell test.
 
 The parent gates activity through pipes so imports, setup and diagnostic output
 cannot contribute regular-file IO during the measured interval.
@@ -27,23 +27,15 @@ TAIL_SIZE = 17
 clock_ns = getattr(time, "monotonic_ns", lambda: int(time.monotonic() * 1000000000))
 
 
-def expect_size(actual, expected):
-    if actual != expected:
-        raise AssertionError(f"file IO returned {actual} bytes, expected {expected}")
-    return actual
-
-
 def write_past_limit(fd, data):
     try:
         os.pwrite(fd, data, FILE_SIZE + TAIL_SIZE)
     except OSError as error:
-        if error.errno != errno.EFBIG:
-            raise
-    else:
-        raise AssertionError("write beyond RLIMIT_FSIZE unexpectedly succeeded")
+        return errno.errorcode.get(error.errno, error.errno)
+    return None
 
 
-def run(fd, iterations, alternate=None):
+def run(fd, iterations, calls, alternate=None):
     # Truncation is outside the selected read_iter/write_iter boundaries.
     os.ftruncate(fd, FILE_SIZE)
     data = b"x" * BLOCK_SIZE
@@ -51,28 +43,39 @@ def run(fd, iterations, alternate=None):
     for i in range(iterations):
         if i == alternate:
             os.lseek(fd, 0, os.SEEK_SET)
-            size = os.write(fd, data)
+            size = calls.io_profile_write(fd, data, len(data))
         else:
             size = os.pwrite(fd, data, 0)
-        written += expect_size(size, BLOCK_SIZE)
+        written += size
 
     # Put a distinct EOF call site on a refresh boundary in the count case.
     eof_index = alternate if alternate is not None and alternate >= 0 else iterations // 2
+    eof = None
     read = 0
     for i in range(iterations // 2 + 1):
         if i == eof_index:
             os.lseek(fd, FILE_SIZE, os.SEEK_SET)
-            expect_size(len(os.read(fd, BLOCK_SIZE)), 0)
+            if i == alternate:
+                eof = calls.io_profile_read(fd, ctypes.create_string_buffer(BLOCK_SIZE), BLOCK_SIZE)
+            else:
+                eof = len(os.read(fd, BLOCK_SIZE))
         else:
-            read += expect_size(len(os.pread(fd, READ_SIZE, 0)), READ_SIZE)
+            read += len(os.pread(fd, READ_SIZE, 0))
 
-    read += expect_size(len(os.pread(fd, BLOCK_SIZE, FILE_SIZE - TAIL_SIZE)), TAIL_SIZE)
-    expect_size(len(os.pread(fd, 0, 0)), 0)
-    expect_size(os.pwrite(fd, b"", 0), 0)
-    # The first write reaches RLIMIT_FSIZE, the next must fail with EFBIG.
-    written += expect_size(os.pwrite(fd, data, FILE_SIZE), TAIL_SIZE)
-    write_past_limit(fd, data)
-    return {"bytes": {"read": read, "write": written}, "read_size": READ_SIZE}
+    tail_read = len(os.pread(fd, BLOCK_SIZE, FILE_SIZE - TAIL_SIZE))
+    zero_read = len(os.pread(fd, 0, 0))
+    zero_write = os.pwrite(fd, b"", 0)
+    tail_write = os.pwrite(fd, data, FILE_SIZE)
+    return {
+        "bytes": {"read": read + tail_read, "write": written + tail_write},
+        "read_size": READ_SIZE,
+        "eof": eof,
+        "tail_read": tail_read,
+        "tail_write": tail_write,
+        "zero_read": zero_read,
+        "zero_write": zero_write,
+        "limit_error": write_past_limit(fd, data),
+    }
 
 
 def set_comm(libc, name):
@@ -80,7 +83,7 @@ def set_comm(libc, name):
         raise OSError(ctypes.get_errno(), "PR_SET_NAME")
 
 
-def time_phase(fd, libc, phase):
+def time_phase(fd, libc, calls, phase):
     # Distinct system call sites yield distinct stack IDs even without symbols.
     name = "io-phase-%d" % phase
     set_comm(libc, name)
@@ -88,7 +91,7 @@ def time_phase(fd, libc, phase):
     data = b"x" * (BLOCK_SIZE - phase)
     os.lseek(fd, 0, os.SEEK_SET)
     write = (
-        lambda: os.pwrite(fd, data, 0),
+        lambda: calls.io_profile_write(fd, data, len(data)),
         lambda: os.write(fd, data),
         lambda: os.writev(fd, [data]),
         lambda: os.write(fd, data),
@@ -96,8 +99,7 @@ def time_phase(fd, libc, phase):
     started = clock_ns()
     written = write()
     finished = clock_ns()
-    expect_size(written, len(data))
-    read = expect_size(len(os.pread(fd, READ_SIZE, 0)), READ_SIZE)
+    read = len(os.pread(fd, READ_SIZE, 0))
     return {
         "comm": name,
         "started_ns": started,
@@ -106,14 +108,14 @@ def time_phase(fd, libc, phase):
     }
 
 
-def thread_writes(fd, libc, worker):
+def thread_writes(fd, libc, calls, worker):
     # The two writers share a process name and CPU. Move the first writer
     # before its second call so only a thread-local sample follows it.
     cpus = os.sched_getaffinity(0)
     os.sched_setaffinity(0, {min(cpus)})
     set_comm(libc, "io-worker")
     first_cpu = libc.sched_getcpu()
-    first = os.pwrite(fd, b"a" * 1024, 0)
+    first = calls.io_profile_write(fd, b"a" * 1024, 1024)
 
     def write():
         set_comm(libc, "io-worker")
@@ -128,7 +130,7 @@ def thread_writes(fd, libc, worker):
         "write_cpus": [first_cpu, peer_cpu, last_cpu],
         "writes": [first, peer, last],
         "bytes": {
-            "read": expect_size(len(os.pread(fd, READ_SIZE, 0)), READ_SIZE),
+            "read": len(os.pread(fd, READ_SIZE, 0)),
             "write": first + peer + last,
         },
     }
@@ -142,8 +144,12 @@ def overflow(fd, keys):
         set_comm(libc, "io-%d" % i)
         total += os.pwrite(fd, data, 0)
     zero_bytes = os.pwrite(fd, b"", 0)
-    write_past_limit(fd, data)
-    return {"bytes": total, "count": keys, "zero_bytes": zero_bytes}
+    return {
+        "bytes": total,
+        "count": keys,
+        "zero_bytes": zero_bytes,
+        "limit_error": write_past_limit(fd, data),
+    }
 
 
 def erofs_write(source_path, target_path):
@@ -178,7 +184,10 @@ def main():
 
         os.pwrite(fd, b"s" * FILE_SIZE, 0)
         blocker = None
-        if sys.argv[2:]:
+        calls = None
+        if sys.argv[2:3] == ["syscalls"]:
+            calls = ctypes.CDLL(sys.argv[3])
+        elif sys.argv[2:]:
             blocker = ctypes.CDLL(sys.argv[2])
             status = blocker.io_profile_fault_support()
             if status != 0:
@@ -194,15 +203,15 @@ def main():
             if fields == ["stop"]:
                 return
             if fields == ["thread-writes"]:
-                print(json.dumps(thread_writes(fd, libc, worker)), flush=True)
+                print(json.dumps(thread_writes(fd, libc, calls, worker)), flush=True)
                 continue
             if fields == ["time-phases"]:
-                first = time_phase(fd, libc, 0)
+                first = time_phase(fd, libc, calls, 0)
                 print(json.dumps(first), flush=True)
                 for phase, offset_ms in enumerate((150, 600, 1200), 1):
                     deadline = first["finished_ns"] + offset_ms * 1000000
                     time.sleep(max(0, deadline - clock_ns()) / 1000000000)
-                    print(json.dumps(time_phase(fd, libc, phase)), flush=True)
+                    print(json.dumps(time_phase(fd, libc, calls, phase)), flush=True)
                 continue
             if fields == ["blocked-read"]:
                 if blocker is None:
@@ -218,7 +227,7 @@ def main():
             if len(fields) not in (2, 3) or fields[0] != "run":
                 raise ValueError("expected run <iterations> [alternate write index] or stop")
             alternate = int(fields[2]) if len(fields) == 3 else None
-            print(json.dumps(run(fd, int(fields[1]), alternate)), flush=True)
+            print(json.dumps(run(fd, int(fields[1]), calls, alternate)), flush=True)
     finally:
         worker.shutdown()
         os.close(fd)

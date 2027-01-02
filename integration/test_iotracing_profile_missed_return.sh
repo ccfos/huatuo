@@ -6,9 +6,11 @@
 # A separate runner case keeps this regression independent of overflow timing.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile_assert.sh"
 
+require_native_pid_profiling
 require_commands python3 jq clang findmnt setsid timeout
 bpf_tool_setup iotracing iotracing iotracing-missed-return
 trap 'cleanup_running_jobs; cleanup_iotracing_profile_data' EXIT
@@ -24,7 +26,7 @@ assert_iotracing_return_recovery() {
 	fi
 	io_svg_processes "${directory}" bytes | jq -e --arg pid "$(< "${directory}/target.pid")" \
 		--slurpfile workload "${directory}/workload.json" '
-		($workload[0] | .count == 3 and .bytes == 57 and .zero_bytes == 0)
+		($workload[0] | .count == 3 and .bytes == 57 and .zero_bytes == 0 and .limit_error == "EFBIG")
 		and (map([.comm, .value]) | sort) == [["io-1", 19], ["io-2", 19]]
 		and all(.[]; .pid == $pid and .direction == "write")
 	' > /dev/null || return 1

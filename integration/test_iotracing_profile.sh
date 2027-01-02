@@ -6,6 +6,7 @@
 # A read still blocked at detachment must not trigger a missed-return warning.
 set -euo pipefail
 source "${ROOT_DIR}/integration/lib.sh"
+source "${ROOT_DIR}/integration/lib_profiler.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile.sh"
 source "${ROOT_DIR}/integration/lib_iotracing_profile_assert.sh"
 readonly IO_FIXTURE="${ROOT_DIR}/integration/testdata/test_io_profile.py"
@@ -47,63 +48,80 @@ run_io_workload() {
 	done
 }
 
-check_io_case() {
+assert_io_workload() {
+	local name=$1 file=$2
+	# The profile must match actual IO, including short requests at the file limit.
+	jq -se --arg name "${name}" --argjson iterations "${IO_ITERATIONS}" '
+		if $name == "time" then
+			. as $phases | length == 4
+			and all(range(0; 4); . as $i |
+				$phases[$i].bytes.read == 2048 and $phases[$i].bytes.write == 4096 - $i)
+			and .[2].started_ns - .[0].finished_ns >= 500000000
+			and .[2].finished_ns - .[0].started_ns < 1000000000
+			and .[3].started_ns - .[0].finished_ns >= 1000000000
+		elif ($name | startswith("thread-")) then
+			.[0].write_cpus as $cpu |
+			length == 1 and .[0].bytes.read == 2048
+			and ($cpu | length == 3 and all(.[]; type == "number" and . >= 0))
+			and $cpu[0] == $cpu[1]
+			and ((.[0].available_cpus == 1 and $cpu[0] == $cpu[2])
+				or (.[0].available_cpus > 1 and $cpu[0] != $cpu[2]))
+		else
+			length == (if $name == "count" then 2 else 1 end)
+			and all(.[];
+				.read_size == 2048 and .bytes.read == $iterations / 2 * .read_size + 17
+				and .bytes.write == $iterations * 4096 + 17
+				and .eof == 0 and .tail_read == 17 and .tail_write == 17
+				and .zero_read == 0 and .zero_write == 0 and .limit_error == "EFBIG")
+		end
+	' "${file}" > /dev/null || return 1
+}
+
+assert_io_case() {
 	local name=$1 directory=$2 pid=$3 report=$4 unit
+	assert_io_workload "${name}" "${directory}/workload.json" || {
+		log_error "unexpected ${name} IO workload: ${directory}/workload.json"
+		return 1
+	}
 	if [[ ${name} == text ]]; then
-		assert_io_text_report "${report}" "${pid}" || fatal "invalid text IO report: ${directory}"
+		assert_io_text_report "${report}" "${pid}" || return 1
 	else
-		assert_io_diagnostics "${report}" || fatal "invalid standalone diagnostic JSON: ${directory}"
+		assert_io_diagnostics "${report}" || return 1
 	fi
 	case ${name} in
 	cancel | count | svg-error)
-		assert_io_legacy_report "${report}" "${pid}" "${name}" || fatal "invalid legacy IO report: ${directory}"
+		assert_io_legacy_report "${report}" "${pid}" "${name}" || return 1
 		;;
 	filtered)
-		assert_io_filtered_report "${report}" || fatal "invalid device-filtered IO report: ${directory}"
+		assert_io_filtered_report "${report}" || return 1
 		;;
 	esac
 	case ${name} in
 	cancel | filtered)
 		if compgen -G "${directory}/*.svg" > /dev/null; then
-			fatal "${name} unexpectedly wrote an IO flame graph"
+			log_error "${name} unexpectedly wrote an IO flame graph"
+			return 1
 		fi
-		return
+		return 0
 		;;
 	svg-error)
-		grep -Fq 'iotracing: IO profile error: open output' "${directory}/profiler.err" \
-			|| fatal "SVG export failure was not reported on stderr: ${directory}"
-		return
+		grep -Fq 'iotracing: IO profile error: open output' "${directory}/profiler.err" || {
+			log_error "SVG export failure was not reported on stderr: ${directory}"
+			return 1
+		}
+		return 0
 		;;
 	esac
 	local -a graphs=("${directory}"/flamegraph_*.svg)
-	((${#graphs[@]} == 2)) || fatal "expected exactly two IO flame graphs in ${directory}"
+	assert_eq "${#graphs[@]}" 2 "IO flame graphs in ${directory}" || return 1
 	for unit in bytes 'mean latency (ns)'; do
-		assert_io_svg_directions "${directory}" "${unit}" || fatal "invalid IO SVG: ${directory}"
+		assert_io_svg_directions "${directory}" "${unit}" || return 1
 	done
-	case ${name} in
-	text) return ;;
-	time)
-		jq -se '
-			length == 4
-			and .[2].started_ns - .[0].finished_ns >= 500000000
-			and .[2].finished_ns - .[0].started_ns < 1000000000
-			and .[3].started_ns - .[0].finished_ns >= 1000000000
-		' "${directory}/workload.json" > /dev/null || fatal "time sampling fixture missed its timing window: ${directory}"
-		;;
-	thread-*)
-		jq -e '
-			.write_cpus as $cpu |
-			($cpu | length == 3 and all(.[]; type == "number" and . >= 0))
-			and $cpu[0] == $cpu[1]
-			and ((.available_cpus == 1 and $cpu[0] == $cpu[2])
-				or (.available_cpus > 1 and $cpu[0] != $cpu[2]))
-		' "${directory}/workload.json" > /dev/null || fatal "unexpected writer CPUs: ${directory}/workload.json"
-		if jq -e '.available_cpus == 1' "${directory}/workload.json" > /dev/null; then
-			log_info "SKIP: ${name} CPU migration requires two allowed CPUs; thread isolation passed"
-		fi
-		;;
-	esac
-	assert_io_sampled_writes "${directory}" "${name}" || fatal "invalid IO bytes or stacks: ${directory}"
+	[[ ${name} != text ]] || return 0
+	assert_io_sampled_writes "${directory}" "${name}" || return 1
+	if [[ ${name} == thread-* ]] && jq -e '.available_cpus == 1' "${directory}/workload.json" > /dev/null; then
+		log_info "SKIP: ${name} CPU migration requires two allowed CPUs; thread isolation passed" >&2
+	fi
 }
 
 run_io_case() (
@@ -111,9 +129,14 @@ run_io_case() (
 	shift 2
 	local directory="${IO_WORK_DIR}/${name}" profiler_pid profiler_start input_fd output_fd target_pid target_start
 	local -a fixture_args=() output=(--output-format json)
-	if [[ ${name} == cutoff && -f ${IO_WORK_DIR}/blocked-read.so ]]; then
-		fixture_args+=("${IO_WORK_DIR}/blocked-read.so")
-	fi
+	case ${name} in
+	cutoff)
+		if [[ -f ${IO_WORK_DIR}/blocked-read.so ]]; then
+			fixture_args+=("${IO_WORK_DIR}/blocked-read.so")
+		fi
+		;;
+	count | time | thread-*) fixture_args+=(syscalls "${IO_WORK_DIR}/syscalls.so") ;;
+	esac
 	trap cleanup_running_jobs EXIT
 	mkdir -p "${directory}"
 	start_piped_process "${directory}/workload" python3 -u "${IO_FIXTURE}" \
@@ -181,7 +204,8 @@ run_io_case() (
 		printf '%s\n' "${line}" > "${directory}/crossed-read.json"
 		assert_io_crossed_cutoff "${directory}" || fatal "invalid cross-deadline read: ${directory}"
 	fi
-	check_io_case "${name}" "${directory}" "${target_pid}" "${result_path}"
+	assert_io_case "${name}" "${directory}" "${target_pid}" "${result_path}" \
+		|| fatal "invalid ${name} IO profile or diagnostics: ${directory}"
 	assert_process_alive "${target_pid}" "${target_start}" "IO target during symbol resolution"
 	printf 'stop\n' 1>&"${input_fd}"
 	exec {input_fd}>&-
@@ -195,8 +219,11 @@ run_io_case svg-error 1
 run_io_case filtered 1 --device "${IO_ABSENT_DEVICE}"
 
 # Keep the production-object cases runnable without the fixture compiler.
+require_native_pid_profiling
 require_commands clang "${ROOT_DIR}/build/clang.sh"
 run_io_case cutoff "${IOTRACING_WORKLOAD_TIMEOUT}" --io-stack-period "${IO_EVERY}"
+compile_user_fixture "${ROOT_DIR}/integration/testdata/test_io_profile_syscalls.c" \
+	"${IO_WORK_DIR}/syscalls.so" -shared -fPIC
 run_io_case count 1 --io-stack-mode io_count --io-stack-period "${IO_EVERY}" --device "${IO_PROFILE_DEVICE}"
 run_io_case time 2 --io-stack-mode io_time --io-stack-period 1
 run_io_case thread-count 1 --io-stack-mode io_count --io-stack-period "${IO_EVERY}"
