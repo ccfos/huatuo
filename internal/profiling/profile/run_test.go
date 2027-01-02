@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ccfos/huatuo/internal/log"
@@ -1237,84 +1238,64 @@ func TestRunFinalizationTimeout(t *testing.T) {
 	}
 }
 
+type blockingFormatter struct {
+	entered   chan struct{}
+	completed bool
+}
+
+func (*blockingFormatter) Name() output.Format { return output.JSON }
+
+func (f *blockingFormatter) Add(ctx context.Context, _ *types.AggregationWindow) error {
+	close(f.entered)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (f *blockingFormatter) Complete(context.Context) error {
+	f.completed = true
+	return nil
+}
+
+func (*blockingFormatter) Close() error { return nil }
+
 func TestRunFinalizationTimeoutUnblocksEnqueue(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "output.sock")
-	server, err := toolstream.NewServer(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	received := make(chan struct{}, 1)
-	release := make(chan struct{})
-	toolstream.Register(server, profiling.StoreServiceName, func(_ context.Context, _ *toolstream.Request[types.AggregationWindow]) error {
-		select {
-		case received <- struct{}{}:
-		default:
-		}
-
-		<-release
-		return nil
-	})
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-
-	defer server.Close()
-	defer close(release)
-	delivered := 0
-	largeFrames := []types.ProfileFrame{{Name: strings.Repeat("f", 1<<20)}}
-	collector := &loopProfiler{
-		read: func(context.Context, func(*pipeline.SampleBatch) error) error { return nil },
-		final: func(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
-			if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{
-				Value:      []int64{1},
-				UserFrames: largeFrames,
-			}}}); err != nil {
-				return err
-			}
-
-			select {
-			case <-received:
-			case <-ctx.Done():
-				return context.Cause(ctx)
-			}
-
-			for range 128 {
-				if err := enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{
-					Value:      []int64{1},
-					UserFrames: largeFrames,
-				}}}); err != nil {
-					return err
+	synctest.Test(t, func(t *testing.T) {
+		// Block the consumer itself. A stalled socket peer can still accept
+		// buffered writes while the pipeline aggregates subsequent batches.
+		f := &blockingFormatter{entered: make(chan struct{})}
+		delivered := 0
+		var enqueueErr error
+		collector := &loopProfiler{
+			read: fakeProfiler{}.ReadDataLoop,
+			final: func(ctx context.Context, enqueue func(*pipeline.SampleBatch) error) error {
+				select {
+				case <-f.entered:
+				case <-ctx.Done():
+					return context.Cause(ctx)
 				}
 
-				delivered++
-			}
+				for range 128 {
+					enqueueErr = enqueue(&pipeline.SampleBatch{Samples: []aggregation.Sample{{Value: []int64{1}}}})
+					if enqueueErr != nil {
+						return enqueueErr
+					}
 
-			return errors.New("blocked consumer did not apply queue backpressure")
-		},
-	}
-	err = run(
-		t.Context(),
-		&RunConfig{
-			OutputFormat:      output.Stream,
-			OutputDestination: path,
+					delivered++
+				}
 
-			AggregationInterval: time.Millisecond,
-		},
-		&ProfilerMeta{
+				return errors.New("blocked consumer did not apply queue backpressure")
+			},
+		}
+		err := executeProfiling(t.Context(), &RunConfig{AggregationInterval: time.Second}, &ProfilerMeta{
 			Impl:              collector,
 			AggregationConfig: testAggregationConfig(),
-		},
-		500*time.Millisecond,
-	)
-	if !errors.Is(err, context.DeadlineExceeded) || delivered == 0 || delivered >= 128 || !collector.stopped {
-		t.Fatalf(
-			"error=%v delivered=%d stopped=%t",
-			err,
-			delivered,
-			collector.stopped,
-		)
-	}
+		}, 2*time.Second, f)
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(enqueueErr, context.Canceled) ||
+			delivered == 0 || delivered >= 128 || !collector.stopped || f.completed {
+			t.Fatalf("error=%v enqueue=%v delivered=%d stopped=%t completed=%t",
+				err, enqueueErr, delivered, collector.stopped, f.completed)
+		}
+	})
 }
 
 func TestRunTaskContextInterruptsReading(t *testing.T) {
