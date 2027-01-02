@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Copyright 2026 The HuaTuo Authors.
+# Copyright 2026-2027 The HuaTuo Authors.
 # SPDX-License-Identifier: Apache-2.0
 
 # Exercise the real IRQ CLI through the profiling API, publication and queries.
-# Compare flamegraph roots with collected labels to catch query regressions.
 set -euo pipefail
 
 source "${ROOT_DIR}/integration/lib.sh"
@@ -12,6 +11,7 @@ source "${ROOT_DIR}/integration/config.sh"
 source "${ROOT_DIR}/integration/lib_continuous_profiling.sh"
 source "${ROOT_DIR}/integration/lib_apiserver_query.sh"
 source "${ROOT_DIR}/integration/lib_profiler.sh"
+source "${ROOT_DIR}/integration/lib_irq_profiling.sh"
 
 readonly IRQ_PROFILE_TYPE='irqtracing:irq:count:irq:count'
 readonly IRQ_PROFILE_DURATION=8
@@ -65,38 +65,6 @@ assert_irq_profile_window() {
     ' "$1" > /dev/null || return 1
 }
 
-assert_irq_profile_roots() {
-	local result=$1 groups=$2 context=${3:-}
-	# The encoded offset is relative to the previous frame's end on the same level.
-	jq -e --argjson groups "${groups}" --arg context "${context}" '
-	def frames($graph; $depth):
-	    $graph.levels[$depth].values as $values |
-	    [foreach range(0; $values | length; 4) as $i ({end: 0};
-		(.end + $values[$i]) as $start |
-		$values[$i + 1] as $weight |
-		{start: $start, end: ($start + $weight), weight: $weight,
-		 name: $graph.names[$values[$i + 3]]})];
-	.flamegraph as $graph |
-	($groups | with_entries(select($context == "" or .key == $context) | .key = "[irq_context=\(.key)]")) as $expected |
-	frames($graph; 1) as $roots |
-	frames($graph; 2) as $details |
-	([$roots[].name] | sort) == ($expected | keys) and
-	($details | length) == ([$expected[] | length] | add) and
-	all($roots[];
-	    . as $root | $expected[$root.name] as $children |
-	    $root.weight == ($children | add) and
-	    ([$details[] | select(.start >= $root.start and .end <= $root.end)] as $actual |
-		($actual | length) == ($children | length) and
-		($actual | map({key: .name, value: .weight}) | from_entries) == $children)) and
-	($graph.total | tonumber) == ([$expected[] | add] | add) and
-	($graph.levels | length) > 3
-    ' "${result}" > /dev/null || {
-		printf 'IRQ flamegraph roots, identity groups or weights differ from raw samples: context=%s. Inspect %s and irq-raw.json.\n' \
-			"${context:-all}" "${result}" >&2
-		return 1
-	}
-}
-
 write_config_bamai_irq_profiling() {
 	write_config_enabled_modules tracing_status
 	write_config_bamai_http
@@ -129,9 +97,11 @@ wait_until 30 1 continuous_profile_status_is "${irq_profile_rejected_id}" failed
 jq -e '.data.terminal.message | contains("supports only one target CPU")' \
 	"${HUATUO_BAMAI_TEST_TMPDIR}/irq-rejected.json" > /dev/null || fatal "IRQ selection error was not propagated"
 
-# Keep loopback softirq activity present throughout collection without requiring PMU sampling.
+# Keep softirq active with delimiters, controls and non-printable Unicode in comm.
 timeout 120 taskset -c "${IRQ_PROFILE_CPU}" python3 -c '
+import ctypes
 import socket
+ctypes.CDLL(None).prctl(15, b"irq[,\a\n\x7f\xc2\xad", 0, 0, 0)
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind(("127.0.0.1", 0))
 destination = s.getsockname()
@@ -195,10 +165,10 @@ irq_profile_reference=$(jq -ce '
 	reduce .[] as $sample ({};
 	    $sample.context as $context |
 	    if ($context | IN("source", "victim")) and ($sample.pid | type == "string") then
-		"[irq_context=\($context),comm=\($sample.comm),pid=\($sample.pid),irq_vector=\($sample.vector)]" as $group |
+		([$context, $sample.comm, $sample.pid, $sample.vector] | tojson) as $group |
 		.[$context][$group] += $sample.weight
 	    else error("IRQ sample has no valid context or PID") end);
-    first($samples[] | select(.context == "source")) | .pid as $source_pid |
+    first($samples[] | select(.context == "source" and .comm == "irq[,\u0007\n\u007f\u00ad")) | .pid as $source_pid |
     ($samples | map(.pid) | unique) as $pids |
     first(range(0; ($pids | length) + 1) | tostring |
 	. as $pid | select($pids | index($pid) == null)) as $missing_pid |
@@ -209,7 +179,7 @@ irq_profile_reference=$(jq -ce '
 	missing_pid: $missing_pid
     }
 ' "${HUATUO_BAMAI_TEST_TMPDIR}/irq-raw.json") \
-	|| fatal "cannot calculate IRQ identity groups from raw samples; inspect irq-raw.json"
+	|| fatal "IRQ raw samples lack the workload source or valid identity groups; inspect irq-raw.json"
 irq_profile_groups=$(jq -c '.groups' <<< "${irq_profile_reference}")
 irq_profile_weights=$(jq -c 'with_entries(.value |= add)' <<< "${irq_profile_groups}")
 log_info "IRQ raw sample weights: ${irq_profile_weights}"
