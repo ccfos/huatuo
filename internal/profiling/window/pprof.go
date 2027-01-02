@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -16,7 +16,6 @@ package window
 
 import (
 	"context"
-	"fmt"
 
 	profilev1 "github.com/grafana/pyroscope/api/gen/proto/go/google/v1"
 
@@ -110,13 +109,8 @@ func BuildProfile(ctx context.Context, w *types.AggregationWindow) (*profilev1.P
 		}
 
 		s := &a.Samples[i]
-		if len(s.Value) != len(w.SampleTypes) {
-			return nil, fmt.Errorf(
-				"sample %d has %d values, want %d",
-				i,
-				len(s.Value),
-				len(w.SampleTypes),
-			)
+		if err := validateSampleWidth(i, len(s.Value), len(w.SampleTypes)); err != nil {
+			return nil, err
 		}
 		sample := &profilev1.Sample{Value: s.Value}
 		for stackIndex, stackID := range [2]uint32{s.KernelStack, s.UserStack} {

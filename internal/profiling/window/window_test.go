@@ -1,4 +1,4 @@
-// Copyright 2026 The HuaTuo Authors
+// Copyright 2026, 2027 The HuaTuo Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -117,6 +117,34 @@ func TestValidateRejectsInvalidWindows(t *testing.T) {
 			tc.modify(w)
 			if err := window.Validate(w); err == nil {
 				t.Fatal("invalid window accepted")
+			}
+		})
+	}
+}
+
+func TestSampleWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		values []int64
+	}{
+		{"missing value", []int64{2}},
+		{"extra value", []int64{2, 100, 4096}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &types.AggregationWindow{
+				ProfileName: "filesystem_io",
+				SampleTypes: []types.SampleType{types.IOOperations, types.IODuration},
+				Aggregated: types.AggregatedProfile{
+					TimeNanos: 1,
+					Samples:   []types.AggregatedSample{{Value: []int64{1, 50}}, {Value: tc.values}},
+				},
+			}
+			if err := window.Validate(w); err == nil {
+				t.Error("accepted a sample with a different number of values than sample types")
+			}
+			// Even a present column must not hide an inconsistent row.
+			if _, err := window.SelectMetric(w, types.IOOperations, nil); err == nil {
+				t.Error("selected a metric from an inconsistent sample")
 			}
 		})
 	}
